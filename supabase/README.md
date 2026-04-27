@@ -1,0 +1,158 @@
+# Supabase — IEC Obras & Servicios
+
+Carpeta con migraciones SQL y configuración futura de Supabase.
+
+## Estructura
+
+```
+supabase/
+├── README.md
+├── config.toml                 # generado por `supabase init`
+└── migrations/
+    ├── 001_initial_schema.sql
+    ├── 002_bootstrap_setup.sql
+    ├── 003_add_project_cotizante.sql
+    ├── 004_add_typology_description.sql
+    └── 005_manual_budget_items.sql
+```
+
+## Migración 001 — Esquema inicial
+
+Implementa el dominio base del MVP 01 (ver `/docs/MVP_01_SCOPE.md` y `/docs/DOMAIN_MODEL.md`).
+
+### Tablas creadas
+
+| # | Tabla | Propósito |
+|---|---|---|
+| 1 | `organizations` | Tenant raíz |
+| 2 | `profiles` | Extiende `auth.users` con datos de perfil |
+| 3 | `organization_members` | Membresía y rol de usuario por organización |
+| 4 | `catalog_categories` | Categoría de catálogo (configurable por admin) |
+| 5 | `catalog_subcategories` | Subcategoría (configurable por admin) |
+| 6 | `catalog_families` | Familias / códigos del catálogo |
+| 7 | `catalog_subcategory_families` | Vinculación subcategoría ↔ familia (selector en cascada) |
+| 8 | `catalog_units` | Unidades de medida configurables |
+| 9 | `catalog_items` | Ítems del catálogo (incluye mano de obra como `cost_type='labor'`) |
+| 10 | `suppliers` | Directorio de proveedores |
+| 11 | `supplier_prices` | Precios por proveedor; `net_price` calculado; `is_min_price` mantenido por trigger |
+| 12 | `load_templates` | Plantillas de carga por rubro |
+| 13 | `load_template_subcategories` | Subcategorías incluidas en cada plantilla |
+| 14 | `projects` | Proyectos / obras |
+| 15 | `budget_revisions` | Revisiones de presupuesto (ver nota abajo) |
+| 16 | `budget_levels` | Niveles dentro de una revisión |
+| 17 | `budget_typologies` | Tipologías dentro de un nivel |
+| 18 | `budget_items` | Ítems estructurales dentro de una tipología |
+| 19 | `financial_rules` | Reglas de beneficios (configurables) |
+| 20 | `minor_material_rules` | Materiales menores (global o sobrescritura por subcategoría) |
+| 21 | `price_snapshots` | Snapshot inmutable de precio al cerrar revisión |
+| 22 | `pending_catalog_items` | Bandeja de ítems pendientes (Compras A — preparación MVP 02) |
+
+### Enums
+
+- `user_role`: admin, oficina_tecnica, compras, gerencia
+- `project_status`: activo, pausado, finalizado, cancelado
+- `cost_type`: material, labor, service, equipment, subcontract
+- `catalog_item_status`: activo, inactivo, sin_precio, varios
+- `revision_status`: borrador → en_revision_tecnica → en_revision_gerencial → aprobado → emitido → aceptado / rechazado / recotizado / anulado
+- `price_mode`: auto, forzado
+- `minor_rule_scope`: global, subcategoria
+- `pending_reason`: sin_precio, precio_cero, varios, precio_vencido
+
+### Triggers automáticos
+
+- `set_updated_at()`: timestamp de actualización en todas las tablas con `updated_at`.
+- `refresh_min_price_for_item()`: recalcula `is_min_price` en `supplier_prices` ante INSERT/UPDATE/DELETE. Mantiene la flag consistente sin requerir lógica en la app.
+- `enforce_revision_lock()`: bloquea UPDATE y DELETE en `budget_levels`, `budget_typologies`, `budget_items` y `price_snapshots` cuando la revisión asociada está en un estado cerrado (`aprobado`, `emitido`, `aceptado`, `rechazado`, `recotizado`, `anulado`). Usa el helper `is_revision_locked(uuid)`. INSERT permitido para que el cierre pueda poblar `price_snapshots`. Escape hatch: `set local app.bypass_revision_lock = 'on'` en operaciones administrativas autorizadas.
+
+### Decisiones reflejadas en el schema
+
+- **Catálogo agnóstico:** ninguna constante de electricidad está hardcodeada. Categorías, subcategorías, familias, unidades y plantillas son configurables (ADR-003, ADR-011).
+- **Sin capa "sector":** la jerarquía termina en tipología → ítem (ADR-002).
+- **Snapshot inmutable:** `price_snapshots` no tiene `updated_at`; la inmutabilidad post-cierre se hace cumplir en capa de aplicación (ADR-004).
+- **Multi-proveedor con menor precio automático:** trigger sobre `supplier_prices` mantiene `is_min_price` (ADR-005).
+- **Mano de obra como ítem de catálogo:** mismo modelo que materiales, distinguido por `cost_type='labor'` (ADR-008).
+- **Materiales menores con herencia:** índices únicos parciales aseguran una sola regla activa global y una por subcategoría (ADR-007).
+- **Selector en cascada por vinculación de familias:** la tabla `catalog_subcategory_families` controla qué familias aparecen al elegir una subcategoría (ADR-011).
+
+### Nota sobre Project / Revisions
+
+`projects` actúa como contenedor de obra/cotización; `budget_revisions` representa cada versión/revisión del presupuesto, con `revision_number` único por proyecto. Decisión aceptada (no es una desviación a corregir). Ver `/docs/CHANGELOG_DECISIONS.md`.
+
+### RLS
+
+- Todas las tablas tienen RLS habilitado.
+- Helpers `is_org_member(uuid)` y `org_role(uuid)` están disponibles para políticas; ambos `SECURITY DEFINER` para evitar recursión sobre `organization_members`.
+- **Tablas de configuración (lectura miembro / escritura admin):** `catalog_categories`, `catalog_subcategories`, `catalog_families`, `catalog_subcategory_families`, `catalog_units`, `load_templates`, `load_template_subcategories`. Política dual `*_member_read` (SELECT) + `*_admin_write` (`for all` con check de `org_role = 'admin'`).
+- **Resto de tablas (política MVP por membresía):** cualquier miembro lee y escribe. Refinamiento por área (oficina_tecnica vs compras vs gerencia) queda para iteración siguiente cuando esté definida la matriz fina.
+
+### Bloqueo de revisiones cerradas
+
+Una vez que una `budget_revision` pasa a un estado terminal/cerrado (`aprobado`, `emitido`, `aceptado`, `rechazado`, `recotizado`, `anulado`), los datos de cómputo asociados quedan bloqueados a UPDATE/DELETE en DB. Ver detalle en triggers automáticos arriba.
+
+`financial_rules` y `minor_material_rules` no reciben este bloqueo: son tablas org-scope y sus efectos sobre revisiones cerradas ya están preservados en columnas snapshot (`budget_revisions.global_minor_pct/benefit_*_pct`, `price_snapshots.minor_material_pct/financial_rule_snapshot`).
+
+## Ejecutar la migración
+
+### Con Supabase CLI (recomendado)
+
+```bash
+# Instalar Supabase CLI: https://supabase.com/docs/guides/cli
+supabase init                       # primera vez
+supabase start                      # local stack
+supabase db reset                   # aplica migrations/*.sql en orden
+```
+
+### Manualmente contra una instancia existente
+
+```bash
+psql "$DATABASE_URL" -f supabase/migrations/001_initial_schema.sql
+```
+
+> ⚠️ La migración referencia `auth.users`. En una base PostgreSQL plana sin Supabase, primero hay que crear ese schema/tabla o adaptar las FKs.
+
+## Migración 002 — Bootstrap de setup inicial
+
+`002_bootstrap_setup.sql` resuelve el problema de "huevo y gallina" de RLS para el primer setup: las tablas `organizations` y `organization_members` no tienen política de INSERT (por diseño), así que un usuario autenticado no puede crear su propia organización directamente.
+
+### Función expuesta
+
+```sql
+bootstrap_user_setup(p_org_name text) returns uuid
+```
+
+- `SECURITY DEFINER` con `search_path = public` fijo.
+- Validaciones: `auth.uid()` no nulo, `p_org_name` no vacío.
+- Crea: `organizations` → `profiles` (upsert) → `organization_members` (rol `admin`).
+- **Idempotente:** si el usuario ya pertenece a alguna organización, devuelve esa organización sin crear nada nuevo.
+- `EXECUTE` revocado de `public`, otorgado a `authenticated`.
+
+Invocada desde el cliente vía `supabase.rpc('bootstrap_user_setup', { p_org_name })` desde `app/setup/page.tsx`.
+
+## Migración 004 — Descripción de tipologías
+
+`004_add_typology_description.sql` agrega `description text` nullable a `budget_typologies` (paridad con `budget_levels`, ya disponible desde 001). Se muestra en el panel central del workspace de cómputo.
+
+## Migración 005 — Ítems manuales en el cómputo
+
+`005_manual_budget_items.sql` habilita la carga de ítems en `budget_items` sin depender todavía del catálogo. Cambios:
+
+- `subcategory_id` deja de ser `NOT NULL` (modo manual).
+- Nuevas columnas: `subcategory_key text` (clave de la plantilla visual, ej. `'canalizacion'`, `'cables'`), `family_code text`, `brand text`, `unit_symbol text`, `unit_price numeric(14,4)`.
+- CHECK `unit_price >= 0` y CHECK que exige `subcategory_id IS NOT NULL OR subcategory_key IS NOT NULL`.
+- Índice `(typology_id, subcategory_key)` para listar items por subcategoría dentro de una tipología.
+
+Compatibilidad futura: cuando exista catálogo configurado, los ítems podrán vincularse vía `subcategory_id`, `unit_id` y `catalog_item_id`. La CHECK original `(catalog_item_id IS NOT NULL OR free_description IS NOT NULL)` permanece y obliga a los ítems manuales a tener designación libre.
+
+## Pendiente
+
+- Migración 003+: seeds de configuración (categorías eléctricas, plantilla "Eléctrico estándar", unidades comunes).
+- Refinamiento de RLS por área (oficina_tecnica vs compras vs gerencia) sobre tablas operativas (`catalog_items`, `supplier_prices`, `projects`, `budget_*`, `pending_catalog_items`).
+- Vista materializada o función SQL para `quantity_total = quantity_base * mult_typology * mult_level` y para totales por revisión.
+- Función SQL `close_revision(revision_id)` que pueble `price_snapshots` atómicamente y mueva la revisión a `emitido`.
+
+## Validación realizada
+
+- Revisión sintáctica manual del SQL: orden de creación correcto (extensions → enums → utilidades → tablas en orden de dependencia → triggers de tabla → RLS helpers → habilitación RLS → políticas → bloqueo de revisiones).
+- Funciones de bloqueo (`is_revision_locked`, `enforce_revision_lock`) declaradas antes de los triggers que las referencian.
+- Casts explícitos a `revision_status` en la lista de estados cerrados para evitar ambigüedad.
+- **`001_initial_schema.sql` aplicada en Supabase cloud** (`IEC ERP DEV` — ref: `abyujctnolewixwcpvik`) el 2026-04-26. Aviso `pgcrypto already exists` esperado (extensión preinstalada en Supabase). `migration list` confirma local ✅ remoto ✅.

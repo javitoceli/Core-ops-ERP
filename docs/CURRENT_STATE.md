@@ -1,0 +1,186 @@
+# CURRENT_STATE — IEC Obras & Servicios
+
+Checkpoint al 2026-04-26. Refleja el estado real del repositorio antes de iniciar el desarrollo de UI funcional.
+
+---
+
+## Lo que está creado
+
+### Documentación (`/docs`)
+| Archivo | Contenido |
+|---|---|
+| `PROJECT_CONTEXT.md` | Contexto ejecutivo, stack, áreas del sistema |
+| `MVP_01_SCOPE.md` | Alcance, criterios de aceptación, definición de hecho |
+| `DOMAIN_MODEL.md` | Entidades del dominio, reglas de negocio, jerarquía |
+| `ARCHITECTURE_DECISIONS.md` | ADR-001 a ADR-011 |
+| `IMPLEMENTATION_ROADMAP.md` | 6 MVPs con fases y entregables |
+| `CHANGELOG_DECISIONS.md` | Historial de cambios de criterio |
+| `CURRENT_STATE.md` | Este archivo |
+
+### Schema de base de datos (`/supabase/migrations`)
+- `001_initial_schema.sql` (940 líneas): esquema completo del MVP 01.
+  - 8 enums SQL
+  - 22 tablas con RLS habilitado en todas
+  - Triggers: `set_updated_at`, `refresh_min_price_for_item`, `enforce_revision_lock`
+  - Helpers RLS: `is_org_member()`, `org_role()` (ambos `SECURITY DEFINER`)
+  - Políticas RLS: lectura-miembro / escritura-admin para tablas de configuración; membresía completa para el resto (refinamiento por rol pendiente)
+  - Función `is_revision_locked()` + trigger de bloqueo en `budget_levels`, `budget_typologies`, `budget_items`, `price_snapshots`
+  - Escape hatch GUC: `set local app.bypass_revision_lock = 'on'`
+- `002_bootstrap_setup.sql`: función `bootstrap_user_setup(org_name)` (`SECURITY DEFINER`, idempotente).
+  - Crea organization + profile + organization_members con rol `admin` para `auth.uid()`
+  - Si el usuario ya tiene organización, devuelve la existente
+  - `EXECUTE` solo para rol `authenticated`
+- `003_add_project_cotizante.sql`: agrega `projects.cotizante text` nullable.
+  - Campo operativo visible (nombre del autor de la cotización)
+  - `created_by` (uuid) se mantiene como auditoría técnica
+- **Estado:** 001 aplicada en cloud. 002 y 003 pendientes de `npx supabase db push`.
+
+### Tipos TypeScript (`/types`)
+- `types/index.ts`: 8 union types + 22 interfaces 1:1 con tablas SQL
+
+### Constantes (`/lib`)
+- `lib/constants.ts`: arrays de todos los enums, `REVISION_EDITABLE_STATUSES`, `REVISION_LOCKED_STATUSES`, `DASHBOARD_AREAS`
+- `lib/utils.ts`: helper `cn()` para clases CSS
+
+### Cliente Supabase (`/lib/supabase`)
+- `lib/supabase/client.ts`: `supabase` singleton para componentes cliente
+- `lib/supabase/server.ts`: `createServerSupabaseClient()` factory para server components
+
+### Aplicación Next.js (`/app`)
+- `app/layout.tsx`: RootLayout con metadata
+- `app/page.tsx`: home con título + link a `/dashboard`
+- `app/dashboard/page.tsx`: grilla de 6 áreas, todas `available: false`, con badge "Próximamente"
+- `app/globals.css`: estilos Tailwind base
+
+### Configuración raíz
+| Archivo | Estado |
+|---|---|
+| `package.json` | Next.js 15.5.15, React 19, TypeScript 5, Tailwind 3 |
+| `tsconfig.json` | strict, noEmit, paths `@/*` → `./` |
+| `tailwind.config.ts` | darkMode class, content app/** y components/** |
+| `.env.example` | `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY` vacías |
+| `CLAUDE.md` | Reglas de trabajo para el agente |
+| `next.config.ts` | Default de Next.js |
+
+---
+
+## Decisiones técnicas principales
+
+| Decisión | Detalle |
+|---|---|
+| Sin capa "sector" | Jerarquía: Proyecto → Revisión → Nivel → Tipología → Ítem (ADR-002) |
+| Catálogo agnóstico | Sin constantes de rubro hardcodeadas; categorías/subcategorías/familias configurables por admin (ADR-003, ADR-011) |
+| Presupuesto colapsado | No existe tabla `budgets`; `budget_revisions` apunta directo a `projects` con `revision_number` único por proyecto |
+| Snapshot inmutable | `price_snapshots` sin `updated_at`; bloqueo en DB via trigger para revisiones cerradas |
+| Menor precio automático | Trigger `refresh_min_price_for_item` mantiene `is_min_price` en `supplier_prices` |
+| Mano de obra como ítem | Mismo modelo que materiales, distinguido por `cost_type = 'labor'` (ADR-008) |
+| RLS dual para config | Tablas de configuración: SELECT para cualquier miembro, INSERT/UPDATE/DELETE solo para `admin` |
+| Multi-tenant preparado | Todas las tablas tienen `organization_id`; helpers `is_org_member` y `org_role` disponibles |
+
+---
+
+## Árbol de archivos relevante
+
+```
+IEC-erp/
+├── app/
+│   ├── globals.css
+│   ├── layout.tsx
+│   ├── page.tsx
+│   └── dashboard/
+│       └── page.tsx
+├── docs/
+│   ├── ARCHITECTURE_DECISIONS.md
+│   ├── CHANGELOG_DECISIONS.md
+│   ├── CURRENT_STATE.md
+│   ├── DOMAIN_MODEL.md
+│   ├── IMPLEMENTATION_ROADMAP.md
+│   ├── MVP_01_SCOPE.md
+│   └── PROJECT_CONTEXT.md
+├── lib/
+│   ├── constants.ts
+│   ├── utils.ts
+│   └── supabase/
+│       ├── client.ts
+│       └── server.ts
+├── supabase/
+│   ├── README.md
+│   └── migrations/
+│       └── 001_initial_schema.sql
+├── types/
+│   └── index.ts
+├── .env.example
+├── CLAUDE.md
+├── package.json
+├── tailwind.config.ts
+└── tsconfig.json
+```
+
+---
+
+## Lo que NO está implementado
+
+### Base de datos
+- [x] Supabase CLI instalado como devDependency (`supabase@2.95.3`)
+- [x] `supabase/config.toml` creado (`supabase init`)
+- [x] `.env.local` creado con placeholders (requiere valores reales)
+- [x] Proyecto Supabase cloud creado y vinculado (`IEC ERP DEV` — ref: `abyujctnolewixwcpvik`)
+- [x] Migración `001_initial_schema.sql` aplicada en Supabase cloud (local ✅ remoto ✅)
+- [ ] Migraciones `002_bootstrap_setup.sql`, `003_add_project_cotizante.sql`, `004_add_typology_description.sql`, `005_manual_budget_items.sql` creadas, **pendientes de `npx supabase db push`**
+- [ ] Seeds de configuración (categorías eléctricas, plantilla "Eléctrico estándar", unidades) no creados
+
+### Autenticación
+- [x] Login con email/password (`app/login/page.tsx`)
+- [x] Middleware de protección de rutas (`middleware.ts`) — protege `/dashboard` y `/setup`
+- [x] Logout funcional (`components/LogoutButton.tsx`)
+- [x] Setup inicial de organización (`/setup`) — formulario que llama a `bootstrap_user_setup` RPC
+- [x] Redirección automática `/dashboard → /setup` si el usuario no tiene organización (`app/dashboard/layout.tsx`)
+- [x] `lib/supabase/server.ts` usa `createServerClient` de `@supabase/ssr` con cookies
+- [x] `lib/supabase/client.ts` usa `createBrowserClient` de `@supabase/ssr`
+- [ ] Sin registro público (usuarios se crean desde Supabase Dashboard)
+- [ ] Sin control fino de acceso por rol (pendiente cuando se use `profiles`/`organization_members`)
+
+### UI funcional
+- [x] Layout base con sidebar y header (`AppShell`, `Sidebar`, `Header`)
+- [x] Dashboard general con cards de área: Disponible / Próximamente
+- [x] Páginas placeholder: Compras A, Compras B, Gerencia
+- [x] **Oficina Técnica — CRUD proyectos**: lista, formulario inline, Server Action
+- [x] **Oficina Técnica — Detalle proyecto + revisiones**: página `[projectId]`, lista de revisiones, formulario para crear nueva revisión (numeración automática Rev. 00, 01…)
+- [x] **Oficina Técnica — Workspace de cómputo**: layout lateralizado de 3 paneles (`RevisionWorkspace.tsx`): panel izquierdo (Niveles), panel central (Tipologías del nivel activo), panel principal (Cómputo de la tipología activa). Selección por click, auto-selección del primer elemento, botón para contraer/expandir paneles. Sidebar del ERP oculto automáticamente en rutas `/revisiones/` (via `usePathname` en `AppShell`).
+- [x] **Oficina Técnica — Plantilla visual de cómputo**: bloque "Cómputo" colapsable por subcategoría con grupos Materiales (7 subcategorías) y Mano de Obra. Constantes en `lib/constants.ts` (`COMPUTE_TEMPLATE_DEFAULT`) preparadas para conectar a `load_templates` configurables.
+- [x] **Oficina Técnica — Ítems manuales en el cómputo**: cada subcategoría muestra una tabla con sus ítems guardados (Código/Familia, Designación, Marca, Unidad, Cantidad + cantidad total, Precio unit., Subtotal, Observación) más una fila de carga inline (Server Action `createBudgetItem`). Subtotal calculado en pantalla como `quantity_base × mult_nivel × mult_tipología × unit_price`. Migración 005 agrega `subcategory_key`, `family_code`, `brand`, `unit_symbol`, `unit_price` a `budget_items` y vuelve `subcategory_id` opcional.
+- [x] **Oficina Técnica — Edición de niveles y tipologías**: botón "editar" inline en cada panel; formulario compacto con nombre/descripción/multiplicador; Server Actions `updateLevel` + `updateTypology`; edición bloqueada en UI cuando la revisión está cerrada (`REVISION_LOCKED_STATUSES`)
+- [x] **Oficina Técnica — Formato de importes**: todos los importes (precio unitario, total aplicado por fila, total por subcategoría, totales de tipología/nivel/revisión) se muestran en pesos argentinos sin decimales (`$ 18.000.000`). La vista principal prioriza el total aplicado (base × mult. tipología × mult. nivel); los valores base intermedios se calculan internamente pero no se muestran.
+- [x] **Oficina Técnica — Edición y eliminación de ítems manuales**: botones "Editar" / "Eliminar" por fila; edición inline en la misma fila de la tabla (fondo ámbar); eliminación con `window.confirm`; Server Actions `updateBudgetItem` + `deleteBudgetItem` con verificación RLS por `organization_id`; ambas acciones bloqueadas en UI cuando la revisión está cerrada.
+- [x] **Oficina Técnica — Resumen de costos rediseñado**: la barra de totales muestra: "Tip. base" (qty × precio, sin multiplicadores), "Tip. ×N" (base × mult.tipología), "Nivel aplicado" (sum tip.base × mult.tip × mult.nivel), "Total cómputo" (todos los niveles). La columna de la tabla de ítems muestra "Total base" (qty_base × precio_unit, sin multiplicadores). Cada subcategoría muestra "Total base subcategoría" al pie.
+- [x] **Oficina Técnica — Formato de cantidades**: las cantidades (base y total multiplicado) se muestran sin decimales si son enteras (`10`, `300`) y con solo los decimales necesarios si los tienen (`12,5`, `3,75`). Máximo 4 decimales significativos.
+- [x] **Oficina Técnica — Separación Materiales / Mano de Obra**: segunda barra compacta debajo del resumen principal con desglose mat/MdO para Tip. base, Nivel aplicado y Total cómputo, con importe y porcentaje de cada concepto. Clasificación derivada de `COMPUTE_TEMPLATE_DEFAULT` (costType 'material' / 'labor').
+- [x] Edición y eliminación de ítems manuales (inline, con confirmación, bloqueado si revisión cerrada)
+- [ ] Sin conexión a catálogo (selectores en cascada, proveedores, materiales menores, totales generales)
+- [ ] **UX pendiente — tabla de ítems**: densificar filas (padding más compacto); reemplazar botón "Agregar ítem" por acción compacta tipo "+" inline (Enter o icono); optimizar campo de precio unitario cuando se conecte catálogo (autocompletado desde proveedor/snapshot)
+- [ ] Sin componentes de UI reutilizables (Shadcn no instalado)
+
+### UX / Funcional — Workspace de cómputo
+
+- [ ] **Edición de niveles existentes**: nombre, descripción, multiplicador (inline o modal)
+- [ ] **Edición de tipologías existentes**: nombre, descripción, multiplicador (inline o modal)
+- [ ] **Duplicación**: duplicar nivel completo (con tipologías), duplicar tipología sola, clonar con cómputo de ítems incluido
+- [ ] **Performance percibida**: navegación lenta en modo dev — diferenciar de producción antes de optimizar; evaluar skeletons/loading states; revisar si las queries Supabase (join niveles → tipologías) escalan bien con datos reales; evaluar prefetch o carga incremental por nivel seleccionado
+
+### Lógica de negocio
+- [ ] Sin función `close_revision()` en SQL
+- [ ] Sin vistas/funciones SQL para totales (`quantity_total = base × mult_tipología × mult_nivel`)
+- [ ] Sin selector en cascada (subcategoría → familia → ítem)
+- [ ] Sin cálculo de precio final con materiales menores + beneficio
+
+### Refinamientos pendientes del schema
+- [ ] RLS por área (oficina_tecnica vs compras vs gerencia) sobre tablas operativas
+- [ ] Vista materializada o función SQL para totales por revisión
+
+---
+
+## Próximo paso recomendado
+
+**Crear el primer usuario en Supabase y validar el flujo login → dashboard → logout. Luego: UI funcional del primer módulo (Oficina Técnica — proyectos).**
+
+Para crear el primer usuario: Supabase Dashboard → Authentication → Users → Add user.
