@@ -1,0 +1,292 @@
+// ── Enums (mirrors SQL) ──────────────────────────────────────────────────────
+
+export type UserRole = 'admin' | 'oficina_tecnica' | 'compras' | 'gerencia';
+export type ProjectStatus = 'activo' | 'pausado' | 'finalizado' | 'cancelado';
+export type CostType = 'material' | 'labor' | 'service' | 'equipment' | 'subcontract';
+export type CatalogItemStatus = 'activo' | 'inactivo' | 'sin_precio' | 'varios';
+export type RevisionStatus =
+  | 'borrador'
+  | 'en_revision_tecnica'
+  | 'en_revision_gerencial'
+  | 'aprobado'
+  | 'emitido'
+  | 'aceptado'
+  | 'rechazado'
+  | 'recotizado'
+  | 'anulado';
+export type PriceMode = 'auto' | 'forzado';
+export type MinorRuleScope = 'global' | 'subcategoria';
+export type PendingReason = 'sin_precio' | 'precio_cero' | 'varios' | 'precio_vencido';
+
+// ── Interfaces (mirrors SQL tables) ─────────────────────────────────────────
+
+export interface Organization {
+  id: string;
+  name: string;
+  slug: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Profile {
+  id: string;
+  full_name: string | null;
+  email: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OrganizationMember {
+  id: string;
+  organization_id: string;
+  user_id: string;
+  role: UserRole;
+  created_at: string;
+}
+
+export interface CatalogCategory {
+  id: string;
+  organization_id: string;
+  name: string;
+  display_order: number;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CatalogSubcategory {
+  id: string;
+  organization_id: string;
+  category_id: string;
+  name: string;
+  display_order: number;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CatalogFamily {
+  id: string;
+  organization_id: string;
+  code: string;
+  name: string;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CatalogSubcategoryFamily {
+  id: string;
+  organization_id: string;
+  subcategory_id: string;
+  family_id: string;
+  active: boolean;
+  created_at: string;
+}
+
+export interface CatalogUnit {
+  id: string;
+  organization_id: string;
+  symbol: string;
+  name: string;
+  active: boolean;
+  created_at: string;
+}
+
+export interface CatalogItem {
+  id: string;
+  organization_id: string;
+  internal_code: string | null;
+  category_id: string;
+  subcategory_id: string;
+  family_id: string | null;
+  designation: string;
+  unit_id: string | null;
+  cost_type: CostType;
+  status: CatalogItemStatus;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Supplier {
+  id: string;
+  organization_id: string;
+  name: string;
+  contact: string | null;
+  notes: string | null;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SupplierPrice {
+  id: string;
+  organization_id: string;
+  catalog_item_id: string;
+  supplier_id: string | null;
+  brand: string | null;
+  unit_price: number;
+  discount_pct: number;
+  net_price: number;
+  currency: string;
+  price_date: string;
+  is_min_price: boolean;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LoadTemplate {
+  id: string;
+  organization_id: string;
+  name: string;
+  rubro: string | null;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LoadTemplateSubcategory {
+  id: string;
+  template_id: string;
+  subcategory_id: string;
+  display_order: number;
+  required: boolean;
+}
+
+export interface Project {
+  id: string;
+  organization_id: string;
+  name: string;
+  client: string | null;
+  description: string | null;
+  rubro: string | null;
+  cotizante: string | null;
+  status: ProjectStatus;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BudgetRevision {
+  id: string;
+  organization_id: string;
+  project_id: string;
+  revision_number: number;
+  name: string | null;
+  status: RevisionStatus;
+  global_minor_pct: number | null;
+  benefit_materials_pct: number | null;
+  benefit_general_pct: number | null;
+  emitted_at: string | null;
+  closed_at: string | null;
+  closed_by: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BudgetLevel {
+  id: string;
+  organization_id: string;
+  revision_id: string;
+  name: string;
+  description: string | null;
+  multiplier: number;
+  display_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BudgetTypology {
+  id: string;
+  organization_id: string;
+  level_id: string;
+  name: string;
+  description: string | null;
+  multiplier: number;
+  display_order: number;
+  template_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BudgetItem {
+  id: string;
+  organization_id: string;
+  typology_id: string;
+  subcategory_id: string | null;
+  subcategory_key: string | null;
+  catalog_item_id: string | null;
+  free_description: string | null;
+  family_code: string | null;
+  brand: string | null;
+  unit_id: string | null;
+  unit_symbol: string | null;
+  quantity_base: number;
+  unit_price: number | null;
+  notes: string | null;
+  display_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FinancialRule {
+  id: string;
+  organization_id: string;
+  name: string;
+  benefit_materials_pct: number | null;
+  benefit_general_pct: number | null;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MinorMaterialRule {
+  id: string;
+  organization_id: string;
+  scope: MinorRuleScope;
+  subcategory_id: string | null;
+  percentage: number;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PriceSnapshot {
+  id: string;
+  organization_id: string;
+  revision_id: string;
+  budget_item_id: string;
+  designation_snapshot: string | null;
+  unit_symbol_snapshot: string | null;
+  unit_price: number;
+  supplier_name: string | null;
+  brand: string | null;
+  price_date: string | null;
+  price_mode: PriceMode;
+  forced_reason: string | null;
+  forced_by: string | null;
+  forced_at: string | null;
+  minor_material_pct: number | null;
+  financial_rule_snapshot: Record<string, unknown> | null;
+  quantity_base: number;
+  quantity_total: number;
+  subtotal: number;
+  created_at: string;
+}
+
+export interface PendingCatalogItem {
+  id: string;
+  organization_id: string;
+  catalog_item_id: string | null;
+  budget_item_id: string | null;
+  reason: PendingReason;
+  resolved: boolean;
+  resolved_at: string | null;
+  resolved_by: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
