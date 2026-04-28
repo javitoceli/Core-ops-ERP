@@ -127,7 +127,7 @@ IEC-erp/
 - [x] `.env.local` creado con placeholders (requiere valores reales)
 - [x] Proyecto Supabase cloud creado y vinculado (`IEC ERP DEV` — ref: `abyujctnolewixwcpvik`)
 - [x] Migración `001_initial_schema.sql` aplicada en Supabase cloud (local ✅ remoto ✅)
-- [ ] Migraciones `002_bootstrap_setup.sql`, `003_add_project_cotizante.sql`, `004_add_typology_description.sql`, `005_manual_budget_items.sql` creadas, **pendientes de `npx supabase db push`**
+- [ ] Migraciones `002_bootstrap_setup.sql`, `003_add_project_cotizante.sql`, `004_add_typology_description.sql`, `005_manual_budget_items.sql`, `006_supplier_prices_notes.sql`, `007_fix_minprice_trigger.sql` creadas, **pendientes de `npx supabase db push`**
 - [ ] Seeds de configuración (categorías eléctricas, plantilla "Eléctrico estándar", unidades) no creados
 
 ### Autenticación
@@ -164,6 +164,20 @@ IEC-erp/
   - Formularios de creación: categoría (con subcategoría auto-generada), familia con selector de categoría, unidad. Escritura de categorías/familias/unidades restringida a admin (RLS). Ítems accesibles a todos los miembros.
   - ItemForm: Categoría → Familia filtrada por categoría (opcional) → tipo de costo, unidad, código interno, designación.
   - Acción `createCatalogItem` resuelve `subcategory_id` (NOT NULL en DB) desde la familia o desde la subcategoría interna de la categoría.
+- [x] **Compras A — Workspace de precios**: ruta `/dashboard/compras-a` con layout de 3 paneles (Categorías · Familias/Códigos · Workspace principal), igual patrón visual que el workspace de cómputo.
+  - Panel izquierdo: categorías (selección filtra familias del centro).
+  - Panel central: familias/códigos de la categoría seleccionada.
+  - Panel derecho: grilla de ítems con columnas Designación / Unidad / Tipo / Estado de precio / Mejor precio / Proveedor / Fecha / Acciones.
+  - **Estado de precio** calculado por fecha del mejor precio activo: Actualizado (≤30 días) · A revisar (31-60 días) · Vencido (>60 días) · Sin precio.
+  - **Mejor precio**: `net_price` con `is_min_price = true`, mantenido automáticamente por trigger DB.
+  - **Ver precios expandido** por ítem: tabla con todos los precios activos (proveedor, marca, moneda, precio informado, desc.%, precio neto, fecha, observación) + botón Desactivar.
+  - **Agregar precio inline**: proveedor, marca, moneda (ARS/USD), precio informado, desc.%, precio neto calculado en tiempo real, fecha, observación.
+  - **Creación rápida de ítems** dentro de la familia seleccionada (designación + unidad + tipo de costo).
+  - **Gestión de proveedores**: panel toggle en header con lista + formulario de alta.
+  - **Buscador** por designación, código de familia, nombre de familia, categoría (mín. 2 caracteres). Resultados con mismas columnas + acciones de precio.
+  - **Placeholders visuales** para features futuras: Precios pendientes por proyecto · Materiales urgentes · Solicitudes desde OT.
+  - Migración 006 agrega `notes text` a `supplier_prices` (pendiente de `db push`).
+  - Migración 007 corrige recursión infinita en trigger `trg_sup_prices_minprice` ("stack depth limit exceeded" al guardar precios). Fix: `pg_trigger_depth() > 1` guard en `trg_refresh_min_price()` evita que los UPDATEs internos de `refresh_min_price_for_item` re-disparen el trigger.
 - [ ] Sin conexión catálogo → cómputo (selectores en cascada, proveedores, materiales menores, totales generales)
 - [ ] **Pendiente funcional — Códigos internos**: los `internal_code` de ítems deben ser estables, únicos y generados automáticamente (ej: prefijo por categoría + secuencial). Hoy son manuales y opcionales. Cambiar el código no debe romper históricos de cómputo (`budget_items.family_code` es texto libre y sobrevive a renombrados).
 - [ ] **Pendiente funcional — Plantillas de cómputo configurables**: las tarjetas de cómputo del workspace (hoy hardcodeadas en `COMPUTE_TEMPLATE_DEFAULT`) deben ser configurables por tipo de obra/rubro (edificio/industrial, alumbrado público, otros), con posibilidad de agregar/quitar/reordenar grupos y subcategorías sin modificar código.
