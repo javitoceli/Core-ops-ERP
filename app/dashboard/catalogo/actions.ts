@@ -1,0 +1,221 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { createServerSupabaseClient } from '@/lib/supabase/server';
+
+const REVALIDATE = '/dashboard/catalogo';
+
+async function getOrgId(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  userId: string,
+) {
+  const { data } = await supabase
+    .from('organization_members')
+    .select('organization_id')
+    .eq('user_id', userId)
+    .maybeSingle();
+  return data?.organization_id ?? null;
+}
+
+/**
+ * Busca la subcategoría interna de una categoría, o la crea si no existe.
+ * Las subcategorías son transparentes al usuario — la UI expone solo
+ * Categoría → Familia/Código → Ítem.
+ */
+async function findOrCreateSubcategory(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  orgId: string,
+  categoryId: string,
+): Promise<string | null> {
+  const { data: existing } = await supabase
+    .from('catalog_subcategories')
+    .select('id')
+    .eq('organization_id', orgId)
+    .eq('category_id', categoryId)
+    .limit(1)
+    .maybeSingle();
+  if (existing) return existing.id;
+
+  // No existe: crear subcategoría con el nombre de la categoría
+  const { data: cat } = await supabase
+    .from('catalog_categories')
+    .select('name')
+    .eq('id', categoryId)
+    .maybeSingle();
+
+  const { data: newSub } = await supabase
+    .from('catalog_subcategories')
+    .insert({
+      organization_id: orgId,
+      category_id: categoryId,
+      name: cat?.name ?? 'General',
+      display_order: 0,
+    })
+    .select('id')
+    .single();
+  return newSub?.id ?? null;
+}
+
+export async function createCategory(formData: FormData) {
+  const supabase = await createServerSupabaseClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: 'No autenticado' };
+
+  const orgId = await getOrgId(supabase, user.id);
+  if (!orgId) return { error: 'Sin organización' };
+
+  const name = (formData.get('name') as string)?.trim();
+  if (!name) return { error: 'El nombre es obligatorio' };
+
+  const { data: last } = await supabase
+    .from('catalog_categories')
+    .select('display_order')
+    .eq('organization_id', orgId)
+    .order('display_order', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const { data: newCat, error } = await supabase
+    .from('catalog_categories')
+    .insert({
+      organization_id: orgId,
+      name,
+      display_order: (last?.display_order ?? -1) + 1,
+    })
+    .select('id')
+    .single();
+
+  if (error) return { error: error.message };
+
+  // Auto-crear subcategoría interna (no visible en UI)
+  await supabase.from('catalog_subcategories').insert({
+    organization_id: orgId,
+    category_id: newCat.id,
+    name,
+    display_order: 0,
+  });
+
+  revalidatePath(REVALIDATE);
+  return { success: true };
+}
+
+export async function createFamily(formData: FormData) {
+  const supabase = await createServerSupabaseClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: 'No autenticado' };
+
+  const orgId = await getOrgId(supabase, user.id);
+  if (!orgId) return { error: 'Sin organización' };
+
+  const category_id = (formData.get('category_id') as string)?.trim();
+  if (!category_id) return { error: 'La categoría es obligatoria' };
+
+  const code = (formData.get('code') as string)?.trim();
+  if (!code) return { error: 'El código es obligatorio' };
+  const name = (formData.get('name') as string)?.trim();
+  if (!name) return { error: 'El nombre es obligatorio' };
+
+  // Resolver o crear subcategoría interna para esta categoría
+  const subcategoryId = await findOrCreateSubcategory(supabase, orgId, category_id);
+  if (!subcategoryId) return { error: 'No se pudo resolver la subcategoría interna' };
+
+  const { data: newFam, error } = await supabase
+    .from('catalog_families')
+    .insert({ organization_id: orgId, code, name })
+    .select('id')
+    .single();
+
+  if (error) return { error: error.message };
+
+  // Vincular familia a la subcategoría de la categoría
+  const { error: linkErr } = await supabase
+    .from('catalog_subcategory_families')
+    .insert({
+      organization_id: orgId,
+      subcategory_id: subcategoryId,
+      family_id: newFam.id,
+    });
+
+  if (linkErr) return { error: linkErr.message };
+
+  revalidatePath(REVALIDATE);
+  return { success: true };
+}
+
+export async function createUnit(formData: FormData) {
+  const supabase = await createServerSupabaseClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: 'No autenticado' };
+
+  const orgId = await getOrgId(supabase, user.id);
+  if (!orgId) return { error: 'Sin organización' };
+
+  const symbol = (formData.get('symbol') as string)?.trim();
+  if (!symbol) return { error: 'El símbolo es obligatorio' };
+  const name = (formData.get('name') as string)?.trim();
+  if (!name) return { error: 'El nombre es obligatorio' };
+
+  const { error } = await supabase.from('catalog_units').insert({
+    organization_id: orgId,
+    symbol,
+    name,
+  });
+
+  if (error) return { error: error.message };
+  revalidatePath(REVALIDATE);
+  return { success: true };
+}
+
+export async function createCatalogItem(formData: FormData) {
+  const supabase = await createServerSupabaseClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: 'No autenticado' };
+
+  const orgId = await getOrgId(supabase, user.id);
+  if (!orgId) return { error: 'Sin organización' };
+
+  const designation = (formData.get('designation') as string)?.trim();
+  if (!designation) return { error: 'La designación es obligatoria' };
+
+  const category_id = (formData.get('category_id') as string)?.trim();
+  if (!category_id) return { error: 'La categoría es obligatoria' };
+
+  const cost_type    = (formData.get('cost_type') as string)?.trim()     || 'material';
+  const internal_code = (formData.get('internal_code') as string)?.trim() || null;
+  const family_id    = (formData.get('family_id') as string)?.trim()     || null;
+  const unit_id      = (formData.get('unit_id') as string)?.trim()       || null;
+  const notes        = (formData.get('notes') as string)?.trim()          || null;
+
+  // Resolver subcategory_id: primero desde la familia, luego desde la categoría
+  let subcategory_id: string | null = null;
+  if (family_id) {
+    const { data: sf } = await supabase
+      .from('catalog_subcategory_families')
+      .select('subcategory_id')
+      .eq('family_id', family_id)
+      .limit(1)
+      .maybeSingle();
+    subcategory_id = sf?.subcategory_id ?? null;
+  }
+  if (!subcategory_id) {
+    subcategory_id = await findOrCreateSubcategory(supabase, orgId, category_id);
+  }
+  if (!subcategory_id) return { error: 'No se pudo resolver la subcategoría para este ítem' };
+
+  const { error } = await supabase.from('catalog_items').insert({
+    organization_id: orgId,
+    internal_code,
+    category_id,
+    subcategory_id,
+    family_id: family_id || null,
+    designation,
+    unit_id: unit_id || null,
+    cost_type,
+    notes,
+    status: 'sin_precio',
+  });
+
+  if (error) return { error: error.message };
+  revalidatePath(REVALIDATE);
+  return { success: true };
+}

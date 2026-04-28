@@ -15,6 +15,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Compras A — Cotización',      href: '/dashboard/compras-a',         available: true  },
   { label: 'Compras B — Obra',            href: '/dashboard/compras-b',         available: true  },
   { label: 'Gerencia',                    href: '/dashboard/gerencia',          available: true  },
+  { label: 'Catálogo',                    href: '/dashboard/catalogo',          available: true  },
   { label: 'Pañol',                       href: '/dashboard/panol',             available: false },
   { label: 'Técnicos de Obra',            href: '/dashboard/tecnicos',          available: false },
 ];

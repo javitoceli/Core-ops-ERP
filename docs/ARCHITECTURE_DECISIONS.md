@@ -219,3 +219,58 @@ La vinculación entre subcategorías y familias/códigos del catálogo (`subcate
 - El selector en cascada depende exclusivamente de los datos en `subcategoria_familias`, no de constantes en el frontend.
 - La UI de cómputo es más simple para Oficina Técnica: la estructura ya viene definida al crear la tipología.
 - Requiere un panel de administración para gestionar esta configuración (incluido en MVP 01).
+
+---
+
+## ADR-012 — Taxonomía del catálogo y su proyección al workspace de cómputo
+
+**Estado:** Aceptada
+
+**Contexto:**
+Al implementar el módulo de Catálogo surgió la necesidad de definir con precisión qué representa cada nivel de la jerarquía, tanto para la UI del catálogo como para su uso futuro en plantillas de cómputo configurables por rubro.
+
+**Decisiones:**
+
+### 1. Categoría = tarjeta/sección de cómputo
+En la UI del ERP, una "Categoría" del catálogo (tabla `catalog_categories`) representa una tarjeta o sección dentro del workspace de cómputo de una tipología.
+
+Ejemplos en el rubro eléctrico: Canalización, Cables, Tableros, Puesta a tierra, Mano de Obra, Alquiler de equipos.
+
+Cuando las plantillas de cómputo sean configurables (ver evolución futura), cada categoría activa del catálogo podrá aparecer como una tarjeta disponible para agregar a la plantilla de un rubro determinado.
+
+### 2. Familia/Código = agrupador dentro de una categoría
+Una "Familia/Código" (tabla `catalog_families`) es el agrupador de segundo nivel dentro de una categoría.
+
+Ejemplos: BPC perforada, BPC escalera, caño PVC (dentro de Canalización); cable unipolar cobre (dentro de Cables).
+
+El `code` de la familia es el identificador visible que aparece en el cómputo y en los históricos de presupuesto.
+
+### 3. Ítem/Designación = elemento concreto del catálogo
+Un "Ítem" (tabla `catalog_items`) es el elemento concreto con designación completa, unidad de medida y tipo de costo.
+
+Ejemplo: "BPC perforada 300 mm tramo recto" (código interno: EL-045, familia: BPC perforada, unidad: m).
+
+### 4. Tipo de costo: propiedad del ítem, no categoría de navegación
+Los valores `material`, `labor`, `service`, `equipment`, `subcontract` son el campo `cost_type` del ítem. **No son categorías de primer nivel en la UI del catálogo ni en el workspace de cómputo.**
+
+La separación Materiales / Mano de Obra en los resúmenes de costo del workspace se deriva del `cost_type` de cada ítem cargado, no de la categoría a la que pertenece.
+
+Esto permite, por ejemplo, que la categoría "Mano de Obra" contenga ítems con `cost_type = 'labor'`, pero también que ítems de `cost_type = 'labor'` coexistan dentro de categorías mixtas si el rubro lo requiere.
+
+### 5. IDs internos estables; códigos y orden modificables
+Los campos `id` (UUID) de todas las entidades del catálogo son **inmutables** y son la referencia canónica en toda la base de datos. Los `internal_code`, `code`, `name` y `display_order` son visibles y pueden modificarse sin romper históricos.
+
+Los `budget_items` del cómputo almacenan `family_code` como texto libre: si la familia cambia de código, los ítems históricos conservan el código con el que fueron cargados.
+
+**Evolución futura planificada (no implementar hasta que se decida):**
+
+- **Plantillas de cómputo configurables por rubro**: una plantilla define qué categorías (tarjetas) aparecen en el workspace de cómputo al crear una tipología, en qué orden, y cuáles son opcionales u obligatorias. Cada rubro (eléctrico/industrial, alumbrado público, sanitario, etc.) tiene su propia plantilla.
+
+- **Tarjetas agregables, removibles y reordenables**: el administrador podrá agregar categorías a una plantilla, quitarlas y reordenarlas. El usuario operativo verá las tarjetas definidas por la plantilla, sin poder modificar la estructura.
+
+- **Drag-and-drop para reordenar tarjetas**: el reordenamiento visual es la UX natural para plantillas. No implementar hasta que las plantillas configurables estén activas.
+
+**Consecuencias inmediatas:**
+- La lógica de categorías-como-tarjetas hoy está hardcodeada en `COMPUTE_TEMPLATE_DEFAULT` (`lib/constants.ts`). Esto es técnicamente deuda, pero aceptable para MVP.
+- La migración de `COMPUTE_TEMPLATE_DEFAULT` a datos en base de datos requiere conectar el catálogo al workspace (ADR pendiente). No impacta el schema actual.
+- El `display_order` de `catalog_categories` debe preservarse al modificar categorías para no alterar el orden visual de las tarjetas de cómputo.

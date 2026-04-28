@@ -70,6 +70,7 @@ Checkpoint al 2026-04-26. Refleja el estado real del repositorio antes de inicia
 |---|---|
 | Sin capa "sector" | Jerarquía: Proyecto → Revisión → Nivel → Tipología → Ítem (ADR-002) |
 | Catálogo agnóstico | Sin constantes de rubro hardcodeadas; categorías/subcategorías/familias configurables por admin (ADR-003, ADR-011) |
+| Taxonomía catálogo → cómputo | Categoría = tarjeta/sección de cómputo; Familia = agrupador dentro de categoría; Ítem = elemento concreto. `cost_type` es propiedad del ítem, no categoría de navegación. IDs UUID inmutables; códigos y orden modificables sin romper históricos. Plantillas configurables por rubro: evolución futura planificada (ADR-012) |
 | Presupuesto colapsado | No existe tabla `budgets`; `budget_revisions` apunta directo a `projects` con `revision_number` único por proyecto |
 | Snapshot inmutable | `price_snapshots` sin `updated_at`; bloqueo en DB via trigger para revisiones cerradas |
 | Menor precio automático | Trigger `refresh_min_price_for_item` mantiene `is_min_price` en `supplier_prices` |
@@ -156,7 +157,16 @@ IEC-erp/
 - [x] **Oficina Técnica — Formato de cantidades**: las cantidades (base y total multiplicado) se muestran sin decimales si son enteras (`10`, `300`) y con solo los decimales necesarios si los tienen (`12,5`, `3,75`). Máximo 4 decimales significativos.
 - [x] **Oficina Técnica — Separación Materiales / Mano de Obra**: segunda barra compacta debajo del resumen principal con desglose mat/MdO para Tip. base, Nivel aplicado y Total cómputo, con importe y porcentaje de cada concepto. Clasificación derivada de `COMPUTE_TEMPLATE_DEFAULT` (costType 'material' / 'labor').
 - [x] Edición y eliminación de ítems manuales (inline, con confirmación, bloqueado si revisión cerrada)
-- [ ] Sin conexión a catálogo (selectores en cascada, proveedores, materiales menores, totales generales)
+- [x] **Catálogo — módulo base**: ruta `/dashboard/catalogo` con 4 tabs: Categorías, Familias/Códigos, Unidades de medida, Ítems del catálogo.
+  - Taxonomía funcional: **Categoría → Familia/Código → Ítem/Designación** (ej: Canalización → BPC perforada → BPC perforada 300 mm tramo recto).
+  - Material/MdO/Servicio/Equipo/Subcontrato son `cost_type` del ítem, **no** categorías del catálogo.
+  - Subcategorías (`catalog_subcategories`): capa interna del schema, **no visible en UI**. Se auto-crean por categoría cuando se crea una categoría o cuando se crea la primera familia de una categoría sin subcategoría existente.
+  - Formularios de creación: categoría (con subcategoría auto-generada), familia con selector de categoría, unidad. Escritura de categorías/familias/unidades restringida a admin (RLS). Ítems accesibles a todos los miembros.
+  - ItemForm: Categoría → Familia filtrada por categoría (opcional) → tipo de costo, unidad, código interno, designación.
+  - Acción `createCatalogItem` resuelve `subcategory_id` (NOT NULL en DB) desde la familia o desde la subcategoría interna de la categoría.
+- [ ] Sin conexión catálogo → cómputo (selectores en cascada, proveedores, materiales menores, totales generales)
+- [ ] **Pendiente funcional — Códigos internos**: los `internal_code` de ítems deben ser estables, únicos y generados automáticamente (ej: prefijo por categoría + secuencial). Hoy son manuales y opcionales. Cambiar el código no debe romper históricos de cómputo (`budget_items.family_code` es texto libre y sobrevive a renombrados).
+- [ ] **Pendiente funcional — Plantillas de cómputo configurables**: las tarjetas de cómputo del workspace (hoy hardcodeadas en `COMPUTE_TEMPLATE_DEFAULT`) deben ser configurables por tipo de obra/rubro (edificio/industrial, alumbrado público, otros), con posibilidad de agregar/quitar/reordenar grupos y subcategorías sin modificar código.
 - [ ] **UX pendiente — tabla de ítems**: densificar filas (padding más compacto); reemplazar botón "Agregar ítem" por acción compacta tipo "+" inline (Enter o icono); optimizar campo de precio unitario cuando se conecte catálogo (autocompletado desde proveedor/snapshot)
 - [ ] Sin componentes de UI reutilizables (Shadcn no instalado)
 
