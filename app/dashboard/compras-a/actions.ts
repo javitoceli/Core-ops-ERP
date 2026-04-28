@@ -135,6 +135,14 @@ export async function addSupplierPrice(formData: FormData) {
     || new Date().toISOString().slice(0, 10);
   const notes        = (formData.get('notes')         as string)?.trim() || null;
 
+  // Cotización para precios USD — requerida para comparación correcta vs ARS
+  const usd_rate_raw = currency === 'USD'
+    ? parseFloat(formData.get('usd_rate') as string)
+    : null;
+  if (currency === 'USD' && (isNaN(usd_rate_raw!) || usd_rate_raw! <= 0))
+    return { error: 'La cotización USD es requerida para precios en dólares' };
+  const usd_rate = usd_rate_raw ?? null;
+
   const { error } = await supabase.from('supplier_prices').insert({
     organization_id: orgId,
     catalog_item_id,
@@ -145,6 +153,7 @@ export async function addSupplierPrice(formData: FormData) {
     discount_pct,
     price_date,
     notes,
+    usd_rate,
   });
 
   if (error) return { error: error.message };

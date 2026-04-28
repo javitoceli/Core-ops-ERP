@@ -62,7 +62,7 @@ export default async function ComprasAPage() {
       .order('name'),
     supabase
       .from('supplier_prices')
-      .select('id, catalog_item_id, supplier_id, brand, unit_price, discount_pct, net_price, currency, price_date, is_min_price, notes')
+      .select('id, catalog_item_id, supplier_id, brand, unit_price, discount_pct, net_price, currency, usd_rate, price_date, is_min_price, notes')
       .eq('organization_id', orgId)
       .eq('active', true)
       .order('price_date', { ascending: false }),
