@@ -15,7 +15,8 @@ supabase/
     ├── 004_add_typology_description.sql
     ├── 005_manual_budget_items.sql
     ├── 006_supplier_prices_notes.sql
-    └── 007_fix_minprice_trigger.sql
+    ├── 007_fix_minprice_trigger.sql
+    └── 008_usd_rate.sql
 ```
 
 ## Migración 001 — Esquema inicial
@@ -166,6 +167,21 @@ if pg_trigger_depth() > 1 then
 end if;
 ```
 `pg_trigger_depth() = 1` es la llamada del usuario (INSERT/UPDATE/DELETE real). `pg_trigger_depth() ≥ 2` son llamadas recursivas de los UPDATEs internos de `refresh_min_price_for_item`; se retornan inmediatamente sin re-invocar la función. Los valores de `is_min_price` ya fueron establecidos correctamente en profundidad 1.
+
+## Migración 008 — Cotización USD y comparación correcta ARS/USD
+
+`008_usd_rate.sql` corrige el bug de comparación de monedas en `is_min_price` y habilita precios USD en `supplier_prices`.
+
+**Bug corregido:** `refresh_min_price_for_item()` ordenaba por `net_price` crudo. Un precio USD 51 competía numéricamente contra ARS 47.000 y ganaba falsamente (51 < 47.000).
+
+**Cambios:**
+- Agrega `usd_rate numeric(14,4)` a `supplier_prices` (cotización ARS/USD al momento de cargar el precio).
+- Reescribe `refresh_min_price_for_item()` para comparar por valor comparable en ARS:
+  - ARS: `comparable_ars = net_price`
+  - USD: `comparable_ars = net_price * usd_rate`
+  - USD sin `usd_rate`: excluido del cálculo (no comparable).
+
+**Resultado:** ARS 47.000 vs USD 51 con cotización 1.450 → comparable_ars = 73.950 → gana ARS 47.000 ✓
 
 ---
 

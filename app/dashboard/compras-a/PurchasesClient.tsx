@@ -23,15 +23,15 @@ type Supplier = { id: string; name: string; contact: string | null; active: bool
 type Price    = {
   id: string; catalog_item_id: string; supplier_id: string | null;
   brand: string | null; unit_price: number; discount_pct: number;
-  net_price: number | null; currency: string; price_date: string;
-  is_min_price: boolean; notes: string | null;
+  net_price: number | null; currency: string; usd_rate: number | null;
+  price_date: string; is_min_price: boolean; notes: string | null;
 };
 type PriceStatus = 'sin_precio' | 'actualizado' | 'a_revisar' | 'vencido';
 
 // ── Display constants ─────────────────────────────────────────────────────────
-const COST_SHORT: Record<CostType, string> = {
-  material: 'Mat.', labor: 'MdO', service: 'Srv.',
-  equipment: 'Equipo', subcontract: 'Sub.',
+const COST_LABEL: Record<CostType, string> = {
+  material: 'Material', labor: 'Mano de Obra', service: 'Servicio',
+  equipment: 'Equipo', subcontract: 'Subcontrato',
 };
 const STATUS_LABEL: Record<PriceStatus, string> = {
   sin_precio: 'Sin precio', actualizado: 'Actualizado',
@@ -68,6 +68,25 @@ function fmtDate(d: string): string {
   return new Date(d + 'T12:00:00').toLocaleDateString('es-AR', {
     day: '2-digit', month: '2-digit', year: '2-digit',
   });
+}
+
+/** Precio comparable en ARS para ordenar/mostrar. USD sin cotización → null. */
+function comparableArs(p: Price): number | null {
+  if (p.currency === 'ARS') return p.net_price;
+  if (p.currency === 'USD' && p.usd_rate && p.net_price !== null)
+    return p.net_price * p.usd_rate;
+  return null;
+}
+
+/** Muestra el mejor precio siempre en ARS. Si es USD, agrega "(USD)" como aclaración. */
+function fmtBestPrice(best: Price | undefined): string {
+  if (!best) return '—';
+  if (best.currency === 'ARS') return fmtPrice(best.net_price, 'ARS');
+  const ars = comparableArs(best);
+  if (ars !== null) {
+    return `$ ${ars.toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} (USD)`;
+  }
+  return fmtPrice(best.net_price, best.currency); // USD sin cotización: mostrar tal cual
 }
 
 // ── Shared CSS ────────────────────────────────────────────────────────────────
@@ -489,7 +508,8 @@ function SearchSection({
               <th className="px-3 py-2 font-medium whitespace-nowrap">Categoría · Familia</th>
               <th className="px-3 py-2 font-medium">Un.</th>
               <th className="px-3 py-2 font-medium">Estado</th>
-              <th className="px-3 py-2 font-medium whitespace-nowrap">Mejor precio</th>
+              <th className="px-3 py-2 font-medium">Marca</th>
+              <th className="px-3 py-2 font-medium whitespace-nowrap">Mejor precio (ARS)</th>
               <th className="px-3 py-2 font-medium">Proveedor</th>
               <th className="px-3 py-2 font-medium"></th>
             </tr>
@@ -517,8 +537,11 @@ function SearchSection({
                         {STATUS_LABEL[status]}
                       </span>
                     </td>
-                    <td className="px-3 py-2 font-mono text-gray-900 whitespace-nowrap">
-                      {best ? fmtPrice(best.net_price, best.currency) : '—'}
+                    <td className="px-3 py-2 text-gray-400 whitespace-nowrap">
+                      {best?.brand ?? '—'}
+                    </td>
+                    <td className="px-3 py-2 font-mono font-medium text-gray-900 whitespace-nowrap">
+                      {fmtBestPrice(best)}
                     </td>
                     <td className="px-3 py-2 text-gray-600 whitespace-nowrap">
                       {best?.supplier_id ? (supMap[best.supplier_id] ?? '—') : (best ? 'Sin prov.' : '—')}
@@ -538,14 +561,14 @@ function SearchSection({
                   </tr>
                   {priceViewId === item.id && (
                     <tr>
-                      <td colSpan={7} className="px-4 py-3 bg-sky-50/30 border-b border-sky-100">
+                      <td colSpan={8} className="px-4 py-3 bg-sky-50/30 border-b border-sky-100">
                         <PriceListView prices={itemPrices} supMap={supMap} />
                       </td>
                     </tr>
                   )}
                   {priceFormId === item.id && (
                     <tr>
-                      <td colSpan={7} className="px-4 py-3 bg-amber-50/20 border-b border-amber-100">
+                      <td colSpan={8} className="px-4 py-3 bg-amber-50/20 border-b border-amber-100">
                         <PriceAddForm itemId={item.id} suppliers={suppliers} onDone={() => toggleForm(item.id)} />
                       </td>
                     </tr>
@@ -624,7 +647,8 @@ function ItemsSection({
                 <th className="px-3 py-2 font-medium">Un.</th>
                 <th className="px-3 py-2 font-medium">Tipo</th>
                 <th className="px-3 py-2 font-medium">Estado</th>
-                <th className="px-3 py-2 font-medium whitespace-nowrap">Mejor precio</th>
+                <th className="px-3 py-2 font-medium">Marca</th>
+                <th className="px-3 py-2 font-medium whitespace-nowrap">Mejor precio (ARS)</th>
                 <th className="px-3 py-2 font-medium">Proveedor</th>
                 <th className="px-3 py-2 font-medium">Fecha</th>
                 <th className="px-3 py-2 font-medium"></th>
@@ -643,15 +667,18 @@ function ItemsSection({
                         {item.unit_id ? (unitMap[item.unit_id] ?? '—') : '—'}
                       </td>
                       <td className="px-3 py-2 text-gray-500 whitespace-nowrap">
-                        {COST_SHORT[item.cost_type]}
+                        {COST_LABEL[item.cost_type]}
                       </td>
                       <td className="px-3 py-2">
                         <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${STATUS_STYLE[status]}`}>
                           {STATUS_LABEL[status]}
                         </span>
                       </td>
+                      <td className="px-3 py-2 text-gray-400 whitespace-nowrap">
+                        {best?.brand ?? '—'}
+                      </td>
                       <td className="px-3 py-2 font-mono font-medium text-gray-900 whitespace-nowrap">
-                        {best ? fmtPrice(best.net_price, best.currency) : '—'}
+                        {fmtBestPrice(best)}
                       </td>
                       <td className="px-3 py-2 text-gray-600 whitespace-nowrap">
                         {best?.supplier_id
@@ -677,14 +704,14 @@ function ItemsSection({
 
                     {priceViewId === item.id && (
                       <tr>
-                        <td colSpan={8} className="px-4 py-3 bg-sky-50/30 border-b border-sky-100">
+                        <td colSpan={9} className="px-4 py-3 bg-sky-50/30 border-b border-sky-100">
                           <PriceListView prices={itemPrices} supMap={supMap} />
                         </td>
                       </tr>
                     )}
                     {priceFormId === item.id && (
                       <tr>
-                        <td colSpan={8} className="px-4 py-3 bg-amber-50/20 border-b border-amber-100">
+                        <td colSpan={9} className="px-4 py-3 bg-amber-50/20 border-b border-amber-100">
                           <PriceAddForm
                             itemId={item.id}
                             suppliers={suppliers}
@@ -705,6 +732,17 @@ function ItemsSection({
 }
 
 // ── QuickAddForm ──────────────────────────────────────────────────────────────
+type QRow = { id: string; designation: string; unit_id: string; cost_type: string };
+
+function freshRow(last?: QRow): QRow {
+  return {
+    id: Math.random().toString(36).slice(2),
+    designation: '',
+    unit_id:   last?.unit_id   ?? '',
+    cost_type: last?.cost_type ?? 'material',
+  };
+}
+
 function QuickAddForm({
   catId, famId, units, onDone,
 }: {
@@ -713,63 +751,135 @@ function QuickAddForm({
   units: Unit[];
   onDone: () => void;
 }) {
+  const [rows,    setRows]   = useState<QRow[]>([freshRow()]);
   const [error,   setError]  = useState<string | null>(null);
   const [pending, start]     = useTransition();
 
-  function onSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault(); setError(null);
-    const f = e.currentTarget;
+  function addRow() {
+    setRows((rs) => [...rs, freshRow(rs[rs.length - 1])]);
+  }
+  function dupRow(idx: number) {
+    setRows((rs) => {
+      const copy = { ...rs[idx], id: Math.random().toString(36).slice(2), designation: '' };
+      const next = [...rs];
+      next.splice(idx + 1, 0, copy);
+      return next;
+    });
+  }
+  function removeRow(idx: number) {
+    setRows((rs) => rs.filter((_, i) => i !== idx));
+  }
+  function updateRow(idx: number, field: keyof QRow, value: string) {
+    setRows((rs) => rs.map((r, i) => (i === idx ? { ...r, [field]: value } : r)));
+  }
+
+  const validCount = rows.filter((r) => r.designation.trim()).length;
+
+  function handleSave() {
+    setError(null);
+    if (validCount === 0) { setError('Ingresá al menos una designación'); return; }
     start(async () => {
-      const r = await createPurchaseItem(new FormData(f));
-      if (r.error) setError(r.error);
-      else { f.reset(); onDone(); }
+      for (const row of rows.filter((r) => r.designation.trim())) {
+        const fd = new FormData();
+        fd.set('category_id', catId);
+        fd.set('family_id',   famId);
+        fd.set('designation', row.designation.trim());
+        fd.set('unit_id',     row.unit_id);
+        fd.set('cost_type',   row.cost_type);
+        const r = await createPurchaseItem(fd);
+        if (r.error) { setError(r.error); return; }
+      }
+      setRows([freshRow()]);
+      onDone();
     });
   }
 
   return (
     <div className="rounded-lg border border-gray-200 bg-white p-3">
       <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
-        Nuevo ítem en esta familia
+        Nuevos ítems en esta familia
       </p>
-      <form onSubmit={onSubmit}>
-        <input type="hidden" name="category_id" value={catId} />
-        <input type="hidden" name="family_id"   value={famId} />
-        <div className="flex gap-2 items-end flex-wrap">
-          <div className="flex-1 min-w-52">
-            <label className="block text-[10px] text-gray-500 mb-1">Designación *</label>
+
+      {/* Cabecera de columnas */}
+      <div className="flex gap-1.5 mb-1 px-0.5">
+        <span className="flex-1 min-w-40 text-[10px] text-gray-400">Designación *</span>
+        <span className="w-20 text-[10px] text-gray-400">Unidad</span>
+        <span className="w-36 text-[10px] text-gray-400">Tipo de costo</span>
+        <span className="w-14" />
+      </div>
+
+      <div className="space-y-1.5 mb-2">
+        {rows.map((row, idx) => (
+          <div key={row.id} className="flex gap-1.5 items-center">
             <input
-              name="designation"
-              required
+              value={row.designation}
+              onChange={(e) => updateRow(idx, 'designation', e.target.value)}
+              placeholder={`Ítem ${idx + 1}`}
               maxLength={300}
-              placeholder="Ej: BPC perforada 300 mm tramo recto"
-              className={IN}
+              className={`${IN} flex-1 min-w-40`}
             />
-          </div>
-          <div className="w-24">
-            <label className="block text-[10px] text-gray-500 mb-1">Unidad</label>
-            <select name="unit_id" className={SEL} defaultValue="">
+            <select
+              value={row.unit_id}
+              onChange={(e) => updateRow(idx, 'unit_id', e.target.value)}
+              className={`${SEL} w-20`}
+            >
               <option value="">—</option>
               {units.map((u) => (
                 <option key={u.id} value={u.id}>{u.symbol}</option>
               ))}
             </select>
-          </div>
-          <div className="w-28">
-            <label className="block text-[10px] text-gray-500 mb-1">Tipo</label>
-            <select name="cost_type" className={SEL} defaultValue="material">
+            <select
+              value={row.cost_type}
+              onChange={(e) => updateRow(idx, 'cost_type', e.target.value)}
+              className={`${SEL} w-36`}
+            >
               <option value="material">Material</option>
-              <option value="labor">MdO</option>
+              <option value="labor">Mano de Obra</option>
               <option value="service">Servicio</option>
               <option value="equipment">Equipo</option>
               <option value="subcontract">Subcontrato</option>
             </select>
+            <button
+              type="button"
+              onClick={() => dupRow(idx)}
+              title="Duplicar fila (hereda unidad y tipo)"
+              className={BTN_S}
+            >
+              ⊕
+            </button>
+            {rows.length > 1 && (
+              <button
+                type="button"
+                onClick={() => removeRow(idx)}
+                title="Eliminar fila"
+                className="rounded border border-red-200 px-2 py-0.5 text-[10px] text-red-500 hover:bg-red-50 transition-colors"
+              >
+                ✕
+              </button>
+            )}
           </div>
-          <button type="submit" disabled={pending} className={BTN}>
-            {pending ? 'Guardando…' : 'Agregar'}
-          </button>
-        </div>
-        {error && <p className="mt-1.5 text-[10px] text-red-600">{error}</p>}
-      </form>
+        ))}
+      </div>
+
+      <div className="flex items-center gap-2">
+        <button type="button" onClick={addRow} className={BTN_S}>
+          + Fila
+        </button>
+        <button
+          type="button"
+          onClick={handleSave}
+          disabled={pending || validCount === 0}
+          className={BTN}
+        >
+          {pending
+            ? 'Guardando…'
+            : `Guardar ${validCount > 0 ? `${validCount} ` : ''}ítem${validCount !== 1 ? 's' : ''}`}
+        </button>
+        <button type="button" onClick={onDone} className={BTN_S}>
+          Cancelar
+        </button>
+      </div>
+      {error && <p className="mt-1.5 text-[10px] text-red-600">{error}</p>}
     </div>
   );
 }
@@ -808,6 +918,7 @@ function PriceListView({
               <th className="pb-1 pr-4 font-medium whitespace-nowrap">P. informado</th>
               <th className="pb-1 pr-4 font-medium">Desc. %</th>
               <th className="pb-1 pr-4 font-medium whitespace-nowrap">P. neto</th>
+              <th className="pb-1 pr-4 font-medium whitespace-nowrap">≈ ARS</th>
               <th className="pb-1 pr-4 font-medium">Fecha</th>
               <th className="pb-1 pr-4 font-medium">Observación</th>
               <th className="pb-1 font-medium"></th>
@@ -834,6 +945,11 @@ function PriceListView({
                 </td>
                 <td className="py-1.5 pr-4 font-mono font-medium text-gray-900 whitespace-nowrap">
                   {fmtPrice(p.net_price, p.currency)}
+                </td>
+                <td className="py-1.5 pr-4 font-mono text-gray-500 whitespace-nowrap">
+                  {p.currency === 'USD' && p.usd_rate && p.net_price !== null
+                    ? fmtPrice(p.net_price * p.usd_rate, 'ARS')
+                    : '—'}
                 </td>
                 <td className="py-1.5 pr-4 text-gray-400 whitespace-nowrap">
                   {fmtDate(p.price_date)}
@@ -870,10 +986,14 @@ function PriceAddForm({
   const [unitPrice, setUnitPrice] = useState('');
   const [discPct,   setDiscPct]   = useState('0');
   const [currency,  setCurrency]  = useState('ARS');
+  const [usdRate,   setUsdRate]   = useState('');
   const [error,     setError]     = useState<string | null>(null);
   const [pending,   start]        = useTransition();
 
   const netPrice = (parseFloat(unitPrice) || 0) * (1 - (parseFloat(discPct) || 0) / 100);
+  const arsEquiv = currency === 'USD' && usdRate
+    ? netPrice * (parseFloat(usdRate) || 0)
+    : null;
   const today    = new Date().toISOString().slice(0, 10);
 
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -882,7 +1002,7 @@ function PriceAddForm({
     start(async () => {
       const r = await addSupplierPrice(new FormData(f));
       if (r.error) setError(r.error);
-      else { f.reset(); setUnitPrice(''); setDiscPct('0'); onDone(); }
+      else { f.reset(); setUnitPrice(''); setDiscPct('0'); setUsdRate(''); onDone(); }
     });
   }
 
@@ -958,6 +1078,37 @@ function PriceAddForm({
               {unitPrice ? fmtPrice(netPrice, currency) : '—'}
             </div>
           </div>
+        </div>
+
+        {/* Bloque cotización USD — solo visible cuando la moneda es USD */}
+        {currency === 'USD' && (
+          <div className="mt-2 mb-2 flex gap-3 items-end rounded border border-amber-200 bg-amber-50/60 p-2">
+            <div className="w-36">
+              <label className="block text-[10px] text-gray-600 mb-1 font-medium">
+                Cotización USD * <span className="text-gray-400 font-normal">(ARS por USD)</span>
+              </label>
+              <input
+                name="usd_rate"
+                type="number"
+                step="0.01"
+                min="0.01"
+                required
+                placeholder="Ej: 1450"
+                className={IN}
+                value={usdRate}
+                onChange={(e) => setUsdRate(e.target.value)}
+              />
+            </div>
+            <div className="flex-1">
+              <p className="text-[10px] text-gray-500 mb-1">Equivalente ARS (precio neto)</p>
+              <div className="w-full rounded border border-amber-300 bg-white px-2 py-1.5 text-xs font-mono font-medium text-amber-800">
+                {arsEquiv !== null && unitPrice ? fmtPrice(arsEquiv, 'ARS') : '—'}
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
           <div>
             <label className="block text-[10px] text-gray-500 mb-1">Fecha *</label>
             <input

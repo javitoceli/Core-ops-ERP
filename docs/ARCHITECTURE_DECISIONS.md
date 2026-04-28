@@ -274,3 +274,38 @@ Los `budget_items` del cómputo almacenan `family_code` como texto libre: si la 
 - La lógica de categorías-como-tarjetas hoy está hardcodeada en `COMPUTE_TEMPLATE_DEFAULT` (`lib/constants.ts`). Esto es técnicamente deuda, pero aceptable para MVP.
 - La migración de `COMPUTE_TEMPLATE_DEFAULT` a datos en base de datos requiere conectar el catálogo al workspace (ADR pendiente). No impacta el schema actual.
 - El `display_order` de `catalog_categories` debe preservarse al modificar categorías para no alterar el orden visual de las tarjetas de cómputo.
+
+---
+
+## ADR-013 — Precio maestro vs. override por obra en supplier_prices
+
+**Estado:** Aceptada
+
+**Contexto:**
+El módulo Compras A mantiene un catálogo global de precios por ítem (`supplier_prices`) con una flag `is_min_price` que identifica el mejor precio actual. Sin embargo, una obra puede necesitar una marca específica (por pliego, garantía o preferencia del comitente) que no sea el precio más barato global.
+
+**Decisiones:**
+
+### 1. supplier_prices es el maestro global de precios
+`supplier_prices` contiene todos los precios activos de todos los proveedores para cada ítem del catálogo. El trigger `refresh_min_price_for_item` mantiene `is_min_price = true` en el precio más barato en ARS comparable (corregido en migración 008 para comparar correctamente entre ARS y USD).
+
+Este precio maestro **no debe modificarse para satisfacer requerimientos de una obra específica**.
+
+### 2. El override por marca/pliego se resuelve a nivel ítem de cómputo
+Si Oficina Técnica necesita usar una marca específica en una obra (ej: "solo ABB" por pliego licitatorio), ese requerimiento **no altera el precio maestro**. Se resuelve en el ítem de cómputo (`budget_items`) o en la revisión al momento de cerrar.
+
+Mecanismo futuro: al conectar el catálogo al workspace, Oficina Técnica podrá elegir un `supplier_price` específico (en lugar del `is_min_price`) para un ítem de la revisión. También podrá solicitar cotización especial a Compras A.
+
+### 3. El precio elegido se congela en price_snapshots al cerrar revisión
+Al ejecutar `close_revision()`, el precio unitario efectivamente usado por cada ítem queda registrado en `price_snapshots`. Esto desacopla el precio de la revisión del precio maestro en `supplier_prices`: si el precio del catálogo cambia después del cierre, el histórico no se ve afectado.
+
+### 4. Comparación ARS/USD requiere cotización explícita
+Los precios en USD no son directamente comparables con precios ARS sin una cotización. La migración 008 agrega `usd_rate` a `supplier_prices` (cotización del dólar al momento de cargar el precio) y actualiza `refresh_min_price_for_item` para comparar por `comparable_ars = net_price * usd_rate` para USD.
+- Precios USD sin `usd_rate` quedan excluidos del cálculo de `is_min_price`.
+- La cotización se registra manualmente por el usuario de Compras A al cargar el precio.
+- Integración automática con tipo de cambio oficial: **pendiente** (no implementar hasta decisión explícita).
+
+**Consecuencias:**
+- Compras A opera como base de datos de precios de mercado, no como "precios de obra".
+- La vinculación catálogo → revisión (elección de proveedor/marca por ítem) es trabajo futuro.
+- El campo `price_mode` en `supplier_prices` (`auto` / `forzado`) ya existe en el schema para trazabilidad de precios sobreescritos manualmente.

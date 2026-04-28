@@ -9,8 +9,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const pathname = usePathname();
 
-  // El workspace de cómputo de revisión tiene su propio layout sin sidebar
-  if (pathname.includes('/revisiones/')) {
+  // Workspaces de pantalla completa: revisiones de cómputo y Compras A
+  if (pathname.includes('/revisiones/') || pathname === '/dashboard/compras-a') {
     return <>{children}</>;
   }
 

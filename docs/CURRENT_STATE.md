@@ -71,6 +71,7 @@ Checkpoint al 2026-04-26. Refleja el estado real del repositorio antes de inicia
 | Sin capa "sector" | Jerarquía: Proyecto → Revisión → Nivel → Tipología → Ítem (ADR-002) |
 | Catálogo agnóstico | Sin constantes de rubro hardcodeadas; categorías/subcategorías/familias configurables por admin (ADR-003, ADR-011) |
 | Taxonomía catálogo → cómputo | Categoría = tarjeta/sección de cómputo; Familia = agrupador dentro de categoría; Ítem = elemento concreto. `cost_type` es propiedad del ítem, no categoría de navegación. IDs UUID inmutables; códigos y orden modificables sin romper históricos. Plantillas configurables por rubro: evolución futura planificada (ADR-012) |
+| Precio maestro vs. override por obra | `supplier_prices` es el catálogo global de precios. Override por marca/pliego se resuelve a nivel ítem de cómputo/revisión, no modificando el precio maestro. Precio elegido se congela en `price_snapshots` al cerrar revisión. Comparación ARS/USD requiere cotización explícita (`usd_rate`) (ADR-013) |
 | Presupuesto colapsado | No existe tabla `budgets`; `budget_revisions` apunta directo a `projects` con `revision_number` único por proyecto |
 | Snapshot inmutable | `price_snapshots` sin `updated_at`; bloqueo en DB via trigger para revisiones cerradas |
 | Menor precio automático | Trigger `refresh_min_price_for_item` mantiene `is_min_price` en `supplier_prices` |
@@ -127,7 +128,7 @@ IEC-erp/
 - [x] `.env.local` creado con placeholders (requiere valores reales)
 - [x] Proyecto Supabase cloud creado y vinculado (`IEC ERP DEV` — ref: `abyujctnolewixwcpvik`)
 - [x] Migración `001_initial_schema.sql` aplicada en Supabase cloud (local ✅ remoto ✅)
-- [ ] Migraciones `002_bootstrap_setup.sql`, `003_add_project_cotizante.sql`, `004_add_typology_description.sql`, `005_manual_budget_items.sql`, `006_supplier_prices_notes.sql`, `007_fix_minprice_trigger.sql` creadas, **pendientes de `npx supabase db push`**
+- [ ] Migraciones `002_bootstrap_setup.sql`, `003_add_project_cotizante.sql`, `004_add_typology_description.sql`, `005_manual_budget_items.sql`, `006_supplier_prices_notes.sql`, `007_fix_minprice_trigger.sql`, `008_usd_rate.sql` creadas, **pendientes de `npx supabase db push`**
 - [ ] Seeds de configuración (categorías eléctricas, plantilla "Eléctrico estándar", unidades) no creados
 
 ### Autenticación
@@ -178,6 +179,7 @@ IEC-erp/
   - **Placeholders visuales** para features futuras: Precios pendientes por proyecto · Materiales urgentes · Solicitudes desde OT.
   - Migración 006 agrega `notes text` a `supplier_prices` (pendiente de `db push`).
   - Migración 007 corrige recursión infinita en trigger `trg_sup_prices_minprice` ("stack depth limit exceeded" al guardar precios). Fix: `pg_trigger_depth() > 1` guard en `trg_refresh_min_price()` evita que los UPDATEs internos de `refresh_min_price_for_item` re-disparen el trigger.
+  - Migración 008 agrega `usd_rate numeric(14,4)` a `supplier_prices` y reescribe `refresh_min_price_for_item()` para comparar por valor comparable en ARS. Corrige bug donde un precio USD 51 ganaba falsamente contra ARS 47.000 por comparar números crudos. Precios USD sin cotización quedan excluidos del cálculo de `is_min_price` (ver ADR-013).
 - [ ] Sin conexión catálogo → cómputo (selectores en cascada, proveedores, materiales menores, totales generales)
 - [ ] **Pendiente funcional — Códigos internos**: los `internal_code` de ítems deben ser estables, únicos y generados automáticamente (ej: prefijo por categoría + secuencial). Hoy son manuales y opcionales. Cambiar el código no debe romper históricos de cómputo (`budget_items.family_code` es texto libre y sobrevive a renombrados).
 - [ ] **Pendiente funcional — Plantillas de cómputo configurables**: las tarjetas de cómputo del workspace (hoy hardcodeadas en `COMPUTE_TEMPLATE_DEFAULT`) deben ser configurables por tipo de obra/rubro (edificio/industrial, alumbrado público, otros), con posibilidad de agregar/quitar/reordenar grupos y subcategorías sin modificar código.
