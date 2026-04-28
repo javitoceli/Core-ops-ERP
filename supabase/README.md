@@ -13,7 +13,9 @@ supabase/
     ├── 002_bootstrap_setup.sql
     ├── 003_add_project_cotizante.sql
     ├── 004_add_typology_description.sql
-    └── 005_manual_budget_items.sql
+    ├── 005_manual_budget_items.sql
+    ├── 006_supplier_prices_notes.sql
+    └── 007_fix_minprice_trigger.sql
 ```
 
 ## Migración 001 — Esquema inicial
@@ -142,6 +144,30 @@ Invocada desde el cliente vía `supabase.rpc('bootstrap_user_setup', { p_org_nam
 - Índice `(typology_id, subcategory_key)` para listar items por subcategoría dentro de una tipología.
 
 Compatibilidad futura: cuando exista catálogo configurado, los ítems podrán vincularse vía `subcategory_id`, `unit_id` y `catalog_item_id`. La CHECK original `(catalog_item_id IS NOT NULL OR free_description IS NOT NULL)` permanece y obliga a los ítems manuales a tener designación libre.
+
+## Migración 006 — Observación en precios de proveedor
+
+`006_supplier_prices_notes.sql` agrega `notes text` nullable a `supplier_prices`.
+
+Requerido por el workspace de Compras A para registrar observaciones por precio (condiciones de entrega, vigencia, etc.).
+
+El campo `net_price` (columna generada) ya existía desde 001. No hay cambios en triggers ni RLS.
+
+## Migración 007 — Fix recursión en trigger de precio mínimo
+
+`007_fix_minprice_trigger.sql` corrige el error "stack depth limit exceeded" al insertar, actualizar o eliminar filas en `supplier_prices`.
+
+**Causa raíz:** `trg_sup_prices_minprice` (AFTER INSERT/UPDATE/DELETE) llama a `trg_refresh_min_price()` → `refresh_min_price_for_item()`, que ejecuta `UPDATE supplier_prices SET is_min_price = ...`. Ese UPDATE vuelve a disparar el mismo trigger → recursión infinita hasta agotar el stack de PostgreSQL (~100 niveles).
+
+**Fix:** reescribe `trg_refresh_min_price()` con un guard al inicio:
+```sql
+if pg_trigger_depth() > 1 then
+  if tg_op = 'DELETE' then return old; else return new; end if;
+end if;
+```
+`pg_trigger_depth() = 1` es la llamada del usuario (INSERT/UPDATE/DELETE real). `pg_trigger_depth() ≥ 2` son llamadas recursivas de los UPDATEs internos de `refresh_min_price_for_item`; se retornan inmediatamente sin re-invocar la función. Los valores de `is_min_price` ya fueron establecidos correctamente en profundidad 1.
+
+---
 
 ## Pendiente
 
