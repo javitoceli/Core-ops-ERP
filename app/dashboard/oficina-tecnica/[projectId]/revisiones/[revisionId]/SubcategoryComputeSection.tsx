@@ -106,6 +106,7 @@ export default function SubcategoryComputeSection({
   typologyMultiplier,
   locked,
   catalogData,
+  catalogCategoryId,
 }: {
   subcategoryKey: string;
   subcategoryLabel: string;
@@ -117,6 +118,8 @@ export default function SubcategoryComputeSection({
   typologyMultiplier: number;
   locked: boolean;
   catalogData: CatalogData | null;
+  /** Direct category UUID from DB template — preferred over name-matching. */
+  catalogCategoryId: string | null;
 }) {
   const formId = useId();
   const editFormId = useId();
@@ -164,8 +167,8 @@ export default function SubcategoryComputeSection({
   }
 
   // ── Derived values for assisted panel ────────────────────────────────────────
-  // Match this compute section to a catalog category by label name
-  const catalogCategoryId = catalogData?.categories.find((c) => c.name === subcategoryLabel)?.id ?? null;
+  // catalogCategoryId comes directly from the DB template (preferred).
+  // Name-matching was a temporary workaround (ADR-014); now it's the prop.
 
   // Families that have at least one item in this category (or all if no category match)
   const familiesInCategory: Set<string> | null = catalogCategoryId

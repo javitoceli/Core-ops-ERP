@@ -1,6 +1,7 @@
 import { notFound, redirect } from 'next/navigation';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import type { RevisionStatus } from '@/types';
+import { type ComputeSection, defaultComputeSections } from '@/lib/constants';
 import RevisionWorkspace from './RevisionWorkspace';
 import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
 
@@ -64,6 +65,7 @@ export default async function RevisionComputePage({
 
   const [
     { data: levelsRaw },
+    { data: templateSectionsRaw },
     { data: categoriesRaw },
     { data: familiesRaw },
     { data: catalogItemsRaw },
@@ -75,6 +77,15 @@ export default async function RevisionComputePage({
       .select('id, name, description, multiplier, display_order, budget_typologies(id, name, description, multiplier, display_order)')
       .eq('revision_id', revisionId)
       .order('display_order', { ascending: true }),
+    // Primera plantilla activa de la org con sus secciones + nombres de categoría
+    supabase
+      .from('load_templates')
+      .select('id, name, load_template_subcategories(id, category_id, cost_type, display_order, catalog_categories(id, name))')
+      .eq('organization_id', orgId)
+      .eq('active', true)
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle(),
     supabase
       .from('catalog_categories')
       .select('id, name')
@@ -123,6 +134,39 @@ export default async function RevisionComputePage({
     items = (itemsRaw as ManualItemRow[] | null) ?? [];
   }
 
+  // ── Build ComputeSections ────────────────────────────────────────────────────
+  // Type from Supabase nested select (PostgREST resolves FKs)
+  type RawSection = {
+    id: string;
+    category_id: string | null;
+    cost_type: string;
+    display_order: number;
+    catalog_categories: { id: string; name: string } | null;
+  };
+
+  let computeSections: ComputeSection[];
+
+  const rawTemplate = templateSectionsRaw as {
+    id: string;
+    name: string;
+    load_template_subcategories: RawSection[];
+  } | null;
+
+  if (rawTemplate?.load_template_subcategories?.length) {
+    computeSections = rawTemplate.load_template_subcategories
+      .filter((s) => s.category_id !== null)
+      .sort((a, b) => a.display_order - b.display_order)
+      .map((s) => ({
+        key:               s.category_id!,
+        label:             s.catalog_categories?.name ?? s.category_id!,
+        costType:          s.cost_type as ComputeSection['costType'],
+        catalogCategoryId: s.category_id,
+      }));
+  } else {
+    // Fallback: plantilla hardcodeada (deuda técnica — ADR-014)
+    computeSections = defaultComputeSections();
+  }
+
   // ── Build CatalogData ──────────────────────────────────────────────────────
   const unitMap: Record<string, string> = {};
   for (const u of (unitsRaw ?? []) as { id: string; symbol: string }[]) {
@@ -154,6 +198,7 @@ export default async function RevisionComputePage({
       levels={levels}
       items={items}
       catalogData={catalogData}
+      computeSections={computeSections}
     />
   );
 }

@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import type { RevisionStatus } from '@/types';
-import { REVISION_LOCKED_STATUSES, COMPUTE_TEMPLATE_DEFAULT } from '@/lib/constants';
+import { REVISION_LOCKED_STATUSES, type ComputeSection } from '@/lib/constants';
 import NewLevelForm from './NewLevelForm';
 import NewTypologyForm from './NewTypologyForm';
 import TypologyComputeBlock from './TypologyComputeBlock';
@@ -43,6 +43,7 @@ type Props = {
   levels: LevelRow[];
   items: ManualItemRow[];
   catalogData: CatalogData | null;
+  computeSections: ComputeSection[];
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -88,14 +89,6 @@ function pctStr(part: number, total: number): string {
   return `${Math.round((part / total) * 100)}%`;
 }
 
-// Mapa estático: subcategory_key → costType ('material' | 'labor' | …)
-const SUB_COST_TYPE: Record<string, string> = {};
-for (const group of COMPUTE_TEMPLATE_DEFAULT) {
-  for (const sub of group.subcategories) {
-    SUB_COST_TYPE[sub.id] = group.costType;
-  }
-}
-
 // ── Componente ────────────────────────────────────────────────────────────────
 
 export default function RevisionWorkspace({
@@ -106,6 +99,7 @@ export default function RevisionWorkspace({
   levels,
   items,
   catalogData,
+  computeSections,
 }: Props) {
   // null = sin selección explícita; la derivación usa el primer elemento disponible
   const [selectedLevelId, setSelectedLevelId] = useState<string | null>(null);
@@ -120,6 +114,10 @@ export default function RevisionWorkspace({
   const displayTypology = displayTypologies.find((t) => t.id === displayTypologyId) ?? null;
 
   const revLocked = REVISION_LOCKED_STATUSES.includes(revision.status);
+
+  // Mapa subcategory_key → costType (derivado dinámicamente de computeSections)
+  const subCostType: Record<string, string> = {};
+  for (const sec of computeSections) subCostType[sec.key] = sec.costType;
 
   // ── Totales calculados ────────────────────────────────────────────────────
   // Mapa typologyId → multiplicadores para evitar búsqueda O(n²)
@@ -159,8 +157,8 @@ export default function RevisionWorkspace({
     : 0;
 
   // ── Splits Materiales / Mano de Obra ────────────────────────────────────────
-  const isMat = (key: string | null) => !!key && SUB_COST_TYPE[key] === 'material';
-  const isLabor = (key: string | null) => !!key && SUB_COST_TYPE[key] === 'labor';
+  const isMat = (key: string | null) => !!key && subCostType[key] === 'material';
+  const isLabor = (key: string | null) => !!key && subCostType[key] === 'labor';
 
   const typBaseMatl = displayTypology
     ? items.filter((i) => i.typology_id === displayTypology.id && isMat(i.subcategory_key))
@@ -427,6 +425,7 @@ export default function RevisionWorkspace({
                 items={items.filter((i) => i.typology_id === displayTypology.id)}
                 locked={revLocked}
                 catalogData={catalogData}
+                computeSections={computeSections}
               />
             </div>
           )}

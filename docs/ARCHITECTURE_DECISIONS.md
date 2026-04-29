@@ -341,12 +341,21 @@ El workspace de cómputo usa categorías, familias e ítems definidos en los otr
 - La "carga asistida" (⊕ Desde catálogo) filtra familias e ítems según la categoría de la sección activa.
 - Si una sección del template no encuentra su categoría en el catálogo, muestra todas las familias/ítems como fallback.
 
-### 4. Categorías = tarjetas de cómputo (por nombre)
-El vínculo entre el template estático (`COMPUTE_TEMPLATE_DEFAULT`) y las categorías del catálogo es por **nombre exacto**. Si la organización crea una categoría "Canalización", la sección "Canalización" del template la detecta automáticamente. No hay ID hardcodeado.
+### 4. Categorías = tarjetas de cómputo (por ID en DB)
+El workspace de Oficina Técnica carga las tarjetas de cómputo desde `load_template_subcategories` (unida a `catalog_categories`). Cada sección tiene:
+- `category_id` → UUID de `catalog_categories` (vínculo directo, no por nombre)
+- `cost_type` → para el split visual Materiales/MdO/etc.
+- `display_order` → orden de las tarjetas
 
-Este vínculo por nombre es pragmático para el MVP; en el futuro puede reemplazarse con un ID de plantilla dinámico almacenado en la DB.
+La función `create_default_iec_template(p_org_id)` (migración 010) crea la plantilla inicial con las 8 categorías IEC estándar.
+
+Si la org no tiene plantilla configurada, el workspace usa `COMPUTE_TEMPLATE_DEFAULT` (hardcodeado) como **fallback temporal** marcado como deuda técnica en `lib/constants.ts`.
+
+### 5. `subcategory_key` en budget_items es la clave de sección
+`budget_items.subcategory_key` contiene el identificador de la sección del template. Para plantillas DB-driven es el `category_id` UUID; para el fallback es el string heredado (`'canalizacion'`, `'cables'`…). Ambos formatos coexisten.
 
 **Consecuencias:**
-- El flujo operativo es: Admin crea categorías/familias en Catálogo → Compras carga ítems y precios → Oficina Técnica computa.
-- Catálogo se vuelve más simple (solo estructura); la complejidad operativa está en Compras A.
-- El template de cómputo (`COMPUTE_TEMPLATE_DEFAULT`) queda acoplado a los nombres de categorías del catálogo. Esto es aceptable hasta que se implementen templates configurables (roadmap).
+- El flujo operativo es: Admin crea plantilla con `create_default_iec_template()` → categorías/familias en Catálogo → Compras carga ítems/precios → Oficina Técnica computa.
+- Sin plantilla activa, el workspace funciona igual que antes (fallback hardcodeado).
+- `COMPUTE_TEMPLATE_DEFAULT` permanece como deuda técnica hasta que todas las orgs tengan plantilla configurada.
+- Templates configurables (reordenar, agregar secciones desde UI) quedan como trabajo futuro.
