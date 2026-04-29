@@ -1,6 +1,6 @@
 # CURRENT_STATE — IEC Obras & Servicios
 
-Checkpoint al 2026-04-26. Refleja el estado real del repositorio antes de iniciar el desarrollo de UI funcional.
+Checkpoint al 2026-04-28. Actualizado tras bloque de estabilización Compras A + integración OT ↔ Catálogo/Precios + alineación de lenguaje Catálogo/Compras/OT.
 
 ---
 
@@ -72,6 +72,7 @@ Checkpoint al 2026-04-26. Refleja el estado real del repositorio antes de inicia
 | Catálogo agnóstico | Sin constantes de rubro hardcodeadas; categorías/subcategorías/familias configurables por admin (ADR-003, ADR-011) |
 | Taxonomía catálogo → cómputo | Categoría = tarjeta/sección de cómputo; Familia = agrupador dentro de categoría; Ítem = elemento concreto. `cost_type` es propiedad del ítem, no categoría de navegación. IDs UUID inmutables; códigos y orden modificables sin romper históricos. Plantillas configurables por rubro: evolución futura planificada (ADR-012) |
 | Precio maestro vs. override por obra | `supplier_prices` es el catálogo global de precios. Override por marca/pliego se resuelve a nivel ítem de cómputo/revisión, no modificando el precio maestro. Precio elegido se congela en `price_snapshots` al cerrar revisión. Comparación ARS/USD requiere cotización explícita (`usd_rate`) (ADR-013) |
+| Separación Catálogo / Compras A / OT | Catálogo = estructura (Categorías, Familias, Unidades). Compras A = ítems y precios operativos. OT = consume ese idioma. Categorías nombran las tarjetas de cómputo — vínculo por nombre exacto (ADR-014) |
 | Presupuesto colapsado | No existe tabla `budgets`; `budget_revisions` apunta directo a `projects` con `revision_number` único por proyecto |
 | Snapshot inmutable | `price_snapshots` sin `updated_at`; bloqueo en DB via trigger para revisiones cerradas |
 | Menor precio automático | Trigger `refresh_min_price_for_item` mantiene `is_min_price` en `supplier_prices` |
@@ -128,7 +129,7 @@ IEC-erp/
 - [x] `.env.local` creado con placeholders (requiere valores reales)
 - [x] Proyecto Supabase cloud creado y vinculado (`IEC ERP DEV` — ref: `abyujctnolewixwcpvik`)
 - [x] Migración `001_initial_schema.sql` aplicada en Supabase cloud (local ✅ remoto ✅)
-- [ ] Migraciones `002_bootstrap_setup.sql`, `003_add_project_cotizante.sql`, `004_add_typology_description.sql`, `005_manual_budget_items.sql`, `006_supplier_prices_notes.sql`, `007_fix_minprice_trigger.sql`, `008_usd_rate.sql` creadas, **pendientes de `npx supabase db push`**
+- [ ] Migraciones `002` a `009` creadas, **pendientes de `npx supabase db push`**: `bootstrap_setup`, `add_project_cotizante`, `add_typology_description`, `manual_budget_items`, `supplier_prices_notes`, `fix_minprice_trigger`, `usd_rate`, `budget_items_price_link`
 - [ ] Seeds de configuración (categorías eléctricas, plantilla "Eléctrico estándar", unidades) no creados
 
 ### Autenticación
@@ -158,29 +159,30 @@ IEC-erp/
 - [x] **Oficina Técnica — Formato de cantidades**: las cantidades (base y total multiplicado) se muestran sin decimales si son enteras (`10`, `300`) y con solo los decimales necesarios si los tienen (`12,5`, `3,75`). Máximo 4 decimales significativos.
 - [x] **Oficina Técnica — Separación Materiales / Mano de Obra**: segunda barra compacta debajo del resumen principal con desglose mat/MdO para Tip. base, Nivel aplicado y Total cómputo, con importe y porcentaje de cada concepto. Clasificación derivada de `COMPUTE_TEMPLATE_DEFAULT` (costType 'material' / 'labor').
 - [x] Edición y eliminación de ítems manuales (inline, con confirmación, bloqueado si revisión cerrada)
-- [x] **Catálogo — módulo base**: ruta `/dashboard/catalogo` con 4 tabs: Categorías, Familias/Códigos, Unidades de medida, Ítems del catálogo.
+- [x] **Catálogo — módulo base** (alineado ADR-014): ruta `/dashboard/catalogo` con 3 tabs: Categorías, Familias/Códigos (agrupadas por categoría), Unidades de medida.
+  - Tab "Ítems del catálogo" **desactivado** — ítems se gestionan en Compras A. Código `ItemsTab`/`ItemForm` mantenido como referencia.
   - Taxonomía funcional: **Categoría → Familia/Código → Ítem/Designación** (ej: Canalización → BPC perforada → BPC perforada 300 mm tramo recto).
   - Material/MdO/Servicio/Equipo/Subcontrato son `cost_type` del ítem, **no** categorías del catálogo.
-  - Subcategorías (`catalog_subcategories`): capa interna del schema, **no visible en UI**. Se auto-crean por categoría cuando se crea una categoría o cuando se crea la primera familia de una categoría sin subcategoría existente.
-  - Formularios de creación: categoría (con subcategoría auto-generada), familia con selector de categoría, unidad. Escritura de categorías/familias/unidades restringida a admin (RLS). Ítems accesibles a todos los miembros.
-  - ItemForm: Categoría → Familia filtrada por categoría (opcional) → tipo de costo, unidad, código interno, designación.
-  - Acción `createCatalogItem` resuelve `subcategory_id` (NOT NULL en DB) desde la familia o desde la subcategoría interna de la categoría.
-- [x] **Compras A — Workspace de precios**: ruta `/dashboard/compras-a` con layout de 3 paneles (Categorías · Familias/Códigos · Workspace principal), igual patrón visual que el workspace de cómputo.
-  - Panel izquierdo: categorías (selección filtra familias del centro).
-  - Panel central: familias/códigos de la categoría seleccionada.
-  - Panel derecho: grilla de ítems con columnas Designación / Unidad / Tipo / Estado de precio / Mejor precio / Proveedor / Fecha / Acciones.
-  - **Estado de precio** calculado por fecha del mejor precio activo: Actualizado (≤30 días) · A revisar (31-60 días) · Vencido (>60 días) · Sin precio.
-  - **Mejor precio**: `net_price` con `is_min_price = true`, mantenido automáticamente por trigger DB.
-  - **Ver precios expandido** por ítem: tabla con todos los precios activos (proveedor, marca, moneda, precio informado, desc.%, precio neto, fecha, observación) + botón Desactivar.
-  - **Agregar precio inline**: proveedor, marca, moneda (ARS/USD), precio informado, desc.%, precio neto calculado en tiempo real, fecha, observación.
-  - **Creación rápida de ítems** dentro de la familia seleccionada (designación + unidad + tipo de costo).
-  - **Gestión de proveedores**: panel toggle en header con lista + formulario de alta.
-  - **Buscador** por designación, código de familia, nombre de familia, categoría (mín. 2 caracteres). Resultados con mismas columnas + acciones de precio.
-  - **Placeholders visuales** para features futuras: Precios pendientes por proyecto · Materiales urgentes · Solicitudes desde OT.
-  - Migración 006 agrega `notes text` a `supplier_prices` (pendiente de `db push`).
-  - Migración 007 corrige recursión infinita en trigger `trg_sup_prices_minprice` ("stack depth limit exceeded" al guardar precios). Fix: `pg_trigger_depth() > 1` guard en `trg_refresh_min_price()` evita que los UPDATEs internos de `refresh_min_price_for_item` re-disparen el trigger.
-  - Migración 008 agrega `usd_rate numeric(14,4)` a `supplier_prices` y reescribe `refresh_min_price_for_item()` para comparar por valor comparable en ARS. Corrige bug donde un precio USD 51 ganaba falsamente contra ARS 47.000 por comparar números crudos. Precios USD sin cotización quedan excluidos del cálculo de `is_min_price` (ver ADR-013).
-- [ ] Sin conexión catálogo → cómputo (selectores en cascada, proveedores, materiales menores, totales generales)
+  - Subcategorías (`catalog_subcategories`): capa interna del schema, no visible en UI.
+  - FamiliasTab: familias agrupadas bajo encabezado de categoría (visual más claro).
+- [x] **Compras A — Workspace de precios** (estabilizado): ruta `/dashboard/compras-a`.
+  - Panel izquierdo: categorías → Panel central: familias → Panel derecho: ítems + precios.
+  - Todos los importes formateados como enteros en ARS (`$ 72.500`). Precios USD muestran línea secundaria `USD XX`.
+  - **Mejor precio**: columna Marca añadida; fila de mejor precio en ARS equivalente para USD; precios USD sin cotización no compiten.
+  - **Carga rápida multi-fila**: `QRow[]` state array, botones ⊕ (duplicar), ✕ (quitar), inherit de unidad/tipo. Guarda N ítems en secuencia.
+  - **Precio USD**: campo cotización (usd_rate) obligatorio para moneda USD; preview ARS equivalente en tiempo real. Migración 008 en DB.
+  - **Lista de precios**: columna `≈ ARS` para precios USD mostrando neto × cotización.
+  - Migración 009 agrega `supplier_price_id` a `budget_items` (vínculo precio elegido en cómputo).
+- [x] **OT ↔ Catálogo/Precios — Carga asistida**: panel "⊕ Desde catálogo" en cada subcategoría del workspace de cómputo.
+  - Selector Familia (filtrado por categoría de la sección activa → vínculo por nombre).
+  - Selector Ítem (filtrado por familia seleccionada, o por categoría si no hay familia).
+  - Autocompleta: designación, familia/código, unidad, marca del mejor precio, precio ARS.
+  - Badge de estado de precio: Actualizado / A revisar / Vencido / Sin precio.
+  - Warnings: mensaje de alerta si precio desactualizado; nota si sin precio.
+  - Guarda `catalog_item_id` + `supplier_price_id` en `budget_items`.
+  - Modo manual continúa funcionando como fallback (sin selección de catálogo).
+  - Si la categoría del catálogo no coincide con el label de la sección, muestra todas las familias/ítems.
+- [ ] Sin conexión catálogo → cómputo completa (carga manual no vinculada a catálogo; no hay cascade completo)
 - [ ] **Pendiente funcional — Códigos internos**: los `internal_code` de ítems deben ser estables, únicos y generados automáticamente (ej: prefijo por categoría + secuencial). Hoy son manuales y opcionales. Cambiar el código no debe romper históricos de cómputo (`budget_items.family_code` es texto libre y sobrevive a renombrados).
 - [ ] **Pendiente funcional — Plantillas de cómputo configurables**: las tarjetas de cómputo del workspace (hoy hardcodeadas en `COMPUTE_TEMPLATE_DEFAULT`) deben ser configurables por tipo de obra/rubro (edificio/industrial, alumbrado público, otros), con posibilidad de agregar/quitar/reordenar grupos y subcategorías sin modificar código.
 - [ ] **UX pendiente — tabla de ítems**: densificar filas (padding más compacto); reemplazar botón "Agregar ítem" por acción compacta tipo "+" inline (Enter o icono); optimizar campo de precio unitario cuando se conecte catálogo (autocompletado desde proveedor/snapshot)

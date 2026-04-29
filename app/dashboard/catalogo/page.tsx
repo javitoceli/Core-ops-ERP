@@ -25,7 +25,6 @@ export default async function CatalogoPage() {
     { data: families },
     { data: subfamilies },
     { data: units },
-    { data: items },
   ] = await Promise.all([
     supabase
       .from('catalog_categories')
@@ -51,11 +50,7 @@ export default async function CatalogoPage() {
       .select('id, symbol, name, active')
       .eq('organization_id', orgId)
       .order('symbol'),
-    supabase
-      .from('catalog_items')
-      .select('id, internal_code, category_id, subcategory_id, family_id, designation, unit_id, cost_type, status')
-      .eq('organization_id', orgId)
-      .order('designation'),
+    // catalog_items query removed — items managed in Compras A (ADR-014)
   ]);
 
   return (
@@ -70,8 +65,6 @@ export default async function CatalogoPage() {
       subfamilies={  (subfamilies  ?? []) as any}
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       units={        (units        ?? []) as any}
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      items={        (items        ?? []) as any}
       isAdmin={isAdmin}
     />
   );

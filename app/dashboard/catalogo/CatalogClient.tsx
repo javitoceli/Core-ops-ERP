@@ -27,7 +27,8 @@ type Item   = {
   status: CatalogItemStatus;
 };
 
-type Tab = 'categorias' | 'familias' | 'unidades' | 'items';
+// 'items' tab hidden — items are created/managed in Compras A (ADR-014)
+type Tab = 'categorias' | 'familias' | 'unidades';
 
 // ── Display maps ───────────────────────────────────────────────────────────────
 const STATUS_LABEL: Record<CatalogItemStatus, string> = {
@@ -56,7 +57,6 @@ export default function CatalogClient({
   families,
   subfamilies,
   units,
-  items,
   isAdmin,
 }: {
   categories: Cat[];
@@ -64,7 +64,7 @@ export default function CatalogClient({
   families: Fam[];
   subfamilies: SubFam[];
   units: Unit[];
-  items: Item[];
+  // items prop removed — Items tab hidden; items managed in Compras A (ADR-014)
   isAdmin: boolean;
 }) {
   const [tab, setTab] = useState<Tab>('categorias');
@@ -73,7 +73,6 @@ export default function CatalogClient({
     { id: 'categorias', label: 'Categorías' },
     { id: 'familias',   label: 'Familias / Códigos' },
     { id: 'unidades',   label: 'Unidades' },
-    { id: 'items',      label: 'Ítems del catálogo' },
   ];
 
   return (
@@ -81,7 +80,7 @@ export default function CatalogClient({
       <div className="mb-6">
         <h1 className="text-lg font-semibold text-gray-900">Catálogo</h1>
         <p className="text-sm text-gray-500 mt-0.5">
-          Categorías · Familias / Códigos · Unidades · Ítems
+          Categorías · Familias / Códigos · Unidades
         </p>
       </div>
 
@@ -118,16 +117,7 @@ export default function CatalogClient({
       {tab === 'unidades' && (
         <UnidadesTab units={units} isAdmin={isAdmin} />
       )}
-      {tab === 'items' && (
-        <ItemsTab
-          items={items}
-          categories={categories}
-          subcategories={subcategories}
-          subfamilies={subfamilies}
-          families={families}
-          units={units}
-        />
-      )}
+      {/* 'items' tab disabled — items are created/managed in Compras A (ADR-014) */}
     </div>
   );
 }
@@ -234,7 +224,7 @@ function FamiliasTab({
   subfamilies,
   isAdmin,
 }: {
-  categories: Cat[];
+  categories: Cat[];   // needed for group ordering
   subcategories: Sub[];
   families: Fam[];
   subfamilies: SubFam[];
@@ -276,32 +266,67 @@ function FamiliasTab({
           <p className="py-10 text-center text-sm text-gray-400 italic border border-dashed border-gray-200 rounded-lg">
             Sin familias. Creá la primera.
           </p>
-        ) : (
-          <div className="rounded-lg border border-gray-200 overflow-hidden">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="bg-gray-50 text-gray-500 text-left">
-                  <th className="px-3 py-2 font-medium whitespace-nowrap">Código</th>
-                  <th className="px-3 py-2 font-medium">Nombre</th>
-                  <th className="px-3 py-2 font-medium">Categoría</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100 bg-white">
-                {families.map((fam) => (
-                  <tr key={fam.id} className="hover:bg-gray-50/60">
-                    <td className="px-3 py-2 font-mono text-gray-700 whitespace-nowrap">
-                      {fam.code}
-                    </td>
-                    <td className="px-3 py-2 text-gray-800">{fam.name}</td>
-                    <td className="px-3 py-2 text-gray-500">
-                      {famCatName[fam.id] || <span className="text-gray-300">—</span>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        ) : (() => {
+          // Group families by category name (via subfamilies bridge)
+          const grouped: Record<string, Fam[]> = {};
+          const uncategorized: Fam[] = [];
+          for (const fam of families) {
+            const catName = famCatName[fam.id];
+            if (catName) {
+              (grouped[catName] ??= []).push(fam);
+            } else {
+              uncategorized.push(fam);
+            }
+          }
+          const catOrder = categories.map((c) => c.name).filter((n) => grouped[n]);
+          const extraCats = Object.keys(grouped).filter((n) => !catOrder.includes(n));
+          const allGroups = [...catOrder, ...extraCats];
+
+          return (
+            <div className="space-y-4">
+              {allGroups.map((catName) => (
+                <div key={catName} className="rounded-lg border border-gray-200 overflow-hidden">
+                  <div className="bg-gray-50 px-3 py-1.5 border-b border-gray-200">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">{catName}</span>
+                    <span className="ml-2 text-[10px] text-gray-300">{grouped[catName].length}</span>
+                  </div>
+                  <table className="w-full text-xs">
+                    <tbody className="divide-y divide-gray-100 bg-white">
+                      {grouped[catName].map((fam) => (
+                        <tr key={fam.id} className="hover:bg-gray-50/60">
+                          <td className="px-3 py-2 font-mono text-gray-700 whitespace-nowrap w-28">{fam.code}</td>
+                          <td className="px-3 py-2 text-gray-800">{fam.name}</td>
+                          <td className="px-3 py-2 text-right">
+                            {!fam.active && <span className="text-[10px] text-gray-400">Inactiva</span>}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
+              {uncategorized.length > 0 && (
+                <div className="rounded-lg border border-gray-200 overflow-hidden">
+                  <div className="bg-gray-50 px-3 py-1.5 border-b border-gray-200">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Sin categoría</span>
+                    <span className="ml-2 text-[10px] text-gray-300">{uncategorized.length}</span>
+                  </div>
+                  <table className="w-full text-xs">
+                    <tbody className="divide-y divide-gray-100 bg-white">
+                      {uncategorized.map((fam) => (
+                        <tr key={fam.id} className="hover:bg-gray-50/60">
+                          <td className="px-3 py-2 font-mono text-gray-700 whitespace-nowrap w-28">{fam.code}</td>
+                          <td className="px-3 py-2 text-gray-800">{fam.name}</td>
+                          <td className="px-3 py-2" />
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Form */}
@@ -442,7 +467,8 @@ function UnidadesTab({
   );
 }
 
-// ── ItemsTab ──────────────────────────────────────────────────────────────────
+// ── ItemsTab — kept for reference; tab hidden (ADR-014: items live in Compras A) ──
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function ItemsTab({
   items,
   categories,
@@ -535,7 +561,6 @@ function ItemsTab({
   );
 }
 
-// ── ItemForm ──────────────────────────────────────────────────────────────────
 function ItemForm({
   categories,
   subcategories,
