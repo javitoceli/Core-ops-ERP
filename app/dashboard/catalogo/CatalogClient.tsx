@@ -915,12 +915,10 @@ function PresetsTab({
                         <option key={c.id} value={c.id}>{c.name}</option>
                       ))}
                     </select>
+                    {/* solo Material y MdO en esta etapa — ADR-017 */}
                     <select name="cost_type" required defaultValue="material" className={SEL}>
-                      <option value="material">Material</option>
+                      <option value="material">Materiales</option>
                       <option value="labor">Mano de Obra</option>
-                      <option value="service">Servicio</option>
-                      <option value="equipment">Equipo</option>
-                      <option value="subcontract">Subcontrato</option>
                     </select>
                     <button
                       type="submit"
