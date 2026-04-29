@@ -359,3 +359,38 @@ Si la org no tiene plantilla configurada, el workspace usa `COMPUTE_TEMPLATE_DEF
 - Sin plantilla activa, el workspace funciona igual que antes (fallback hardcodeado).
 - `COMPUTE_TEMPLATE_DEFAULT` permanece como deuda técnica hasta que todas las orgs tengan plantilla configurada.
 - Templates configurables (reordenar, agregar secciones desde UI) quedan como trabajo futuro.
+
+---
+
+## ADR-015 — Origen explícito de revisiones y reglas de inmutabilidad
+
+**Estado:** Aceptada
+
+**Contexto:**
+Una versión anterior creaba todas las revisiones con tarjetas hardcodeadas (`COMPUTE_TEMPLATE_DEFAULT`) y, al cargar el workspace, leía la "primera plantilla activa de la organización" como fallback. Esto rompe la idea de que cada revisión es una entidad independiente con su propia configuración.
+
+**Decisiones:**
+
+### 1. Cada revisión declara su origen al crearse
+La tabla `budget_revisions` tiene `load_template_id` (migración 011). Una revisión nueva debe nacer en uno de tres estados explícitos:
+- **Vacía** — `load_template_id = NULL`, sin niveles/tipologías/items.
+- **Desde plantilla** — `load_template_id` apunta a una `load_templates`. El workspace renderiza tarjetas desde `load_template_subcategories` de esa plantilla.
+- **Duplicada** — copia niveles, tipologías y items de otra revisión, hereda `load_template_id` de la fuente.
+
+NO se usa "primera plantilla activa" como comportamiento por defecto. Si una revisión no tiene plantilla, tiene un estado vacío explícito.
+
+### 2. Fallback legacy solo para revisiones pre-migración 011
+Las revisiones creadas antes de migración 011 no tienen `load_template_id` y sus items tienen `subcategory_key` con strings (`'canalizacion'`, `'cables'`…). El workspace detecta esto y aplica `defaultComputeSections()` solo en ese caso, mostrando un badge "Legacy — plantilla no asignada". Las revisiones nuevas vacías NO usan fallback.
+
+### 3. Inmutabilidad y archivado (regla a implementar)
+Las entidades del idioma (categorías, familias, ítems del catálogo) no deben hard-deletearse cuando están referenciadas por revisiones cerradas. Reglas a implementar:
+- **Categorías/familias usadas** se archivan (`active = false`) en lugar de eliminarse.
+- **Ítems usados** transicionan entre estados `activo` / `discontinuado` / `archivado` (no se borran).
+- **Revisiones emitidas** deberán snapshotear precio, proveedor, cotización USD, designación, unidad, cantidades y estructura visible en `price_snapshots` (función `close_revision()` pendiente).
+- **Rev. 01 se crea duplicando Rev. 00**, no editando una revisión emitida. La duplicación está implementada; el bloqueo de edición post-emisión ya existe vía `enforce_revision_lock()`.
+
+**Consecuencias:**
+- Revisiones nuevas tienen estado interno limpio y predecible.
+- Revisiones legacy siguen funcionando con un indicador visible.
+- El flujo "crear plantilla → asignar a revisión" reemplaza al fallback silencioso.
+- Inmutabilidad post-emisión es una regla de dominio aún no implementada en su totalidad (snapshots completos pendientes).

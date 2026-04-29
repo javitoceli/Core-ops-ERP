@@ -129,7 +129,7 @@ IEC-erp/
 - [x] `.env.local` creado con placeholders (requiere valores reales)
 - [x] Proyecto Supabase cloud creado y vinculado (`IEC ERP DEV` — ref: `abyujctnolewixwcpvik`)
 - [x] Migración `001_initial_schema.sql` aplicada en Supabase cloud (local ✅ remoto ✅)
-- [ ] Migraciones `002` a `010` creadas, **pendientes de `npx supabase db push`**: `bootstrap_setup`, `add_project_cotizante`, `add_typology_description`, `manual_budget_items`, `supplier_prices_notes`, `fix_minprice_trigger`, `usd_rate`, `budget_items_price_link`, `compute_template_categories`
+- [ ] Migraciones `002` a `011` creadas, **pendientes de `npx supabase db push`**: `bootstrap_setup`, `add_project_cotizante`, `add_typology_description`, `manual_budget_items`, `supplier_prices_notes`, `fix_minprice_trigger`, `usd_rate`, `budget_items_price_link`, `compute_template_categories`, `revision_template_link`
 - [ ] Seed inicial de plantilla: después de `db push`, ejecutar `SELECT create_default_iec_template('<org_id>')` para crear categorías + plantilla "IEC Eléctrico Estándar"
 - [ ] Seeds de configuración (categorías eléctricas, plantilla "Eléctrico estándar", unidades) no creados
 
@@ -174,7 +174,8 @@ IEC-erp/
   - **Precio USD**: campo cotización (usd_rate) obligatorio para moneda USD; preview ARS equivalente en tiempo real. Migración 008 en DB.
   - **Lista de precios**: columna `≈ ARS` para precios USD mostrando neto × cotización.
   - Migración 009 agrega `supplier_price_id` a `budget_items` (vínculo precio elegido en cómputo).
-- [x] **OT — Plantillas de cómputo dinámicas**: las tarjetas del workspace se renderizan desde `load_template_subcategories` + `catalog_categories` (migración 010). Si la org no tiene plantilla en DB, fallback a `COMPUTE_TEMPLATE_DEFAULT` (hardcodeado, marcado como deuda técnica). `ComputeSection` es el tipo central; `COST_TYPE_GROUP_LABEL` agrupa las secciones en Materiales/MdO/etc. El split de totales también usa las secciones dinámicas.
+- [x] **OT — Origen explícito de revisiones (ADR-015)**: cada revisión nueva nace con uno de tres estados: vacía / desde plantilla / duplicada. `budget_revisions.load_template_id` (migración 011) define el origen. El formulario "Nueva revisión" tiene un selector de modo de 3 opciones; "Desde plantilla" lista las `load_templates` activas; "Duplicar" lista revisiones existentes y copia niveles + tipologías + items. NO se usa "primera plantilla activa" como fallback.
+- [x] **OT — Plantillas de cómputo dinámicas (ADR-014)**: las tarjetas del workspace se renderizan desde `load_template_subcategories` + `catalog_categories` (migración 010), filtradas por `revision.load_template_id`. Si la revisión es legacy (sin template, con items keyed por strings) se usa `defaultComputeSections()` con badge "Legacy". Si la revisión es vacía (sin template, sin items legacy) se muestra estado vacío con instrucciones. `ComputeSection` es el tipo central; `COST_TYPE_GROUP_LABEL` agrupa secciones en Materiales/MdO/etc.
 - [x] **OT ↔ Catálogo/Precios — Carga asistida**: panel "⊕ Desde catálogo" en cada subcategoría del workspace de cómputo.
   - Selector Familia (filtrado por categoría de la sección activa → vínculo por nombre).
   - Selector Ítem (filtrado por familia seleccionada, o por categoría si no hay familia).

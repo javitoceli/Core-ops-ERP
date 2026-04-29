@@ -44,6 +44,7 @@ type Props = {
   items: ManualItemRow[];
   catalogData: CatalogData | null;
   computeSections: ComputeSection[];
+  sectionsOrigin: 'template' | 'legacy_fallback' | 'empty';
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -100,6 +101,7 @@ export default function RevisionWorkspace({
   items,
   catalogData,
   computeSections,
+  sectionsOrigin,
 }: Props) {
   // null = sin selección explícita; la derivación usa el primer elemento disponible
   const [selectedLevelId, setSelectedLevelId] = useState<string | null>(null);
@@ -426,6 +428,7 @@ export default function RevisionWorkspace({
                 locked={revLocked}
                 catalogData={catalogData}
                 computeSections={computeSections}
+                sectionsOrigin={sectionsOrigin}
               />
             </div>
           )}
