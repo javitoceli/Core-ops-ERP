@@ -2,6 +2,8 @@
 
 import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import type { CostType } from '@/types';
+import { COST_TYPES } from '@/lib/constants';
 
 async function getOrgId(supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>, userId: string) {
   const { data } = await supabase
@@ -10,6 +12,107 @@ async function getOrgId(supabase: Awaited<ReturnType<typeof createServerSupabase
     .eq('user_id', userId)
     .maybeSingle();
   return data?.organization_id ?? null;
+}
+
+// ── addRevisionComputeSection ────────────────────────────────────────────────
+// Agrega manualmente una sección a la revisión (categoría real del catálogo).
+// Falla si ya existe una sección con esa categoría (unique constraint en DB).
+
+export async function addRevisionComputeSection(
+  projectId: string,
+  revisionId: string,
+  formData: FormData,
+) {
+  const supabase = await createServerSupabaseClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: 'No autenticado' };
+
+  const orgId = await getOrgId(supabase, user.id);
+  if (!orgId) return { error: 'Sin organización' };
+
+  const { data: revision } = await supabase
+    .from('budget_revisions')
+    .select('id')
+    .eq('id', revisionId)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (!revision) return { error: 'Revisión no encontrada' };
+
+  const categoryId = (formData.get('catalog_category_id') as string)?.trim();
+  if (!categoryId) return { error: 'Categoría requerida' };
+
+  const costType = (formData.get('cost_type') as string) ?? 'material';
+  if (!COST_TYPES.includes(costType as CostType))
+    return { error: 'Tipo de costo inválido' };
+
+  // Verificar que la categoría pertenece a la org
+  const { data: cat } = await supabase
+    .from('catalog_categories')
+    .select('id')
+    .eq('id', categoryId)
+    .eq('organization_id', orgId)
+    .eq('active', true)
+    .maybeSingle();
+  if (!cat) return { error: 'Categoría no encontrada o inactiva' };
+
+  // display_order = max + 1
+  const { data: last } = await supabase
+    .from('budget_revision_compute_sections')
+    .select('display_order')
+    .eq('revision_id', revisionId)
+    .order('display_order', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const { error } = await supabase
+    .from('budget_revision_compute_sections')
+    .insert({
+      organization_id: orgId,
+      revision_id: revisionId,
+      catalog_category_id: categoryId,
+      cost_type: costType,
+      display_order: last ? last.display_order + 1 : 0,
+    });
+
+  if (error) {
+    if (error.code === '23505')
+      return { error: 'Esa categoría ya está agregada a la revisión' };
+    return { error: error.message };
+  }
+
+  revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
+  return { success: true };
+}
+
+// ── removeRevisionComputeSection ─────────────────────────────────────────────
+// Quita una sección de la revisión. Los items con subcategory_key igual a la
+// categoría quedan huérfanos (visibles en _unclassified).
+
+export async function removeRevisionComputeSection(
+  projectId: string,
+  revisionId: string,
+  sectionId: string,
+) {
+  const supabase = await createServerSupabaseClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: 'No autenticado' };
+
+  const orgId = await getOrgId(supabase, user.id);
+  if (!orgId) return { error: 'Sin organización' };
+
+  const { error } = await supabase
+    .from('budget_revision_compute_sections')
+    .delete()
+    .eq('id', sectionId)
+    .eq('revision_id', revisionId)
+    .eq('organization_id', orgId);
+
+  if (error) return { error: error.message };
+
+  revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
+  return { success: true };
 }
 
 export async function createLevel(
