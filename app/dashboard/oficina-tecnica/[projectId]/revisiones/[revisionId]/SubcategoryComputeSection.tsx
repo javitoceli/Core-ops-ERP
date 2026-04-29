@@ -3,6 +3,56 @@
 import { useId, useState, useTransition } from 'react';
 import { createBudgetItem, updateBudgetItem, deleteBudgetItem } from './actions';
 
+// ── Types exported for parent components ─────────────────────────────────────
+
+export type BestPriceEntry = {
+  id: string; net_price: number | null; brand: string | null;
+  currency: string; usd_rate: number | null; price_date: string;
+};
+
+export type CatalogData = {
+  families:   { id: string; code: string; name: string }[];
+  items:      { id: string; designation: string; family_id: string | null; unit_id: string | null }[];
+  unitMap:    Record<string, string>;       // unit_id → symbol
+  bestPrices: Record<string, BestPriceEntry>; // catalog_item_id → best price
+};
+
+// ── Price status helpers ──────────────────────────────────────────────────────
+
+type PriceStatus = 'sin_precio' | 'actualizado' | 'a_revisar' | 'vencido';
+
+const STATUS_LABEL: Record<PriceStatus, string> = {
+  sin_precio: 'Sin precio', actualizado: 'Actualizado',
+  a_revisar: 'A revisar', vencido: 'Vencido',
+};
+const STATUS_STYLE: Record<PriceStatus, string> = {
+  sin_precio:  'text-gray-400 bg-gray-100 border-gray-200',
+  actualizado: 'text-emerald-700 bg-emerald-50 border-emerald-200',
+  a_revisar:   'text-amber-700 bg-amber-50 border-amber-200',
+  vencido:     'text-red-700 bg-red-50 border-red-200',
+};
+
+function comparableArs(p: BestPriceEntry | undefined): number | null {
+  if (!p) return null;
+  if (p.currency === 'ARS') return p.net_price;
+  if (p.currency === 'USD' && p.usd_rate && p.net_price !== null) return p.net_price * p.usd_rate;
+  return null;
+}
+
+function calcPriceStatus(p: BestPriceEntry | undefined): PriceStatus {
+  if (!p || comparableArs(p) === null) return 'sin_precio';
+  const days = Math.floor(
+    (Date.now() - new Date(p.price_date + 'T12:00:00').getTime()) / 86_400_000,
+  );
+  if (days <= 30) return 'actualizado';
+  if (days <= 60) return 'a_revisar';
+  return 'vencido';
+}
+
+// CSS shorthands for the assisted form (compact)
+const IN_S  = 'w-full rounded border border-gray-300 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400';
+const SEL_S = 'w-full rounded border border-gray-300 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400 bg-white';
+
 export type ManualItemRow = {
   id: string;
   typology_id: string;
@@ -54,6 +104,7 @@ export default function SubcategoryComputeSection({
   levelMultiplier,
   typologyMultiplier,
   locked,
+  catalogData,
 }: {
   subcategoryKey: string;
   subcategoryLabel: string;
@@ -64,6 +115,7 @@ export default function SubcategoryComputeSection({
   levelMultiplier: number;
   typologyMultiplier: number;
   locked: boolean;
+  catalogData: CatalogData | null;
 }) {
   const formId = useId();
   const editFormId = useId();
@@ -74,6 +126,51 @@ export default function SubcategoryComputeSection({
   const [editError, setEditError] = useState<string | null>(null);
   const [editPending, startEditTransition] = useTransition();
   const [deletePending, startDeleteTransition] = useTransition();
+
+  // ── Carga asistida desde catálogo ─────────────────────────────────────────
+  const [mode,      setMode]      = useState<'manual' | 'assisted'>('manual');
+  const [asstFamId, setAsstFamId] = useState('');
+  const [asstItemId, setAsstItemId] = useState('');
+  const [asstQty,   setAsstQty]   = useState('1');
+  const [asstNotes, setAsstNotes] = useState('');
+  const [asstError, setAsstError] = useState<string | null>(null);
+
+  function handleAssistedAdd() {
+    setAsstError(null);
+    const item = catalogData?.items.find((i) => i.id === asstItemId);
+    if (!item) { setAsstError('Seleccioná un ítem del catálogo'); return; }
+    const fam = catalogData?.families.find((f) => f.id === asstFamId);
+    const bp  = catalogData?.bestPrices[asstItemId];
+    const sym = item.unit_id ? (catalogData?.unitMap[item.unit_id] ?? '') : '';
+    const ars = comparableArs(bp);
+
+    const fd = new FormData();
+    fd.set('free_description', item.designation);
+    fd.set('family_code',      fam?.code ?? '');
+    fd.set('brand',            bp?.brand ?? '');
+    fd.set('unit_symbol',      sym);
+    fd.set('quantity_base',    asstQty || '1');
+    fd.set('unit_price',       ars !== null ? String(Math.round(ars)) : '0');
+    fd.set('notes',            asstNotes);
+    fd.set('catalog_item_id',  item.id);
+    if (bp?.id) fd.set('supplier_price_id', bp.id);
+
+    startTransition(async () => {
+      const result = await createBudgetItem(projectId, revisionId, typologyId, subcategoryKey, fd);
+      if (result.error) setAsstError(result.error);
+      else { setAsstItemId(''); setAsstQty('1'); setAsstNotes(''); }
+    });
+  }
+
+  // ── Derived values for assisted panel ────────────────────────────────────────
+  const asstSelItem       = catalogData?.items.find((i) => i.id === asstItemId) ?? null;
+  const asstBp            = asstSelItem ? catalogData?.bestPrices[asstSelItem.id] : undefined;
+  const asstStatus        = calcPriceStatus(asstBp);
+  const asstArsPrice      = comparableArs(asstBp);
+  const asstUnitSym       = asstSelItem?.unit_id ? (catalogData?.unitMap[asstSelItem.unit_id] ?? '') : '';
+  const asstFilteredItems = asstFamId
+    ? (catalogData?.items.filter((i) => i.family_id === asstFamId) ?? [])
+    : (catalogData?.items ?? []);
 
   const totalMultiplier = levelMultiplier * typologyMultiplier;
 
@@ -137,6 +234,102 @@ export default function SubcategoryComputeSection({
 
       {open && (
         <div className="bg-white border-t border-gray-200">
+          {/* Mode toggle tabs */}
+          {catalogData && !locked && (
+            <div className="flex border-b border-gray-100 text-[10px]">
+              <button type="button" onClick={() => setMode('manual')}
+                className={`px-3 py-1.5 transition-colors ${mode === 'manual' ? 'font-semibold text-gray-900 bg-white border-b-2 border-gray-700' : 'text-gray-500 bg-gray-50 hover:text-gray-700'}`}>
+                Manual
+              </button>
+              <button type="button" onClick={() => setMode('assisted')}
+                className={`px-3 py-1.5 transition-colors ${mode === 'assisted' ? 'font-semibold text-gray-900 bg-white border-b-2 border-gray-700' : 'text-gray-500 bg-gray-50 hover:text-gray-700'}`}>
+                ⊕ Desde catálogo
+              </button>
+            </div>
+          )}
+
+          {/* Assisted panel */}
+          {mode === 'assisted' && catalogData && !locked && (
+            <div className="border-b border-gray-100 bg-sky-50/20 px-3 py-3 space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] text-gray-500 mb-0.5">Familia</label>
+                  <select value={asstFamId}
+                    onChange={(e) => { setAsstFamId(e.target.value); setAsstItemId(''); }}
+                    className={SEL_S}>
+                    <option value="">Todas</option>
+                    {catalogData.families.map((f) => (
+                      <option key={f.id} value={f.id}>{f.code} — {f.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] text-gray-500 mb-0.5">Ítem *</label>
+                  <select value={asstItemId} onChange={(e) => setAsstItemId(e.target.value)} className={SEL_S}>
+                    <option value="">Seleccionar…</option>
+                    {asstFilteredItems.map((i) => (
+                      <option key={i.id} value={i.id}>{i.designation}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {asstSelItem && (
+                <div className="rounded border border-gray-200 bg-white px-3 py-2 text-[10px] space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-gray-900 flex-1">{asstSelItem.designation}</span>
+                    <span className={`rounded border px-1.5 py-0.5 font-medium ${STATUS_STYLE[asstStatus]}`}>
+                      {STATUS_LABEL[asstStatus]}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-4 text-gray-500">
+                    {asstUnitSym && <span>Unidad: <span className="text-gray-700">{asstUnitSym}</span></span>}
+                    {asstBp?.brand && <span>Marca: <span className="text-gray-700">{asstBp.brand}</span></span>}
+                    {asstArsPrice !== null && (
+                      <span>
+                        Precio:{' '}
+                        <span className="font-mono text-gray-900">
+                          $ {Math.round(asstArsPrice).toLocaleString('es-AR')}
+                        </span>
+                        {asstBp?.currency === 'USD' && asstBp.net_price !== null && (
+                          <span className="ml-1 text-gray-400">
+                            (USD {Math.round(asstBp.net_price).toLocaleString('es-AR')})
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </div>
+                  {(asstStatus === 'a_revisar' || asstStatus === 'vencido') && (
+                    <p className="text-amber-600">⚠ Precio desactualizado — verificar antes de cerrar revisión.</p>
+                  )}
+                  {asstStatus === 'sin_precio' && (
+                    <p className="text-gray-400 italic">Sin precio registrado en Compras A.</p>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] text-gray-500 mb-0.5">Cantidad</label>
+                  <input type="text" inputMode="decimal" value={asstQty}
+                    onChange={(e) => setAsstQty(e.target.value)} className={IN_S} />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-gray-500 mb-0.5">Observación</label>
+                  <input type="text" maxLength={300} value={asstNotes}
+                    onChange={(e) => setAsstNotes(e.target.value)} className={IN_S} />
+                </div>
+              </div>
+
+              {asstError && <p className="text-[10px] text-red-600">{asstError}</p>}
+
+              <button type="button" onClick={handleAssistedAdd} disabled={isPending}
+                className="rounded-md bg-sky-700 px-3 py-1 text-xs font-medium text-white hover:bg-sky-600 disabled:opacity-50 transition-colors">
+                {isPending ? 'Agregando…' : '+ Agregar desde catálogo'}
+              </button>
+            </div>
+          )}
+
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
@@ -266,6 +459,7 @@ export default function SubcategoryComputeSection({
                 )}
 
                 {/* Fila de carga manual (inputs asociados al form via attribute `form`) */}
+                {mode === 'manual' && !locked && (
                 <tr className="border-t border-gray-200 bg-gray-50">
                   <td className="px-2 py-1.5">
                     <input
@@ -343,26 +537,29 @@ export default function SubcategoryComputeSection({
                   </td>
                   <td className="px-2 py-1.5" />
                 </tr>
+                )}
               </tbody>
             </table>
           </div>
 
-          <form
-            id={formId}
-            onSubmit={handleSubmit}
-            className="flex items-center justify-between gap-3 border-t border-gray-100 px-3 py-2"
-          >
-            <p className="text-xs text-red-600 truncate">{error || ''}</p>
-            {!locked && (
-              <button
-                type="submit"
-                disabled={isPending}
-                className="shrink-0 rounded-md bg-gray-800 px-3 py-1 text-xs font-medium text-white hover:bg-gray-700 disabled:opacity-50 transition-colors"
-              >
-                {isPending ? 'Guardando…' : '+ Agregar ítem'}
-              </button>
-            )}
-          </form>
+          {mode === 'manual' && (
+            <form
+              id={formId}
+              onSubmit={handleSubmit}
+              className="flex items-center justify-between gap-3 border-t border-gray-100 px-3 py-2"
+            >
+              <p className="text-xs text-red-600 truncate">{error || ''}</p>
+              {!locked && (
+                <button
+                  type="submit"
+                  disabled={isPending}
+                  className="shrink-0 rounded-md bg-gray-800 px-3 py-1 text-xs font-medium text-white hover:bg-gray-700 disabled:opacity-50 transition-colors"
+                >
+                  {isPending ? 'Guardando…' : '+ Agregar ítem'}
+                </button>
+              )}
+            </form>
+          )}
 
           {/* Formulario oculto para edición de ítem existente */}
           <form id={editFormId} onSubmit={handleEditSubmit} className="hidden" />

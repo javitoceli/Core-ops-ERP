@@ -1,7 +1,7 @@
 'use client';
 
 import { COMPUTE_TEMPLATE_DEFAULT } from '@/lib/constants';
-import SubcategoryComputeSection, { type ManualItemRow } from './SubcategoryComputeSection';
+import SubcategoryComputeSection, { type ManualItemRow, type CatalogData } from './SubcategoryComputeSection';
 
 type Props = {
   projectId: string;
@@ -11,6 +11,7 @@ type Props = {
   typologyMultiplier: number;
   items: ManualItemRow[];
   locked: boolean;
+  catalogData: CatalogData | null;
 };
 
 export default function TypologyComputeBlock({
@@ -21,6 +22,7 @@ export default function TypologyComputeBlock({
   typologyMultiplier,
   items,
   locked,
+  catalogData,
 }: Props) {
   // Agrupar items por subcategory_key (ítems sin key quedan fuera de la plantilla actual)
   const itemsBySubKey: Record<string, ManualItemRow[]> = {};
@@ -52,6 +54,7 @@ export default function TypologyComputeBlock({
                   levelMultiplier={levelMultiplier}
                   typologyMultiplier={typologyMultiplier}
                   locked={locked}
+                  catalogData={catalogData}
                 />
               ))}
             </div>

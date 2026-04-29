@@ -58,10 +58,9 @@ function calcStatus(prices: Price[]): PriceStatus {
 
 function fmtPrice(n: number | null, currency = 'ARS'): string {
   if (n === null) return '—';
-  return `${currency} ${n.toLocaleString('es-AR', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  const rounded = Math.round(n);
+  if (currency === 'ARS') return `$ ${rounded.toLocaleString('es-AR')}`;
+  return `${currency} ${rounded.toLocaleString('es-AR')}`;
 }
 
 function fmtDate(d: string): string {
@@ -78,15 +77,13 @@ function comparableArs(p: Price): number | null {
   return null;
 }
 
-/** Muestra el mejor precio siempre en ARS. Si es USD, agrega "(USD)" como aclaración. */
+/** Línea principal del mejor precio, siempre en ARS. */
 function fmtBestPrice(best: Price | undefined): string {
   if (!best) return '—';
   if (best.currency === 'ARS') return fmtPrice(best.net_price, 'ARS');
   const ars = comparableArs(best);
-  if (ars !== null) {
-    return `$ ${ars.toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} (USD)`;
-  }
-  return fmtPrice(best.net_price, best.currency); // USD sin cotización: mostrar tal cual
+  if (ars !== null) return `$ ${Math.round(ars).toLocaleString('es-AR')}`;
+  return fmtPrice(best.net_price, best.currency); // USD sin cotización
 }
 
 // ── Shared CSS ────────────────────────────────────────────────────────────────
@@ -541,7 +538,12 @@ function SearchSection({
                       {best?.brand ?? '—'}
                     </td>
                     <td className="px-3 py-2 font-mono font-medium text-gray-900 whitespace-nowrap">
-                      {fmtBestPrice(best)}
+                      <div>{fmtBestPrice(best)}</div>
+                      {best?.currency === 'USD' && best.net_price !== null && (
+                        <div className="text-[10px] text-gray-400 font-normal">
+                          USD {Math.round(best.net_price).toLocaleString('es-AR')}
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-2 text-gray-600 whitespace-nowrap">
                       {best?.supplier_id ? (supMap[best.supplier_id] ?? '—') : (best ? 'Sin prov.' : '—')}
@@ -678,7 +680,12 @@ function ItemsSection({
                         {best?.brand ?? '—'}
                       </td>
                       <td className="px-3 py-2 font-mono font-medium text-gray-900 whitespace-nowrap">
-                        {fmtBestPrice(best)}
+                        <div>{fmtBestPrice(best)}</div>
+                        {best?.currency === 'USD' && best.net_price !== null && (
+                          <div className="text-[10px] text-gray-400 font-normal">
+                            USD {Math.round(best.net_price).toLocaleString('es-AR')}
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-2 text-gray-600 whitespace-nowrap">
                         {best?.supplier_id

@@ -88,10 +88,12 @@ export async function createBudgetItem(
   const free_description = (formData.get('free_description') as string)?.trim();
   if (!free_description) return { error: 'La designación es obligatoria' };
 
-  const family_code = (formData.get('family_code') as string)?.trim() || null;
-  const brand = (formData.get('brand') as string)?.trim() || null;
-  const unit_symbol = (formData.get('unit_symbol') as string)?.trim() || null;
-  const notes = (formData.get('notes') as string)?.trim() || null;
+  const family_code       = (formData.get('family_code')       as string)?.trim() || null;
+  const brand             = (formData.get('brand')             as string)?.trim() || null;
+  const unit_symbol       = (formData.get('unit_symbol')       as string)?.trim() || null;
+  const notes             = (formData.get('notes')             as string)?.trim() || null;
+  const catalog_item_id   = (formData.get('catalog_item_id')   as string)?.trim() || null;
+  const supplier_price_id = (formData.get('supplier_price_id') as string)?.trim() || null;
 
   const quantity_base = parseFloat(formData.get('quantity_base') as string) || 0;
   const unit_price_raw = formData.get('unit_price') as string | null;
@@ -118,6 +120,8 @@ export async function createBudgetItem(
     quantity_base,
     unit_price,
     notes,
+    catalog_item_id,
+    supplier_price_id,
     display_order: last !== null ? last.display_order + 1 : 0,
   });
 
