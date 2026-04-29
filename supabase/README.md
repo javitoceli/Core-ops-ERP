@@ -16,7 +16,9 @@ supabase/
     ├── 005_manual_budget_items.sql
     ├── 006_supplier_prices_notes.sql
     ├── 007_fix_minprice_trigger.sql
-    └── 008_usd_rate.sql
+    ├── 008_usd_rate.sql
+    ├── 009_budget_items_price_link.sql
+    └── 010_compute_template_categories.sql
 ```
 
 ## Migración 001 — Esquema inicial
@@ -183,11 +185,37 @@ end if;
 
 **Resultado:** ARS 47.000 vs USD 51 con cotización 1.450 → comparable_ars = 73.950 → gana ARS 47.000 ✓
 
+## Migración 009 — Vínculo precio elegido en ítems de cómputo
+
+`009_budget_items_price_link.sql` agrega `supplier_price_id uuid references supplier_prices(id) on delete set null` a `budget_items`.
+
+Permite rastrear cuál precio de Compras A se usó al cargar un ítem desde catálogo al workspace de cómputo. Campo nullable: ítems cargados manualmente no tienen precio de referencia.
+
+## Migración 010 — Plantillas de cómputo basadas en categorías
+
+`010_compute_template_categories.sql` alinea `load_template_subcategories` con las categorías del Catálogo (ADR-014: Categoría = tarjeta/sección de cómputo).
+
+**Cambios en schema:**
+- `load_template_subcategories.category_id uuid` (nullable FK → `catalog_categories`) — vínculo directo sin pasar por subcategorías internas
+- `load_template_subcategories.cost_type cost_type default 'material'` — clasifica secciones para split Materiales/MdO
+- `load_template_subcategories.subcategory_id` pasa a ser nullable (backward compat)
+- Partial unique indexes reemplazan el unique constraint original
+
+**Función semilla:**
+```sql
+-- Crea 8 categorías IEC + plantilla "IEC Eléctrico Estándar" para una org
+SELECT create_default_iec_template('<uuid-de-org>');
+```
+
+Idempotente (ON CONFLICT DO NOTHING). Categorías creadas: Canalización, Cables, Módulos, Cajas de Paso, Artefactos, Tableros y Protecciones, Protección Atmosférica / PAT, Mano de Obra.
+
+Invocar una vez por org después de `bootstrap_user_setup`. Antes de tener esta función, el workspace de OT usa `COMPUTE_TEMPLATE_DEFAULT` como fallback.
+
 ---
 
 ## Pendiente
 
-- Migración 003+: seeds de configuración (categorías eléctricas, plantilla "Eléctrico estándar", unidades comunes).
+- Seed de configuración: invocar `create_default_iec_template(org_id)` para cada organización existente.
 - Refinamiento de RLS por área (oficina_tecnica vs compras vs gerencia) sobre tablas operativas (`catalog_items`, `supplier_prices`, `projects`, `budget_*`, `pending_catalog_items`).
 - Vista materializada o función SQL para `quantity_total = quantity_base * mult_typology * mult_level` y para totales por revisión.
 - Función SQL `close_revision(revision_id)` que pueble `price_snapshots` atómicamente y mueva la revisión a `emitido`.

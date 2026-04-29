@@ -7,46 +7,69 @@ import type {
   PendingReason,
 } from '@/types';
 
-// ── Plantilla visual de cómputo ──────────────────────────────────────────────
-// Estructura inicial para IEC (electricidad). En el futuro vendrá de
-// load_templates / load_template_subcategories configurables por organización.
+// ── Plantilla de cómputo ──────────────────────────────────────────────────────
+//
+// ComputeSection es la unidad de renderizado en el workspace de OT.
+// En runtime se construye desde load_template_subcategories + catalog_categories.
+// Si la org no tiene plantilla configurada, se usa COMPUTE_TEMPLATE_DEFAULT como
+// fallback (deuda técnica — ver ADR-014).
 
-export type ComputeSubcategoryTemplate = {
-  id: string;
-  label: string;
+export type ComputeSection = {
+  key: string;               // budget_items.subcategory_key; UUID si viene de DB, string si es fallback
+  label: string;             // display label de la tarjeta
+  costType: CostType;        // clasifica para split Materiales / Mano de Obra
+  catalogCategoryId: string | null; // catalog_categories.id (null en fallback)
 };
 
-export type ComputeGroupTemplate = {
-  id: string;
-  label: string;
-  costType: CostType;
-  subcategories: ComputeSubcategoryTemplate[];
+// ── Grupos de display (agrupa ComputeSection por costType) ────────────────────
+export const COST_TYPE_GROUP_LABEL: Partial<Record<CostType, string>> = {
+  material:    'Materiales',
+  labor:       'Mano de Obra',
+  service:     'Servicios',
+  equipment:   'Equipos',
+  subcontract: 'Subcontratos',
 };
 
+// ── Fallback hardcodeado (DEUDA TÉCNICA — ADR-014) ──────────────────────────
+// Usado cuando la org no tiene una load_template en la DB.
+// Eliminar cuando todas las orgs tengan plantilla configurada.
+
+/** @deprecated Usar create_default_iec_template() en Supabase y plantillas dinámicas. */
+export type ComputeSubcategoryTemplate = { id: string; label: string };
+/** @deprecated */
+export type ComputeGroupTemplate = { id: string; label: string; costType: CostType; subcategories: ComputeSubcategoryTemplate[] };
+
+/** @deprecated */
 export const COMPUTE_TEMPLATE_DEFAULT: ComputeGroupTemplate[] = [
   {
-    id: 'materiales',
-    label: 'Materiales',
-    costType: 'material',
+    id: 'materiales', label: 'Materiales', costType: 'material',
     subcategories: [
       { id: 'canalizacion', label: 'Canalización' },
-      { id: 'cables', label: 'Cables' },
-      { id: 'modulos', label: 'Módulos' },
-      { id: 'cajas_paso', label: 'Cajas de Paso' },
-      { id: 'artefactos', label: 'Artefactos' },
-      { id: 'tableros', label: 'Tableros y Protecciones' },
-      { id: 'pat', label: 'Protección Atmosférica / PAT' },
+      { id: 'cables',       label: 'Cables' },
+      { id: 'modulos',      label: 'Módulos' },
+      { id: 'cajas_paso',   label: 'Cajas de Paso' },
+      { id: 'artefactos',   label: 'Artefactos' },
+      { id: 'tableros',     label: 'Tableros y Protecciones' },
+      { id: 'pat',          label: 'Protección Atmosférica / PAT' },
     ],
   },
   {
-    id: 'mano_de_obra',
-    label: 'Mano de Obra',
-    costType: 'labor',
-    subcategories: [
-      { id: 'mano_de_obra', label: 'Mano de Obra' },
-    ],
+    id: 'mano_de_obra', label: 'Mano de Obra', costType: 'labor',
+    subcategories: [{ id: 'mano_de_obra', label: 'Mano de Obra' }],
   },
 ];
+
+/** Convierte COMPUTE_TEMPLATE_DEFAULT al nuevo tipo ComputeSection[]. */
+export function defaultComputeSections(): ComputeSection[] {
+  return COMPUTE_TEMPLATE_DEFAULT.flatMap((group) =>
+    group.subcategories.map((sub) => ({
+      key:               sub.id,
+      label:             sub.label,
+      costType:          group.costType,
+      catalogCategoryId: null,
+    }))
+  );
+}
 
 // ── Enum arrays ──────────────────────────────────────────────────────────────
 

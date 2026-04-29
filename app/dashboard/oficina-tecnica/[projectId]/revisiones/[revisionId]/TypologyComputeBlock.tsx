@@ -1,6 +1,6 @@
 'use client';
 
-import { COMPUTE_TEMPLATE_DEFAULT } from '@/lib/constants';
+import { type ComputeSection, COST_TYPE_GROUP_LABEL } from '@/lib/constants';
 import SubcategoryComputeSection, { type ManualItemRow, type CatalogData } from './SubcategoryComputeSection';
 
 type Props = {
@@ -12,6 +12,7 @@ type Props = {
   items: ManualItemRow[];
   locked: boolean;
   catalogData: CatalogData | null;
+  computeSections: ComputeSection[];
 };
 
 export default function TypologyComputeBlock({
@@ -23,12 +24,36 @@ export default function TypologyComputeBlock({
   items,
   locked,
   catalogData,
+  computeSections,
 }: Props) {
-  // Agrupar items por subcategory_key (ítems sin key quedan fuera de la plantilla actual)
+  // Agrupar items por subcategory_key
   const itemsBySubKey: Record<string, ManualItemRow[]> = {};
   for (const item of items) {
     const k = item.subcategory_key ?? '_unclassified';
     (itemsBySubKey[k] ??= []).push(item);
+  }
+
+  // Agrupar secciones por costType preservando el orden de aparición
+  const groupOrder: string[] = [];
+  const sectionsByGroup: Record<string, ComputeSection[]> = {};
+  for (const sec of computeSections) {
+    if (!sectionsByGroup[sec.costType]) {
+      groupOrder.push(sec.costType);
+      sectionsByGroup[sec.costType] = [];
+    }
+    sectionsByGroup[sec.costType].push(sec);
+  }
+
+  if (computeSections.length === 0) {
+    return (
+      <div className="rounded-lg border border-dashed border-gray-200 py-10 text-center text-sm text-gray-400">
+        Sin plantilla de cómputo configurada.{' '}
+        <span className="text-xs">
+          Creá categorías en Catálogo y ejecutá{' '}
+          <code className="font-mono text-gray-500">create_default_iec_template(org_id)</code> en Supabase.
+        </span>
+      </div>
+    );
   }
 
   return (
@@ -38,28 +63,34 @@ export default function TypologyComputeBlock({
       </p>
 
       <div className="space-y-4">
-        {COMPUTE_TEMPLATE_DEFAULT.map((group) => (
-          <div key={group.id}>
-            <p className="text-xs font-semibold text-gray-600 mb-1.5">{group.label}</p>
-            <div className="space-y-1">
-              {group.subcategories.map((sub) => (
-                <SubcategoryComputeSection
-                  key={sub.id}
-                  subcategoryKey={sub.id}
-                  subcategoryLabel={sub.label}
-                  items={itemsBySubKey[sub.id] ?? []}
-                  projectId={projectId}
-                  revisionId={revisionId}
-                  typologyId={typologyId}
-                  levelMultiplier={levelMultiplier}
-                  typologyMultiplier={typologyMultiplier}
-                  locked={locked}
-                  catalogData={catalogData}
-                />
-              ))}
+        {groupOrder.map((costType) => {
+          const secs = sectionsByGroup[costType];
+          const groupLabel = COST_TYPE_GROUP_LABEL[costType as keyof typeof COST_TYPE_GROUP_LABEL]
+            ?? costType;
+          return (
+            <div key={costType}>
+              <p className="text-xs font-semibold text-gray-600 mb-1.5">{groupLabel}</p>
+              <div className="space-y-1">
+                {secs.map((sec) => (
+                  <SubcategoryComputeSection
+                    key={sec.key}
+                    subcategoryKey={sec.key}
+                    subcategoryLabel={sec.label}
+                    items={itemsBySubKey[sec.key] ?? []}
+                    projectId={projectId}
+                    revisionId={revisionId}
+                    typologyId={typologyId}
+                    levelMultiplier={levelMultiplier}
+                    typologyMultiplier={typologyMultiplier}
+                    locked={locked}
+                    catalogData={catalogData}
+                    catalogCategoryId={sec.catalogCategoryId}
+                  />
+                ))}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
