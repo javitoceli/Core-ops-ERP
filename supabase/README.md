@@ -19,7 +19,8 @@ supabase/
     ├── 008_usd_rate.sql
     ├── 009_budget_items_price_link.sql
     ├── 010_compute_template_categories.sql
-    └── 011_revision_template_link.sql
+    ├── 011_revision_template_link.sql
+    └── 012_revision_compute_sections.sql
 ```
 
 ## Migración 001 — Esquema inicial
@@ -224,6 +225,34 @@ Cada revisión declara su origen de forma explícita:
 Reemplaza el comportamiento incorrecto previo de "primera plantilla activa de la org como fallback global". Ver ADR-015.
 
 Las revisiones existentes pre-migración 011 quedan con `load_template_id = NULL` y son tratadas como legacy en runtime (badge visible).
+
+## Migración 012 — Secciones de cómputo propiedad de la revisión
+
+`012_revision_compute_sections.sql` crea `budget_revision_compute_sections` (ADR-016): cada revisión guarda sus propias secciones de cómputo y NO depende de `load_template_subcategories` para renderizar.
+
+**Tabla creada:**
+
+| Columna | Detalle |
+|---|---|
+| `id` | UUID primary key |
+| `organization_id` | FK org |
+| `revision_id` | FK `budget_revisions` (ON DELETE CASCADE) |
+| `catalog_category_id` | FK `catalog_categories` (ON DELETE RESTRICT) — categoría real |
+| `cost_type` | Enum (material / labor / …) — split visual |
+| `display_order` | Int — preparado para drag-and-drop futuro |
+| `source_template_id` | FK opcional — origen histórico |
+| `source_template_subcategory_id` | FK opcional — origen histórico |
+| `created_at`, `updated_at` | Timestamps |
+
+Unique constraint: `(revision_id, catalog_category_id)` — una sección por categoría.
+
+**RLS:** política dual `is_org_member` lectura/escritura.
+
+**Bloqueo de revisión:** `enforce_revision_lock()` extendida para incluir esta tabla.
+
+**Backfill:** la migración inserta una fila en `budget_revision_compute_sections` por cada `(revision, template_subcategory)` para revisiones que tienen `load_template_id`. Idempotente.
+
+**Implicación:** desde acá, la plantilla queda como molde inicial. Editar el preset, renombrar la categoría o desactivarla no rompe revisiones ya creadas. Trazabilidad por `source_template_*`.
 
 ---
 

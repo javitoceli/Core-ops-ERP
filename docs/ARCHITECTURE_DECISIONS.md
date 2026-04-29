@@ -394,3 +394,46 @@ Las entidades del idioma (categorías, familias, ítems del catálogo) no deben 
 - Revisiones legacy siguen funcionando con un indicador visible.
 - El flujo "crear plantilla → asignar a revisión" reemplaza al fallback silencioso.
 - Inmutabilidad post-emisión es una regla de dominio aún no implementada en su totalidad (snapshots completos pendientes).
+
+---
+
+## ADR-016 — Secciones de cómputo propiedad de la revisión
+
+**Estado:** Aceptada
+
+**Contexto:**
+ADR-015 introdujo `budget_revisions.load_template_id` y rendering desde `load_template_subcategories`. Esto creaba un acoplamiento vivo: editar el preset alteraba revisiones ya creadas, lo cual rompe la inmutabilidad esperada de un presupuesto. Una revisión es un instrumento contractual; su estructura visible no debe cambiar bajo los pies del usuario.
+
+**Decisiones:**
+
+### 1. Nueva tabla `budget_revision_compute_sections`
+Cada revisión guarda sus propias secciones de cómputo (migración 012). Columnas mínimas:
+- `revision_id` → FK a `budget_revisions`
+- `catalog_category_id` → FK a `catalog_categories` (categoría real)
+- `cost_type` → para split visual
+- `display_order` → orden de las tarjetas (preparado para drag-and-drop futuro)
+- `source_template_id`, `source_template_subcategory_id` → metadata histórica del origen
+- Unique `(revision_id, catalog_category_id)` — una sección por categoría por revisión
+
+### 2. Plantilla = molde inicial, no fuente viva
+- **Crear vacía** → 0 secciones
+- **Crear desde plantilla** → la acción copia `load_template_subcategories` como filas en `budget_revision_compute_sections`. La revisión guarda `load_template_id` solo como metadata de origen
+- **Duplicar revisión** → copia las secciones de la fuente
+
+Editar el preset NO modifica revisiones ya creadas. Tampoco renombrar la categoría del catálogo: las tarjetas siguen mostrando el último nombre que el catálogo tenga (porque la sección referencia `catalog_category_id`, no se snapshotea el nombre). Si en el futuro se requiere snapshot de nombres, se agrega como columna.
+
+### 3. Render usa SIEMPRE las secciones propias
+`[revisionId]/page.tsx` carga `budget_revision_compute_sections` con join a `catalog_categories`. NO consulta `load_template_subcategories` para renderizar.
+
+### 4. Agregar sección manualmente
+La revisión expone una acción simple "+ Agregar sección" que toma una `catalog_category` activa y un `cost_type`. Inserta en `budget_revision_compute_sections`. Útil para revisiones vacías o para extender una creada desde plantilla.
+
+### 5. Fallback legacy se mantiene
+Revisiones pre-migración 012 con items keyed por strings (`'canalizacion'`, `'cables'`…) y sin filas en `budget_revision_compute_sections` siguen usando `defaultComputeSections()` con badge "Legacy — plantilla no asignada". Migración 012 hace backfill solo para revisiones que tienen `load_template_id`; las revisiones legacy permanecen como están.
+
+**Consecuencias:**
+- Inmutabilidad: editar el preset, renombrar la categoría o desactivarla no rompe revisiones ya creadas.
+- Trazabilidad: `source_template_*` permite saber de dónde vino cada sección.
+- Costo: una sección extra por categoría en cada revisión. Aceptable.
+- Pendiente: editor completo de presets en Catálogo (pestaña futura "Plantillas / Presets" para armar presets con categorías reales + cost_type + display_order).
+- Pendiente: drag-and-drop sobre `display_order` (la columna está lista, falta UI).

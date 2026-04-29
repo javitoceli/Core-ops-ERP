@@ -137,6 +137,32 @@ export async function createRevisionFromTemplate(
 
   if (error) return { error: error.message };
 
+  // Copiar secciones del preset a la revisión (snapshot del molde inicial).
+  // Desde acá la revisión es dueña de sus secciones — editar el preset NO
+  // modificará esta revisión.
+  const { data: tplSecs } = await supabase
+    .from('load_template_subcategories')
+    .select('id, category_id, cost_type, display_order')
+    .eq('template_id', templateId)
+    .not('category_id', 'is', null)
+    .order('display_order');
+
+  if (tplSecs && tplSecs.length > 0) {
+    const sectionRows = tplSecs.map((s) => ({
+      organization_id: orgId,
+      revision_id: inserted.id,
+      catalog_category_id: s.category_id as string,
+      cost_type: s.cost_type,
+      display_order: s.display_order,
+      source_template_id: templateId,
+      source_template_subcategory_id: s.id,
+    }));
+    const { error: secErr } = await supabase
+      .from('budget_revision_compute_sections')
+      .insert(sectionRows);
+    if (secErr) return { error: secErr.message };
+  }
+
   revalidatePath(`/dashboard/oficina-tecnica/${projectId}`);
   return { success: true, revisionId: inserted.id };
 }
@@ -190,7 +216,30 @@ export async function createRevisionDuplicate(
     .single();
   if (revErr || !newRev) return { error: revErr?.message ?? 'Error al crear revisión' };
 
-  // 2. Copiar niveles
+  // 2. Copiar secciones de cómputo de la revisión fuente
+  const { data: srcSections } = await supabase
+    .from('budget_revision_compute_sections')
+    .select('catalog_category_id, cost_type, display_order, source_template_id, source_template_subcategory_id')
+    .eq('revision_id', sourceRevisionId)
+    .order('display_order');
+
+  if (srcSections && srcSections.length > 0) {
+    const sectionRows = srcSections.map((s) => ({
+      organization_id: orgId,
+      revision_id: newRev.id,
+      catalog_category_id: s.catalog_category_id,
+      cost_type: s.cost_type,
+      display_order: s.display_order,
+      source_template_id: s.source_template_id,
+      source_template_subcategory_id: s.source_template_subcategory_id,
+    }));
+    const { error: secErr } = await supabase
+      .from('budget_revision_compute_sections')
+      .insert(sectionRows);
+    if (secErr) return { error: secErr.message };
+  }
+
+  // 3. Copiar niveles
   const { data: srcLevels } = await supabase
     .from('budget_levels')
     .select('id, name, description, multiplier, display_order')
@@ -215,7 +264,7 @@ export async function createRevisionDuplicate(
     levelMap[lvl.id] = newLvl.id;
   }
 
-  // 3. Copiar tipologías (mapeando level_id)
+  // 4. Copiar tipologías (mapeando level_id)
   const oldLevelIds = Object.keys(levelMap);
   const typMap: Record<string, string> = {};
   if (oldLevelIds.length > 0) {
@@ -244,7 +293,7 @@ export async function createRevisionDuplicate(
     }
   }
 
-  // 4. Copiar budget_items (mapeando typology_id)
+  // 5. Copiar budget_items (mapeando typology_id)
   const oldTypIds = Object.keys(typMap);
   if (oldTypIds.length > 0) {
     const { data: srcItems } = await supabase

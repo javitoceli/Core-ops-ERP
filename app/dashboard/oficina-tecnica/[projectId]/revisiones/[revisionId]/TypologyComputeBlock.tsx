@@ -2,6 +2,7 @@
 
 import { type ComputeSection, COST_TYPE_GROUP_LABEL } from '@/lib/constants';
 import SubcategoryComputeSection, { type ManualItemRow, type CatalogData } from './SubcategoryComputeSection';
+import AddSectionForm from './AddSectionForm';
 
 type Props = {
   projectId: string;
@@ -13,7 +14,7 @@ type Props = {
   locked: boolean;
   catalogData: CatalogData | null;
   computeSections: ComputeSection[];
-  sectionsOrigin: 'template' | 'legacy_fallback' | 'empty';
+  sectionsOrigin: 'owned' | 'legacy_fallback' | 'empty';
 };
 
 export default function TypologyComputeBlock({
@@ -46,15 +47,29 @@ export default function TypologyComputeBlock({
     sectionsByGroup[sec.costType].push(sec);
   }
 
+  const usedCategoryIds = new Set(
+    computeSections.map((s) => s.catalogCategoryId).filter((id): id is string => !!id),
+  );
+  const availableCategories = catalogData?.categories ?? [];
+
   if (computeSections.length === 0) {
-    // sectionsOrigin === 'empty' → revisión sin plantilla declarada
+    // sectionsOrigin === 'empty' → revisión sin secciones declaradas
     return (
-      <div className="rounded-lg border border-dashed border-gray-200 px-6 py-10 text-center text-sm text-gray-500">
-        <p className="font-medium text-gray-700">Esta revisión no tiene secciones de cómputo.</p>
-        <p className="mt-2 text-xs text-gray-500 max-w-md mx-auto">
-          Esta revisión nació vacía (sin plantilla). Para agregar secciones podés{' '}
-          duplicar una revisión existente o crear una nueva revisión eligiendo una plantilla.
-        </p>
+      <div className="space-y-3">
+        <div className="rounded-lg border border-dashed border-gray-200 px-6 py-8 text-center text-sm text-gray-500">
+          <p className="font-medium text-gray-700">Esta revisión no tiene secciones de cómputo.</p>
+          <p className="mt-2 text-xs text-gray-500 max-w-md mx-auto">
+            Podés agregar una sección desde una categoría del Catálogo, o duplicar
+            una revisión existente para heredar sus secciones.
+          </p>
+        </div>
+        <AddSectionForm
+          projectId={projectId}
+          revisionId={revisionId}
+          categories={availableCategories}
+          usedCategoryIds={usedCategoryIds}
+          locked={locked}
+        />
       </div>
     );
   }
@@ -69,6 +84,17 @@ export default function TypologyComputeBlock({
           <span className="text-[10px] font-medium border rounded px-1.5 py-0.5 text-amber-700 bg-amber-50 border-amber-200">
             Legacy — plantilla no asignada
           </span>
+        )}
+        {sectionsOrigin !== 'legacy_fallback' && (
+          <div className="ml-auto">
+            <AddSectionForm
+              projectId={projectId}
+              revisionId={revisionId}
+              categories={availableCategories}
+              usedCategoryIds={usedCategoryIds}
+              locked={locked}
+            />
+          </div>
         )}
       </div>
 

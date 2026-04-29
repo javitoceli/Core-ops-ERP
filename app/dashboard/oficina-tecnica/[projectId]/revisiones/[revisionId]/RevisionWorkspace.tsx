@@ -44,7 +44,7 @@ type Props = {
   items: ManualItemRow[];
   catalogData: CatalogData | null;
   computeSections: ComputeSection[];
-  sectionsOrigin: 'template' | 'legacy_fallback' | 'empty';
+  sectionsOrigin: 'owned' | 'legacy_fallback' | 'empty';
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

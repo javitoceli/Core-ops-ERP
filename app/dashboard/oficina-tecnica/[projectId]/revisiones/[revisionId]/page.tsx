@@ -63,34 +63,9 @@ export default async function RevisionComputePage({
 
   if (!project) notFound();
 
-  // Template: solo si la revisión declara load_template_id.
-  // Sin id explícito NO se usa "primera plantilla activa" — cada revisión
-  // declara su origen (vacía / desde plantilla / duplicada).
-  type TemplateRow = {
-    id: string;
-    name: string;
-    load_template_subcategories: {
-      id: string;
-      category_id: string | null;
-      cost_type: string;
-      display_order: number;
-      catalog_categories: { id: string; name: string } | null;
-    }[];
-  };
-
-  let templateRow: TemplateRow | null = null;
-  if (revision.load_template_id) {
-    const { data: tplData } = await supabase
-      .from('load_templates')
-      .select('id, name, load_template_subcategories(id, category_id, cost_type, display_order, catalog_categories(id, name))')
-      .eq('id', revision.load_template_id)
-      .eq('organization_id', orgId)
-      .maybeSingle();
-    templateRow = tplData as TemplateRow | null;
-  }
-
   const [
     { data: levelsRaw },
+    { data: revisionSectionsRaw },
     { data: categoriesRaw },
     { data: familiesRaw },
     { data: catalogItemsRaw },
@@ -100,6 +75,13 @@ export default async function RevisionComputePage({
     supabase
       .from('budget_levels')
       .select('id, name, description, multiplier, display_order, budget_typologies(id, name, description, multiplier, display_order)')
+      .eq('revision_id', revisionId)
+      .order('display_order', { ascending: true }),
+    // Secciones de cómputo propias de la revisión (ADR-016).
+    // Las tarjetas se renderizan SIEMPRE desde acá, no desde la plantilla viva.
+    supabase
+      .from('budget_revision_compute_sections')
+      .select('id, catalog_category_id, cost_type, display_order, catalog_categories(id, name)')
       .eq('revision_id', revisionId)
       .order('display_order', { ascending: true }),
     supabase
@@ -151,10 +133,21 @@ export default async function RevisionComputePage({
   }
 
   // ── Build ComputeSections ────────────────────────────────────────────────────
-  // Reglas (ADR-014, ADR-015):
-  //  · Si la revisión tiene load_template_id → secciones vienen de DB.
-  //  · Si no → revisión vacía (sin tarjetas) o legacy (con items keyed por strings).
-  //  · Solo las legacy usan defaultComputeSections() como fallback explícito.
+  // Reglas (ADR-016):
+  //  · Cada revisión tiene SUS PROPIAS secciones en budget_revision_compute_sections.
+  //  · Si hay filas → render desde ahí (no desde load_template_subcategories).
+  //  · Si no hay filas y los items tienen subcategory_key legacy → fallback hardcodeado.
+  //  · Si no hay filas y no hay items legacy → estado vacío.
+  //  · La plantilla queda como metadata histórica en revision.load_template_id.
+
+  type RawRevSection = {
+    id: string;
+    catalog_category_id: string;
+    cost_type: string;
+    display_order: number;
+    catalog_categories: { id: string; name: string } | { id: string; name: string }[] | null;
+  };
+  const revSections = (revisionSectionsRaw ?? []) as unknown as RawRevSection[];
 
   const LEGACY_KEYS = new Set([
     'canalizacion', 'cables', 'modulos', 'cajas_paso',
@@ -165,25 +158,25 @@ export default async function RevisionComputePage({
   );
 
   let computeSections: ComputeSection[];
-  let sectionsOrigin: 'template' | 'legacy_fallback' | 'empty';
+  let sectionsOrigin: 'owned' | 'legacy_fallback' | 'empty';
 
-  if (templateRow?.load_template_subcategories?.length) {
-    computeSections = templateRow.load_template_subcategories
-      .filter((s) => s.category_id !== null)
-      .sort((a, b) => a.display_order - b.display_order)
-      .map((s) => ({
-        key:               s.category_id!,
-        label:             s.catalog_categories?.name ?? s.category_id!,
+  if (revSections.length > 0) {
+    computeSections = revSections.map((s) => {
+      const cat = Array.isArray(s.catalog_categories)
+        ? s.catalog_categories[0]
+        : s.catalog_categories;
+      return {
+        key:               s.catalog_category_id,
+        label:             cat?.name ?? s.catalog_category_id,
         costType:          s.cost_type as ComputeSection['costType'],
-        catalogCategoryId: s.category_id,
-      }));
-    sectionsOrigin = 'template';
-  } else if (!revision.load_template_id && hasLegacyItems) {
-    // Revisión legacy explícitamente: sin plantilla pero con items en formato viejo
+        catalogCategoryId: s.catalog_category_id,
+      };
+    });
+    sectionsOrigin = 'owned';
+  } else if (hasLegacyItems) {
     computeSections = defaultComputeSections();
     sectionsOrigin = 'legacy_fallback';
   } else {
-    // Revisión vacía (nueva sin plantilla y sin items)
     computeSections = [];
     sectionsOrigin = 'empty';
   }
