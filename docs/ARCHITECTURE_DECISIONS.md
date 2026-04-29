@@ -309,3 +309,44 @@ Los precios en USD no son directamente comparables con precios ARS sin una cotiz
 - Compras A opera como base de datos de precios de mercado, no como "precios de obra".
 - La vinculación catálogo → revisión (elección de proveedor/marca por ítem) es trabajo futuro.
 - El campo `price_mode` en `supplier_prices` (`auto` / `forzado`) ya existe en el schema para trazabilidad de precios sobreescritos manualmente.
+
+---
+
+## ADR-014 — Separación de responsabilidades: Catálogo / Compras A / Oficina Técnica
+
+**Estado:** Aceptada
+
+**Contexto:**
+El sistema tiene tres módulos que interactúan con el catálogo de materiales. Sin una distinción clara de responsabilidades, tiende a surgir duplicación (ítems creados desde el catálogo Y desde Compras A) y confusión operativa.
+
+**Decisiones:**
+
+### 1. Catálogo define el idioma, no los datos operativos
+El módulo Catálogo (`/dashboard/catalogo`) es el lugar de configuración estructural. Define:
+- **Categorías**: concepto de alto nivel que equivale a una sección/tarjeta de cómputo (ej: Canalización, Cables, Tableros, Mano de Obra).
+- **Familias / Códigos**: agrupador dentro de una categoría (ej: BPC perforada, Cable unipolar cobre).
+- **Unidades de medida**: símbolo y nombre (m, kg, u, etc.).
+
+El catálogo **no es el lugar para crear ítems operativos**. La pestaña "Ítems del catálogo" se desactiva visualmente; el código se mantiene como referencia pero no se renderiza.
+
+### 2. Compras A crea y mantiene ítems y precios
+Los ítems concretos (designación + unidad + familia + categoría + costo_tipo) se crean y mantienen exclusivamente desde **Compras A** (`/dashboard/compras-a`). Esto incluye:
+- Creación rápida de ítems (carga rápida por lote).
+- Carga y actualización de precios por proveedor (`supplier_prices`).
+- Seguimiento del mejor precio activo (`is_min_price`).
+
+### 3. Oficina Técnica consume el idioma del catálogo
+El workspace de cómputo usa categorías, familias e ítems definidos en los otros módulos:
+- Cada tarjeta de cómputo (template subcategoría) se resuelve automáticamente contra una categoría del catálogo con el mismo nombre.
+- La "carga asistida" (⊕ Desde catálogo) filtra familias e ítems según la categoría de la sección activa.
+- Si una sección del template no encuentra su categoría en el catálogo, muestra todas las familias/ítems como fallback.
+
+### 4. Categorías = tarjetas de cómputo (por nombre)
+El vínculo entre el template estático (`COMPUTE_TEMPLATE_DEFAULT`) y las categorías del catálogo es por **nombre exacto**. Si la organización crea una categoría "Canalización", la sección "Canalización" del template la detecta automáticamente. No hay ID hardcodeado.
+
+Este vínculo por nombre es pragmático para el MVP; en el futuro puede reemplazarse con un ID de plantilla dinámico almacenado en la DB.
+
+**Consecuencias:**
+- El flujo operativo es: Admin crea categorías/familias en Catálogo → Compras carga ítems y precios → Oficina Técnica computa.
+- Catálogo se vuelve más simple (solo estructura); la complejidad operativa está en Compras A.
+- El template de cómputo (`COMPUTE_TEMPLATE_DEFAULT`) queda acoplado a los nombres de categorías del catálogo. Esto es aceptable hasta que se implementen templates configurables (roadmap).

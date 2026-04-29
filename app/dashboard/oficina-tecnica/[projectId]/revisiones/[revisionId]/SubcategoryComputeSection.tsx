@@ -11,10 +11,11 @@ export type BestPriceEntry = {
 };
 
 export type CatalogData = {
+  categories: { id: string; name: string }[];
   families:   { id: string; code: string; name: string }[];
-  items:      { id: string; designation: string; family_id: string | null; unit_id: string | null }[];
-  unitMap:    Record<string, string>;       // unit_id → symbol
-  bestPrices: Record<string, BestPriceEntry>; // catalog_item_id → best price
+  items:      { id: string; designation: string; family_id: string | null; unit_id: string | null; category_id: string | null }[];
+  unitMap:    Record<string, string>;          // unit_id → symbol
+  bestPrices: Record<string, BestPriceEntry>;  // catalog_item_id → best price
 };
 
 // ── Price status helpers ──────────────────────────────────────────────────────
@@ -163,6 +164,22 @@ export default function SubcategoryComputeSection({
   }
 
   // ── Derived values for assisted panel ────────────────────────────────────────
+  // Match this compute section to a catalog category by label name
+  const catalogCategoryId = catalogData?.categories.find((c) => c.name === subcategoryLabel)?.id ?? null;
+
+  // Families that have at least one item in this category (or all if no category match)
+  const familiesInCategory: Set<string> | null = catalogCategoryId
+    ? new Set(
+        (catalogData?.items ?? [])
+          .filter((i) => i.category_id === catalogCategoryId && i.family_id)
+          .map((i) => i.family_id!)
+      )
+    : null;
+
+  const asstFamiliesForSection = familiesInCategory
+    ? (catalogData?.families.filter((f) => familiesInCategory.has(f.id)) ?? [])
+    : (catalogData?.families ?? []);
+
   const asstSelItem       = catalogData?.items.find((i) => i.id === asstItemId) ?? null;
   const asstBp            = asstSelItem ? catalogData?.bestPrices[asstSelItem.id] : undefined;
   const asstStatus        = calcPriceStatus(asstBp);
@@ -170,7 +187,9 @@ export default function SubcategoryComputeSection({
   const asstUnitSym       = asstSelItem?.unit_id ? (catalogData?.unitMap[asstSelItem.unit_id] ?? '') : '';
   const asstFilteredItems = asstFamId
     ? (catalogData?.items.filter((i) => i.family_id === asstFamId) ?? [])
-    : (catalogData?.items ?? []);
+    : catalogCategoryId
+      ? (catalogData?.items.filter((i) => i.category_id === catalogCategoryId) ?? [])
+      : (catalogData?.items ?? []);
 
   const totalMultiplier = levelMultiplier * typologyMultiplier;
 
@@ -258,7 +277,7 @@ export default function SubcategoryComputeSection({
                     onChange={(e) => { setAsstFamId(e.target.value); setAsstItemId(''); }}
                     className={SEL_S}>
                     <option value="">Todas</option>
-                    {catalogData.families.map((f) => (
+                    {asstFamiliesForSection.map((f) => (
                       <option key={f.id} value={f.id}>{f.code} — {f.name}</option>
                     ))}
                   </select>

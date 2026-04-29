@@ -64,6 +64,7 @@ export default async function RevisionComputePage({
 
   const [
     { data: levelsRaw },
+    { data: categoriesRaw },
     { data: familiesRaw },
     { data: catalogItemsRaw },
     { data: unitsRaw },
@@ -75,6 +76,12 @@ export default async function RevisionComputePage({
       .eq('revision_id', revisionId)
       .order('display_order', { ascending: true }),
     supabase
+      .from('catalog_categories')
+      .select('id, name')
+      .eq('organization_id', orgId)
+      .eq('active', true)
+      .order('display_order', { ascending: true }),
+    supabase
       .from('catalog_families')
       .select('id, code, name')
       .eq('organization_id', orgId)
@@ -82,7 +89,7 @@ export default async function RevisionComputePage({
       .order('code', { ascending: true }),
     supabase
       .from('catalog_items')
-      .select('id, designation, family_id, unit_id')
+      .select('id, designation, family_id, unit_id, category_id')
       .eq('organization_id', orgId)
       .order('designation', { ascending: true }),
     supabase
@@ -131,6 +138,7 @@ export default async function RevisionComputePage({
   }
 
   const catalogData: CatalogData = {
+    categories: (categoriesRaw as CatalogData['categories'] | null) ?? [],
     families:   (familiesRaw as CatalogData['families'] | null) ?? [],
     items:      (catalogItemsRaw as CatalogData['items'] | null) ?? [],
     unitMap,
