@@ -88,12 +88,28 @@ export default async function ProjectDetailPage({
 
   if (!project) notFound();
 
-  // Revisiones del proyecto
-  const { data: revisions, error: revError } = await supabase
-    .from('budget_revisions')
-    .select('id, revision_number, name, status, created_at')
-    .eq('project_id', projectId)
-    .order('revision_number', { ascending: false });
+  // Revisiones del proyecto + plantillas activas (en paralelo)
+  const [
+    { data: revisions, error: revError },
+    { data: templates },
+  ] = await Promise.all([
+    supabase
+      .from('budget_revisions')
+      .select('id, revision_number, name, status, created_at')
+      .eq('project_id', projectId)
+      .order('revision_number', { ascending: false }),
+    supabase
+      .from('load_templates')
+      .select('id, name')
+      .eq('organization_id', membership.organization_id)
+      .eq('active', true)
+      .order('name', { ascending: true }),
+  ]);
+
+  const templateList   = (templates  ?? []) as { id: string; name: string }[];
+  const existingRevs   = (revisions  ?? []).map((r) => ({
+    id: r.id, revision_number: r.revision_number, name: r.name,
+  }));
 
   const projectStatus = project.status as ProjectStatus;
 
@@ -158,7 +174,11 @@ export default async function ProjectDetailPage({
               </p>
             )}
           </div>
-          <NewRevisionForm projectId={projectId} />
+          <NewRevisionForm
+            projectId={projectId}
+            templates={templateList}
+            existingRevisions={existingRevs}
+          />
         </div>
 
         {revError && (

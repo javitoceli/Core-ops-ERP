@@ -13,6 +13,7 @@ type Props = {
   locked: boolean;
   catalogData: CatalogData | null;
   computeSections: ComputeSection[];
+  sectionsOrigin: 'template' | 'legacy_fallback' | 'empty';
 };
 
 export default function TypologyComputeBlock({
@@ -25,6 +26,7 @@ export default function TypologyComputeBlock({
   locked,
   catalogData,
   computeSections,
+  sectionsOrigin,
 }: Props) {
   // Agrupar items por subcategory_key
   const itemsBySubKey: Record<string, ManualItemRow[]> = {};
@@ -45,22 +47,30 @@ export default function TypologyComputeBlock({
   }
 
   if (computeSections.length === 0) {
+    // sectionsOrigin === 'empty' → revisión sin plantilla declarada
     return (
-      <div className="rounded-lg border border-dashed border-gray-200 py-10 text-center text-sm text-gray-400">
-        Sin plantilla de cómputo configurada.{' '}
-        <span className="text-xs">
-          Creá categorías en Catálogo y ejecutá{' '}
-          <code className="font-mono text-gray-500">create_default_iec_template(org_id)</code> en Supabase.
-        </span>
+      <div className="rounded-lg border border-dashed border-gray-200 px-6 py-10 text-center text-sm text-gray-500">
+        <p className="font-medium text-gray-700">Esta revisión no tiene secciones de cómputo.</p>
+        <p className="mt-2 text-xs text-gray-500 max-w-md mx-auto">
+          Esta revisión nació vacía (sin plantilla). Para agregar secciones podés{' '}
+          duplicar una revisión existente o crear una nueva revisión eligiendo una plantilla.
+        </p>
       </div>
     );
   }
 
   return (
     <div>
-      <p className="text-[10px] font-semibold uppercase tracking-widest text-gray-400 mb-3">
-        Cómputo
-      </p>
+      <div className="flex items-center gap-2 mb-3">
+        <p className="text-[10px] font-semibold uppercase tracking-widest text-gray-400">
+          Cómputo
+        </p>
+        {sectionsOrigin === 'legacy_fallback' && (
+          <span className="text-[10px] font-medium border rounded px-1.5 py-0.5 text-amber-700 bg-amber-50 border-amber-200">
+            Legacy — plantilla no asignada
+          </span>
+        )}
+      </div>
 
       <div className="space-y-4">
         {groupOrder.map((costType) => {

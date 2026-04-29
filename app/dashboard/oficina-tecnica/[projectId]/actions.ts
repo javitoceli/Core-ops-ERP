@@ -3,52 +3,280 @@
 import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 
-export async function createRevision(projectId: string, formData: FormData) {
-  const supabase = await createServerSupabaseClient();
+type Result =
+  | { error: string }
+  | { success: true; revisionId: string };
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
+// ── Helpers ─────────────────────────────────────────────────────────────────
 
-  const { data: membership } = await supabase
+async function getOrgId(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  userId: string,
+): Promise<string | null> {
+  const { data } = await supabase
     .from('organization_members')
     .select('organization_id')
-    .eq('user_id', user.id)
+    .eq('user_id', userId)
     .maybeSingle();
-  if (!membership) return { error: 'Sin organización' };
+  return data?.organization_id ?? null;
+}
 
-  // Verificar que el proyecto pertenece a la organización del usuario
-  const { data: project } = await supabase
-    .from('projects')
-    .select('id')
-    .eq('id', projectId)
-    .eq('organization_id', membership.organization_id)
-    .maybeSingle();
-  if (!project) return { error: 'Proyecto no encontrado' };
-
-  // Calcular el próximo número de revisión
-  const { data: lastRev } = await supabase
+async function nextRevisionNumber(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  projectId: string,
+): Promise<number> {
+  const { data } = await supabase
     .from('budget_revisions')
     .select('revision_number')
     .eq('project_id', projectId)
     .order('revision_number', { ascending: false })
     .limit(1)
     .maybeSingle();
+  return data ? data.revision_number + 1 : 0;
+}
 
-  const nextNumber = lastRev !== null ? lastRev.revision_number + 1 : 0;
+async function authorizeProject(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  projectId: string,
+  orgId: string,
+): Promise<boolean> {
+  const { data } = await supabase
+    .from('projects')
+    .select('id')
+    .eq('id', projectId)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  return !!data;
+}
+
+// ── createRevisionEmpty ────────────────────────────────────────────────────
+// Crea una revisión sin plantilla y sin items. El workspace mostrará estado
+// vacío hasta que el usuario agregue niveles/tipologías o duplique otra.
+
+export async function createRevisionEmpty(
+  projectId: string,
+  formData: FormData,
+): Promise<Result> {
+  const supabase = await createServerSupabaseClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: 'No autenticado' };
+
+  const orgId = await getOrgId(supabase, user.id);
+  if (!orgId) return { error: 'Sin organización' };
+
+  if (!(await authorizeProject(supabase, projectId, orgId)))
+    return { error: 'Proyecto no encontrado' };
+
   const name = (formData.get('name') as string)?.trim() || null;
+  const nextNumber = await nextRevisionNumber(supabase, projectId);
 
-  const { error } = await supabase.from('budget_revisions').insert({
-    organization_id: membership.organization_id,
-    project_id: projectId,
-    revision_number: nextNumber,
-    name,
-    created_by: user.id,
-  });
+  const { data: inserted, error } = await supabase
+    .from('budget_revisions')
+    .insert({
+      organization_id: orgId,
+      project_id: projectId,
+      revision_number: nextNumber,
+      name,
+      load_template_id: null,
+      created_by: user.id,
+    })
+    .select('id')
+    .single();
 
   if (error) return { error: error.message };
 
   revalidatePath(`/dashboard/oficina-tecnica/${projectId}`);
-  return { success: true };
+  return { success: true, revisionId: inserted.id };
+}
+
+// ── createRevisionFromTemplate ─────────────────────────────────────────────
+// Crea una revisión vinculada a una plantilla. Las tarjetas del cómputo
+// vendrán de load_template_subcategories cuando el usuario abra una tipología.
+
+export async function createRevisionFromTemplate(
+  projectId: string,
+  formData: FormData,
+): Promise<Result> {
+  const supabase = await createServerSupabaseClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: 'No autenticado' };
+
+  const orgId = await getOrgId(supabase, user.id);
+  if (!orgId) return { error: 'Sin organización' };
+
+  if (!(await authorizeProject(supabase, projectId, orgId)))
+    return { error: 'Proyecto no encontrado' };
+
+  const templateId = (formData.get('template_id') as string)?.trim();
+  if (!templateId) return { error: 'Plantilla requerida' };
+
+  const { data: tpl } = await supabase
+    .from('load_templates')
+    .select('id')
+    .eq('id', templateId)
+    .eq('organization_id', orgId)
+    .eq('active', true)
+    .maybeSingle();
+  if (!tpl) return { error: 'Plantilla no encontrada o inactiva' };
+
+  const name = (formData.get('name') as string)?.trim() || null;
+  const nextNumber = await nextRevisionNumber(supabase, projectId);
+
+  const { data: inserted, error } = await supabase
+    .from('budget_revisions')
+    .insert({
+      organization_id: orgId,
+      project_id: projectId,
+      revision_number: nextNumber,
+      name,
+      load_template_id: templateId,
+      created_by: user.id,
+    })
+    .select('id')
+    .single();
+
+  if (error) return { error: error.message };
+
+  revalidatePath(`/dashboard/oficina-tecnica/${projectId}`);
+  return { success: true, revisionId: inserted.id };
+}
+
+// ── createRevisionDuplicate ────────────────────────────────────────────────
+// Duplica una revisión existente: copia load_template_id, niveles, tipologías
+// y todos los budget_items. No copia snapshots ni emisiones.
+
+export async function createRevisionDuplicate(
+  projectId: string,
+  formData: FormData,
+): Promise<Result> {
+  const supabase = await createServerSupabaseClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: 'No autenticado' };
+
+  const orgId = await getOrgId(supabase, user.id);
+  if (!orgId) return { error: 'Sin organización' };
+
+  if (!(await authorizeProject(supabase, projectId, orgId)))
+    return { error: 'Proyecto no encontrado' };
+
+  const sourceRevisionId = (formData.get('source_revision_id') as string)?.trim();
+  if (!sourceRevisionId) return { error: 'Revisión fuente requerida' };
+
+  // Verificar que la revisión fuente pertenece a este proyecto y org
+  const { data: source } = await supabase
+    .from('budget_revisions')
+    .select('id, project_id, load_template_id')
+    .eq('id', sourceRevisionId)
+    .eq('organization_id', orgId)
+    .eq('project_id', projectId)
+    .maybeSingle();
+  if (!source) return { error: 'Revisión fuente no encontrada' };
+
+  const name = (formData.get('name') as string)?.trim() || null;
+  const nextNumber = await nextRevisionNumber(supabase, projectId);
+
+  // 1. Crear la nueva revisión con el template_id heredado
+  const { data: newRev, error: revErr } = await supabase
+    .from('budget_revisions')
+    .insert({
+      organization_id: orgId,
+      project_id: projectId,
+      revision_number: nextNumber,
+      name,
+      load_template_id: source.load_template_id,
+      created_by: user.id,
+    })
+    .select('id')
+    .single();
+  if (revErr || !newRev) return { error: revErr?.message ?? 'Error al crear revisión' };
+
+  // 2. Copiar niveles
+  const { data: srcLevels } = await supabase
+    .from('budget_levels')
+    .select('id, name, description, multiplier, display_order')
+    .eq('revision_id', sourceRevisionId)
+    .order('display_order');
+
+  const levelMap: Record<string, string> = {}; // oldLevelId → newLevelId
+  for (const lvl of srcLevels ?? []) {
+    const { data: newLvl, error: lvlErr } = await supabase
+      .from('budget_levels')
+      .insert({
+        organization_id: orgId,
+        revision_id: newRev.id,
+        name: lvl.name,
+        description: lvl.description,
+        multiplier: lvl.multiplier,
+        display_order: lvl.display_order,
+      })
+      .select('id')
+      .single();
+    if (lvlErr || !newLvl) return { error: lvlErr?.message ?? 'Error al copiar nivel' };
+    levelMap[lvl.id] = newLvl.id;
+  }
+
+  // 3. Copiar tipologías (mapeando level_id)
+  const oldLevelIds = Object.keys(levelMap);
+  const typMap: Record<string, string> = {};
+  if (oldLevelIds.length > 0) {
+    const { data: srcTyps } = await supabase
+      .from('budget_typologies')
+      .select('id, level_id, name, description, multiplier, display_order, template_id')
+      .in('level_id', oldLevelIds)
+      .order('display_order');
+
+    for (const typ of srcTyps ?? []) {
+      const { data: newTyp, error: typErr } = await supabase
+        .from('budget_typologies')
+        .insert({
+          organization_id: orgId,
+          level_id: levelMap[typ.level_id],
+          name: typ.name,
+          description: typ.description,
+          multiplier: typ.multiplier,
+          display_order: typ.display_order,
+          template_id: typ.template_id,
+        })
+        .select('id')
+        .single();
+      if (typErr || !newTyp) return { error: typErr?.message ?? 'Error al copiar tipología' };
+      typMap[typ.id] = newTyp.id;
+    }
+  }
+
+  // 4. Copiar budget_items (mapeando typology_id)
+  const oldTypIds = Object.keys(typMap);
+  if (oldTypIds.length > 0) {
+    const { data: srcItems } = await supabase
+      .from('budget_items')
+      .select('typology_id, subcategory_id, subcategory_key, catalog_item_id, supplier_price_id, free_description, family_code, brand, unit_id, unit_symbol, quantity_base, unit_price, notes, display_order')
+      .in('typology_id', oldTypIds)
+      .order('display_order');
+
+    if (srcItems && srcItems.length > 0) {
+      const newItems = srcItems.map((it) => ({
+        organization_id: orgId,
+        typology_id: typMap[it.typology_id],
+        subcategory_id: it.subcategory_id,
+        subcategory_key: it.subcategory_key,
+        catalog_item_id: it.catalog_item_id,
+        supplier_price_id: it.supplier_price_id,
+        free_description: it.free_description,
+        family_code: it.family_code,
+        brand: it.brand,
+        unit_id: it.unit_id,
+        unit_symbol: it.unit_symbol,
+        quantity_base: it.quantity_base,
+        unit_price: it.unit_price,
+        notes: it.notes,
+        display_order: it.display_order,
+      }));
+
+      const { error: itErr } = await supabase.from('budget_items').insert(newItems);
+      if (itErr) return { error: itErr.message };
+    }
+  }
+
+  revalidatePath(`/dashboard/oficina-tecnica/${projectId}`);
+  return { success: true, revisionId: newRev.id };
 }

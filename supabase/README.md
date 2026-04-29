@@ -18,7 +18,8 @@ supabase/
     ├── 007_fix_minprice_trigger.sql
     ├── 008_usd_rate.sql
     ├── 009_budget_items_price_link.sql
-    └── 010_compute_template_categories.sql
+    ├── 010_compute_template_categories.sql
+    └── 011_revision_template_link.sql
 ```
 
 ## Migración 001 — Esquema inicial
@@ -209,7 +210,20 @@ SELECT create_default_iec_template('<uuid-de-org>');
 
 Idempotente (ON CONFLICT DO NOTHING). Categorías creadas: Canalización, Cables, Módulos, Cajas de Paso, Artefactos, Tableros y Protecciones, Protección Atmosférica / PAT, Mano de Obra.
 
-Invocar una vez por org después de `bootstrap_user_setup`. Antes de tener esta función, el workspace de OT usa `COMPUTE_TEMPLATE_DEFAULT` como fallback.
+Invocar una vez por org después de `bootstrap_user_setup`. Antes de tener esta función, el workspace de OT usa `COMPUTE_TEMPLATE_DEFAULT` como fallback solo para revisiones legacy.
+
+## Migración 011 — Vínculo revisión ↔ plantilla
+
+`011_revision_template_link.sql` agrega `load_template_id uuid → load_templates` (nullable) a `budget_revisions`.
+
+Cada revisión declara su origen de forma explícita:
+- **Vacía**: `load_template_id = NULL`, sin items legacy.
+- **Desde plantilla**: `load_template_id` apunta a una plantilla; las tarjetas se renderizan desde `load_template_subcategories`.
+- **Duplicada**: copia `load_template_id` de la revisión fuente (junto con niveles, tipologías e items).
+
+Reemplaza el comportamiento incorrecto previo de "primera plantilla activa de la org como fallback global". Ver ADR-015.
+
+Las revisiones existentes pre-migración 011 quedan con `load_template_id = NULL` y son tratadas como legacy en runtime (badge visible).
 
 ---
 
