@@ -437,3 +437,24 @@ Revisiones pre-migración 012 con items keyed por strings (`'canalizacion'`, `'c
 - Costo: una sección extra por categoría en cada revisión. Aceptable.
 - Pendiente: editor completo de presets en Catálogo (pestaña futura "Plantillas / Presets" para armar presets con categorías reales + cost_type + display_order).
 - Pendiente: drag-and-drop sobre `display_order` (la columna está lista, falta UI).
+
+---
+
+## ADR-017 — cost_type expuesto en UI = solo Materiales y Mano de Obra (MVP)
+
+**Estado:** Aceptada
+
+**Contexto:**
+El enum SQL `cost_type` tiene 5 valores: `material`, `labor`, `service`, `equipment`, `subcontract`. En el modelo de dominio IEC, el cómputo operativo de una instalación eléctrica se desglosa visualmente en Materiales y Mano de Obra. Los otros tipos tienen valor analítico futuro (estadísticas por rubro, clasificación para Gerencia, reportes de IA) pero no son necesarios en la UI de cómputo del MVP 01.
+
+**Decisión:**
+- Los selectores de `cost_type` en la UI actual (Catálogo → Presets, OT → Agregar sección de revisión) ofrecen solo `material` y `labor`.
+- El enum DB **no cambia**. El backend acepta y persiste los 5 valores.
+- `service`, `equipment`, `subcontract` quedan reservados para uso futuro: analítica interna, módulo Gerencia, estadísticas, clasificación por IA.
+- `COST_TYPE_GROUP_LABEL` en `lib/constants.ts` mantiene labels para los 5 tipos (necesario para render de datos legacy o importados).
+
+**Consecuencias:**
+- La pantalla de cómputo de revisiones agrupa tarjetas en dos buckets: Materiales / Mano de Obra.
+- Si en el futuro se habilita `service` o `equipment` en la UI, solo hay que agregar la `<option>` en los selectores afectados — sin migración.
+- **Deuda UX pendiente:** cuando se exponga `service/equipment/subcontract`, considerar si requieren lógica de agrupación separada en el render de la revisión (`ComputeWorkspace`).
+

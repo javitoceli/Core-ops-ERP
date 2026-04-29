@@ -55,8 +55,9 @@ export default function AddSectionForm({
     );
   }
 
-  // Cost type options (subset of enum)
-  const costTypes: CostType[] = ['material', 'labor', 'service', 'equipment', 'subcontract'];
+  // Cost type options — solo Materiales y MdO en esta etapa.
+  // service/equipment/subcontract reservados para analítica futura (ver ADR-017).
+  const costTypes: CostType[] = ['material', 'labor'];
 
   return (
     <form
