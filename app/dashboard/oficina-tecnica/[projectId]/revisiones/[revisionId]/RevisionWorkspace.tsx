@@ -9,7 +9,7 @@ import NewTypologyForm from './NewTypologyForm';
 import TypologyComputeBlock from './TypologyComputeBlock';
 import EditLevelInline from './EditLevelInline';
 import EditTypologyInline from './EditTypologyInline';
-import type { ManualItemRow } from './SubcategoryComputeSection';
+import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
 
 // ── Tipos ─────────────────────────────────────────────────────────────────────
 
@@ -42,6 +42,7 @@ type Props = {
   };
   levels: LevelRow[];
   items: ManualItemRow[];
+  catalogData: CatalogData | null;
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -104,6 +105,7 @@ export default function RevisionWorkspace({
   revision,
   levels,
   items,
+  catalogData,
 }: Props) {
   // null = sin selección explícita; la derivación usa el primer elemento disponible
   const [selectedLevelId, setSelectedLevelId] = useState<string | null>(null);
@@ -424,6 +426,7 @@ export default function RevisionWorkspace({
                 typologyMultiplier={parseFloat(String(displayTypology.multiplier))}
                 items={items.filter((i) => i.typology_id === displayTypology.id)}
                 locked={revLocked}
+                catalogData={catalogData}
               />
             </div>
           )}
