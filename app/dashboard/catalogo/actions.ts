@@ -2,6 +2,8 @@
 
 import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import type { CostType } from '@/types';
+import { COST_TYPES } from '@/lib/constants';
 
 const REVALIDATE = '/dashboard/catalogo';
 
@@ -216,6 +218,127 @@ export async function createCatalogItem(formData: FormData) {
   });
 
   if (error) return { error: error.message };
+  revalidatePath(REVALIDATE);
+  return { success: true };
+}
+
+// ── Presets de cómputo (load_templates) ─────────────────────────────────────
+// Un preset agrupa categorías reales del catálogo con cost_type y display_order.
+// Editar un preset NO afecta revisiones ya creadas (ADR-016).
+
+export async function createPreset(formData: FormData) {
+  const supabase = await createServerSupabaseClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: 'No autenticado' };
+
+  const orgId = await getOrgId(supabase, user.id);
+  if (!orgId) return { error: 'Sin organización' };
+
+  const name = (formData.get('name') as string)?.trim();
+  if (!name) return { error: 'El nombre es obligatorio' };
+
+  const { error } = await supabase.from('load_templates').insert({
+    organization_id: orgId,
+    name,
+    active: true,
+  });
+
+  if (error) {
+    if (error.code === '23505') return { error: 'Ya existe un preset con ese nombre' };
+    return { error: error.message };
+  }
+
+  revalidatePath(REVALIDATE);
+  return { success: true };
+}
+
+export async function addPresetSection(formData: FormData) {
+  const supabase = await createServerSupabaseClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: 'No autenticado' };
+
+  const orgId = await getOrgId(supabase, user.id);
+  if (!orgId) return { error: 'Sin organización' };
+
+  const template_id = (formData.get('template_id') as string)?.trim();
+  if (!template_id) return { error: 'Preset requerido' };
+
+  const category_id = (formData.get('category_id') as string)?.trim();
+  if (!category_id) return { error: 'Categoría requerida' };
+
+  const cost_type = (formData.get('cost_type') as string) ?? 'material';
+  if (!COST_TYPES.includes(cost_type as CostType))
+    return { error: 'Tipo de costo inválido' };
+
+  // Verificar pertenencia
+  const { data: tpl } = await supabase
+    .from('load_templates')
+    .select('id')
+    .eq('id', template_id)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (!tpl) return { error: 'Preset no encontrado' };
+
+  const { data: cat } = await supabase
+    .from('catalog_categories')
+    .select('id')
+    .eq('id', category_id)
+    .eq('organization_id', orgId)
+    .eq('active', true)
+    .maybeSingle();
+  if (!cat) return { error: 'Categoría no encontrada o inactiva' };
+
+  // display_order = max + 1 dentro del preset
+  const { data: last } = await supabase
+    .from('load_template_subcategories')
+    .select('display_order')
+    .eq('template_id', template_id)
+    .order('display_order', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const { error } = await supabase
+    .from('load_template_subcategories')
+    .insert({
+      template_id,
+      category_id,
+      cost_type,
+      display_order: last ? last.display_order + 1 : 0,
+    });
+
+  if (error) {
+    if (error.code === '23505')
+      return { error: 'Esa categoría ya está en el preset' };
+    return { error: error.message };
+  }
+
+  revalidatePath(REVALIDATE);
+  return { success: true };
+}
+
+export async function removePresetSection(sectionId: string) {
+  const supabase = await createServerSupabaseClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: 'No autenticado' };
+
+  const orgId = await getOrgId(supabase, user.id);
+  if (!orgId) return { error: 'Sin organización' };
+
+  // RLS via template → org. Verificar antes de borrar.
+  const { data: row } = await supabase
+    .from('load_template_subcategories')
+    .select('id, load_templates!inner(organization_id)')
+    .eq('id', sectionId)
+    .maybeSingle();
+  if (!row) return { error: 'Sección no encontrada' };
+
+  const { error } = await supabase
+    .from('load_template_subcategories')
+    .delete()
+    .eq('id', sectionId);
+
+  if (error) return { error: error.message };
+
   revalidatePath(REVALIDATE);
   return { success: true };
 }

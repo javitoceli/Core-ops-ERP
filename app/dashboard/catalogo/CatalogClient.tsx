@@ -7,7 +7,11 @@ import {
   createFamily,
   createUnit,
   createCatalogItem,
+  createPreset,
+  addPresetSection,
+  removePresetSection,
 } from './actions';
+import { COST_TYPE_GROUP_LABEL } from '@/lib/constants';
 
 // ── Local row types ────────────────────────────────────────────────────────────
 type Cat    = { id: string; name: string; active: boolean };
@@ -15,6 +19,14 @@ type Sub    = { id: string; category_id: string; name: string; active: boolean }
 type Fam    = { id: string; code: string; name: string; active: boolean };
 type SubFam = { id: string; subcategory_id: string; family_id: string };
 type Unit   = { id: string; symbol: string; name: string; active: boolean };
+type Preset = { id: string; name: string; active: boolean; created_at: string };
+type PresetSection = {
+  id: string;
+  template_id: string;
+  category_id: string;
+  cost_type: CostType;
+  display_order: number;
+};
 type Item   = {
   id: string;
   internal_code: string | null;
@@ -28,7 +40,7 @@ type Item   = {
 };
 
 // 'items' tab hidden — items are created/managed in Compras A (ADR-014)
-type Tab = 'categorias' | 'familias' | 'unidades';
+type Tab = 'categorias' | 'familias' | 'unidades' | 'presets';
 
 // ── Display maps ───────────────────────────────────────────────────────────────
 const STATUS_LABEL: Record<CatalogItemStatus, string> = {
@@ -57,6 +69,8 @@ export default function CatalogClient({
   families,
   subfamilies,
   units,
+  presets,
+  presetSections,
   isAdmin,
 }: {
   categories: Cat[];
@@ -64,6 +78,8 @@ export default function CatalogClient({
   families: Fam[];
   subfamilies: SubFam[];
   units: Unit[];
+  presets: Preset[];
+  presetSections: PresetSection[];
   // items prop removed — Items tab hidden; items managed in Compras A (ADR-014)
   isAdmin: boolean;
 }) {
@@ -73,6 +89,7 @@ export default function CatalogClient({
     { id: 'categorias', label: 'Categorías' },
     { id: 'familias',   label: 'Familias / Códigos' },
     { id: 'unidades',   label: 'Unidades' },
+    { id: 'presets',    label: 'Presets de cómputo' },
   ];
 
   return (
@@ -80,7 +97,7 @@ export default function CatalogClient({
       <div className="mb-6">
         <h1 className="text-lg font-semibold text-gray-900">Catálogo</h1>
         <p className="text-sm text-gray-500 mt-0.5">
-          Categorías · Familias / Códigos · Unidades
+          Categorías · Familias / Códigos · Unidades · Presets de cómputo
         </p>
       </div>
 
@@ -116,6 +133,14 @@ export default function CatalogClient({
       )}
       {tab === 'unidades' && (
         <UnidadesTab units={units} isAdmin={isAdmin} />
+      )}
+      {tab === 'presets' && (
+        <PresetsTab
+          presets={presets}
+          presetSections={presetSections}
+          categories={categories}
+          isAdmin={isAdmin}
+        />
       )}
       {/* 'items' tab disabled — items are created/managed in Compras A (ADR-014) */}
     </div>
@@ -693,6 +718,226 @@ function ItemForm({
         </div>
 
       </form>
+    </div>
+  );
+}
+
+// ── PresetsTab ────────────────────────────────────────────────────────────────
+// Un Preset es una plantilla que agrupa categorías reales del catálogo con
+// cost_type y display_order. NO es una categoría. Editar un preset NO afecta
+// revisiones ya creadas (ADR-016: las revisiones tienen su propia copia).
+function PresetsTab({
+  presets,
+  presetSections,
+  categories,
+  isAdmin,
+}: {
+  presets: Preset[];
+  presetSections: PresetSection[];
+  categories: Cat[];
+  isAdmin: boolean;
+}) {
+  const [selectedId, setSelectedId] = useState<string | null>(presets[0]?.id ?? null);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+
+  const catMap = Object.fromEntries(categories.map((c) => [c.id, c.name]));
+  const sectionsOfSelected = presetSections
+    .filter((s) => s.template_id === selectedId)
+    .sort((a, b) => a.display_order - b.display_order);
+  const usedCatIds = new Set(sectionsOfSelected.map((s) => s.category_id));
+  const availableCategories = categories.filter((c) => c.active && !usedCatIds.has(c.id));
+
+  function handleCreatePreset(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setError(null);
+    const f = e.currentTarget;
+    start(async () => {
+      const r = await createPreset(new FormData(f));
+      if (r.error) setError(r.error);
+      else f.reset();
+    });
+  }
+
+  function handleAddSection(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!selectedId) return;
+    setError(null);
+    const f = e.currentTarget;
+    const fd = new FormData(f);
+    fd.set('template_id', selectedId);
+    start(async () => {
+      const r = await addPresetSection(fd);
+      if (r.error) setError(r.error);
+      else f.reset();
+    });
+  }
+
+  function handleRemove(sectionId: string) {
+    if (!window.confirm('¿Quitar esta sección del preset?')) return;
+    start(async () => {
+      const r = await removePresetSection(sectionId);
+      if (r.error) setError(r.error);
+    });
+  }
+
+  return (
+    <div>
+      <div className="mb-4 rounded border border-blue-100 bg-blue-50/40 px-3 py-2 text-xs text-blue-800">
+        Un <strong>preset</strong> es una plantilla de cómputo: agrupa categorías
+        reales con su tipo de costo y orden. <strong>No es una categoría</strong>.
+        Cuando una revisión se crea desde un preset, copia las secciones a su
+        propia tabla — editar el preset después no afecta revisiones ya creadas.
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
+        <div className="lg:col-span-2 space-y-4">
+          <div>
+            <h2 className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-3">
+              Presets
+              {presets.length > 0 && (
+                <span className="ml-2 font-normal text-gray-300">{presets.length}</span>
+              )}
+            </h2>
+            {presets.length === 0 ? (
+              <p className="py-6 text-center text-xs text-gray-400 italic border border-dashed border-gray-200 rounded-lg">
+                Sin presets. Creá el primero abajo.
+              </p>
+            ) : (
+              <ul className="rounded-lg border border-gray-200 bg-white divide-y divide-gray-100">
+                {presets.map((p) => (
+                  <li key={p.id}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedId(p.id)}
+                      className={`w-full text-left px-3 py-2 text-xs transition-colors ${
+                        selectedId === p.id ? 'bg-gray-50 font-medium text-gray-900' : 'hover:bg-gray-50/60 text-gray-700'
+                      }`}
+                    >
+                      {p.name}
+                      {!p.active && <span className="ml-2 text-[10px] text-gray-400">(inactivo)</span>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {isAdmin && (
+            <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 space-y-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                Nuevo preset
+              </p>
+              <form onSubmit={handleCreatePreset} className="space-y-2">
+                <input
+                  name="name"
+                  required
+                  maxLength={120}
+                  placeholder="Nombre *  (ej: Edificio estándar)"
+                  className={IN}
+                />
+                <button type="submit" disabled={pending} className={BTN}>
+                  {pending ? 'Guardando…' : '+ Crear preset'}
+                </button>
+              </form>
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-3">
+          {!selectedId ? (
+            <p className="py-10 text-center text-xs text-gray-400 italic border border-dashed border-gray-200 rounded-lg">
+              Seleccioná un preset para ver y editar sus secciones.
+            </p>
+          ) : (
+            <div className="space-y-4">
+              <div>
+                <h3 className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-3">
+                  Secciones del preset
+                  {sectionsOfSelected.length > 0 && (
+                    <span className="ml-2 font-normal text-gray-300">{sectionsOfSelected.length}</span>
+                  )}
+                </h3>
+                {sectionsOfSelected.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-gray-400 italic border border-dashed border-gray-200 rounded-lg">
+                    Sin secciones. Agregá una abajo.
+                  </p>
+                ) : (
+                  <div className="rounded-lg border border-gray-200 overflow-hidden">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="bg-gray-50 text-gray-500 text-left">
+                          <th className="px-3 py-2 font-medium w-12">#</th>
+                          <th className="px-3 py-2 font-medium">Categoría</th>
+                          <th className="px-3 py-2 font-medium">Tipo de costo</th>
+                          <th className="px-3 py-2 font-medium" />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100 bg-white">
+                        {sectionsOfSelected.map((s, idx) => (
+                          <tr key={s.id} className="hover:bg-gray-50/60">
+                            <td className="px-3 py-2 font-mono text-gray-400">{idx + 1}</td>
+                            <td className="px-3 py-2 text-gray-800">{catMap[s.category_id] ?? '—'}</td>
+                            <td className="px-3 py-2 text-gray-600">
+                              {COST_TYPE_GROUP_LABEL[s.cost_type] ?? s.cost_type}
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              {isAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemove(s.id)}
+                                  disabled={pending}
+                                  className="text-[10px] text-red-400 hover:text-red-600 disabled:opacity-40"
+                                >
+                                  Quitar
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {isAdmin && (
+                <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
+                    Agregar sección al preset
+                  </p>
+                  <form onSubmit={handleAddSection} className="grid grid-cols-2 gap-2">
+                    <select name="category_id" required defaultValue="" className={SEL}>
+                      <option value="" disabled>
+                        {availableCategories.length === 0 ? 'Sin categorías disponibles' : 'Categoría *'}
+                      </option>
+                      {availableCategories.map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                    <select name="cost_type" required defaultValue="material" className={SEL}>
+                      <option value="material">Material</option>
+                      <option value="labor">Mano de Obra</option>
+                      <option value="service">Servicio</option>
+                      <option value="equipment">Equipo</option>
+                      <option value="subcontract">Subcontrato</option>
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={pending || availableCategories.length === 0}
+                      className={`${BTN} col-span-2`}
+                    >
+                      {pending ? 'Agregando…' : '+ Agregar al preset'}
+                    </button>
+                  </form>
+                </div>
+              )}
+            </div>
+          )}
+
+          {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
+        </div>
+      </div>
     </div>
   );
 }
