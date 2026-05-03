@@ -9,6 +9,7 @@ export type ProjectRow = {
 export type RevisionRow = {
   id: string; project_id: string; revision_number: number;
   name: string | null; status: string; created_at: string;
+  replaces_revision_id?: string | null;
 };
 
 export type CaseRow = {

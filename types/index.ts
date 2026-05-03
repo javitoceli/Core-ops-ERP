@@ -6,7 +6,17 @@ export type OperatingArea = 'oficina_tecnica_privada' | 'oficina_tecnica_publica
 export type CostType = 'material' | 'labor' | 'service' | 'equipment' | 'subcontract';
 export type CatalogItemStatus = 'activo' | 'inactivo' | 'sin_precio' | 'varios';
 export type RevisionStatus =
+  // Flujo nuevo (migración 015)
   | 'borrador'
+  | 'en_revision_gerencia'
+  | 'observada'
+  | 'aprobada_para_enviar'
+  | 'enviada_cliente'
+  | 'aceptada_cliente'
+  | 'rechazada_cliente'
+  | 'reemplazada'
+  | 'cancelada'
+  // Legacy (datos previos a 015 — siguen siendo válidos en DB)
   | 'en_revision_tecnica'
   | 'en_revision_gerencial'
   | 'aprobado'
@@ -187,6 +197,38 @@ export interface BudgetRevision {
   created_by: string | null;
   created_at: string;
   updated_at: string;
+  replaces_revision_id?: string | null;
+  replacement_reason?: string | null;
+}
+
+export interface RevisionStatusEvent {
+  id: string;
+  organization_id: string;
+  revision_id: string;
+  from_status: RevisionStatus | null;
+  to_status: RevisionStatus;
+  action: string;
+  comment: string | null;
+  metadata: Record<string, unknown> | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface RevisionCommercialSnapshot {
+  id: string;
+  organization_id: string;
+  revision_id: string;
+  approved_by: string | null;
+  approved_at: string;
+  materials_cost: number | null;
+  labor_cost: number | null;
+  direct_cost: number | null;
+  materials_profit_pct: number | null;
+  general_profit_pct: number | null;
+  extra_adjustments_json: Record<string, unknown> | null;
+  final_quote_price: number | null;
+  snapshot_data: Record<string, unknown> | null;
+  created_at: string;
 }
 
 export interface BudgetLevel {

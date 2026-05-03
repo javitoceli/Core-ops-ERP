@@ -1,9 +1,14 @@
 import { redirect } from 'next/navigation';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import ComprasBClient from './ComprasBClient';
+import { COMPRAS_B_ENABLED_STATUSES, COMPRAS_B_PREVIEW_STATUSES } from '@/lib/constants';
 
-// Estados de revisión que habilitan Compras B (no borrador, no anulado)
-const ENABLED_REV_STATUSES = ['aceptado', 'aprobado', 'emitido'];
+// Compras B operativo: sólo revisiones aceptada_cliente (+ legacy 'aceptado').
+// Aprobada_para_enviar / enviada_cliente se traen como preview (sólo lectura).
+const VISIBLE_REV_STATUSES = [
+  ...COMPRAS_B_ENABLED_STATUSES,
+  ...COMPRAS_B_PREVIEW_STATUSES,
+];
 
 export default async function ComprasBPage() {
   const supabase = await createServerSupabaseClient();
@@ -28,9 +33,9 @@ export default async function ComprasBPage() {
   ] = await Promise.all([
     supabase
       .from('budget_revisions')
-      .select('id, project_id, revision_number, name, status, created_at')
+      .select('id, project_id, revision_number, name, status, created_at, replaces_revision_id')
       .eq('organization_id', orgId)
-      .in('status', ENABLED_REV_STATUSES)
+      .in('status', VISIBLE_REV_STATUSES)
       .order('revision_number', { ascending: false }),
     supabase
       .from('projects')

@@ -88,7 +88,17 @@ export const PROJECT_STATUSES: ProjectStatus[] = [
 ];
 
 export const REVISION_STATUSES: RevisionStatus[] = [
+  // Flujo nuevo
   'borrador',
+  'en_revision_gerencia',
+  'observada',
+  'aprobada_para_enviar',
+  'enviada_cliente',
+  'aceptada_cliente',
+  'rechazada_cliente',
+  'reemplazada',
+  'cancelada',
+  // Legacy
   'en_revision_tecnica',
   'en_revision_gerencial',
   'aprobado',
@@ -101,11 +111,22 @@ export const REVISION_STATUSES: RevisionStatus[] = [
 
 export const REVISION_EDITABLE_STATUSES: RevisionStatus[] = [
   'borrador',
+  'observada',
+  'en_revision_gerencia',
+  // Legacy editables
   'en_revision_tecnica',
   'en_revision_gerencial',
 ];
 
 export const REVISION_LOCKED_STATUSES: RevisionStatus[] = [
+  // Nuevos: cierre comercial o post-aceptación
+  'aprobada_para_enviar',
+  'enviada_cliente',
+  'aceptada_cliente',
+  'rechazada_cliente',
+  'reemplazada',
+  'cancelada',
+  // Legacy
   'aprobado',
   'emitido',
   'aceptado',
@@ -113,6 +134,62 @@ export const REVISION_LOCKED_STATUSES: RevisionStatus[] = [
   'recotizado',
   'anulado',
 ];
+
+// Estados que habilitan Compras B operativo (creación/edición de purchase_case).
+// Sólo aceptada_cliente ahora; 'aceptado' legacy se mantiene como compatibilidad
+// transitoria para datos previos a la migración 015.
+export const COMPRAS_B_ENABLED_STATUSES: RevisionStatus[] = [
+  'aceptada_cliente',
+  'aceptado',
+];
+
+// Estados visibles en Compras B como preview/no operables (sólo lectura).
+export const COMPRAS_B_PREVIEW_STATUSES: RevisionStatus[] = [
+  'aprobada_para_enviar',
+  'enviada_cliente',
+];
+
+export const REV_STATUS_LABEL: Record<RevisionStatus, string> = {
+  borrador: 'Borrador',
+  en_revision_gerencia: 'En revisión Gerencia',
+  observada: 'Observada',
+  aprobada_para_enviar: 'Aprobada p/ enviar',
+  enviada_cliente: 'Enviada al cliente',
+  aceptada_cliente: 'Aceptada por cliente',
+  rechazada_cliente: 'Rechazada por cliente',
+  reemplazada: 'Reemplazada',
+  cancelada: 'Cancelada',
+  // Legacy
+  en_revision_tecnica: 'Rev. Técnica',
+  en_revision_gerencial: 'Rev. Gerencial',
+  aprobado: 'Aprobado (legacy)',
+  emitido: 'Emitido (legacy)',
+  aceptado: 'Aceptado (legacy)',
+  rechazado: 'Rechazado (legacy)',
+  recotizado: 'Recotizado (legacy)',
+  anulado: 'Anulado (legacy)',
+};
+
+export const REV_STATUS_STYLE: Record<RevisionStatus, string> = {
+  borrador: 'text-gray-600 bg-gray-100 border-gray-200',
+  en_revision_gerencia: 'text-purple-700 bg-purple-50 border-purple-200',
+  observada: 'text-amber-700 bg-amber-50 border-amber-200',
+  aprobada_para_enviar: 'text-emerald-700 bg-emerald-50 border-emerald-200',
+  enviada_cliente: 'text-teal-700 bg-teal-50 border-teal-200',
+  aceptada_cliente: 'text-green-700 bg-green-50 border-green-200',
+  rechazada_cliente: 'text-red-700 bg-red-50 border-red-200',
+  reemplazada: 'text-amber-700 bg-amber-50 border-amber-200',
+  cancelada: 'text-gray-400 bg-gray-50 border-gray-200',
+  // Legacy
+  en_revision_tecnica: 'text-blue-700 bg-blue-50 border-blue-200',
+  en_revision_gerencial: 'text-purple-700 bg-purple-50 border-purple-200',
+  aprobado: 'text-emerald-700 bg-emerald-50 border-emerald-200',
+  emitido: 'text-teal-700 bg-teal-50 border-teal-200',
+  aceptado: 'text-green-700 bg-green-50 border-green-200',
+  rechazado: 'text-red-700 bg-red-50 border-red-200',
+  recotizado: 'text-amber-700 bg-amber-50 border-amber-200',
+  anulado: 'text-gray-400 bg-gray-50 border-gray-200',
+};
 
 export const COST_TYPES: CostType[] = [
   'material',

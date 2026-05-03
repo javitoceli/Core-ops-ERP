@@ -169,8 +169,22 @@ export default function CasePanel(props: Props) {
     });
   }
 
+  const isSuperseded = (purchaseCase.status as string) === 'superseded';
+  const isReplacement = !!revision.replaces_revision_id;
+
   return (
     <div className="px-6 py-5">
+      {isSuperseded && (
+        <div className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-800">
+          <strong>Caso pausado por reemplazo:</strong> esta revisión fue reemplazada por una nueva por cambio de alcance.
+          La carga histórica queda consultable pero las ediciones operativas están restringidas.
+        </div>
+      )}
+      {isReplacement && !isSuperseded && (
+        <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-700">
+          Esta es una <strong>revisión de reemplazo</strong> de una revisión anterior.
+        </div>
+      )}
       {/* Breadcrumb */}
       <div className="flex items-center justify-between gap-3 mb-4">
         <div className="text-[11px] text-gray-500">

@@ -3,12 +3,13 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import type { RevisionStatus } from '@/types';
-import { REVISION_LOCKED_STATUSES, type ComputeSection } from '@/lib/constants';
+import { REVISION_LOCKED_STATUSES, REV_STATUS_LABEL, REV_STATUS_STYLE, type ComputeSection } from '@/lib/constants';
 import NewLevelForm from './NewLevelForm';
 import NewTypologyForm from './NewTypologyForm';
 import TypologyComputeBlock from './TypologyComputeBlock';
 import EditLevelInline from './EditLevelInline';
 import EditTypologyInline from './EditTypologyInline';
+import RevisionFlowControls from './RevisionFlowControls';
 import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
 
 // ── Tipos ─────────────────────────────────────────────────────────────────────
@@ -39,6 +40,9 @@ type Props = {
     revision_number: number;
     name: string | null;
     status: RevisionStatus;
+    replaces_revision_id?: string | null;
+    replacement_reason?: string | null;
+    replaces_revision_number?: number | null;
   };
   levels: LevelRow[];
   items: ManualItemRow[];
@@ -48,30 +52,6 @@ type Props = {
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-
-const REV_STATUS_LABEL: Record<RevisionStatus, string> = {
-  borrador: 'Borrador',
-  en_revision_tecnica: 'Rev. Técnica',
-  en_revision_gerencial: 'Rev. Gerencial',
-  aprobado: 'Aprobado',
-  emitido: 'Emitido',
-  aceptado: 'Aceptado',
-  rechazado: 'Rechazado',
-  recotizado: 'Recotizado',
-  anulado: 'Anulado',
-};
-
-const REV_STATUS_STYLE: Record<RevisionStatus, string> = {
-  borrador: 'text-gray-600 bg-gray-100 border-gray-200',
-  en_revision_tecnica: 'text-blue-700 bg-blue-50 border-blue-200',
-  en_revision_gerencial: 'text-purple-700 bg-purple-50 border-purple-200',
-  aprobado: 'text-emerald-700 bg-emerald-50 border-emerald-200',
-  emitido: 'text-teal-700 bg-teal-50 border-teal-200',
-  aceptado: 'text-green-700 bg-green-50 border-green-200',
-  rechazado: 'text-red-700 bg-red-50 border-red-200',
-  recotizado: 'text-amber-700 bg-amber-50 border-amber-200',
-  anulado: 'text-gray-400 bg-gray-50 border-gray-200',
-};
 
 function fmtRev(n: number) {
   return `Rev. ${String(n).padStart(2, '0')}`;
@@ -325,8 +305,25 @@ export default function RevisionWorkspace({
 
         {/* ── Panel principal: Cómputo ──────────────────────────────────── */}
         <main className="flex-1 overflow-y-auto bg-gray-50">
+          <div className="px-6 pt-5">
+            {revision.replaces_revision_id && (
+              <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
+                Esta es una <strong>revisión de reemplazo</strong>
+                {revision.replaces_revision_number != null && (
+                  <> de <span className="font-mono">{fmtRev(revision.replaces_revision_number)}</span></>
+                )}
+                {revision.replacement_reason && <> — {revision.replacement_reason}</>}
+              </div>
+            )}
+
+            <RevisionFlowControls
+              projectId={projectId}
+              revisionId={revisionId}
+              status={revision.status}
+            />
+          </div>
           {!displayTypology ? (
-            <div className="flex h-full items-center justify-center">
+            <div className="flex h-[40vh] items-center justify-center">
               <p className="text-sm text-gray-400">
                 {levels.length === 0
                   ? 'Creá el primer nivel para comenzar.'
@@ -336,7 +333,7 @@ export default function RevisionWorkspace({
               </p>
             </div>
           ) : (
-            <div className="px-6 py-5">
+            <div className="px-6 pb-5">
               {/* Ruta de contexto */}
               <div className="mb-5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
                 <span className="text-gray-500">{project.name}</span>

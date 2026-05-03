@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import type { ProjectStatus, RevisionStatus } from '@/types';
+import { REV_STATUS_LABEL, REV_STATUS_STYLE } from '@/lib/constants';
 import NewRevisionForm from './NewRevisionForm';
 
 // ── Labels y estilos ─────────────────────────────────────────────────────────
@@ -18,30 +19,6 @@ const PROJECT_STATUS_STYLE: Record<ProjectStatus, string> = {
   pausado: 'text-amber-700 bg-amber-50 border-amber-200',
   finalizado: 'text-gray-500 bg-gray-100 border-gray-200',
   cancelado: 'text-red-700 bg-red-50 border-red-200',
-};
-
-const REV_STATUS_LABEL: Record<RevisionStatus, string> = {
-  borrador: 'Borrador',
-  en_revision_tecnica: 'Rev. Técnica',
-  en_revision_gerencial: 'Rev. Gerencial',
-  aprobado: 'Aprobado',
-  emitido: 'Emitido',
-  aceptado: 'Aceptado',
-  rechazado: 'Rechazado',
-  recotizado: 'Recotizado',
-  anulado: 'Anulado',
-};
-
-const REV_STATUS_STYLE: Record<RevisionStatus, string> = {
-  borrador: 'text-gray-600 bg-gray-100 border-gray-200',
-  en_revision_tecnica: 'text-blue-700 bg-blue-50 border-blue-200',
-  en_revision_gerencial: 'text-purple-700 bg-purple-50 border-purple-200',
-  aprobado: 'text-emerald-700 bg-emerald-50 border-emerald-200',
-  emitido: 'text-teal-700 bg-teal-50 border-teal-200',
-  aceptado: 'text-green-700 bg-green-50 border-green-200',
-  rechazado: 'text-red-700 bg-red-50 border-red-200',
-  recotizado: 'text-amber-700 bg-amber-50 border-amber-200',
-  anulado: 'text-gray-400 bg-gray-50 border-gray-200',
 };
 
 function fmtRev(n: number) {
