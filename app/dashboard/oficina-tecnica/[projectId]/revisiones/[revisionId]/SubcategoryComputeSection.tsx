@@ -1,6 +1,7 @@
 'use client';
 
 import { useId, useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
 import { createBudgetItem, updateBudgetItem, deleteBudgetItem } from './actions';
 
 // ── Types exported for parent components ─────────────────────────────────────
@@ -113,6 +114,7 @@ export default function SubcategoryComputeSection({
   catalogCategoryId: string | null;
 }) {
   const editFormId = useId();
+  const router = useRouter();
   const [open, setOpen]           = useState(false);
   const [error, setError]         = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -198,8 +200,14 @@ export default function SubcategoryComputeSection({
 
     startTransition(async () => {
       const result = await createBudgetItem(projectId, revisionId, typologyId, subcategoryKey, fd);
-      if (result.error) setError(result.error);
-      else resetRow();
+      if (result.error) {
+        setError(result.error);
+      } else {
+        resetRow();
+        // Forzar refetch del árbol de la ruta para que se actualicen los totales
+        // de tipología/nivel/revisión arriba en la jerarquía (no solo esta sección).
+        router.refresh();
+      }
     });
   }
 
@@ -245,8 +253,12 @@ export default function SubcategoryComputeSection({
     const form = e.currentTarget;
     startEditTransition(async () => {
       const result = await updateBudgetItem(projectId, revisionId, editingId, new FormData(form));
-      if (result.error) setEditError(result.error);
-      else setEditingId(null);
+      if (result.error) {
+        setEditError(result.error);
+      } else {
+        setEditingId(null);
+        router.refresh();
+      }
     });
   }
 
@@ -254,6 +266,7 @@ export default function SubcategoryComputeSection({
     if (!window.confirm('¿Eliminar este ítem? Esta acción no se puede deshacer.')) return;
     startDeleteTransition(async () => {
       await deleteBudgetItem(projectId, revisionId, itemId);
+      router.refresh();
     });
   }
 

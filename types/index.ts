@@ -2,6 +2,7 @@
 
 export type UserRole = 'admin' | 'oficina_tecnica' | 'compras' | 'gerencia';
 export type ProjectStatus = 'activo' | 'pausado' | 'finalizado' | 'cancelado';
+export type OperatingArea = 'oficina_tecnica_privada' | 'oficina_tecnica_publica';
 export type CostType = 'material' | 'labor' | 'service' | 'equipment' | 'subcontract';
 export type CatalogItemStatus = 'activo' | 'inactivo' | 'sin_precio' | 'varios';
 export type RevisionStatus =
@@ -164,6 +165,7 @@ export interface Project {
   rubro: string | null;
   cotizante: string | null;
   status: ProjectStatus;
+  operating_area: OperatingArea;
   created_by: string | null;
   created_at: string;
   updated_at: string;
