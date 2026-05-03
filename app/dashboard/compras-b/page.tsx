@@ -1,47 +1,120 @@
-type Feature = { title: string; description: string };
+import { redirect } from 'next/navigation';
+import { createServerSupabaseClient } from '@/lib/supabase/server';
+import ComprasBClient from './ComprasBClient';
 
-const FEATURES: Feature[] = [
-  {
-    title: 'Compras reales',
-    description: 'Gestión de compras efectivas una vez que la obra fue aceptada y está en ejecución.',
-  },
-  {
-    title: 'Consolidado de materiales',
-    description: 'Resumen de materiales necesarios por obra, derivado del cómputo aprobado.',
-  },
-  {
-    title: 'Órdenes de compra',
-    description: 'Generación y seguimiento de órdenes de compra por proveedor.',
-  },
-  {
-    title: 'Estado de entregas',
-    description: 'Registro de recepciones parciales y totales en obra.',
-  },
-];
+// Estados de revisión que habilitan Compras B (no borrador, no anulado)
+const ENABLED_REV_STATUSES = ['aceptado', 'aprobado', 'emitido'];
 
-export default function ComprasBPage() {
+export default async function ComprasBPage() {
+  const supabase = await createServerSupabaseClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) redirect('/login');
+
+  const { data: m } = await supabase
+    .from('organization_members')
+    .select('organization_id')
+    .eq('user_id', user.id)
+    .maybeSingle();
+  if (!m) redirect('/setup');
+  const orgId = m.organization_id as string;
+
+  // Revisiones habilitadas + sus proyectos
+  const [
+    { data: revisions },
+    { data: projects },
+    { data: cases },
+    { data: suppliers },
+    { data: categories },
+  ] = await Promise.all([
+    supabase
+      .from('budget_revisions')
+      .select('id, project_id, revision_number, name, status, created_at')
+      .eq('organization_id', orgId)
+      .in('status', ENABLED_REV_STATUSES)
+      .order('revision_number', { ascending: false }),
+    supabase
+      .from('projects')
+      .select('id, name, client, status, operating_area')
+      .eq('organization_id', orgId),
+    supabase
+      .from('purchase_cases')
+      .select('id, project_id, revision_id, status, urgent_authorization_at, urgent_authorization_note, approved_at, notes')
+      .eq('organization_id', orgId),
+    supabase
+      .from('suppliers')
+      .select('id, name')
+      .eq('organization_id', orgId)
+      .eq('active', true)
+      .order('name'),
+    supabase
+      .from('catalog_categories')
+      .select('id, name')
+      .eq('organization_id', orgId)
+      .eq('active', true),
+  ]);
+
+  // Para cada revisión cargada, su estructura niveles/tipologías/items + secciones + opciones + selecciones + aprobados + consultas.
+  // Para mantener el fetch acotado, traemos todo del org y filtramos en el cliente.
+  const [
+    { data: levels },
+    { data: typologies },
+    { data: items },
+    { data: sections },
+    { data: options },
+    { data: selections },
+    { data: approved },
+    { data: consultations },
+  ] = await Promise.all([
+    supabase
+      .from('budget_levels')
+      .select('id, revision_id, name')
+      .eq('organization_id', orgId),
+    supabase
+      .from('budget_typologies')
+      .select('id, level_id, name')
+      .eq('organization_id', orgId),
+    supabase
+      .from('budget_items')
+      .select('id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, catalog_item_id, display_order')
+      .eq('organization_id', orgId),
+    supabase
+      .from('budget_revision_compute_sections')
+      .select('revision_id, catalog_category_id, cost_type, display_order'),
+    supabase
+      .from('purchase_quote_options')
+      .select('id, case_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
+      .eq('organization_id', orgId),
+    supabase
+      .from('purchase_item_selections')
+      .select('id, case_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text')
+      .eq('organization_id', orgId),
+    supabase
+      .from('purchase_approved_items')
+      .select('id, case_id, budget_item_id, designation_snapshot, family_code_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, supplier_name_snapshot, brand_snapshot, currency, unit_price_approved, discount_pct_approved, net_price_ars_approved, usd_rate_used, lead_time_days_approved, approved_at, reason, reason_text, tracking_status, purchase_date, invoice_number, invoiced_price_ars, eta_date, tracking_notes, stage_label, purchase_kind')
+      .eq('organization_id', orgId)
+      .order('approved_at', { ascending: false }),
+    supabase
+      .from('purchase_consultations')
+      .select('id, case_id, target, consultation_type, message, budget_item_ids, status, response, created_at, resolved_at')
+      .eq('organization_id', orgId)
+      .order('created_at', { ascending: false }),
+  ]);
+
   return (
-    <div className="px-6 py-8">
-      <div className="mx-auto max-w-4xl">
-        <span className="inline-block text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-0.5">
-          En desarrollo
-        </span>
-
-        <h1 className="mt-3 text-xl font-semibold text-gray-900">Compras B — Compras para Obra</h1>
-        <p className="mt-1.5 text-sm text-gray-500 max-w-2xl">
-          Gestión de compras reales para obras en ejecución. Separa la cotización (Compras A)
-          del proceso de compra efectiva, con trazabilidad de órdenes y entregas.
-        </p>
-
-        <div className="mt-8 grid gap-3 sm:grid-cols-2">
-          {FEATURES.map((f) => (
-            <div key={f.title} className="rounded-lg border border-gray-200 bg-white p-4">
-              <h3 className="text-sm font-medium text-gray-900">{f.title}</h3>
-              <p className="mt-1 text-xs text-gray-500 leading-relaxed">{f.description}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
+    <ComprasBClient
+      revisions={revisions ?? []}
+      projects={projects ?? []}
+      cases={cases ?? []}
+      suppliers={suppliers ?? []}
+      categories={categories ?? []}
+      levels={levels ?? []}
+      typologies={typologies ?? []}
+      items={items ?? []}
+      sections={sections ?? []}
+      options={options ?? []}
+      selections={selections ?? []}
+      approved={approved ?? []}
+      consultations={consultations ?? []}
+    />
   );
 }

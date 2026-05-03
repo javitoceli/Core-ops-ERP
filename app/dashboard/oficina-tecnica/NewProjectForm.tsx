@@ -83,6 +83,23 @@ export default function NewProjectForm() {
                   className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-400"
                 />
               </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">
+                  Área operativa <span className="text-red-500">*</span>
+                </label>
+                <select
+                  name="operating_area"
+                  required
+                  defaultValue="oficina_tecnica_privada"
+                  className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-400"
+                >
+                  <option value="oficina_tecnica_privada">Oficina Técnica Privada</option>
+                  <option value="oficina_tecnica_publica">Oficina Técnica Pública</option>
+                </select>
+                <p className="mt-1 text-[10px] text-gray-400">
+                  Define cómo aparece el proyecto en Gerencia.
+                </p>
+              </div>
             </div>
 
             <div>

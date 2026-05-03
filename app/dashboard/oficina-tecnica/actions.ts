@@ -26,12 +26,20 @@ export async function createProject(formData: FormData) {
 
   if (!name) return { error: 'El nombre del proyecto es obligatorio' };
 
+  // Área operativa explícita — reemplaza la heurística por nombre en Gerencia
+  const VALID_AREAS = ['oficina_tecnica_privada', 'oficina_tecnica_publica'] as const;
+  const rawArea = (formData.get('operating_area') as string) ?? 'oficina_tecnica_privada';
+  const operating_area = (VALID_AREAS as readonly string[]).includes(rawArea)
+    ? rawArea
+    : 'oficina_tecnica_privada';
+
   const { error } = await supabase.from('projects').insert({
     organization_id: membership.organization_id,
     name,
     client,
     cotizante,
     description,
+    operating_area,
     created_by: user.id,
   });
 
