@@ -141,7 +141,9 @@ export default function ComprasBClient(props: Props) {
         case 'ot_publica':
           return p.operating_area === 'oficina_tecnica_publica' && p.status === 'activo';
         case 'gerencia':
-          return r.status === 'aprobado' || r.status === 'emitido';
+          // Preview: revisiones aprobadas/enviadas pero aún no aceptadas por cliente
+          return r.status === 'aprobada_para_enviar' || r.status === 'enviada_cliente'
+              || r.status === 'aprobado' || r.status === 'emitido';
         case 'panol':
           return false;  // futuro
         case 'archivo':
@@ -163,6 +165,10 @@ export default function ComprasBClient(props: Props) {
     if (pc) return;
     const rev = revisions.find((r) => r.id === revId);
     if (!rev) return;
+    // Sólo intentar crear caso si la revisión está aceptada por el cliente.
+    // Preview (aprobada_para_enviar/enviada_cliente) sólo lectura.
+    const operative = rev.status === 'aceptada_cliente' || rev.status === 'aceptado';
+    if (!operative) return;
     startTransition(async () => {
       const result = await ensurePurchaseCase(rev.project_id, rev.id);
       if ('error' in result && result.error) setError(result.error);
@@ -226,7 +232,7 @@ export default function ComprasBClient(props: Props) {
             {filteredRevisions.length === 0 ? (
               <p className="px-4 py-10 text-center text-[11px] text-gray-400 italic">
                 Sin obras habilitadas.<br/>
-                <span className="text-[10px]">(estados: aceptado / aprobado / emitido)</span>
+                <span className="text-[10px]">(operativo sólo con revisiones aceptadas por el cliente)</span>
               </p>
             ) : (
               <ul className="divide-y divide-gray-100">
@@ -270,6 +276,10 @@ export default function ComprasBClient(props: Props) {
                               </span>
                               {okGerencia && <span className="text-emerald-600 text-[9px]" title="OK Gerencia">✓</span>}
                               {pc?.urgent_authorization_at && <span className="text-amber-600 text-[9px]" title="Autorización urgente">⚡</span>}
+                              {rev.replaces_revision_id && <span className="text-amber-600 text-[9px]" title="Revisión de reemplazo">↻</span>}
+                              {(rev.status === 'aprobada_para_enviar' || rev.status === 'enviada_cliente' || rev.status === 'aprobado' || rev.status === 'emitido') && (
+                                <span className="text-gray-500 text-[9px]" title="Preview — sin Compras B operativo">👁</span>
+                              )}
                             </div>
                             {s && s.materialTotal > 0 && (
                               <div className="mt-2">

@@ -48,12 +48,23 @@ export default async function RevisionComputePage({
 
   const { data: revision } = await supabase
     .from('budget_revisions')
-    .select('id, revision_number, name, status, project_id, load_template_id')
+    .select('id, revision_number, name, status, project_id, load_template_id, replaces_revision_id, replacement_reason')
     .eq('id', revisionId)
     .eq('organization_id', membership.organization_id)
     .maybeSingle();
 
   if (!revision || revision.project_id !== projectId) notFound();
+
+  // Resolver número de revisión origen si esta es de reemplazo (para banner)
+  let replacesRevisionNumber: number | null = null;
+  if (revision.replaces_revision_id) {
+    const { data: parent } = await supabase
+      .from('budget_revisions')
+      .select('revision_number')
+      .eq('id', revision.replaces_revision_id)
+      .maybeSingle();
+    replacesRevisionNumber = parent?.revision_number ?? null;
+  }
 
   const { data: project } = await supabase
     .from('projects')
@@ -208,7 +219,13 @@ export default async function RevisionComputePage({
       projectId={projectId}
       revisionId={revisionId}
       project={project}
-      revision={{ ...revision, status: revision.status as RevisionStatus }}
+      revision={{
+        ...revision,
+        status: revision.status as RevisionStatus,
+        replaces_revision_id: revision.replaces_revision_id ?? null,
+        replacement_reason: revision.replacement_reason ?? null,
+        replaces_revision_number: replacesRevisionNumber,
+      }}
       levels={levels}
       items={items}
       catalogData={catalogData}

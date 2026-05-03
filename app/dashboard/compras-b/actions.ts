@@ -32,9 +32,11 @@ export async function ensurePurchaseCase(projectId: string, revisionId: string) 
     .eq('id', revisionId).eq('organization_id', orgId).maybeSingle();
   if (!rev) return { error: 'Revisión no encontrada' };
   if (rev.project_id !== projectId) return { error: 'Revisión no pertenece al proyecto' };
-  const ALLOWED = ['aceptado', 'aprobado', 'emitido'];
+  // Sólo aceptada_cliente habilita Compras B operativo.
+  // 'aceptado' legacy se acepta por compatibilidad con datos previos a 015.
+  const ALLOWED = ['aceptada_cliente', 'aceptado'];
   if (!ALLOWED.includes(rev.status))
-    return { error: 'La revisión no está habilitada para Compras B (debe estar aceptada/aprobada/emitida)' };
+    return { error: 'La revisión no está habilitada para Compras B (sólo revisiones aceptadas por el cliente)' };
 
   // ¿Existe ya?
   const { data: existing } = await supabase

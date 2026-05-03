@@ -1,0 +1,530 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { createServerSupabaseClient } from '@/lib/supabase/server';
+import type { RevisionStatus } from '@/types';
+
+// ============================================================================
+// Server Actions del flujo de estados de revisión/cotización (migración 015).
+// Reglas:
+//  · Validan transición permitida server-side, no sólo en UI.
+//  · Cada cambio escribe una fila en revision_status_events.
+//  · approveRevisionForClient calcula y guarda revision_commercial_snapshots.
+//  · createReplacementRevisionFromAccepted duplica la revisión vía la lógica
+//    existente y vincula replaces_revision_id.
+// ============================================================================
+
+type Ctx = {
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>;
+  userId: string;
+  orgId: string;
+};
+
+async function getCtx(): Promise<Ctx | { error: string }> {
+  const supabase = await createServerSupabaseClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: 'No autenticado' };
+  const { data: m } = await supabase
+    .from('organization_members')
+    .select('organization_id')
+    .eq('user_id', user.id)
+    .maybeSingle();
+  if (!m) return { error: 'Sin organización' };
+  return { supabase, userId: user.id, orgId: m.organization_id as string };
+}
+
+async function loadRevision(ctx: Ctx, revisionId: string) {
+  const { data } = await ctx.supabase
+    .from('budget_revisions')
+    .select('id, project_id, status, organization_id, revision_number')
+    .eq('id', revisionId)
+    .eq('organization_id', ctx.orgId)
+    .maybeSingle();
+  return data;
+}
+
+async function logEvent(
+  ctx: Ctx,
+  revisionId: string,
+  fromStatus: RevisionStatus | null,
+  toStatus: RevisionStatus,
+  action: string,
+  comment?: string | null,
+  metadata?: Record<string, unknown> | null,
+) {
+  await ctx.supabase.from('revision_status_events').insert({
+    organization_id: ctx.orgId,
+    revision_id: revisionId,
+    from_status: fromStatus,
+    to_status: toStatus,
+    action,
+    comment: comment?.trim() || null,
+    metadata: metadata ?? null,
+    created_by: ctx.userId,
+  });
+}
+
+function revalidateRevision(projectId: string, revisionId: string) {
+  revalidatePath(`/dashboard/oficina-tecnica/${projectId}`);
+  revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
+  revalidatePath('/dashboard/gerencia');
+  revalidatePath('/dashboard/compras-b');
+}
+
+// ── Reglas de transición ────────────────────────────────────────────────────
+
+const SEND_TO_MGMT_FROM: RevisionStatus[] = [
+  'borrador', 'observada',
+  'en_revision_tecnica', 'en_revision_gerencial',
+];
+
+const REQUEST_CHANGES_FROM: RevisionStatus[] = [
+  'en_revision_gerencia', 'en_revision_gerencial',
+];
+
+const APPROVE_FROM: RevisionStatus[] = [
+  'en_revision_gerencia', 'en_revision_gerencial',
+];
+
+const SEND_TO_CLIENT_FROM: RevisionStatus[] = [
+  'aprobada_para_enviar', 'aprobado',
+];
+
+const ACCEPT_BY_CLIENT_FROM: RevisionStatus[] = [
+  'enviada_cliente', 'aprobada_para_enviar', 'emitido',
+];
+
+const REJECT_OR_CANCEL_FROM: RevisionStatus[] = [
+  'borrador', 'observada',
+  'en_revision_gerencia', 'en_revision_gerencial', 'en_revision_tecnica',
+  'aprobada_para_enviar', 'enviada_cliente',
+  'aprobado', 'emitido',
+];
+
+const REPLACE_FROM: RevisionStatus[] = [
+  'aceptada_cliente', 'enviada_cliente',
+  'aceptado', 'emitido',
+];
+
+// ── Acciones ────────────────────────────────────────────────────────────────
+
+export async function sendRevisionToManagement(
+  revisionId: string,
+  comment?: string,
+) {
+  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const rev = await loadRevision(ctx, revisionId);
+  if (!rev) return { error: 'Revisión no encontrada' };
+  if (!SEND_TO_MGMT_FROM.includes(rev.status as RevisionStatus))
+    return { error: `Transición inválida desde ${rev.status}` };
+
+  const { error } = await ctx.supabase
+    .from('budget_revisions')
+    .update({ status: 'en_revision_gerencia' })
+    .eq('id', revisionId);
+  if (error) return { error: error.message };
+
+  await logEvent(ctx, revisionId, rev.status as RevisionStatus, 'en_revision_gerencia',
+    'send_to_management', comment);
+  revalidateRevision(rev.project_id, revisionId);
+  return { success: true };
+}
+
+export async function requestRevisionChanges(
+  revisionId: string,
+  comment: string,
+) {
+  if (!comment?.trim()) return { error: 'El comentario es obligatorio' };
+  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const rev = await loadRevision(ctx, revisionId);
+  if (!rev) return { error: 'Revisión no encontrada' };
+  if (!REQUEST_CHANGES_FROM.includes(rev.status as RevisionStatus))
+    return { error: `Transición inválida desde ${rev.status}` };
+
+  const { error } = await ctx.supabase
+    .from('budget_revisions')
+    .update({ status: 'observada' })
+    .eq('id', revisionId);
+  if (error) return { error: error.message };
+
+  await logEvent(ctx, revisionId, rev.status as RevisionStatus, 'observada',
+    'request_changes', comment);
+  revalidateRevision(rev.project_id, revisionId);
+  return { success: true };
+}
+
+type CommercialInput = {
+  materialsProfitPct?: number | null;
+  generalProfitPct?: number | null;
+  extraAdjustments?: Record<string, unknown> | null;
+};
+
+export async function approveRevisionForClient(
+  revisionId: string,
+  commercial?: CommercialInput,
+  comment?: string,
+) {
+  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const rev = await loadRevision(ctx, revisionId);
+  if (!rev) return { error: 'Revisión no encontrada' };
+  if (!APPROVE_FROM.includes(rev.status as RevisionStatus))
+    return { error: `Transición inválida desde ${rev.status}` };
+
+  // Calcular totales desde estructura de cómputo + secciones (cost_type)
+  const [
+    { data: levels },
+    { data: typologies },
+    { data: items },
+    { data: sections },
+  ] = await Promise.all([
+    ctx.supabase.from('budget_levels').select('id, multiplier').eq('revision_id', revisionId),
+    ctx.supabase.from('budget_typologies').select('id, level_id, multiplier'),
+    ctx.supabase.from('budget_items')
+      .select('id, typology_id, subcategory_key, quantity_base, unit_price, free_description, family_code, brand, unit_symbol')
+      .eq('organization_id', ctx.orgId),
+    ctx.supabase.from('budget_revision_compute_sections')
+      .select('catalog_category_id, cost_type')
+      .eq('revision_id', revisionId),
+  ]);
+
+  const lvlMult = new Map<string, number>();
+  for (const l of levels ?? []) lvlMult.set(l.id, parseFloat(String(l.multiplier ?? 1)));
+
+  const typLvl = new Map<string, string>();
+  const typMult = new Map<string, number>();
+  for (const t of typologies ?? []) {
+    typLvl.set(t.id, t.level_id);
+    typMult.set(t.id, parseFloat(String(t.multiplier ?? 1)));
+  }
+
+  // Map subcategory_key (catalog_category_id o key legacy) → cost_type
+  const costTypeByKey = new Map<string, string>();
+  for (const s of sections ?? []) costTypeByKey.set(s.catalog_category_id, s.cost_type);
+
+  let materialsCost = 0;
+  let laborCost = 0;
+  const itemsForSnapshot: Array<Record<string, unknown>> = [];
+  for (const it of items ?? []) {
+    const lvlId = typLvl.get(it.typology_id);
+    if (!lvlId) continue;
+    if (!lvlMult.has(lvlId)) continue; // tipología fuera de la revisión
+    const lm = lvlMult.get(lvlId) ?? 1;
+    const tm = typMult.get(it.typology_id) ?? 1;
+    const qty = Number(it.quantity_base ?? 0) * tm * lm;
+    const price = Number(it.unit_price ?? 0);
+    const subtotal = qty * price;
+    const cost = it.subcategory_key ? costTypeByKey.get(it.subcategory_key) : null;
+    if (cost === 'material') materialsCost += subtotal;
+    else if (cost === 'labor') laborCost += subtotal;
+    itemsForSnapshot.push({
+      id: it.id,
+      designation: it.free_description,
+      family_code: it.family_code,
+      brand: it.brand,
+      unit_symbol: it.unit_symbol,
+      quantity: qty,
+      unit_price: price,
+      subtotal,
+      cost_type: cost,
+    });
+  }
+  const directCost = materialsCost + laborCost;
+
+  const matPct = commercial?.materialsProfitPct ?? 0;
+  const genPct = commercial?.generalProfitPct ?? 0;
+  const extras = commercial?.extraAdjustments ?? null;
+
+  const withMat = materialsCost * (1 + (matPct ?? 0) / 100);
+  const baseAfterMat = withMat + laborCost;
+  const finalPrice = baseAfterMat * (1 + (genPct ?? 0) / 100);
+
+  // Update revision
+  const { error: updErr } = await ctx.supabase
+    .from('budget_revisions')
+    .update({
+      status: 'aprobada_para_enviar',
+      benefit_materials_pct: matPct,
+      benefit_general_pct: genPct,
+    })
+    .eq('id', revisionId);
+  if (updErr) return { error: updErr.message };
+
+  // Upsert snapshot (única por revisión)
+  const { error: snapErr } = await ctx.supabase
+    .from('revision_commercial_snapshots')
+    .upsert({
+      organization_id: ctx.orgId,
+      revision_id: revisionId,
+      approved_by: ctx.userId,
+      approved_at: new Date().toISOString(),
+      materials_cost: Math.round(materialsCost * 100) / 100,
+      labor_cost: Math.round(laborCost * 100) / 100,
+      direct_cost: Math.round(directCost * 100) / 100,
+      materials_profit_pct: matPct,
+      general_profit_pct: genPct,
+      extra_adjustments_json: extras,
+      final_quote_price: Math.round(finalPrice * 100) / 100,
+      snapshot_data: {
+        items: itemsForSnapshot,
+        totals: { materialsCost, laborCost, directCost, finalPrice },
+      },
+    }, { onConflict: 'revision_id' });
+  if (snapErr) return { error: snapErr.message };
+
+  await logEvent(ctx, revisionId, rev.status as RevisionStatus, 'aprobada_para_enviar',
+    'approve_for_client', comment, { final_quote_price: finalPrice });
+  revalidateRevision(rev.project_id, revisionId);
+  return { success: true };
+}
+
+export async function markRevisionSentToClient(
+  revisionId: string,
+  comment?: string,
+) {
+  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const rev = await loadRevision(ctx, revisionId);
+  if (!rev) return { error: 'Revisión no encontrada' };
+  if (!SEND_TO_CLIENT_FROM.includes(rev.status as RevisionStatus))
+    return { error: `Transición inválida desde ${rev.status}` };
+
+  const { error } = await ctx.supabase
+    .from('budget_revisions')
+    .update({ status: 'enviada_cliente', emitted_at: new Date().toISOString() })
+    .eq('id', revisionId);
+  if (error) return { error: error.message };
+
+  await logEvent(ctx, revisionId, rev.status as RevisionStatus, 'enviada_cliente',
+    'sent_to_client', comment);
+  revalidateRevision(rev.project_id, revisionId);
+  return { success: true };
+}
+
+export async function markRevisionAcceptedByClient(
+  revisionId: string,
+  comment?: string,
+) {
+  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const rev = await loadRevision(ctx, revisionId);
+  if (!rev) return { error: 'Revisión no encontrada' };
+  if (!ACCEPT_BY_CLIENT_FROM.includes(rev.status as RevisionStatus))
+    return { error: `Transición inválida desde ${rev.status}` };
+
+  const { error } = await ctx.supabase
+    .from('budget_revisions')
+    .update({ status: 'aceptada_cliente', closed_at: new Date().toISOString(), closed_by: ctx.userId })
+    .eq('id', revisionId);
+  if (error) return { error: error.message };
+
+  await logEvent(ctx, revisionId, rev.status as RevisionStatus, 'aceptada_cliente',
+    'accepted_by_client', comment);
+  revalidateRevision(rev.project_id, revisionId);
+  return { success: true };
+}
+
+export async function rejectOrCancelRevision(
+  revisionId: string,
+  targetStatus: 'rechazada_cliente' | 'cancelada',
+  comment: string,
+) {
+  if (!comment?.trim()) return { error: 'El comentario es obligatorio' };
+  if (targetStatus !== 'rechazada_cliente' && targetStatus !== 'cancelada')
+    return { error: 'Estado destino inválido' };
+  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const rev = await loadRevision(ctx, revisionId);
+  if (!rev) return { error: 'Revisión no encontrada' };
+  if (!REJECT_OR_CANCEL_FROM.includes(rev.status as RevisionStatus))
+    return { error: `Transición inválida desde ${rev.status}` };
+
+  const { error } = await ctx.supabase
+    .from('budget_revisions')
+    .update({ status: targetStatus, closed_at: new Date().toISOString(), closed_by: ctx.userId })
+    .eq('id', revisionId);
+  if (error) return { error: error.message };
+
+  await logEvent(ctx, revisionId, rev.status as RevisionStatus, targetStatus,
+    targetStatus === 'rechazada_cliente' ? 'rejected_by_client' : 'cancelled', comment);
+  revalidateRevision(rev.project_id, revisionId);
+  return { success: true };
+}
+
+// ── Reemplazo por cambio post-aceptación ────────────────────────────────────
+// Duplica la revisión usando la lógica existente (createRevisionDuplicate-like)
+// en transacción simple por pasos. La nueva revisión queda en 'borrador' con
+// replaces_revision_id apuntando a la original. La original NO se modifica
+// salvo su status a 'reemplazada' y su purchase_case se marca 'superseded'.
+
+export async function createReplacementRevisionFromAccepted(
+  revisionId: string,
+  reason: string,
+) {
+  if (!reason?.trim()) return { error: 'El motivo es obligatorio' };
+  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const rev = await loadRevision(ctx, revisionId);
+  if (!rev) return { error: 'Revisión no encontrada' };
+  if (!REPLACE_FROM.includes(rev.status as RevisionStatus))
+    return { error: `Sólo se puede reemplazar desde aceptada/enviada (estado actual: ${rev.status})` };
+
+  // Próximo número de revisión
+  const { data: maxRow } = await ctx.supabase
+    .from('budget_revisions')
+    .select('revision_number')
+    .eq('project_id', rev.project_id)
+    .order('revision_number', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const nextNumber = maxRow ? maxRow.revision_number + 1 : 0;
+
+  // Cargar source completo
+  const { data: source } = await ctx.supabase
+    .from('budget_revisions')
+    .select('id, name, load_template_id')
+    .eq('id', revisionId)
+    .maybeSingle();
+  if (!source) return { error: 'Revisión origen no encontrada' };
+
+  const newName = source.name
+    ? `${source.name} (Reemplazo)`
+    : `Reemplazo de Rev. ${rev.revision_number}`;
+
+  // 1. Crear nueva revisión
+  const { data: newRev, error: newErr } = await ctx.supabase
+    .from('budget_revisions')
+    .insert({
+      organization_id: ctx.orgId,
+      project_id: rev.project_id,
+      revision_number: nextNumber,
+      name: newName,
+      status: 'borrador',
+      load_template_id: source.load_template_id,
+      replaces_revision_id: revisionId,
+      replacement_reason: reason.trim(),
+      created_by: ctx.userId,
+    })
+    .select('id')
+    .single();
+  if (newErr || !newRev) return { error: newErr?.message ?? 'Error al crear revisión' };
+
+  // 2. Copiar secciones de cómputo
+  const { data: srcSections } = await ctx.supabase
+    .from('budget_revision_compute_sections')
+    .select('catalog_category_id, cost_type, display_order, source_template_id, source_template_subcategory_id')
+    .eq('revision_id', revisionId)
+    .order('display_order');
+  if (srcSections && srcSections.length > 0) {
+    const rows = srcSections.map((s) => ({
+      organization_id: ctx.orgId,
+      revision_id: newRev.id,
+      catalog_category_id: s.catalog_category_id,
+      cost_type: s.cost_type,
+      display_order: s.display_order,
+      source_template_id: s.source_template_id,
+      source_template_subcategory_id: s.source_template_subcategory_id,
+    }));
+    const { error } = await ctx.supabase.from('budget_revision_compute_sections').insert(rows);
+    if (error) return { error: error.message };
+  }
+
+  // 3. Niveles
+  const { data: srcLevels } = await ctx.supabase
+    .from('budget_levels')
+    .select('id, name, description, multiplier, display_order')
+    .eq('revision_id', revisionId)
+    .order('display_order');
+  const levelMap: Record<string, string> = {};
+  for (const lvl of srcLevels ?? []) {
+    const { data: nl, error } = await ctx.supabase
+      .from('budget_levels')
+      .insert({
+        organization_id: ctx.orgId,
+        revision_id: newRev.id,
+        name: lvl.name,
+        description: lvl.description,
+        multiplier: lvl.multiplier,
+        display_order: lvl.display_order,
+      })
+      .select('id').single();
+    if (error || !nl) return { error: error?.message ?? 'Error al copiar nivel' };
+    levelMap[lvl.id] = nl.id;
+  }
+
+  // 4. Tipologías
+  const oldLvlIds = Object.keys(levelMap);
+  const typMap: Record<string, string> = {};
+  if (oldLvlIds.length > 0) {
+    const { data: srcTyps } = await ctx.supabase
+      .from('budget_typologies')
+      .select('id, level_id, name, description, multiplier, display_order, template_id')
+      .in('level_id', oldLvlIds)
+      .order('display_order');
+    for (const t of srcTyps ?? []) {
+      const { data: nt, error } = await ctx.supabase
+        .from('budget_typologies')
+        .insert({
+          organization_id: ctx.orgId,
+          level_id: levelMap[t.level_id],
+          name: t.name,
+          description: t.description,
+          multiplier: t.multiplier,
+          display_order: t.display_order,
+          template_id: t.template_id,
+        })
+        .select('id').single();
+      if (error || !nt) return { error: error?.message ?? 'Error al copiar tipología' };
+      typMap[t.id] = nt.id;
+    }
+  }
+
+  // 5. Items
+  const oldTypIds = Object.keys(typMap);
+  if (oldTypIds.length > 0) {
+    const { data: srcItems } = await ctx.supabase
+      .from('budget_items')
+      .select('typology_id, subcategory_id, subcategory_key, catalog_item_id, supplier_price_id, free_description, family_code, brand, unit_id, unit_symbol, quantity_base, unit_price, notes, display_order')
+      .in('typology_id', oldTypIds)
+      .order('display_order');
+    if (srcItems && srcItems.length > 0) {
+      const rows = srcItems.map((it) => ({
+        organization_id: ctx.orgId,
+        typology_id: typMap[it.typology_id],
+        subcategory_id: it.subcategory_id,
+        subcategory_key: it.subcategory_key,
+        catalog_item_id: it.catalog_item_id,
+        supplier_price_id: it.supplier_price_id,
+        free_description: it.free_description,
+        family_code: it.family_code,
+        brand: it.brand,
+        unit_id: it.unit_id,
+        unit_symbol: it.unit_symbol,
+        quantity_base: it.quantity_base,
+        unit_price: it.unit_price,
+        notes: it.notes,
+        display_order: it.display_order,
+      }));
+      const { error } = await ctx.supabase.from('budget_items').insert(rows);
+      if (error) return { error: error.message };
+    }
+  }
+
+  // 6. Marcar la revisión original como reemplazada
+  const { error: oldErr } = await ctx.supabase
+    .from('budget_revisions')
+    .update({ status: 'reemplazada' })
+    .eq('id', revisionId);
+  if (oldErr) return { error: oldErr.message };
+
+  // 7. Pausar/superseded el purchase_case asociado, si existe
+  await ctx.supabase
+    .from('purchase_cases')
+    .update({ status: 'superseded' })
+    .eq('revision_id', revisionId);
+
+  // 8. Eventos en ambas
+  await logEvent(ctx, revisionId, rev.status as RevisionStatus, 'reemplazada',
+    'replaced_by_revision', reason, { replaced_by: newRev.id });
+  await logEvent(ctx, newRev.id, null, 'borrador',
+    'created_as_replacement', reason, { replaces: revisionId });
+
+  revalidateRevision(rev.project_id, revisionId);
+  revalidateRevision(rev.project_id, newRev.id);
+  return { success: true, newRevisionId: newRev.id };
+}
