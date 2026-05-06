@@ -1,21 +1,13 @@
 import { redirect } from 'next/navigation';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
 import PurchasesClient from './PurchasesClient';
 
 export default async function ComprasAPage() {
-  const supabase = await createServerSupabaseClient();
-
-  const { data: { user } } = await supabase.auth.getUser();
+  const { user, orgId } = await getCurrentUserOrg();
   if (!user) redirect('/login');
+  if (!orgId) redirect('/setup');
 
-  const { data: membership } = await supabase
-    .from('organization_members')
-    .select('organization_id')
-    .eq('user_id', user.id)
-    .maybeSingle();
-  if (!membership) redirect('/setup');
-
-  const orgId = membership.organization_id as string;
+  const supabase = await createServerSupabaseClient();
 
   const [
     { data: categories },

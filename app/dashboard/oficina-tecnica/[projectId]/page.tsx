@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
 import type { ProjectStatus, RevisionStatus } from '@/types';
 import { REV_STATUS_LABEL, REV_STATUS_STYLE } from '@/lib/constants';
 import NewRevisionForm from './NewRevisionForm';
@@ -41,26 +41,18 @@ export default async function ProjectDetailPage({
   params: Promise<{ projectId: string }>;
 }) {
   const { projectId } = await params;
-  const supabase = await createServerSupabaseClient();
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user, orgId } = await getCurrentUserOrg();
   if (!user) redirect('/login');
+  if (!orgId) redirect('/setup');
 
-  const { data: membership } = await supabase
-    .from('organization_members')
-    .select('organization_id')
-    .eq('user_id', user.id)
-    .maybeSingle();
-  if (!membership) redirect('/setup');
+  const supabase = await createServerSupabaseClient();
 
   // Proyecto — verifica que pertenece a la organización
   const { data: project } = await supabase
     .from('projects')
     .select('id, name, client, cotizante, description, status, created_at')
     .eq('id', projectId)
-    .eq('organization_id', membership.organization_id)
+    .eq('organization_id', orgId)
     .maybeSingle();
 
   if (!project) notFound();
@@ -78,7 +70,7 @@ export default async function ProjectDetailPage({
     supabase
       .from('load_templates')
       .select('id, name')
-      .eq('organization_id', membership.organization_id)
+      .eq('organization_id', orgId)
       .eq('active', true)
       .order('name', { ascending: true }),
   ]);

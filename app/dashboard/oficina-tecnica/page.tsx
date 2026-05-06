@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
 import type { ProjectStatus } from '@/types';
 import NewProjectForm from './NewProjectForm';
 
@@ -19,24 +19,15 @@ const STATUS_STYLE: Record<ProjectStatus, string> = {
 };
 
 export default async function OficinaTecnicaPage() {
-  const supabase = await createServerSupabaseClient();
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { user, orgId } = await getCurrentUserOrg();
   if (!user) redirect('/login');
+  if (!orgId) redirect('/setup');
 
-  const { data: membership } = await supabase
-    .from('organization_members')
-    .select('organization_id')
-    .eq('user_id', user.id)
-    .maybeSingle();
-  if (!membership) redirect('/setup');
-
+  const supabase = await createServerSupabaseClient();
   const { data: projects, error } = await supabase
     .from('projects')
     .select('id, name, client, cotizante, description, status, created_at')
-    .eq('organization_id', membership.organization_id)
+    .eq('organization_id', orgId)
     .order('created_at', { ascending: false });
 
   return (

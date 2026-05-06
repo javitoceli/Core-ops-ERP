@@ -50,14 +50,22 @@ export default function RevisionFlowControls({ projectId, revisionId, status }: 
     });
   }
 
+  // Acciones de Oficina Técnica (flujo principal de cierre/envío)
   const canSend = ['borrador', 'observada', 'en_revision_tecnica', 'en_revision_gerencial'].includes(status);
   const canRequestChanges = ['en_revision_gerencia', 'en_revision_gerencial'].includes(status);
-  const canApprove = ['en_revision_gerencia', 'en_revision_gerencial'].includes(status);
   const canSendClient = ['aprobada_para_enviar', 'aprobado'].includes(status);
   const canAccept = ['enviada_cliente', 'aprobada_para_enviar', 'emitido'].includes(status);
   const canReject = ['enviada_cliente', 'aprobada_para_enviar', 'emitido'].includes(status);
-  const canReplace = ['aceptada_cliente', 'enviada_cliente', 'aceptado', 'emitido'].includes(status);
+  // Reemplazo: principalmente desde aceptada_cliente. Antes de eso no debería
+  // verse como acción normal — se oculta en estados previos.
+  const canReplace = ['aceptada_cliente', 'aceptado'].includes(status);
   const canCancel = ['borrador', 'observada', 'en_revision_gerencia', 'en_revision_gerencial', 'en_revision_tecnica', 'aprobada_para_enviar', 'enviada_cliente', 'aprobado', 'emitido'].includes(status);
+  // Acciones COMERCIALES (Gerencia): cierre del número y aprobación para enviar.
+  // DEUDA: hoy no hay roles finos; se separan visualmente y están marcadas
+  // como "Acciones Gerencia (admin/testing)". Cuando se implemente RBAC,
+  // gatear server-side por rol gerencia/admin.
+  const canApprove = ['en_revision_gerencia', 'en_revision_gerencial'].includes(status);
+  const [showAdmin, setShowAdmin] = useState(false);
 
   return (
     <div className="rounded-md border border-gray-200 bg-white px-4 py-3 mb-4">
@@ -74,11 +82,6 @@ export default function RevisionFlowControls({ projectId, revisionId, status }: 
           {canRequestChanges && (
             <Btn variant="amber" onClick={() => setShowRequest((v) => !v)} disabled={isPending}>
               Solicitar cambios
-            </Btn>
-          )}
-          {canApprove && (
-            <Btn variant="emerald" onClick={() => setShowApprove((v) => !v)} disabled={isPending}>
-              ✓ Aprobar p/ enviar
             </Btn>
           )}
           {canSendClient && (
@@ -111,6 +114,30 @@ export default function RevisionFlowControls({ projectId, revisionId, status }: 
 
       {error && (
         <div className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</div>
+      )}
+
+      {/* Acciones Gerencia — separadas del flujo normal de Oficina Técnica.
+          DEUDA: gatear server-side por rol cuando exista RBAC. */}
+      {canApprove && (
+        <div className="mt-3 border-t border-gray-100 pt-2">
+          <button
+            type="button"
+            onClick={() => setShowAdmin((v) => !v)}
+            className="text-[10px] text-gray-400 hover:text-gray-700 underline"
+          >
+            {showAdmin ? '▼' : '▶'} Acciones Gerencia (admin / testing)
+          </button>
+          {showAdmin && (
+            <div className="mt-2">
+              <Btn variant="emerald" onClick={() => setShowApprove((v) => !v)} disabled={isPending}>
+                ✓ Aprobar p/ enviar al cliente
+              </Btn>
+              <span className="ml-2 text-[10px] text-gray-400">
+                Cierra el número comercial (snapshot inmutable). Sólo Gerencia/Admin.
+              </span>
+            </div>
+          )}
+        </div>
       )}
 
       {showApprove && (

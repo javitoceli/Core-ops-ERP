@@ -1,8 +1,7 @@
 'use client';
 
 import { useId, useState, useTransition } from 'react';
-import { useRouter } from 'next/navigation';
-import { createBudgetItem, updateBudgetItem, deleteBudgetItem } from './actions';
+import { updateSectionVariosPct } from './actions';
 
 // ── Types exported for parent components ─────────────────────────────────────
 
@@ -61,6 +60,41 @@ export type ManualItemRow = {
   unit_price: number | null;
   notes: string | null;
   display_order: number;
+  // ── Estado optimista (cliente only) ─────────────────────────────────────
+  // Server nunca devuelve estos campos; existen sólo para reflejar
+  // mutaciones en vuelo en la UI sin bloquearla.
+  //  · 'saving' → fila pintada con opacidad reducida + indicador "guardando…"
+  //  · 'failed' → fila con borde rojo + botones reintentar/descartar
+  // El id de un draft de creación empieza con `temp-`. Se reemplaza por la
+  // fila real al confirmar el insert.
+  __draftStatus?: 'saving' | 'failed';
+  __draftError?: string;
+};
+
+// Datos crudos de la fila de carga unificada — lo único que el componente
+// hijo le entrega al padre. El padre se encarga de armar la draft row, el
+// FormData y la llamada al action.
+export type NewItemFields = {
+  free_description: string;
+  family_code: string | null;
+  brand: string | null;
+  unit_symbol: string | null;
+  quantity_base: number;
+  unit_price: number | null;
+  notes: string | null;
+  catalog_item_id: string | null;
+  supplier_price_id: string | null;
+};
+
+// Patch de edición — sólo los campos editables inline.
+export type EditItemPatch = {
+  free_description: string;
+  family_code: string | null;
+  brand: string | null;
+  unit_symbol: string | null;
+  quantity_base: number;
+  unit_price: number | null;
+  notes: string | null;
 };
 
 const TABLE_HEADERS = [
@@ -99,6 +133,16 @@ export default function SubcategoryComputeSection({
   locked,
   catalogData,
   catalogCategoryId,
+  sectionId,
+  variosPct,
+  costType,
+  onItemCreate,
+  onItemEdit,
+  onItemDelete,
+  onItemRetryCreate,
+  onItemDiscardDraft,
+  onItemDismissError,
+  onVariosChanged,
 }: {
   subcategoryKey: string;
   subcategoryLabel: string;
@@ -112,16 +156,27 @@ export default function SubcategoryComputeSection({
   catalogData: CatalogData | null;
   /** Direct category UUID from DB template — preferred over name-matching. */
   catalogCategoryId: string | null;
+  /** id de la fila en budget_revision_compute_sections — null si fallback legacy */
+  sectionId: string | null;
+  /** % "Varios" guardado para la sección (0..1). 0 si fallback legacy o labor. */
+  variosPct: number;
+  costType: string;
+  // ── Optimistic mutation handlers (lifted al RevisionWorkspace) ─────────
+  // Estos NO esperan al server: aplican el cambio local sincrónicamente y
+  // disparan la action en background. La UI nunca queda bloqueada.
+  onItemCreate: (typologyId: string, subcategoryKey: string, fields: NewItemFields) => void;
+  onItemEdit: (itemId: string, patch: EditItemPatch) => void;
+  onItemDelete: (itemId: string) => void;
+  onItemRetryCreate: (tempId: string) => void;
+  onItemDiscardDraft: (tempId: string) => void;
+  onItemDismissError: (itemId: string) => void;
+  onVariosChanged: (sectionId: string, pct: number) => void;
 }) {
   const editFormId = useId();
-  const router = useRouter();
   const [open, setOpen]           = useState(false);
   const [error, setError]         = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
-  const [editPending, startEditTransition]     = useTransition();
-  const [deletePending, startDeleteTransition] = useTransition();
 
   // ── Estado fila unificada de carga ─────────────────────────────────────────
   // rowFamId === '' → modo Manual; rowFamId !== '' → familia del catálogo elegida
@@ -167,9 +222,15 @@ export default function SubcategoryComputeSection({
     setRowQty('1'); setRowPrice(''); setRowNotes('');
   }
 
+  // ── handleUnifiedAdd: 100% local-first ─────────────────────────────────
+  // Validación rápida → arma `NewItemFields` → llama al padre → resetea fila
+  // SIN esperar al server. El padre se encarga de pintar la draft row con
+  // estado "saving" y reconciliar cuando vuelve la respuesta. Esta función
+  // retorna en < 1 ms para poder cargar ítems en seguidilla.
   function handleUnifiedAdd() {
     setError(null);
-    const fd = new FormData();
+
+    let fields: NewItemFields;
 
     if (rowFamId) {
       // Modo catálogo: familia seleccionada, ítem requerido
@@ -177,38 +238,40 @@ export default function SubcategoryComputeSection({
       const item = catalogData?.items.find((i) => i.id === rowItemId);
       if (!item) { setError('Ítem no encontrado'); return; }
       const bp = catalogData?.bestPrices[rowItemId];
-      fd.set('free_description', rowDesc || item.designation);
-      fd.set('family_code',      rowFamilyCode);
-      fd.set('brand',            rowBrand);
-      fd.set('unit_symbol',      rowUnit);
-      fd.set('quantity_base',    rowQty || '1');
-      fd.set('unit_price',       rowPrice || '0');
-      fd.set('notes',            rowNotes);
-      fd.set('catalog_item_id',  item.id);
-      if (bp?.id) fd.set('supplier_price_id', bp.id);
+      const qtyNum = parseFloat((rowQty || '1').replace(',', '.'));
+      const priceNum = rowPrice === '' ? null : parseFloat(rowPrice.replace(',', '.'));
+      fields = {
+        free_description: rowDesc || item.designation,
+        family_code:       rowFamilyCode || null,
+        brand:             rowBrand || null,
+        unit_symbol:       rowUnit || null,
+        quantity_base:     Number.isFinite(qtyNum) ? qtyNum : 0,
+        unit_price:        priceNum != null && Number.isFinite(priceNum) ? priceNum : null,
+        notes:             rowNotes || null,
+        catalog_item_id:   item.id,
+        supplier_price_id: bp?.id ?? null,
+      };
     } else {
       // Modo manual
       if (!rowDesc.trim()) { setError('La designación es obligatoria'); return; }
-      fd.set('free_description', rowDesc);
-      fd.set('family_code',      rowFamilyCode);
-      fd.set('brand',            rowBrand);
-      fd.set('unit_symbol',      rowUnit);
-      fd.set('quantity_base',    rowQty || '0');
-      fd.set('unit_price',       rowPrice || '0');
-      fd.set('notes',            rowNotes);
+      const qtyNum = parseFloat((rowQty || '0').replace(',', '.'));
+      const priceNum = rowPrice === '' ? null : parseFloat(rowPrice.replace(',', '.'));
+      fields = {
+        free_description: rowDesc.trim(),
+        family_code:       rowFamilyCode || null,
+        brand:             rowBrand || null,
+        unit_symbol:       rowUnit || null,
+        quantity_base:     Number.isFinite(qtyNum) ? qtyNum : 0,
+        unit_price:        priceNum != null && Number.isFinite(priceNum) ? priceNum : null,
+        notes:             rowNotes || null,
+        catalog_item_id:   null,
+        supplier_price_id: null,
+      };
     }
 
-    startTransition(async () => {
-      const result = await createBudgetItem(projectId, revisionId, typologyId, subcategoryKey, fd);
-      if (result.error) {
-        setError(result.error);
-      } else {
-        resetRow();
-        // Forzar refetch del árbol de la ruta para que se actualicen los totales
-        // de tipología/nivel/revisión arriba en la jerarquía (no solo esta sección).
-        router.refresh();
-      }
-    });
+    // Fire-and-forget: el padre dispara la action en background.
+    onItemCreate(typologyId, subcategoryKey, fields);
+    resetRow();
   }
 
   // ── Derived values ─────────────────────────────────────────────────────────
@@ -246,28 +309,73 @@ export default function SubcategoryComputeSection({
     0
   );
 
-  function handleEditSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (!editingId) return;
-    setEditError(null);
-    const form = e.currentTarget;
-    startEditTransition(async () => {
-      const result = await updateBudgetItem(projectId, revisionId, editingId, new FormData(form));
-      if (result.error) {
-        setEditError(result.error);
-      } else {
-        setEditingId(null);
-        router.refresh();
+  // ── "Varios" automático (V1.10) ────────────────────────────────────────────
+  // Sólo aplica a secciones de costo material y cuando hay sección persistida.
+  // Cálculo en pantalla: subtotalCategoría × variosPct. El % se guarda a nivel
+  // sección (ver migración 017). En pantalla se muestra el % editable y el
+  // monto resultante "base" (sin multiplicadores) y "aplicado" (con mult).
+  const showVarios = costType === 'material' && sectionId != null;
+  // localVariosPct: refleja el cambio optimísticamente sin forzar router.refresh().
+  const [localVariosPct, setLocalVariosPct] = useState(variosPct);
+  const variosBase = showVarios ? totalBase * (localVariosPct || 0) : 0;
+  const variosApplied = variosBase * totalMultiplier;
+  // Math.round evita artefactos de punto flotante (0.15*100 = 15.000…002)
+  const [variosDraft, setVariosDraft] = useState<string>(
+    String(Math.round(variosPct * 100))
+  );
+  const [variosPending, startVariosTransition] = useTransition();
+  function commitVariosPct() {
+    if (!sectionId) return;
+    const raw = variosDraft.replace(',', '.');
+    const num = parseFloat(raw);
+    if (!Number.isFinite(num) || num < 0 || num > 100) return;
+    const next = Math.round((num / 100) * 10000) / 10000;
+    if (Math.abs(next - (localVariosPct || 0)) < 1e-6) return;
+    startVariosTransition(async () => {
+      const result = await updateSectionVariosPct(projectId, revisionId, sectionId, next);
+      if (!result.error) {
+        setLocalVariosPct(next); // local
+        onVariosChanged(sectionId, next); // notifica al padre para totales globales
       }
     });
   }
 
+  // ── handleEditSubmit: edit optimista ───────────────────────────────────
+  // Lee los campos del form, arma EditItemPatch, dispara el handler del
+  // padre y cierra la fila de edición sincrónicamente. La fila queda con
+  // los nuevos valores aplicados localmente y un indicador "guardando…"
+  // hasta que el server confirme. Si falla, el padre revierte y marca el
+  // error inline.
+  function handleEditSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!editingId) return;
+    setEditError(null);
+    const fd = new FormData(e.currentTarget);
+    const desc = (fd.get('free_description') as string)?.trim() ?? '';
+    if (!desc) { setEditError('La designación es obligatoria'); return; }
+    const qtyRaw = (fd.get('quantity_base') as string) ?? '0';
+    const priceRaw = (fd.get('unit_price') as string) ?? '';
+    const qtyNum = parseFloat(qtyRaw.replace(',', '.'));
+    const priceNum = priceRaw === '' ? null : parseFloat(priceRaw.replace(',', '.'));
+    const patch: EditItemPatch = {
+      free_description: desc,
+      family_code:      ((fd.get('family_code') as string) ?? '').trim() || null,
+      brand:            ((fd.get('brand')       as string) ?? '').trim() || null,
+      unit_symbol:      ((fd.get('unit_symbol') as string) ?? '').trim() || null,
+      quantity_base:    Number.isFinite(qtyNum) ? qtyNum : 0,
+      unit_price:       priceNum != null && Number.isFinite(priceNum) ? priceNum : null,
+      notes:            ((fd.get('notes')       as string) ?? '').trim() || null,
+    };
+    onItemEdit(editingId, patch);
+    setEditingId(null);
+  }
+
+  // ── handleDelete: delete optimista ─────────────────────────────────────
+  // El ítem se quita inmediatamente de la lista. Si falla, el padre lo
+  // restaura con marca de error.
   function handleDelete(itemId: string) {
     if (!window.confirm('¿Eliminar este ítem? Esta acción no se puede deshacer.')) return;
-    startDeleteTransition(async () => {
-      await deleteBudgetItem(projectId, revisionId, itemId);
-      router.refresh();
-    });
+    onItemDelete(itemId);
   }
 
   return (
@@ -361,9 +469,9 @@ export default function SubcategoryComputeSection({
                               className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400" />
                           </td>
                           <td className="px-2 py-1.5 whitespace-nowrap">
-                            <button form={editFormId} type="submit" disabled={editPending}
-                              className="rounded bg-gray-900 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-gray-700 disabled:opacity-50 transition-colors mr-1">
-                              {editPending ? '…' : 'Guardar'}
+                            <button form={editFormId} type="submit"
+                              className="rounded bg-gray-900 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-gray-700 transition-colors mr-1">
+                              Guardar
                             </button>
                             <button type="button" onClick={() => { setEditingId(null); setEditError(null); }}
                               className="text-[10px] text-gray-500 hover:text-gray-900 transition-colors">
@@ -375,12 +483,30 @@ export default function SubcategoryComputeSection({
                     }
 
                     // ── Modo vista ────────────────────────────────────────────
+                    // Draft state visual:
+                    //  · saving → opacidad reducida + "guardando…" en celda Acciones.
+                    //  · failed → row con tinte rojo + reintentar/descartar.
+                    const isDraftSaving = item.__draftStatus === 'saving';
+                    const isDraftFailed = item.__draftStatus === 'failed';
+                    const isTempItem    = item.id.startsWith('temp-');
+                    const rowCls = isDraftFailed
+                      ? 'border-t border-red-200 bg-red-50/40'
+                      : isDraftSaving
+                      ? 'border-t border-gray-100 opacity-60'
+                      : 'border-t border-gray-100';
                     return (
-                      <tr key={item.id} className="border-t border-gray-100">
+                      <tr key={item.id} className={rowCls}>
                         <td className="px-3 py-2 text-gray-700 whitespace-nowrap">
                           {item.family_code || '—'}
                         </td>
-                        <td className="px-3 py-2 text-gray-900">{item.free_description || '—'}</td>
+                        <td className="px-3 py-2 text-gray-900">
+                          {item.free_description || '—'}
+                          {isDraftFailed && item.__draftError && (
+                            <div className="text-[10px] text-red-600 mt-0.5">
+                              ✕ {item.__draftError}
+                            </div>
+                          )}
+                        </td>
                         <td className="px-3 py-2 text-gray-700">{item.brand || '—'}</td>
                         <td className="px-3 py-2 text-gray-700">{item.unit_symbol || '—'}</td>
                         <td className="px-3 py-2 text-right text-gray-700 whitespace-nowrap">
@@ -395,7 +521,30 @@ export default function SubcategoryComputeSection({
                         </td>
                         <td className="px-3 py-2 text-gray-500">{item.notes || '—'}</td>
                         <td className="px-3 py-2 whitespace-nowrap">
-                          {!locked && (
+                          {isDraftSaving ? (
+                            <span className="text-[10px] text-gray-400 italic">guardando…</span>
+                          ) : isDraftFailed && isTempItem ? (
+                            <div className="flex gap-2">
+                              <button type="button"
+                                onClick={() => onItemRetryCreate(item.id)}
+                                className="text-[10px] text-amber-600 hover:text-amber-800 font-medium transition-colors">
+                                Reintentar
+                              </button>
+                              <button type="button"
+                                onClick={() => onItemDiscardDraft(item.id)}
+                                className="text-[10px] text-gray-500 hover:text-gray-900 transition-colors">
+                                Descartar
+                              </button>
+                            </div>
+                          ) : isDraftFailed ? (
+                            <div className="flex gap-2">
+                              <button type="button"
+                                onClick={() => onItemDismissError(item.id)}
+                                className="text-[10px] text-gray-500 hover:text-gray-900 transition-colors">
+                                Cerrar error
+                              </button>
+                            </div>
+                          ) : !locked ? (
                             <div className="flex gap-2">
                               <button type="button"
                                 onClick={() => { setEditingId(item.id); setEditError(null); }}
@@ -404,16 +553,53 @@ export default function SubcategoryComputeSection({
                               </button>
                               <button type="button"
                                 onClick={() => handleDelete(item.id)}
-                                disabled={deletePending}
-                                className="text-[10px] text-red-400 hover:text-red-600 disabled:opacity-40 transition-colors">
+                                className="text-[10px] text-red-400 hover:text-red-600 transition-colors">
                                 Eliminar
                               </button>
                             </div>
-                          )}
+                          ) : null}
                         </td>
                       </tr>
                     );
                   })
+                )}
+
+                {/* ── Fila "Varios" automática ─────────────────────────────── */}
+                {showVarios && (
+                  <tr className="border-t border-gray-100 bg-emerald-50/30">
+                    <td className="px-3 py-1.5 text-gray-500 italic whitespace-nowrap">—</td>
+                    <td className="px-3 py-1.5 text-gray-700">
+                      Varios <span className="text-[10px] text-gray-400">(automático sobre subtotal categoría)</span>
+                    </td>
+                    <td className="px-3 py-1.5 text-gray-300 italic">—</td>
+                    <td className="px-3 py-1.5 text-gray-300 italic">—</td>
+                    <td className="px-3 py-1.5 text-right text-gray-300">—</td>
+                    <td className="px-3 py-1.5 text-right">
+                      <div className="inline-flex items-center gap-0.5">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={variosDraft}
+                          onChange={(e) => setVariosDraft(e.target.value)}
+                          onBlur={commitVariosPct}
+                          onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+                          disabled={locked || variosPending}
+                          className="w-14 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400 disabled:opacity-50"
+                        />
+                        <span className="text-[11px] text-gray-500">%</span>
+                      </div>
+                    </td>
+                    <td className="px-3 py-1.5 text-right font-medium text-gray-900 whitespace-nowrap">
+                      {variosBase > 0 ? fmtPesos(variosBase) : '—'}
+                      {variosApplied > variosBase && (
+                        <div className="text-[10px] text-gray-400">Apl: {fmtPesos(variosApplied)}</div>
+                      )}
+                    </td>
+                    <td className="px-3 py-1.5 text-gray-400 italic text-[10px]">
+                      Default 15% material — editable
+                    </td>
+                    <td className="px-3 py-1.5" />
+                  </tr>
                 )}
 
                 {/* ── Fila unificada de carga ─────────────────────────────── */}
@@ -545,15 +731,14 @@ export default function SubcategoryComputeSection({
                       />
                     </td>
 
-                    {/* Acción */}
+                    {/* Acción — siempre habilitado: la action corre en background */}
                     <td className="px-2 py-1.5">
                       <button
                         type="button"
                         onClick={handleUnifiedAdd}
-                        disabled={isPending}
-                        className="rounded bg-gray-800 px-2 py-1 text-[10px] font-medium text-white hover:bg-gray-700 disabled:opacity-50 transition-colors whitespace-nowrap"
+                        className="rounded bg-gray-800 px-2 py-1 text-[10px] font-medium text-white hover:bg-gray-700 transition-colors whitespace-nowrap"
                       >
-                        {isPending ? '…' : '+ Agregar'}
+                        + Agregar
                       </button>
                     </td>
                   </tr>
@@ -572,12 +757,24 @@ export default function SubcategoryComputeSection({
             <p className="px-3 pb-2 text-[10px] text-red-600">{editError}</p>
           )}
 
-          {items.length > 0 && (
+          {(items.length > 0 || (showVarios && variosBase > 0)) && (
             <div className="flex items-center justify-end gap-6 border-t border-gray-100 bg-gray-50 px-4 py-2 text-xs">
               <div className="flex items-baseline gap-1.5">
                 <span className="text-gray-400">Total base subcategoría:</span>
                 <span className="font-semibold text-gray-900">{fmtPesos(totalBase)}</span>
               </div>
+              {showVarios && variosBase > 0 && (
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-gray-400">Varios:</span>
+                  <span className="font-semibold text-emerald-700">{fmtPesos(variosBase)}</span>
+                </div>
+              )}
+              {showVarios && (
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-gray-400">Subtotal cat. + Varios:</span>
+                  <span className="font-semibold text-gray-900">{fmtPesos(totalBase + variosBase)}</span>
+                </div>
+              )}
             </div>
           )}
         </div>

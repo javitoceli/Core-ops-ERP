@@ -19,6 +19,11 @@ export type ComputeSection = {
   label: string;             // display label de la tarjeta
   costType: CostType;        // clasifica para split Materiales / Mano de Obra
   catalogCategoryId: string | null; // catalog_categories.id (null en fallback)
+  /** id de la fila en budget_revision_compute_sections — null en fallback legacy */
+  sectionId?: string | null;
+  /** % "Varios" aplicado al subtotal de la categoría dentro de cada tipología.
+   *  Default: 0.15 para material, 0 para labor (ver migración 017). */
+  variosPct?: number;
 };
 
 // ── Grupos de display (agrupa ComputeSection por costType) ────────────────────
@@ -67,6 +72,8 @@ export function defaultComputeSections(): ComputeSection[] {
       label:             sub.label,
       costType:          group.costType,
       catalogCategoryId: null,
+      sectionId:         null,
+      variosPct:         group.costType === 'material' ? 0.15 : 0,
     }))
   );
 }

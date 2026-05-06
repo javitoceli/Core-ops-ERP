@@ -3,10 +3,16 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import ProjectDashboard from './ProjectDashboard';
+import ComprasBApprovalDashboard from './ComprasBApprovalDashboard';
 import type {
   ProjectRow, RevisionRow, LevelRow, TypologyRow,
   ItemRow, SectionRow, CategoryRow,
 } from './types';
+import type {
+  CaseRow as PurchaseCaseRow, QuoteOptionRow, SelectionRow,
+  ApprovedItemRow, SupplierLite,
+} from '@/app/dashboard/compras-b/types';
+import type { UsdRateInfo } from '@/lib/usd-rate';
 
 // ── Áreas de la columna izquierda ────────────────────────────────────────────
 
@@ -16,7 +22,7 @@ const AREAS: { id: AreaId; label: string; helper: string }[] = [
   { id: 'inicio',     label: 'Inicio',                  helper: 'Todos los proyectos' },
   { id: 'ot_privada', label: 'Oficina Técnica Privada', helper: 'Obras privadas' },
   { id: 'ot_publica', label: 'Oficina Técnica Pública', helper: 'Licitaciones / públicas' },
-  { id: 'compras_b',  label: 'Compras B',               helper: 'Adjudicadas' },
+  { id: 'compras_b',  label: 'Compras B',               helper: 'Aprobación de estrategia' },
   { id: 'obras',      label: 'Obras',                   helper: 'En ejecución' },
   { id: 'archivo',    label: 'Archivo',                 helper: 'Cerradas / canceladas' },
 ];
@@ -41,8 +47,17 @@ export default function GerenciaClient(props: {
   projects: ProjectRow[]; revisions: RevisionRow[]; levels: LevelRow[];
   typologies: TypologyRow[]; items: ItemRow[];
   sections: SectionRow[]; categories: CategoryRow[];
+  purchaseCases: PurchaseCaseRow[];
+  quoteOptions: QuoteOptionRow[];
+  selections: SelectionRow[];
+  approved: ApprovedItemRow[];
+  suppliers: SupplierLite[];
+  usdRateInfo: UsdRateInfo;
 }) {
-  const { projects, revisions, levels, typologies, items, sections, categories } = props;
+  const {
+    projects, revisions, levels, typologies, items, sections, categories,
+    purchaseCases, quoteOptions, selections, approved, usdRateInfo,
+  } = props;
 
   const [area, setArea]               = useState<AreaId>('inicio');
   const [projectId, setProjectId]     = useState<string | null>(null);
@@ -59,9 +74,20 @@ export default function GerenciaClient(props: {
     return m;
   }, [revisions]);
 
+  // Mapa case por revision_id — para filtrar Compras B y obras por estado real.
+  const caseByRevision = useMemo(() => {
+    const m = new Map<string, PurchaseCaseRow>();
+    for (const c of purchaseCases) m.set(c.revision_id, c);
+    return m;
+  }, [purchaseCases]);
+
   // ── Filtro de proyectos por área ──────────────────────────────────────────
   // Privada/Pública usan el campo real `operating_area` (migración 013).
-  // Compras B / Obras se derivan del estado de la última revisión.
+  // Compras B: muestra proyectos cuyo caso de compra está en strategy_review,
+  //   strategy_approved, tracking o pending_pricing — Gerencia ve el flujo
+  //   completo de adjudicaciones, ordenadas con los pendientes de aprobación
+  //   primero (lista ordenada en col 2).
+  // Obras se derivan del estado de la última revisión.
   // Archivo se basa en project.status.
   const filteredProjects = useMemo(() => {
     return projects.filter((p) => {
@@ -73,16 +99,41 @@ export default function GerenciaClient(props: {
         case 'inicio':     return true;
         case 'ot_privada': return p.operating_area === 'oficina_tecnica_privada';
         case 'ot_publica': return p.operating_area === 'oficina_tecnica_publica';
-        case 'compras_b':  return lrSt === 'aceptado' || lrSt === 'aprobado';
+        case 'compras_b': {
+          // Mostrar proyectos con un caso de compra activo (cualquier estado del
+          // flujo de Compras B). La columna central destacará los pendientes
+          // de aprobación.
+          const lrId = lr?.id;
+          return !!(lrId && caseByRevision.get(lrId));
+        }
         case 'obras':      return lrSt === 'aceptado' || lrSt === 'emitido';
       }
     });
-  }, [projects, area, latestRevByProject]);
+  }, [projects, area, latestRevByProject, caseByRevision]);
 
   // ── Selección sincronizada ────────────────────────────────────────────────
   const selectedProject  = projects.find((p) => p.id === projectId)  ?? null;
   const selectedRevision = revisions.find((r) => r.id === revisionId) ?? null;
   const projectRevisions = projectId ? revisions.filter((r) => r.project_id === projectId) : [];
+  const selectedCase     = selectedRevision ? caseByRevision.get(selectedRevision.id) ?? null : null;
+
+  // Orden por prioridad cuando area = compras_b: pendiente Gerencia primero.
+  const sortedFiltered = useMemo(() => {
+    if (area !== 'compras_b') return filteredProjects;
+    const rank = (p: ProjectRow) => {
+      const lr = latestRevByProject[p.id];
+      const c = lr ? caseByRevision.get(lr.id) : null;
+      switch (c?.status) {
+        case 'strategy_review':   return 0;
+        case 'pending_pricing':   return 1;
+        case 'strategy_approved': return 2;
+        case 'tracking':          return 3;
+        case 'closed':            return 4;
+        default:                  return 5;
+      }
+    };
+    return [...filteredProjects].sort((a, b) => rank(a) - rank(b));
+  }, [filteredProjects, area, latestRevByProject, caseByRevision]);
 
   function selectProject(pid: string) {
     setProjectId(pid);
@@ -126,18 +177,36 @@ export default function GerenciaClient(props: {
           onExit={() => setFocus(false)}
         />
         <div className="px-6 py-6">
-          <ProjectDashboard
-            key={selectedRevision.id}
-            project={selectedProject}
-            revision={selectedRevision}
-            allRevisionsForProject={projectRevisions}
-            onSelectRevision={setRevisionId}
-            levels={levels.filter((l) => l.revision_id === selectedRevision.id)}
-            typologies={typologies}
-            items={items}
-            sections={sections.filter((s) => s.revision_id === selectedRevision.id)}
-            categories={categories}
-          />
+          {area === 'compras_b' && selectedCase ? (
+            <ComprasBApprovalDashboard
+              key={selectedCase.id}
+              project={selectedProject}
+              revision={selectedRevision}
+              purchaseCase={selectedCase}
+              levels={levels}
+              typologies={typologies}
+              items={items}
+              sections={sections}
+              categories={categories}
+              options={quoteOptions.filter((o) => o.case_id === selectedCase.id)}
+              selections={selections.filter((s) => s.case_id === selectedCase.id)}
+              approved={approved.filter((a) => a.case_id === selectedCase.id)}
+              usdRateInfo={usdRateInfo}
+            />
+          ) : (
+            <ProjectDashboard
+              key={selectedRevision.id}
+              project={selectedProject}
+              revision={selectedRevision}
+              allRevisionsForProject={projectRevisions}
+              onSelectRevision={setRevisionId}
+              levels={levels.filter((l) => l.revision_id === selectedRevision.id)}
+              typologies={typologies}
+              items={items}
+              sections={sections.filter((s) => s.revision_id === selectedRevision.id)}
+              categories={categories}
+            />
+          )}
         </div>
       </div>
     );
@@ -187,16 +256,19 @@ export default function GerenciaClient(props: {
             </p>
           </div>
           <div className="overflow-y-auto" style={{ maxHeight: 'calc(100vh - 9rem)' }}>
-            {filteredProjects.length === 0 ? (
+            {sortedFiltered.length === 0 ? (
               <p className="px-4 py-10 text-center text-[11px] text-gray-400 italic">
-                Sin proyectos en esta vista.
+                {area === 'compras_b'
+                  ? 'Sin casos de compra. Compras B aún no envió estrategias para aprobar.'
+                  : 'Sin proyectos en esta vista.'}
               </p>
             ) : (
               <ul className="divide-y divide-gray-100">
-                {filteredProjects.map((p) => {
+                {sortedFiltered.map((p) => {
                   const lr     = latestRevByProject[p.id];
                   const total  = lr ? itemTotalsByRev[lr.id] ?? 0 : 0;
                   const active = projectId === p.id;
+                  const pcase  = lr ? caseByRevision.get(lr.id) : null;
                   return (
                     <li key={p.id}>
                       <button
@@ -213,7 +285,7 @@ export default function GerenciaClient(props: {
                             {p.client && (
                               <div className="text-[10px] text-gray-400 mt-0.5 truncate">{p.client}</div>
                             )}
-                            <div className="flex items-center gap-2 mt-1.5">
+                            <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                               {lr ? (
                                 <span className="text-[10px] font-mono text-gray-500">{fmtRev(lr.revision_number)}</span>
                               ) : (
@@ -223,6 +295,9 @@ export default function GerenciaClient(props: {
                                 <span className="text-[10px] tabular-nums text-gray-500">
                                   · {fmtCompact(total)}
                                 </span>
+                              )}
+                              {area === 'compras_b' && pcase && (
+                                <CaseStatusPill status={pcase.status} />
                               )}
                             </div>
                           </div>
@@ -264,18 +339,36 @@ export default function GerenciaClient(props: {
                   Modo foco ⤢
                 </button>
               </div>
-              <ProjectDashboard
-                key={selectedRevision.id}
-                project={selectedProject}
-                revision={selectedRevision}
-                allRevisionsForProject={projectRevisions}
-                onSelectRevision={setRevisionId}
-                levels={levels.filter((l) => l.revision_id === selectedRevision.id)}
-                typologies={typologies}
-                items={items}
-                sections={sections.filter((s) => s.revision_id === selectedRevision.id)}
-                categories={categories}
-              />
+              {area === 'compras_b' && selectedCase ? (
+                <ComprasBApprovalDashboard
+                  key={selectedCase.id}
+                  project={selectedProject}
+                  revision={selectedRevision}
+                  purchaseCase={selectedCase}
+                  levels={levels}
+                  typologies={typologies}
+                  items={items}
+                  sections={sections}
+                  categories={categories}
+                  options={quoteOptions.filter((o) => o.case_id === selectedCase.id)}
+                  selections={selections.filter((s) => s.case_id === selectedCase.id)}
+                  approved={approved.filter((a) => a.case_id === selectedCase.id)}
+                  usdRateInfo={usdRateInfo}
+                />
+              ) : (
+                <ProjectDashboard
+                  key={selectedRevision.id}
+                  project={selectedProject}
+                  revision={selectedRevision}
+                  allRevisionsForProject={projectRevisions}
+                  onSelectRevision={setRevisionId}
+                  levels={levels.filter((l) => l.revision_id === selectedRevision.id)}
+                  typologies={typologies}
+                  items={items}
+                  sections={sections.filter((s) => s.revision_id === selectedRevision.id)}
+                  categories={categories}
+                />
+              )}
             </div>
           )}
         </main>
@@ -334,6 +427,19 @@ function EmptyDashboard({ hasProjects, areaLabel }: { hasProjects: boolean; area
       </div>
     </div>
   );
+}
+
+function CaseStatusPill({ status }: { status: string }) {
+  const map: Record<string, { label: string; cls: string }> = {
+    pending_pricing:   { label: 'Carga precios', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+    strategy_review:   { label: 'Pendiente',     cls: 'bg-blue-50 text-blue-700 border-blue-200' },
+    strategy_approved: { label: 'Aprobada',      cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+    tracking:          { label: 'Seguim.',       cls: 'bg-teal-50 text-teal-700 border-teal-200' },
+    closed:            { label: 'Cerrado',       cls: 'bg-gray-100 text-gray-500 border-gray-200' },
+    superseded:        { label: 'Reemplazado',   cls: 'bg-amber-100 text-amber-800 border-amber-300' },
+  };
+  const m = map[status] ?? { label: status, cls: 'bg-gray-50 text-gray-500 border-gray-200' };
+  return <span className={`text-[9px] rounded px-1.5 py-0.5 border ${m.cls}`}>{m.label}</span>;
 }
 
 // ── Helpers locales ──────────────────────────────────────────────────────────

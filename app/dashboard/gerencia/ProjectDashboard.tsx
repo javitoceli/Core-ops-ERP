@@ -56,7 +56,14 @@ function clamp1dec(n: number, min: number, max: number): number {
 
 // ── Tipos internos ───────────────────────────────────────────────────────────
 
-type Adjustment = { id: string; name: string; pct: number };
+type AdjustmentBase = 'materials' | 'labor' | 'direct';
+type Adjustment = { id: string; name: string; pct: number; base?: AdjustmentBase };
+
+const ADJ_BASE_LABEL: Record<AdjustmentBase, string> = {
+  materials: 'Materiales',
+  labor:     'Mano de Obra',
+  direct:    'Total directo',
+};
 
 type LevelStats = {
   id: string; name: string; description: string | null;
@@ -86,7 +93,7 @@ export default function ProjectDashboard(props: {
   // Defaults: 25% materiales (regla de negocio), 15% general.
   // Persistencia local por revisión (localStorage). No toca la DB porque
   // todavía no hay snapshot/cierre de revisión que guarde estos valores.
-  const STORAGE_KEY = `gerencia:rev:${revision.id}:v1`;
+  const STORAGE_KEY = `gerencia:rev:${revision.id}:v2`;
   const [benMatPct, setBenMatPct] = useState<number>(25);
   const [benGenPct, setBenGenPct] = useState<number>(15);
   const [adjustments, setAdjustments] = useState<Adjustment[]>([]);
@@ -100,7 +107,8 @@ export default function ProjectDashboard(props: {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as {
-          benMatPct?: number; benGenPct?: number; adjustments?: Adjustment[];
+          benMatPct?: number; benGenPct?: number;
+          adjustments?: Array<{ id?: string; name?: string; pct?: number; base?: string }>;
         };
         if (typeof parsed.benMatPct === 'number') setBenMatPct(parsed.benMatPct);
         if (typeof parsed.benGenPct === 'number') setBenGenPct(parsed.benGenPct);
@@ -109,9 +117,10 @@ export default function ProjectDashboard(props: {
             parsed.adjustments
               .filter((a) => a && typeof a.id === 'string')
               .map((a) => ({
-                id: a.id,
+                id: a.id as string,
                 name: typeof a.name === 'string' ? a.name : 'Ajuste',
                 pct:  typeof a.pct === 'number' ? clamp1dec(a.pct, 0, 100) : 0,
+                base: (a.base === 'materials' || a.base === 'labor' ? a.base : 'direct') as AdjustmentBase,
               })),
           );
         }
@@ -135,14 +144,15 @@ export default function ProjectDashboard(props: {
     }
   }, [STORAGE_KEY, benMatPct, benGenPct, adjustments]);
 
-  // ── Pre-cómputo: secciones por categoría → cost_type/name ───────────────
+  // ── Pre-cómputo: secciones por categoría → cost_type/name/variosPct ──────
   const sectionByCat = useMemo(() => {
-    const m = new Map<string, { costType: string; name: string }>();
+    const m = new Map<string, { costType: string; name: string; variosPct: number }>();
     const catName = new Map(categories.map((c) => [c.id, c.name] as const));
     for (const s of sections) {
       m.set(s.catalog_category_id, {
         costType: s.cost_type,
         name: catName.get(s.catalog_category_id) ?? 'Sin nombre',
+        variosPct: Number(s.varios_pct ?? 0),
       });
     }
     return m;
@@ -170,9 +180,13 @@ export default function ProjectDashboard(props: {
   }, [items, levels, typologies]);
 
   // ── Totales de costo directo ─────────────────────────────────────────────
+  // Materiales = items materiales aplicados + Varios (% por categoría material).
+  // Composición por rubro suma items materiales + Varios de la misma categoría.
   const directTotals = useMemo(() => {
     let materials = 0, labor = 0;
     const byCategory: Record<string, number> = {};
+    // subtotal aplicado por (typoId, subKey) — usado para el Varios después.
+    const matSubByTypoSub = new Map<string, { catName: string; subKey: string; typoId: string; sub: number }>();
 
     for (const it of revisionItems) {
       const m   = typoData.totalMul[it.typology_id] ?? 1;
@@ -202,10 +216,29 @@ export default function ProjectDashboard(props: {
       // Composición por rubro = solo materiales
       if (costType === 'material') {
         byCategory[catName] = (byCategory[catName] ?? 0) + sub;
+        // Acumular subtotal por (typo, subKey) para aplicar Varios después.
+        const k = `${it.typology_id}|${it.subcategory_key ?? ''}`;
+        const cur = matSubByTypoSub.get(k);
+        if (cur) cur.sub += sub;
+        else matSubByTypoSub.set(k, {
+          catName, subKey: it.subcategory_key ?? '', typoId: it.typology_id, sub,
+        });
       }
     }
 
-    return { materials, labor, total: materials + labor, byCategory };
+    // Aplicar "Varios" por (typo × sección material): pct × subtotal aplicado.
+    let variosTotal = 0;
+    for (const v of matSubByTypoSub.values()) {
+      const sec = v.subKey ? sectionByCat.get(v.subKey) : undefined;
+      const pct = sec?.variosPct ?? 0;
+      if (pct <= 0) continue;
+      const amt = v.sub * pct;
+      variosTotal += amt;
+      materials   += amt;
+      byCategory[v.catName] = (byCategory[v.catName] ?? 0) + amt;
+    }
+
+    return { materials, labor, total: materials + labor, byCategory, varios: variosTotal };
   }, [revisionItems, typoData, sectionByCat]);
 
   // ── Stats por nivel ──────────────────────────────────────────────────────
@@ -221,6 +254,9 @@ export default function ProjectDashboard(props: {
     const typoToLvl: Record<string, string> = {};
     for (const t of typologies) typoToLvl[t.id] = t.level_id;
 
+    // Acumulador para Varios: (lvlId, typoId, subKey) → subtotal material aplicado
+    const matSubByLvl = new Map<string, { lvlId: string; subKey: string; sub: number }>();
+
     for (const it of revisionItems) {
       const lvlId = typoToLvl[it.typology_id];
       if (!lvlId || !acc[lvlId]) continue;
@@ -235,6 +271,21 @@ export default function ProjectDashboard(props: {
       if (isLabor) acc[lvlId].labor     += sub;
       else         acc[lvlId].materials += sub;
       acc[lvlId].total += sub;
+      if (!isLabor) {
+        const k = `${lvlId}|${it.typology_id}|${it.subcategory_key ?? ''}`;
+        const cur = matSubByLvl.get(k);
+        if (cur) cur.sub += sub;
+        else matSubByLvl.set(k, { lvlId, subKey: it.subcategory_key ?? '', sub });
+      }
+    }
+    // Aplicar Varios por nivel
+    for (const v of matSubByLvl.values()) {
+      const sec = v.subKey ? sectionByCat.get(v.subKey) : undefined;
+      const pct = sec?.variosPct ?? 0;
+      if (pct <= 0) continue;
+      const amt = v.sub * pct;
+      acc[v.lvlId].materials += amt;
+      acc[v.lvlId].total     += amt;
     }
     return Object.values(acc).sort((a, b) => a.order - b.order);
   }, [levels, typologies, revisionItems, typoData, sectionByCat]);
@@ -248,6 +299,7 @@ export default function ProjectDashboard(props: {
     const typoToLvl: Record<string, string> = {};
     for (const t of typologies) typoToLvl[t.id] = t.level_id;
     const acc: Record<string, number> = {};
+    const matSubByCat = new Map<string, { name: string; subKey: string; sub: number }>();
     for (const it of revisionItems) {
       if (typoToLvl[it.typology_id] !== selectedLevel.id) continue;
       const m   = typoData.totalMul[it.typology_id] ?? 1;
@@ -260,6 +312,17 @@ export default function ProjectDashboard(props: {
       if (isLabor) continue;
       const name = sec?.name ?? 'Otros';
       acc[name] = (acc[name] ?? 0) + sub;
+      const k = `${it.typology_id}|${it.subcategory_key ?? ''}`;
+      const cur = matSubByCat.get(k);
+      if (cur) cur.sub += sub;
+      else matSubByCat.set(k, { name, subKey: it.subcategory_key ?? '', sub });
+    }
+    // Aplicar Varios por categoría material en este nivel
+    for (const v of matSubByCat.values()) {
+      const sec = v.subKey ? sectionByCat.get(v.subKey) : undefined;
+      const pct = sec?.variosPct ?? 0;
+      if (pct <= 0) continue;
+      acc[v.name] = (acc[v.name] ?? 0) + v.sub * pct;
     }
     const total = Object.values(acc).reduce((s, v) => s + v, 0) || 1;
     return Object.entries(acc)
@@ -268,9 +331,20 @@ export default function ProjectDashboard(props: {
   }, [selectedLevel, typologies, revisionItems, typoData, sectionByCat]);
 
   // ── Cálculos económicos ──────────────────────────────────────────────────
+  // Beneficio Materiales: base = directTotals.materials (incluye Varios).
+  // Beneficio General:    base = directTotals.total (mat + MdO).
+  // Ajustes ad-hoc:       base elegida (materials | labor | direct).
   const benMatAmt = directTotals.materials * (benMatPct / 100);
   const benGenAmt = directTotals.total     * (benGenPct / 100);
-  const adjAmts   = adjustments.map((a) => directTotals.total * (a.pct / 100));
+  function adjBase(a: Adjustment): number {
+    switch (a.base ?? 'direct') {
+      case 'materials': return directTotals.materials;
+      case 'labor':     return directTotals.labor;
+      case 'direct':
+      default:          return directTotals.total;
+    }
+  }
+  const adjAmts   = adjustments.map((a) => adjBase(a) * (a.pct / 100));
   const adjTotal  = adjAmts.reduce((s, v) => s + v, 0);
   const finalPrice = directTotals.total + benMatAmt + benGenAmt + adjTotal;
 
@@ -306,7 +380,7 @@ export default function ProjectDashboard(props: {
   function addAdjustment() {
     setAdjustments((prev) => [
       ...prev,
-      { id: crypto.randomUUID(), name: 'Nuevo ajuste', pct: 0 },
+      { id: crypto.randomUUID(), name: 'Nuevo ajuste', pct: 0, base: 'direct' },
     ]);
   }
   function updateAdj(id: string, patch: Partial<Adjustment>) {
@@ -408,6 +482,7 @@ export default function ProjectDashboard(props: {
                 color={color}
                 onName={(name) => updateAdj(a.id, { name })}
                 onPct={(p) => updateAdj(a.id, { pct: p })}
+                onBase={(base) => updateAdj(a.id, { base })}
                 onRemove={() => removeAdj(a.id)}
               />
             );
@@ -446,7 +521,7 @@ export default function ProjectDashboard(props: {
                 label: a.name || 'Ajuste',
                 amount: adjAmts[i],
                 kind: 'add' as const,
-                sub: pct(a.pct) + ' s/ total directo',
+                sub: pct(a.pct) + ' s/ ' + ADJ_BASE_LABEL[a.base ?? 'direct'].toLowerCase(),
                 color: ADJ_COLORS[i % ADJ_COLORS.length],
               })),
               { label: 'Precio final',           amount: finalPrice,         kind: 'final' },
@@ -685,11 +760,14 @@ function BenefitCard({
 }
 
 function AdjustmentCard({
-  value, amount, color, onName, onPct, onRemove,
+  value, amount, color, onName, onPct, onBase, onRemove,
 }: {
   value: Adjustment; amount: number; color: Pastel;
-  onName: (n: string) => void; onPct: (p: number) => void; onRemove: () => void;
+  onName: (n: string) => void; onPct: (p: number) => void;
+  onBase: (b: AdjustmentBase) => void;
+  onRemove: () => void;
 }) {
+  const base = value.base ?? 'direct';
   return (
     <div className={`relative rounded-lg border ${color.border} ${color.bg} px-4 py-3.5`}>
       <button
@@ -706,7 +784,18 @@ function AdjustmentCard({
         placeholder="Nombre del ajuste"
         className={`w-[calc(100%-1.5rem)] bg-transparent text-[11px] font-semibold ${color.label} focus:outline-none placeholder:text-gray-400`}
       />
-      <div className="text-[9px] text-gray-500 mt-0.5">% sobre total directo</div>
+      <div className="mt-1 flex items-center gap-1 text-[9px] text-gray-500">
+        <span>% sobre</span>
+        <select
+          value={base}
+          onChange={(e) => onBase(e.target.value as AdjustmentBase)}
+          className="bg-white/70 border border-gray-200 rounded px-1 py-0.5 text-[9px] text-gray-700 hover:border-gray-300 focus:outline-none focus:border-gray-400"
+        >
+          <option value="materials">{ADJ_BASE_LABEL.materials}</option>
+          <option value="labor">{ADJ_BASE_LABEL.labor}</option>
+          <option value="direct">{ADJ_BASE_LABEL.direct}</option>
+        </select>
+      </div>
       <div className="flex items-baseline justify-end gap-1 mt-2">
         <input
           type="number"

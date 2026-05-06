@@ -1,7 +1,8 @@
 import { notFound, redirect } from 'next/navigation';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
 import type { RevisionStatus } from '@/types';
 import { type ComputeSection, defaultComputeSections } from '@/lib/constants';
+import { perfStart } from '@/lib/perf';
 import RevisionWorkspace from './RevisionWorkspace';
 import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
 
@@ -32,49 +33,21 @@ export default async function RevisionComputePage({
   params: Promise<{ projectId: string; revisionId: string }>;
 }) {
   const { projectId, revisionId } = await params;
+  const t = perfStart(`revision:${revisionId.slice(0, 8)}`);
+  const { user, orgId } = await getCurrentUserOrg();
+  if (!user) redirect('/login');
+  if (!orgId) redirect('/setup');
+  t.lap('auth+org');
+
   const supabase = await createServerSupabaseClient();
 
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect('/login');
-
-  const { data: membership } = await supabase
-    .from('organization_members')
-    .select('organization_id')
-    .eq('user_id', user.id)
-    .maybeSingle();
-  if (!membership) redirect('/setup');
-
-  const orgId = membership.organization_id as string;
-
-  const { data: revision } = await supabase
-    .from('budget_revisions')
-    .select('id, revision_number, name, status, project_id, load_template_id, replaces_revision_id, replacement_reason')
-    .eq('id', revisionId)
-    .eq('organization_id', membership.organization_id)
-    .maybeSingle();
-
-  if (!revision || revision.project_id !== projectId) notFound();
-
-  // Resolver número de revisión origen si esta es de reemplazo (para banner)
-  let replacesRevisionNumber: number | null = null;
-  if (revision.replaces_revision_id) {
-    const { data: parent } = await supabase
-      .from('budget_revisions')
-      .select('revision_number')
-      .eq('id', revision.replaces_revision_id)
-      .maybeSingle();
-    replacesRevisionNumber = parent?.revision_number ?? null;
-  }
-
-  const { data: project } = await supabase
-    .from('projects')
-    .select('id, name, client')
-    .eq('id', projectId)
-    .maybeSingle();
-
-  if (!project) notFound();
-
+  // Fold de revision + project + 7 queries de soporte en un único Promise.all
+  // (antes eran 3 round-trips secuenciales). Ninguna depende de la otra:
+  // todas conocen revisionId, projectId, orgId. El check de pertenencia se
+  // hace tras await.
   const [
+    { data: revision },
+    { data: project },
     { data: levelsRaw },
     { data: revisionSectionsRaw },
     { data: categoriesRaw },
@@ -84,6 +57,18 @@ export default async function RevisionComputePage({
     { data: bestPricesRaw },
   ] = await Promise.all([
     supabase
+      .from('budget_revisions')
+      .select('id, revision_number, name, status, project_id, load_template_id, replaces_revision_id, replacement_reason')
+      .eq('id', revisionId)
+      .eq('organization_id', orgId)
+      .maybeSingle(),
+    supabase
+      .from('projects')
+      .select('id, name, client')
+      .eq('id', projectId)
+      .eq('organization_id', orgId)
+      .maybeSingle(),
+    supabase
       .from('budget_levels')
       .select('id, name, description, multiplier, display_order, budget_typologies(id, name, description, multiplier, display_order)')
       .eq('revision_id', revisionId)
@@ -92,7 +77,7 @@ export default async function RevisionComputePage({
     // Las tarjetas se renderizan SIEMPRE desde acá, no desde la plantilla viva.
     supabase
       .from('budget_revision_compute_sections')
-      .select('id, catalog_category_id, cost_type, display_order, catalog_categories(id, name)')
+      .select('id, catalog_category_id, cost_type, display_order, varios_pct, catalog_categories(id, name)')
       .eq('revision_id', revisionId)
       .order('display_order', { ascending: true }),
     supabase
@@ -123,6 +108,23 @@ export default async function RevisionComputePage({
       .eq('is_min_price', true)
       .eq('active', true),
   ]);
+  t.lap('parallel-queries(9)');
+
+  if (!revision || revision.project_id !== projectId) notFound();
+  if (!project) notFound();
+
+  // Resolver número de revisión origen si esta es de reemplazo (banner).
+  // Sigue siendo sequential porque depende de revision.replaces_revision_id;
+  // pero solo dispara cuando hay reemplazo, así que es un costo eventual.
+  let replacesRevisionNumber: number | null = null;
+  if (revision.replaces_revision_id) {
+    const { data: parent } = await supabase
+      .from('budget_revisions')
+      .select('revision_number')
+      .eq('id', revision.replaces_revision_id)
+      .maybeSingle();
+    replacesRevisionNumber = parent?.revision_number ?? null;
+  }
 
   const levels = (levelsRaw as LevelRow[] | null) ?? [];
   levels.forEach((lvl) => {
@@ -142,6 +144,7 @@ export default async function RevisionComputePage({
       .order('display_order', { ascending: true });
     items = (itemsRaw as ManualItemRow[] | null) ?? [];
   }
+  t.lap(`budget_items(${items.length})`);
 
   // ── Build ComputeSections ────────────────────────────────────────────────────
   // Reglas (ADR-016):
@@ -156,6 +159,7 @@ export default async function RevisionComputePage({
     catalog_category_id: string;
     cost_type: string;
     display_order: number;
+    varios_pct: number | null;
     catalog_categories: { id: string; name: string } | { id: string; name: string }[] | null;
   };
   const revSections = (revisionSectionsRaw ?? []) as unknown as RawRevSection[];
@@ -181,6 +185,8 @@ export default async function RevisionComputePage({
         label:             cat?.name ?? s.catalog_category_id,
         costType:          s.cost_type as ComputeSection['costType'],
         catalogCategoryId: s.catalog_category_id,
+        sectionId:         s.id,
+        variosPct:         Number(s.varios_pct ?? 0),
       };
     });
     sectionsOrigin = 'owned';
@@ -213,6 +219,8 @@ export default async function RevisionComputePage({
     unitMap,
     bestPrices,
   };
+
+  t.end(`levels=${levels.length} typs=${typologyIds.length} items=${items.length}`);
 
   return (
     <RevisionWorkspace

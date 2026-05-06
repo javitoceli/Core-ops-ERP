@@ -34,8 +34,8 @@ export type BudgetItemRow = {
   display_order: number;
 };
 
-export type LevelLite  = { id: string; revision_id: string; name: string };
-export type TypologyLite = { id: string; level_id: string; name: string };
+export type LevelLite  = { id: string; revision_id: string; name: string; multiplier: number };
+export type TypologyLite = { id: string; level_id: string; name: string; multiplier: number };
 export type CategoryLite = { id: string; name: string };
 export type ComputeSectionRow = {
   revision_id: string;
@@ -45,6 +45,48 @@ export type ComputeSectionRow = {
 };
 
 export type SupplierLite = { id: string; name: string };
+
+// Precio mínimo activo de Compras A (referencia cotizada original)
+export type QuotedPriceRow = {
+  catalog_item_id: string;
+  supplier_id: string | null;
+  brand: string | null;
+  currency: string;
+  usd_rate: number | null;
+  net_price: number | null;
+  unit_price: number | null;
+  price_date: string | null;
+};
+
+// Item enriquecido para Compras B (cantidad/total ya aplicados con multiplicadores)
+export type EnrichedItem = {
+  id: string;
+  typology_id: string;
+  subcategory_key: string | null;
+  family_code: string | null;
+  free_description: string | null;
+  brand: string | null;
+  unit_symbol: string | null;
+  quantity_base: number;
+  unit_price: number | null;
+  notes: string | null;
+  catalog_item_id: string | null;
+  display_order: number;
+  // Derivados con multiplicadores nivel × tipología
+  applied_quantity: number;
+  applied_subtotal: number;
+  // Referencia cotizada original (Compras A snapshot por catalog_item_id)
+  quoted_supplier_name: string | null;
+  quoted_brand: string | null;
+  quoted_currency: string | null;
+  quoted_unit_price: number | null;
+  quoted_price_date: string | null;
+  // Agrupación conservadora (V1.3): si el ítem fue mergeado con otros del mismo
+  // catálogo/manual idéntico, sibling_item_ids contiene los budget_items
+  // origen restantes y grouped_count es el total (incluyendo el primario).
+  sibling_item_ids?: string[];
+  grouped_count?: number;
+};
 
 export type QuoteOptionRow = {
   id: string;
@@ -105,6 +147,65 @@ export type ApprovedItemRow = {
   tracking_notes: string | null;
   stage_label: string | null;
   purchase_kind: string;
+};
+
+// ── V1.9 — Ejecución (bloques de compra por proveedor) ─────────────────────
+
+export type ExecutionBatchStatus =
+  | 'draft' | 'ordered' | 'partially_purchased' | 'purchased' | 'cancelled';
+
+export type ExecutionBatchItemStatus =
+  | 'pending' | 'partial' | 'purchased' | 'cancelled';
+
+export type ExecutionDiffLevel = 'minor' | 'medium' | 'major';
+
+export type ExecutionBatchRow = {
+  id: string;
+  organization_id: string;
+  purchase_case_id: string;
+  supplier_id: string | null;
+  supplier_name: string;
+  approved_supplier_name: string | null;
+  title: string;
+  status: ExecutionBatchStatus;
+  planned_total_ars: number;
+  actual_total_ars: number;
+  difference_total_ars: number;
+  difference_pct: number;
+  difference_level: ExecutionDiffLevel | null;
+  difference_reason: string | null;
+  gerencia_alert_required: boolean;
+  purchase_date: string | null;
+  eta_date: string | null;
+  invoice_number: string | null;
+  remito_number: string | null;
+  attachment_url: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ExecutionBatchItemRow = {
+  id: string;
+  organization_id: string;
+  batch_id: string;
+  purchase_case_id: string;
+  approved_item_id: string;
+  designation_snapshot: string;
+  category_snapshot: string | null;
+  unit_snapshot: string | null;
+  supplier_snapshot: string | null;
+  approved_quantity: number;
+  approved_unit_price_ars: number;
+  approved_subtotal_ars: number;
+  planned_quantity: number;
+  purchased_quantity: number;
+  real_unit_price_ars: number | null;
+  real_subtotal_ars: number | null;
+  status: ExecutionBatchItemStatus;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
 };
 
 export type ConsultationRow = {

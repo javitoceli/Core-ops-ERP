@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import type { CostType } from '@/types';
 import { COST_TYPES } from '@/lib/constants';
+import { perfStart } from '@/lib/perf';
 
 async function getOrgId(supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>, userId: string) {
   const { data } = await supabase
@@ -73,6 +74,8 @@ export async function addRevisionComputeSection(
       catalog_category_id: categoryId,
       cost_type: costType,
       display_order: last ? last.display_order + 1 : 0,
+      // Default 15% Varios para material, 0 para resto.
+      varios_pct: costType === 'material' ? 0.15 : 0,
     });
 
   if (error) {
@@ -82,6 +85,47 @@ export async function addRevisionComputeSection(
   }
 
   revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
+  return { success: true };
+}
+
+// ── updateSectionVariosPct ───────────────────────────────────────────────────
+// Actualiza el % "Varios" de una sección de cómputo. pct viene como número
+// 0..1 (ej: 0.15 = 15%). Bloqueado si la revisión está cerrada.
+
+export async function updateSectionVariosPct(
+  projectId: string,
+  revisionId: string,
+  sectionId: string,
+  pct: number,
+) {
+  const t = perfStart('action:updateSectionVariosPct');
+  const supabase = await createServerSupabaseClient();
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: 'No autenticado' };
+
+  const orgId = await getOrgId(supabase, user.id);
+  if (!orgId) return { error: 'Sin organización' };
+  t.lap('auth+org');
+
+  if (!Number.isFinite(pct) || pct < 0 || pct > 1) {
+    return { error: 'Porcentaje fuera de rango (0..1)' };
+  }
+
+  const rounded = Math.round(pct * 10000) / 10000;
+
+  const { error } = await supabase
+    .from('budget_revision_compute_sections')
+    .update({ varios_pct: rounded })
+    .eq('id', sectionId)
+    .eq('revision_id', revisionId)
+    .eq('organization_id', orgId);
+  t.lap('update');
+
+  if (error) return { error: error.message };
+
+  revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
+  t.end();
   return { success: true };
 }
 
@@ -172,6 +216,7 @@ export async function createBudgetItem(
   subcategoryKey: string,
   formData: FormData
 ) {
+  const t = perfStart('action:createBudgetItem');
   const supabase = await createServerSupabaseClient();
 
   const { data: { user } } = await supabase.auth.getUser();
@@ -179,6 +224,7 @@ export async function createBudgetItem(
 
   const orgId = await getOrgId(supabase, user.id);
   if (!orgId) return { error: 'Sin organización' };
+  t.lap('auth+org');
 
   const { data: typology } = await supabase
     .from('budget_typologies')
@@ -187,6 +233,7 @@ export async function createBudgetItem(
     .eq('organization_id', orgId)
     .maybeSingle();
   if (!typology) return { error: 'Tipología no encontrada' };
+  t.lap('check-typology');
 
   const free_description = (formData.get('free_description') as string)?.trim();
   if (!free_description) return { error: 'La designación es obligatoria' };
@@ -212,26 +259,37 @@ export async function createBudgetItem(
     .limit(1)
     .maybeSingle();
 
-  const { error } = await supabase.from('budget_items').insert({
-    organization_id: orgId,
-    typology_id: typologyId,
-    subcategory_key: subcategoryKey,
-    free_description,
-    family_code,
-    brand,
-    unit_symbol,
-    quantity_base,
-    unit_price,
-    notes,
-    catalog_item_id,
-    supplier_price_id,
-    display_order: last !== null ? last.display_order + 1 : 0,
-  });
+  // .select(...).single() devuelve la fila recién insertada para que el
+  // cliente pueda hacer update local sin router.refresh().
+  const { data: row, error } = await supabase
+    .from('budget_items')
+    .insert({
+      organization_id: orgId,
+      typology_id: typologyId,
+      subcategory_key: subcategoryKey,
+      free_description,
+      family_code,
+      brand,
+      unit_symbol,
+      quantity_base,
+      unit_price,
+      notes,
+      catalog_item_id,
+      supplier_price_id,
+      display_order: last !== null ? last.display_order + 1 : 0,
+    })
+    .select('id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, display_order, catalog_item_id')
+    .single();
+  t.lap('insert');
 
   if (error) return { error: error.message };
 
+  // revalidatePath: invalida el cache del segmento para que la PRÓXIMA
+  // visita server-side traiga datos frescos. NO dispara nada ahora — el
+  // cliente ya recibe la fila y actualiza state local sin refresh.
   revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
-  return { success: true };
+  t.end();
+  return { success: true, row };
 }
 
 export async function updateLevel(
@@ -346,15 +404,17 @@ export async function updateBudgetItem(
   const unit_price =
     unit_price_raw == null || unit_price_raw === '' ? null : parseFloat(unit_price_raw);
 
-  const { error } = await supabase
+  const { data: row, error } = await supabase
     .from('budget_items')
     .update({ free_description, family_code, brand, unit_symbol, notes, quantity_base, unit_price })
-    .eq('id', itemId);
+    .eq('id', itemId)
+    .select('id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, display_order, catalog_item_id')
+    .single();
 
   if (error) return { error: error.message };
 
   revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
-  return { success: true };
+  return { success: true, row };
 }
 
 export async function deleteBudgetItem(
@@ -383,7 +443,7 @@ export async function deleteBudgetItem(
   if (error) return { error: error.message };
 
   revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
-  return { success: true };
+  return { success: true, id: itemId };
 }
 
 export async function createTypology(

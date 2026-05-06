@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { classifyDiff } from './execution-constants';
 
 const PATH = '/dashboard/compras-b';
 
@@ -108,6 +109,9 @@ type SaveOptionInput = {
   availability?: string;
   notes?: string;
   priceDate?: string;  // ISO date
+  /** V1.3: ítems agrupados (mismo catálogo o manual idéntico). Se replica
+   *  la opción a esos budget_items para mantenerlos consistentes en DB. */
+  siblingItemIds?: string[];
 };
 
 function calcNetArs(currency: 'ARS' | 'USD', unitPrice: number, discountPct: number, usdRate: number | null | undefined): number {
@@ -151,16 +155,40 @@ export async function saveQuoteOption(input: SaveOptionInput) {
     .upsert(payload, { onConflict: 'case_id,budget_item_id,slot' });
   if (error) return { error: error.message };
 
+  // V1.3: replicar a siblings (mismo catalog_item_id o manual idéntico)
+  if (input.siblingItemIds && input.siblingItemIds.length > 0) {
+    for (const sid of input.siblingItemIds) {
+      await supabase
+        .from('purchase_quote_options')
+        .upsert({ ...payload, budget_item_id: sid }, { onConflict: 'case_id,budget_item_id,slot' });
+    }
+  }
+
   revalidatePath(PATH);
   return { success: true };
 }
 
-export async function deleteQuoteOption(optionId: string) {
+export async function deleteQuoteOption(optionId: string, siblingItemIds?: string[]) {
   const ctx = await getCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
+  // Primero leer para conocer case_id + slot (necesarios para borrar siblings)
+  const { data: opt } = await supabase
+    .from('purchase_quote_options')
+    .select('case_id, slot')
+    .eq('id', optionId).eq('organization_id', orgId)
+    .maybeSingle();
   const { error } = await supabase.from('purchase_quote_options')
     .delete().eq('id', optionId).eq('organization_id', orgId);
   if (error) return { error: error.message };
+  // V1.3: borrar el mismo slot en los siblings
+  if (opt && siblingItemIds && siblingItemIds.length > 0) {
+    await supabase.from('purchase_quote_options')
+      .delete()
+      .eq('organization_id', orgId)
+      .eq('case_id', opt.case_id)
+      .eq('slot', opt.slot)
+      .in('budget_item_id', siblingItemIds);
+  }
   revalidatePath(PATH);
   return { success: true };
 }
@@ -174,6 +202,8 @@ export async function setItemSelection(input: {
   fixedManually: boolean;
   reason?: string | null;
   reasonText?: string | null;
+  /** V1.3: replicar selección a siblings (mismo grupo de agrupación). */
+  siblingItemIds?: string[];
 }) {
   const ctx = await getCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
@@ -197,31 +227,88 @@ export async function setItemSelection(input: {
     .from('purchase_item_selections')
     .upsert(payload, { onConflict: 'case_id,budget_item_id' });
   if (error) return { error: error.message };
+
+  // V1.3: replicar selección a siblings (cada uno apunta a su propia opción
+  // en el mismo slot). Si optionId es null, limpia selección de siblings.
+  if (input.siblingItemIds && input.siblingItemIds.length > 0) {
+    if (input.optionId) {
+      const { data: primaryOpt } = await supabase
+        .from('purchase_quote_options')
+        .select('slot')
+        .eq('id', input.optionId).eq('organization_id', orgId)
+        .maybeSingle();
+      if (primaryOpt) {
+        const { data: sibOpts } = await supabase
+          .from('purchase_quote_options')
+          .select('id, budget_item_id')
+          .eq('organization_id', orgId)
+          .eq('case_id', input.caseId)
+          .eq('slot', primaryOpt.slot)
+          .in('budget_item_id', input.siblingItemIds);
+        for (const so of sibOpts ?? []) {
+          await supabase.from('purchase_item_selections').upsert({
+            ...payload,
+            budget_item_id: so.budget_item_id,
+            selected_option_id: so.id,
+          }, { onConflict: 'case_id,budget_item_id' });
+        }
+      }
+    } else {
+      // Limpiar selección en siblings
+      for (const sid of input.siblingItemIds) {
+        await supabase.from('purchase_item_selections').upsert({
+          ...payload,
+          budget_item_id: sid,
+          selected_option_id: null,
+        }, { onConflict: 'case_id,budget_item_id' });
+      }
+    }
+  }
+
   revalidatePath(PATH);
   return { success: true };
 }
 
-/** Aplica regla automática (menor precio o menor plazo) salvo ítems fijados. */
-export async function applyAutoRule(caseId: string, rule: 'min_price' | 'min_lead') {
+/** Aplica regla automática (menor precio o menor plazo) salvo ítems fijados.
+ *  V1.5: acepta globalUsdRate para recomputar net efectivo de slots USD que
+ *  siguen al global (source='auto'); los override (source='manual') usan el
+ *  rate stored. Si no se pasa globalUsdRate, cae al stored net_price_ars. */
+export async function applyAutoRule(
+  caseId: string,
+  rule: 'min_price' | 'min_lead',
+  globalUsdRate?: number | null,
+) {
   const ctx = await getCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
 
   const { data: opts } = await supabase
     .from('purchase_quote_options')
-    .select('id, budget_item_id, net_price_ars, lead_time_days')
+    .select('id, budget_item_id, net_price_ars, lead_time_days, currency, unit_price, discount_pct, usd_rate, usd_rate_source')
     .eq('case_id', caseId).eq('organization_id', orgId);
   const { data: sels } = await supabase
     .from('purchase_item_selections')
-    .select('budget_item_id, fixed_manually')
+    .select('budget_item_id, fixed_manually, reason')
     .eq('case_id', caseId).eq('organization_id', orgId);
 
+  // Sólo proteger ítems con fixed_manually=true Y un motivo confirmado.
+  // Si fixed_manually quedó true sin motivo (estado inconsistente), la regla
+  // automática igual lo pisa para auto-corregir.
   const fixed = new Set(
-    (sels ?? []).filter((s) => s.fixed_manually).map((s) => s.budget_item_id)
+    (sels ?? [])
+      .filter((s) => s.fixed_manually && s.reason)
+      .map((s) => s.budget_item_id)
   );
+  function effNet(o: { currency: string; unit_price: number; discount_pct: number; net_price_ars: number; usd_rate: number | null; usd_rate_source: string | null }): number {
+    if (o.currency !== 'USD') return o.net_price_ars ?? 0;
+    if (o.usd_rate_source === 'manual') return o.net_price_ars ?? 0; // override
+    if (globalUsdRate == null) return o.net_price_ars ?? 0;
+    const netUnit = (o.unit_price ?? 0) * (1 - (o.discount_pct ?? 0) / 100);
+    return netUnit * globalUsdRate;
+  }
   const byItem: Record<string, { id: string; net: number; lead: number | null }[]> = {};
   for (const o of opts ?? []) {
     if (!byItem[o.budget_item_id]) byItem[o.budget_item_id] = [];
-    byItem[o.budget_item_id].push({ id: o.id, net: o.net_price_ars ?? 0, lead: o.lead_time_days });
+    byItem[o.budget_item_id].push({ id: o.id, net: effNet(o), lead: o.lead_time_days });
   }
 
   let updated = 0;
@@ -255,9 +342,84 @@ export async function applyAutoRule(caseId: string, rule: 'min_price' | 'min_lea
   return { success: true, updated };
 }
 
+/** V1.6: Equilibrio simple — elige menor precio salvo que la opción más rápida
+ *  ahorre más de `thresholdDays` días vs la más barata. Sin scoring complejo. */
+export async function applyEquilibrioRule(
+  caseId: string,
+  thresholdDays: number,
+  globalUsdRate?: number | null,
+) {
+  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+
+  const { data: opts } = await supabase
+    .from('purchase_quote_options')
+    .select('id, budget_item_id, net_price_ars, lead_time_days, currency, unit_price, discount_pct, usd_rate, usd_rate_source')
+    .eq('case_id', caseId).eq('organization_id', orgId);
+  const { data: sels } = await supabase
+    .from('purchase_item_selections')
+    .select('budget_item_id, fixed_manually, reason')
+    .eq('case_id', caseId).eq('organization_id', orgId);
+
+  const fixed = new Set(
+    (sels ?? [])
+      .filter((s) => s.fixed_manually && s.reason)
+      .map((s) => s.budget_item_id)
+  );
+  function effNet(o: { currency: string; unit_price: number; discount_pct: number; net_price_ars: number; usd_rate: number | null; usd_rate_source: string | null }): number {
+    if (o.currency !== 'USD') return o.net_price_ars ?? 0;
+    if (o.usd_rate_source === 'manual') return o.net_price_ars ?? 0;
+    if (globalUsdRate == null) return o.net_price_ars ?? 0;
+    const netUnit = (o.unit_price ?? 0) * (1 - (o.discount_pct ?? 0) / 100);
+    return netUnit * globalUsdRate;
+  }
+  const byItem: Record<string, { id: string; net: number; lead: number | null }[]> = {};
+  for (const o of opts ?? []) {
+    if (!byItem[o.budget_item_id]) byItem[o.budget_item_id] = [];
+    byItem[o.budget_item_id].push({ id: o.id, net: effNet(o), lead: o.lead_time_days });
+  }
+
+  const thr = Math.max(0, thresholdDays | 0);
+  let updated = 0;
+  for (const [itemId, list] of Object.entries(byItem)) {
+    if (fixed.has(itemId)) continue;
+    if (list.length === 0) continue;
+    const cheapest = list.reduce((a, b) => (b.net > 0 && (a.net <= 0 || b.net < a.net) ? b : a));
+    const withLead = list.filter((x) => x.lead != null);
+    const fastest = withLead.length > 0
+      ? withLead.reduce((a, b) => ((b.lead as number) < (a.lead as number) ? b : a))
+      : null;
+    let pick = cheapest;
+    // Fallback: si no hay lead suficiente, queda en cheapest
+    if (fastest && cheapest.lead != null && fastest.lead != null) {
+      const daysSaved = (cheapest.lead as number) - (fastest.lead as number);
+      if (daysSaved > thr) pick = fastest;
+    }
+    const { error } = await supabase
+      .from('purchase_item_selections')
+      .upsert({
+        organization_id: orgId,
+        case_id: caseId,
+        budget_item_id: itemId,
+        selected_option_id: pick.id,
+        fixed_manually: false,
+        reason: null,
+        reason_text: null,
+      }, { onConflict: 'case_id,budget_item_id' });
+    if (!error) updated++;
+  }
+  revalidatePath(PATH);
+  return { success: true, updated };
+}
+
 // ── Aprobación → snapshot inmutable ────────────────────────────────────────
 
-export async function approveStrategy(caseId: string) {
+/** Aprueba la estrategia y genera el snapshot inmutable.
+ *  V1.6: acepta `globalUsdRate` para snapshotear el precio efectivo que el
+ *  usuario ve en pantalla en este momento. Para slots USD con
+ *  `usd_rate_source='auto'`, recalcula `net_price_ars` con el global vivo;
+ *  para `'manual'` (override puntual) usa el rate stored. ARS sin cambios. */
+export async function approveStrategy(caseId: string, globalUsdRate?: number | null) {
   const ctx = await getCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
 
@@ -283,7 +445,7 @@ export async function approveStrategy(caseId: string) {
   const itemIds = valid.map((s) => s.budget_item_id);
   const { data: opts } = await supabase
     .from('purchase_quote_options')
-    .select('id, supplier_id, supplier_name_snapshot, brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, lead_time_days')
+    .select('id, supplier_id, supplier_name_snapshot, brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days')
     .in('id', optIds);
   const { data: items } = await supabase
     .from('budget_items')
@@ -303,10 +465,29 @@ export async function approveStrategy(caseId: string) {
     if (cc) catMap.set(c.catalog_category_id, cc.name);
   }
 
+  // V1.6: precio efectivo al momento de aprobar (no DB stale).
   const rows = valid.map((s) => {
     const o = optMap.get(s.selected_option_id!);
     const it = itemMap.get(s.budget_item_id);
     if (!o || !it) return null;
+    // Rate efectivo según semántica V1.5:
+    // - 'manual' = override puntual → usa rate stored
+    // - 'auto' (o null) = sigue al global vivo → usa globalUsdRate; fallback a stored
+    let effectiveRate: number | null = null;
+    let effectiveNetArs: number = o.net_price_ars ?? 0;
+    if (o.currency === 'USD') {
+      if (o.usd_rate_source === 'manual') {
+        effectiveRate = o.usd_rate ?? null;
+      } else {
+        effectiveRate = (typeof globalUsdRate === 'number' && Number.isFinite(globalUsdRate))
+          ? globalUsdRate
+          : (o.usd_rate ?? null);
+      }
+      if (effectiveRate != null) {
+        const netUnitUsd = (o.unit_price ?? 0) * (1 - (o.discount_pct ?? 0) / 100);
+        effectiveNetArs = Math.round(netUnitUsd * effectiveRate * 100) / 100;
+      }
+    }
     return {
       organization_id: orgId,
       case_id: caseId,
@@ -323,8 +504,8 @@ export async function approveStrategy(caseId: string) {
       currency: o.currency,
       unit_price_approved: o.unit_price,
       discount_pct_approved: o.discount_pct,
-      net_price_ars_approved: o.net_price_ars,
-      usd_rate_used: o.usd_rate ?? null,
+      net_price_ars_approved: effectiveNetArs,
+      usd_rate_used: effectiveRate,
       lead_time_days_approved: o.lead_time_days ?? null,
       approved_at: new Date().toISOString(),
       approved_by: user.id,
@@ -349,6 +530,111 @@ export async function approveStrategy(caseId: string) {
 
   revalidatePath(PATH);
   return { success: true, count: rows.length };
+}
+
+/** V1.8: Devuelve el caso desde Gerencia (strategy_review) a Compras B
+ *  (pending_pricing) con comentario obligatorio. Trazabilidad case-level. */
+export async function returnToCompras(caseId: string, comment: string) {
+  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const { supabase, user, orgId } = ctx;
+
+  const trimmed = (comment ?? '').trim();
+  if (!trimmed) return { error: 'El comentario es obligatorio' };
+
+  const { data: pc } = await supabase
+    .from('purchase_cases')
+    .select('id, status, notes')
+    .eq('id', caseId).eq('organization_id', orgId).maybeSingle();
+  if (!pc) return { error: 'Caso no encontrado' };
+
+  // Sólo se devuelve desde el flujo de revisión gerencial.
+  if (pc.status !== 'strategy_review') {
+    return { error: 'Sólo se puede devolver casos en revisión gerencial' };
+  }
+
+  const stamp = new Date().toISOString().replace('T', ' ').slice(0, 16);
+  const traceLine = `[${stamp}] Devuelto a Compras (strategy_review → pending_pricing) por ${user.id}: ${trimmed}`;
+  const newNotes = pc.notes ? `${pc.notes}\n${traceLine}` : traceLine;
+
+  const { error } = await supabase
+    .from('purchase_cases')
+    .update({ status: 'pending_pricing', notes: newNotes })
+    .eq('id', caseId).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  revalidatePath(PATH);
+  return { success: true };
+}
+
+/** V1.7: Reabre la estrategia aprobada. NO requiere OK Gerencia previo,
+ *  pero exige motivo y deja trazabilidad en `purchase_cases.notes` (case-level
+ *  durable) y opcionalmente eventos por approved_item.
+ *
+ *  - Conserva los `purchase_approved_items` actuales (histórico). Cuando se
+ *    re-apruebe, el `approveStrategy` existente los borra y reinserta. La
+ *    traza queda en `purchase_cases.notes`.
+ *  - DEUDA: versionado real de aprobaciones (tabla approved_strategies con
+ *    versión incremental) + tabla `purchase_case_events` propia.
+ */
+export async function reopenStrategy(caseId: string, reason: string) {
+  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const { supabase, user, orgId } = ctx;
+
+  const trimmed = (reason ?? '').trim();
+  if (!trimmed) return { error: 'El motivo de reapertura es obligatorio' };
+
+  const { data: pc } = await supabase
+    .from('purchase_cases')
+    .select('id, status, notes')
+    .eq('id', caseId).eq('organization_id', orgId).maybeSingle();
+  if (!pc) return { error: 'Caso no encontrado' };
+
+  const REOPENABLE = ['strategy_approved', 'tracking', 'closed'];
+  if (!REOPENABLE.includes(pc.status)) {
+    return { error: 'Sólo se puede reabrir un caso aprobado/tracking/cerrado' };
+  }
+
+  // Trazabilidad case-level — se preserva aunque luego se reaprueben/borren snapshots.
+  const stamp = new Date().toISOString().replace('T', ' ').slice(0, 16);
+  const traceLine = `[${stamp}] Reabierta (${pc.status} → strategy_review) por ${user.id}: ${trimmed}`;
+  const newNotes = pc.notes ? `${pc.notes}\n${traceLine}` : traceLine;
+
+  const { error } = await supabase
+    .from('purchase_cases')
+    .update({
+      status: 'strategy_review',
+      notes: newNotes,
+      // Limpiar timestamps de aprobación para que la próxima sea fresh.
+      approved_at: null,
+      approved_by: null,
+    })
+    .eq('id', caseId).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+
+  // Best-effort: además registrar evento en cada approved_item por trazabilidad
+  // operativa. Si la FK lo permite, sobrevivirá hasta el próximo approveStrategy.
+  const { data: items } = await supabase
+    .from('purchase_approved_items')
+    .select('id')
+    .eq('case_id', caseId).eq('organization_id', orgId);
+  if (items && items.length > 0) {
+    const events = items.map((a) => ({
+      organization_id: orgId,
+      approved_item_id: a.id,
+      status_to: null,
+      event_date: new Date().toISOString().slice(0, 10),
+      invoice_number: null,
+      invoiced_price_ars: null,
+      difference_ars: null,
+      difference_reason: null,
+      notes: `Estrategia reabierta: ${trimmed}`,
+      created_by: user.id,
+    }));
+    // Ignorar error: la traza primaria está en case.notes
+    await supabase.from('purchase_tracking_events').insert(events);
+  }
+
+  revalidatePath(PATH);
+  return { success: true, status: 'strategy_review' };
 }
 
 // ── Seguimiento ────────────────────────────────────────────────────────────
@@ -465,6 +751,292 @@ export async function updateConsultationStatus(id: string, status: 'abierta' | '
   }
   const { error } = await supabase.from('purchase_consultations')
     .update(updates).eq('id', id).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  revalidatePath(PATH);
+  return { success: true };
+}
+
+// ── V1.9 Ejecución (bloques) ───────────────────────────────────────────────
+
+/**
+ * Genera bloques iniciales agrupados por proveedor aprobado a partir de
+ * purchase_approved_items. No duplica si ya existen bloques para el caso.
+ */
+export async function ensureExecutionBatches(caseId: string) {
+  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const { supabase, user, orgId } = ctx;
+
+  // Caso debe estar aprobado/en tracking/cerrado
+  const { data: pc } = await supabase
+    .from('purchase_cases')
+    .select('id, status, organization_id')
+    .eq('id', caseId).eq('organization_id', orgId).maybeSingle();
+  if (!pc) return { error: 'Caso no encontrado' };
+  const allowed = ['strategy_approved', 'tracking', 'closed'];
+  if (!allowed.includes(pc.status)) {
+    return { error: 'La ejecución se habilita después de aprobar la estrategia.' };
+  }
+
+  // Si ya hay bloques, no hacer nada.
+  const { data: existing } = await supabase
+    .from('purchase_execution_batches')
+    .select('id').eq('purchase_case_id', caseId).limit(1);
+  if (existing && existing.length > 0) {
+    return { success: true, created: 0 };
+  }
+
+  // Cargar aprobados
+  const { data: approved } = await supabase
+    .from('purchase_approved_items')
+    .select('id, supplier_id_snapshot, supplier_name_snapshot, designation_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, net_price_ars_approved')
+    .eq('case_id', caseId)
+    .eq('organization_id', orgId);
+  if (!approved || approved.length === 0) {
+    return { error: 'No hay ítems aprobados para este caso.' };
+  }
+
+  // Agrupar por (supplier_id || supplier_name)
+  type Group = {
+    supplierId: string | null;
+    supplierName: string;
+    items: typeof approved;
+  };
+  const groups = new Map<string, Group>();
+  for (const a of approved) {
+    const sid = a.supplier_id_snapshot ?? null;
+    const sname = (a.supplier_name_snapshot ?? '').trim() || 'Sin proveedor';
+    const key = sid ? `id:${sid}` : `name:${sname.toLowerCase()}`;
+    if (!groups.has(key)) groups.set(key, { supplierId: sid, supplierName: sname, items: [] });
+    groups.get(key)!.items.push(a);
+  }
+
+  let created = 0;
+  for (const g of groups.values()) {
+    const planned = g.items.reduce((s, it) => s + (it.net_price_ars_approved * it.quantity_approved), 0);
+    const { data: batch, error: e1 } = await supabase
+      .from('purchase_execution_batches')
+      .insert({
+        organization_id: orgId,
+        purchase_case_id: caseId,
+        supplier_id: g.supplierId,
+        supplier_name: g.supplierName,
+        approved_supplier_name: g.supplierName,
+        title: `Compra — ${g.supplierName}`,
+        status: 'draft',
+        planned_total_ars: Math.round(planned * 100) / 100,
+        actual_total_ars: 0,
+        created_by: user.id,
+      })
+      .select('id').single();
+    if (e1) return { error: e1.message };
+
+    const itemRows = g.items.map((a) => ({
+      organization_id: orgId,
+      batch_id: batch.id,
+      purchase_case_id: caseId,
+      approved_item_id: a.id,
+      designation_snapshot: a.designation_snapshot,
+      category_snapshot: a.category_name_snapshot,
+      unit_snapshot: a.unit_symbol_snapshot,
+      supplier_snapshot: a.supplier_name_snapshot,
+      approved_quantity: a.quantity_approved,
+      approved_unit_price_ars: a.net_price_ars_approved,
+      approved_subtotal_ars: Math.round(a.net_price_ars_approved * a.quantity_approved * 100) / 100,
+      planned_quantity: a.quantity_approved,
+      purchased_quantity: 0,
+      status: 'pending' as const,
+    }));
+    const { error: e2 } = await supabase.from('purchase_execution_batch_items').insert(itemRows);
+    if (e2) return { error: e2.message };
+    created += 1;
+  }
+
+  revalidatePath(PATH);
+  return { success: true, created };
+}
+
+/** Crea un bloque vacío adicional (sin ítems). Útil para compras manuales fuera de la estrategia. */
+export async function createExecutionBatch(input: {
+  caseId: string;
+  supplierId?: string | null;
+  supplierName: string;
+  title?: string;
+}) {
+  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const { supabase, user, orgId } = ctx;
+  const sname = input.supplierName.trim();
+  if (!sname) return { error: 'Proveedor requerido' };
+  const { error } = await supabase.from('purchase_execution_batches').insert({
+    organization_id: orgId,
+    purchase_case_id: input.caseId,
+    supplier_id: input.supplierId ?? null,
+    supplier_name: sname,
+    title: input.title?.trim() || `Compra — ${sname}`,
+    status: 'draft',
+    created_by: user.id,
+  });
+  if (error) return { error: error.message };
+  revalidatePath(PATH);
+  return { success: true };
+}
+
+/** Recalcula totales/diferencia/level/alert a partir de los items del bloque. */
+async function recomputeBatchTotals(supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>, batchId: string, orgId: string) {
+  const { data: items } = await supabase
+    .from('purchase_execution_batch_items')
+    .select('approved_subtotal_ars, real_subtotal_ars, status')
+    .eq('batch_id', batchId).eq('organization_id', orgId);
+  if (!items) return;
+  const planned = items.reduce((s, i) => s + Number(i.approved_subtotal_ars ?? 0), 0);
+  const actual  = items.reduce((s, i) => s + Number(i.real_subtotal_ars ?? 0), 0);
+  const { diff, pct, level } = classifyDiff(planned, actual);
+  const alert = level === 'major';
+
+  // Status agregado del bloque (heurística — no pisa cancelado/ordered explícito)
+  const allCancelled = items.every((i) => i.status === 'cancelled');
+  const allPurchased = items.length > 0 && items.every((i) => i.status === 'purchased' || i.status === 'cancelled');
+  const anyPurchased = items.some((i) => i.status === 'purchased' || i.status === 'partial');
+
+  const { data: cur } = await supabase
+    .from('purchase_execution_batches')
+    .select('status, difference_reason')
+    .eq('id', batchId).maybeSingle();
+  const curStatus = cur?.status ?? 'draft';
+  let newStatus = curStatus;
+  if (allCancelled)         newStatus = 'cancelled';
+  else if (allPurchased)    newStatus = 'purchased';
+  else if (anyPurchased)    newStatus = 'partially_purchased';
+  else if (curStatus === 'purchased' || curStatus === 'partially_purchased') newStatus = 'ordered';
+
+  await supabase
+    .from('purchase_execution_batches')
+    .update({
+      planned_total_ars: Math.round(planned * 100) / 100,
+      actual_total_ars:  Math.round(actual * 100) / 100,
+      difference_total_ars: diff,
+      difference_pct: pct,
+      difference_level: level,
+      gerencia_alert_required: alert,
+      status: newStatus,
+    })
+    .eq('id', batchId).eq('organization_id', orgId);
+}
+
+/** Edita metadata del bloque (proveedor, fechas, factura/remito, motivo, etc). */
+export async function updateExecutionBatch(input: {
+  batchId: string;
+  supplierId?: string | null;
+  supplierName?: string;
+  title?: string;
+  status?: 'draft' | 'ordered' | 'partially_purchased' | 'purchased' | 'cancelled';
+  purchaseDate?: string | null;
+  etaDate?: string | null;
+  invoiceNumber?: string | null;
+  remitoNumber?: string | null;
+  attachmentUrl?: string | null;
+  notes?: string | null;
+  differenceReason?: string | null;
+}) {
+  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+
+  // Cargar para validar diff_level existente: si es medium/major, motivo obligatorio
+  const { data: cur } = await supabase
+    .from('purchase_execution_batches')
+    .select('id, difference_level, difference_reason')
+    .eq('id', input.batchId).eq('organization_id', orgId).maybeSingle();
+  if (!cur) return { error: 'Bloque no encontrado' };
+
+  const updates: Record<string, unknown> = {};
+  if (input.supplierId !== undefined) updates.supplier_id = input.supplierId;
+  if (input.supplierName !== undefined) updates.supplier_name = input.supplierName.trim() || 'Sin proveedor';
+  if (input.title !== undefined) updates.title = input.title.trim();
+  if (input.status !== undefined) updates.status = input.status;
+  if (input.purchaseDate !== undefined) updates.purchase_date = input.purchaseDate;
+  if (input.etaDate !== undefined) updates.eta_date = input.etaDate;
+  if (input.invoiceNumber !== undefined) updates.invoice_number = input.invoiceNumber;
+  if (input.remitoNumber !== undefined) updates.remito_number = input.remitoNumber;
+  if (input.attachmentUrl !== undefined) updates.attachment_url = input.attachmentUrl;
+  if (input.notes !== undefined) updates.notes = input.notes;
+  if (input.differenceReason !== undefined) updates.difference_reason = input.differenceReason;
+
+  // Si la diferencia es media/grande y no hay motivo cargado ahora ni antes → bloquear
+  const finalReason = input.differenceReason !== undefined
+    ? (input.differenceReason ?? '').trim()
+    : (cur.difference_reason ?? '').trim();
+  if ((cur.difference_level === 'medium' || cur.difference_level === 'major') && !finalReason) {
+    return { error: 'Motivo obligatorio para diferencias mayores al umbral menor.' };
+  }
+
+  const { error } = await supabase
+    .from('purchase_execution_batches')
+    .update(updates).eq('id', input.batchId).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+
+  revalidatePath(PATH);
+  return { success: true };
+}
+
+/** Edita un ítem del bloque (cantidad real, precio real, estado, notas). Recalcula totales. */
+export async function updateExecutionBatchItem(input: {
+  itemId: string;
+  plannedQuantity?: number;
+  purchasedQuantity?: number;
+  realUnitPriceArs?: number | null;
+  status?: 'pending' | 'partial' | 'purchased' | 'cancelled';
+  notes?: string | null;
+}) {
+  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+
+  const { data: cur } = await supabase
+    .from('purchase_execution_batch_items')
+    .select('id, batch_id, approved_quantity, approved_unit_price_ars, planned_quantity, purchased_quantity, real_unit_price_ars, status')
+    .eq('id', input.itemId).eq('organization_id', orgId).maybeSingle();
+  if (!cur) return { error: 'Ítem no encontrado' };
+
+  const planned = input.plannedQuantity   ?? Number(cur.planned_quantity);
+  const bought  = input.purchasedQuantity ?? Number(cur.purchased_quantity);
+  const realUp  = input.realUnitPriceArs !== undefined
+    ? input.realUnitPriceArs
+    : (cur.real_unit_price_ars != null ? Number(cur.real_unit_price_ars) : null);
+
+  // Status auto-derivado si no se manda explícito
+  let status = input.status ?? cur.status;
+  if (input.status == null) {
+    if (bought <= 0)                              status = 'pending';
+    else if (bought < Number(cur.approved_quantity)) status = 'partial';
+    else                                          status = 'purchased';
+  }
+
+  const realSubtotal = realUp != null ? Math.round(realUp * bought * 100) / 100 : null;
+
+  const updates: Record<string, unknown> = {
+    planned_quantity: planned,
+    purchased_quantity: bought,
+    real_unit_price_ars: realUp,
+    real_subtotal_ars: realSubtotal,
+    status,
+  };
+  if (input.notes !== undefined) updates.notes = input.notes;
+
+  const { error } = await supabase
+    .from('purchase_execution_batch_items')
+    .update(updates).eq('id', input.itemId).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+
+  await recomputeBatchTotals(supabase, cur.batch_id, orgId);
+
+  revalidatePath(PATH);
+  return { success: true };
+}
+
+export async function deleteExecutionBatch(batchId: string) {
+  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+  const { error } = await supabase
+    .from('purchase_execution_batches')
+    .delete().eq('id', batchId).eq('organization_id', orgId);
   if (error) return { error: error.message };
   revalidatePath(PATH);
   return { success: true };
