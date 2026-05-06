@@ -1,38 +1,37 @@
 -- ==========================================================================
--- scripts/scale_test_seed.sql — Genera un proyecto sintético para medir escala.
+-- scripts/scale_test_seed.sql — Escenario 5 000 ítems para benchmark de perf.
 --
--- Marcado como [SCALE-TEST] para no confundirlo con datos reales.
--- Idempotente: borrar y regenerar a voluntad con el script de cleanup al final.
+-- Marcado como [SCALE-TEST-5K] para no confundirlo con datos reales.
+-- Idempotente: cada corrida crea un proyecto nuevo con timestamp en el nombre.
+-- Limpieza con el snippet al final (cascada borra todo lo asociado).
 --
 -- ¿Qué crea?
---   · 1 proyecto       [SCALE-TEST]
---   · 1 revisión       (Rev. 01)
+--   · 1 proyecto       [SCALE-TEST-5K] Obra de prueba YYYY-MM-DD HH:MM
+--   · 1 revisión       "Sintética inicial"
 --   · 10 niveles       (PB, P1..P9)
 --   · 5 tipologías     por nivel (T1..T5) → 50 tipologías
---   · 8 secciones de cómputo (5 material, 3 labor) — referenciando categorías
---     existentes del catálogo de la org.
---   · 80 ítems         por tipología (con precio aleatorio realista)
---     → 50 × 80 = 4000 budget_items.
+--   · hasta 8 secciones de cómputo (5 material, 3 labor) tomando categorías
+--     activas del catálogo de la org.
+--   · 100 ítems        por tipología → 50 × 100 = 5 000 budget_items.
+--     (10 % sin precio para simular ítems pendientes de cotización)
 --
--- Esta densidad supera lo que se espera en una obra real (50-500 ítems);
--- sirve para ver dónde empieza a degradar render/queries con margen.
---
--- ⚠ Requisitos antes de ejecutar:
---   1. Tener al menos 1 organization_member con un user_id real.
---   2. Tener al menos 1 categoría activa en catalog_categories de esa org.
---   3. Reemplazar :ORG_ID y :USER_ID al ejecutar (psql --variable, o reemplazo
---      manual).
+-- ⚠ Requisitos:
+--   1. Al menos 1 categoría activa en catalog_categories para esa org.
+--      Si hay menos de 8, se crean menos secciones y puede haber menos ítems
+--      (los que no encuentran sección se descartan por la cláusula WHERE final).
+--   2. Reemplazar :ORG_ID al ejecutar (psql --variable, o reemplazo manual).
+--      :USER_ID ya no se usa en el cuerpo pero se documenta por convención.
 --
 -- Cómo ejecutar (psql):
 --   psql "$DATABASE_URL" \
 --     -v ORG_ID="'00000000-0000-0000-0000-000000000000'" \
---     -v USER_ID="'00000000-0000-0000-0000-000000000000'" \
 --     -f supabase/scripts/scale_test_seed.sql
 --
--- Cómo limpiar:
---   psql "$DATABASE_URL" -c "delete from projects where name like '[SCALE-TEST]%';"
---   (cascada borra revisiones, niveles, tipologías, ítems y secciones.)
+-- Cómo limpiar (ambas variantes, 5K y 10K):
+--   psql "$DATABASE_URL" -c "delete from projects where name like '[SCALE-TEST%';"
+--   (FK on-delete-cascade limpia revisiones, niveles, tipologías, secciones e ítems.)
 --
+-- Ver también: scale_test_seed_10k.sql para el escenario de 10 000 ítems.
 -- ⚠ NO ejecutar en producción salvo para benchmarking explícito.
 -- ==========================================================================
 
@@ -43,7 +42,7 @@ with new_project as (
   insert into projects (organization_id, name, client, cotizante, status, operating_area)
   values (
     :ORG_ID,
-    '[SCALE-TEST] Obra de prueba ' || to_char(now(), 'YYYY-MM-DD HH24:MI'),
+    '[SCALE-TEST-5K] Obra de prueba ' || to_char(now(), 'YYYY-MM-DD HH24:MI'),
     'Cliente Sintético S.A.',
     'Cotizante Sintético',
     'activo',
@@ -91,7 +90,7 @@ new_secs as (
   from new_rev nr, top_cats tc
   returning id, revision_id, catalog_category_id, cost_type
 )
--- 5) Items: 80 por tipología
+-- 5) Items: 100 por tipología → 5 000 total
 insert into budget_items (
   organization_id, typology_id, subcategory_key, free_description,
   family_code, brand, unit_symbol, quantity_base, unit_price, display_order
@@ -111,8 +110,8 @@ select
   end,
   i
 from new_typs nt
-cross join generate_series(1, 80) as i
--- distribuir los 80 ítems entre las 8 secciones de la revisión
+cross join generate_series(1, 100) as i
+-- distribuir los 100 ítems entre las 8 secciones de la revisión
 left join lateral (
   select s.catalog_category_id
   from new_secs s
@@ -127,24 +126,26 @@ commit;
 
 -- ==========================================================================
 -- Verificación rápida (opcional, ejecutar luego):
--- select count(*) from projects where name like '[SCALE-TEST]%';
--- select p.name, count(bi.*)
+-- select count(*) from projects where name like '[SCALE-TEST%';
+-- select p.name, count(bi.*) as total_items
 -- from projects p
 -- left join budget_revisions br on br.project_id = p.id
 -- left join budget_levels     bl on bl.revision_id = br.id
 -- left join budget_typologies bt on bt.level_id = bl.id
 -- left join budget_items      bi on bi.typology_id = bt.id
--- where p.name like '[SCALE-TEST]%'
--- group by p.name;
+-- where p.name like '[SCALE-TEST%'
+-- group by p.name
+-- order by p.name;
+-- Resultado esperado: ~5 000 ítems (puede ser menos si la org tiene < 8 categorías).
 -- ==========================================================================
 
 -- ==========================================================================
--- CLEANUP — para borrar TODOS los proyectos de prueba (cascada):
+-- CLEANUP — borra TODOS los proyectos de prueba de ambas variantes (5K y 10K):
 --
 -- begin;
--- delete from projects where name like '[SCALE-TEST]%';
+-- delete from projects where name like '[SCALE-TEST%';
 -- commit;
 --
--- (Las FK on-delete-cascade limpian revisiones, niveles, tipologías,
+-- (FK on-delete-cascade limpia revisiones, niveles, tipologías,
 -- secciones de cómputo, ítems y cualquier purchase_case asociado.)
 -- ==========================================================================

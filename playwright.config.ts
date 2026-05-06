@@ -17,16 +17,16 @@ import { defineConfig, devices } from '@playwright/test';
  */
 export default defineConfig({
   testDir: './tests/e2e',
-  timeout: 30_000,
+  timeout: 30_000,          // smoke tests; scale tests hacen test.setTimeout(120_000) inline
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: 0,
   workers: 1,
-  reporter: [['list']],
+  reporter: [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL: process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3000',
     trace: 'retain-on-failure',
-    screenshot: 'only-on-failure',
+    screenshot: 'only-on-failure', // los scale tests lo sobreescriben a 'on' con test.use()
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
