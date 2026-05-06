@@ -1,7 +1,12 @@
 'use client';
 
 import { type ComputeSection, COST_TYPE_GROUP_LABEL } from '@/lib/constants';
-import SubcategoryComputeSection, { type ManualItemRow, type CatalogData } from './SubcategoryComputeSection';
+import SubcategoryComputeSection, {
+  type ManualItemRow,
+  type CatalogData,
+  type NewItemFields,
+  type EditItemPatch,
+} from './SubcategoryComputeSection';
 import AddSectionForm from './AddSectionForm';
 
 type Props = {
@@ -15,6 +20,14 @@ type Props = {
   catalogData: CatalogData | null;
   computeSections: ComputeSection[];
   sectionsOrigin: 'owned' | 'legacy_fallback' | 'empty';
+  // ── Optimistic mutation handlers (lifted al RevisionWorkspace) ───────
+  onItemCreate: (typologyId: string, subcategoryKey: string, fields: NewItemFields) => void;
+  onItemEdit: (itemId: string, patch: EditItemPatch) => void;
+  onItemDelete: (itemId: string) => void;
+  onItemRetryCreate: (tempId: string) => void;
+  onItemDiscardDraft: (tempId: string) => void;
+  onItemDismissError: (itemId: string) => void;
+  onVariosChanged: (sectionId: string, pct: number) => void;
 };
 
 export default function TypologyComputeBlock({
@@ -28,6 +41,13 @@ export default function TypologyComputeBlock({
   catalogData,
   computeSections,
   sectionsOrigin,
+  onItemCreate,
+  onItemEdit,
+  onItemDelete,
+  onItemRetryCreate,
+  onItemDiscardDraft,
+  onItemDismissError,
+  onVariosChanged,
 }: Props) {
   // Agrupar items por subcategory_key
   const itemsBySubKey: Record<string, ManualItemRow[]> = {};
@@ -121,6 +141,16 @@ export default function TypologyComputeBlock({
                     locked={locked}
                     catalogData={catalogData}
                     catalogCategoryId={sec.catalogCategoryId}
+                    sectionId={sec.sectionId ?? null}
+                    variosPct={sec.variosPct ?? 0}
+                    costType={sec.costType}
+                    onItemCreate={onItemCreate}
+                    onItemEdit={onItemEdit}
+                    onItemDelete={onItemDelete}
+                    onItemRetryCreate={onItemRetryCreate}
+                    onItemDiscardDraft={onItemDiscardDraft}
+                    onItemDismissError={onItemDismissError}
+                    onVariosChanged={onVariosChanged}
                   />
                 ))}
               </div>

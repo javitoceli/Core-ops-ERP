@@ -13,3 +13,19 @@ next-env.d.ts
 *.tsbuildinfo
 supabase/.temp/
 .claude/settings.local.json
+
+# Playwright
+/test-results/
+/playwright-report/
+/playwright/.cache/
+
+# Coverage
+/coverage/
+
+# Vercel
+.vercel
+
+# Windows
+Thumbs.db
+.claude/*.local.json
+.claude/*.local.json

@@ -1,35 +1,46 @@
 import { redirect } from 'next/navigation';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
 import ComprasBClient from './ComprasBClient';
-import { COMPRAS_B_ENABLED_STATUSES, COMPRAS_B_PREVIEW_STATUSES } from '@/lib/constants';
+import { COMPRAS_B_ENABLED_STATUSES } from '@/lib/constants';
+import { fetchOfficialUsdRate } from '@/lib/usd-rate';
+import { perfStart } from '@/lib/perf';
 
 // Compras B operativo: sólo revisiones aceptada_cliente (+ legacy 'aceptado').
-// Aprobada_para_enviar / enviada_cliente se traen como preview (sólo lectura).
-const VISIBLE_REV_STATUSES = [
-  ...COMPRAS_B_ENABLED_STATUSES,
-  ...COMPRAS_B_PREVIEW_STATUSES,
-];
+// El preview de revisiones aprobadas/enviadas queda fuera de "Obras habilitadas"
+// hasta tener un mejor lugar para mostrarlas (deuda).
+const VISIBLE_REV_STATUSES = [...COMPRAS_B_ENABLED_STATUSES];
 
 export default async function ComprasBPage() {
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const t = perfStart('compras-b:page');
+  const { user, orgId } = await getCurrentUserOrg();
   if (!user) redirect('/login');
+  if (!orgId) redirect('/setup');
+  t.lap('auth+org');
 
-  const { data: m } = await supabase
-    .from('organization_members')
-    .select('organization_id')
-    .eq('user_id', user.id)
-    .maybeSingle();
-  if (!m) redirect('/setup');
-  const orgId = m.organization_id as string;
+  const supabase = await createServerSupabaseClient();
 
-  // Revisiones habilitadas + sus proyectos
+  // Todas las consultas en un único Promise.all para evitar 3 round-trips
+  // secuenciales. fetchOfficialUsdRate() también va en paralelo (cache 1h).
+  // Comentario histórico: traemos todo del org y filtramos en el cliente
+  // (ver deuda de over-fetching documentada en docs/PERFORMANCE_AUDIT.md).
   const [
     { data: revisions },
     { data: projects },
     { data: cases },
     { data: suppliers },
     { data: categories },
+    { data: levels },
+    { data: typologies },
+    { data: items },
+    { data: sections },
+    { data: options },
+    { data: selections },
+    { data: approved },
+    { data: consultations },
+    { data: execBatches },
+    { data: execBatchItems },
+    { data: quotedPrices },
+    usdRateInfo,
   ] = await Promise.all([
     supabase
       .from('budget_revisions')
@@ -56,27 +67,13 @@ export default async function ComprasBPage() {
       .select('id, name')
       .eq('organization_id', orgId)
       .eq('active', true),
-  ]);
-
-  // Para cada revisión cargada, su estructura niveles/tipologías/items + secciones + opciones + selecciones + aprobados + consultas.
-  // Para mantener el fetch acotado, traemos todo del org y filtramos en el cliente.
-  const [
-    { data: levels },
-    { data: typologies },
-    { data: items },
-    { data: sections },
-    { data: options },
-    { data: selections },
-    { data: approved },
-    { data: consultations },
-  ] = await Promise.all([
     supabase
       .from('budget_levels')
-      .select('id, revision_id, name')
+      .select('id, revision_id, name, multiplier')
       .eq('organization_id', orgId),
     supabase
       .from('budget_typologies')
-      .select('id, level_id, name')
+      .select('id, level_id, name, multiplier')
       .eq('organization_id', orgId),
     supabase
       .from('budget_items')
@@ -103,7 +100,28 @@ export default async function ComprasBPage() {
       .select('id, case_id, target, consultation_type, message, budget_item_ids, status, response, created_at, resolved_at')
       .eq('organization_id', orgId)
       .order('created_at', { ascending: false }),
+    supabase
+      .from('purchase_execution_batches')
+      .select('id, organization_id, purchase_case_id, supplier_id, supplier_name, approved_supplier_name, title, status, planned_total_ars, actual_total_ars, difference_total_ars, difference_pct, difference_level, difference_reason, gerencia_alert_required, purchase_date, eta_date, invoice_number, remito_number, attachment_url, notes, created_at, updated_at')
+      .eq('organization_id', orgId)
+      .order('created_at', { ascending: true }),
+    supabase
+      .from('purchase_execution_batch_items')
+      .select('id, organization_id, batch_id, purchase_case_id, approved_item_id, designation_snapshot, category_snapshot, unit_snapshot, supplier_snapshot, approved_quantity, approved_unit_price_ars, approved_subtotal_ars, planned_quantity, purchased_quantity, real_unit_price_ars, real_subtotal_ars, status, notes, created_at, updated_at')
+      .eq('organization_id', orgId),
+    supabase
+      .from('supplier_prices')
+      .select('catalog_item_id, supplier_id, brand, currency, usd_rate, net_price, unit_price, price_date')
+      .eq('organization_id', orgId)
+      .eq('is_min_price', true)
+      .eq('active', true),
+    fetchOfficialUsdRate(),
   ]);
+  t.end(
+    `revs=${revisions?.length ?? 0} cases=${cases?.length ?? 0} ` +
+      `items=${items?.length ?? 0} options=${options?.length ?? 0} ` +
+      `approved=${approved?.length ?? 0} batches=${execBatches?.length ?? 0}`,
+  );
 
   return (
     <ComprasBClient
@@ -120,6 +138,10 @@ export default async function ComprasBPage() {
       selections={selections ?? []}
       approved={approved ?? []}
       consultations={consultations ?? []}
+      quotedPrices={quotedPrices ?? []}
+      usdRateInfo={usdRateInfo}
+      execBatches={execBatches ?? []}
+      execBatchItems={execBatchItems ?? []}
     />
   );
 }

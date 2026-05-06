@@ -43,8 +43,13 @@ export type ItemRow = {
   subcategory_key: string | null;
   family_code: string | null;
   free_description: string | null;
+  brand?: string | null;
+  unit_symbol?: string | null;
   quantity_base: number;
   unit_price: number | null;
+  notes?: string | null;
+  catalog_item_id?: string | null;
+  display_order?: number;
 };
 
 export type SectionRow = {
@@ -52,6 +57,8 @@ export type SectionRow = {
   catalog_category_id: string;
   cost_type: string;
   display_order: number;
+  /** % "Varios" (0..1) por sección (migración 017). 0 si labor o sin migración. */
+  varios_pct?: number | null;
 };
 
 export type CategoryRow = {

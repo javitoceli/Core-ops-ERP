@@ -4,8 +4,10 @@ import { useMemo, useState, useTransition } from 'react';
 import type {
   ProjectRow, RevisionRow, CaseRow, BudgetItemRow, LevelLite, TypologyLite,
   CategoryLite, ComputeSectionRow, SupplierLite, QuoteOptionRow, SelectionRow,
-  ApprovedItemRow, ConsultationRow,
+  ApprovedItemRow, ConsultationRow, QuotedPriceRow, EnrichedItem,
+  ExecutionBatchRow, ExecutionBatchItemRow,
 } from './types';
+import type { UsdRateInfo } from '@/lib/usd-rate';
 import { ensurePurchaseCase } from './actions';
 import CasePanel from './CasePanel';
 
@@ -16,7 +18,7 @@ type AreaId = 'ot_privada' | 'ot_publica' | 'gerencia' | 'panol' | 'archivo';
 const AREAS: { id: AreaId; label: string; helper: string }[] = [
   { id: 'ot_privada', label: 'Oficina Técnica Privada', helper: 'Obras privadas' },
   { id: 'ot_publica', label: 'Oficina Técnica Pública', helper: 'Licitaciones / públicas' },
-  { id: 'gerencia',   label: 'Gerencia',                helper: 'En revisión gerencial' },
+  { id: 'gerencia',   label: 'Gerencia',                helper: 'Casos en revisión de estrategia' },
   { id: 'panol',      label: 'Pañol',                   helper: 'Stock — futuro' },
   { id: 'archivo',    label: 'Archivo',                 helper: 'Cerrados' },
 ];
@@ -28,6 +30,63 @@ function fmtRev(n: number): string { return `Rev. ${String(n).padStart(2, '0')}`
 function pctStr(n: number): string {
   const r = Math.round(n * 10) / 10;
   return (Number.isInteger(r) ? r.toFixed(0) : r.toFixed(1).replace('.', ',')) + '%';
+}
+
+// ── Agrupación conservadora V1.3 ────────────────────────────────────────────
+// - Cataloged items: agrupa por catalog_item_id + brand + unidad (estable).
+// - Manual items: sólo agrupa si descripción normalizada + categoría + unidad
+//   + marca son idénticas. Si la unidad difiere, NO agrupa.
+// - Si agrupa, suma applied_quantity y applied_subtotal en el primario;
+//   guarda el resto como sibling_item_ids para que las acciones repliquen.
+// - Si no estás seguro, NO agrupa (deuda visible).
+
+function normalizeDesc(s: string | null | undefined): string {
+  if (!s) return '';
+  return s.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function groupKey(it: EnrichedItem): string {
+  const cat  = it.subcategory_key ?? '';
+  const unit = (it.unit_symbol ?? '').toLowerCase().trim();
+  const brand = (it.brand ?? '').toLowerCase().trim();
+  if (it.catalog_item_id) {
+    // Cataloged: clave estable por catalog_item_id (+ brand/unit)
+    return `cat|${cat}|${it.catalog_item_id}|${brand}|${unit}`;
+  }
+  const desc = normalizeDesc(it.free_description);
+  if (!desc) return `unique|${it.id}`;  // sin descripción → no agrupar
+  return `man|${cat}|${desc}|${unit}|${brand}`;
+}
+
+function groupEnrichedItems(items: EnrichedItem[]): EnrichedItem[] {
+  const buckets = new Map<string, EnrichedItem[]>();
+  for (const it of items) {
+    const k = groupKey(it);
+    if (!buckets.has(k)) buckets.set(k, []);
+    buckets.get(k)!.push(it);
+  }
+  const out: EnrichedItem[] = [];
+  for (const group of buckets.values()) {
+    if (group.length === 1) { out.push(group[0]); continue; }
+    // Verificar compatibilidad fuerte: mismas unidades (después de trim/lower)
+    const units = new Set(group.map((g) => (g.unit_symbol ?? '').toLowerCase().trim()));
+    if (units.size > 1) { out.push(...group); continue; }
+    // Mantener orden por display_order del primario
+    group.sort((a, b) => a.display_order - b.display_order);
+    const primary = group[0];
+    const totalQty = group.reduce((s, g) => s + g.applied_quantity, 0);
+    const totalSub = group.reduce((s, g) => s + g.applied_subtotal, 0);
+    const noteList = Array.from(new Set(group.map((g) => g.notes).filter(Boolean))) as string[];
+    out.push({
+      ...primary,
+      applied_quantity: totalQty,
+      applied_subtotal: totalSub,
+      notes: noteList.length > 0 ? noteList.join(' · ') : null,
+      sibling_item_ids: group.slice(1).map((g) => g.id),
+      grouped_count: group.length,
+    });
+  }
+  return out;
 }
 
 // ── Component ────────────────────────────────────────────────────────────────
@@ -46,23 +105,34 @@ type Props = {
   selections: SelectionRow[];
   approved: ApprovedItemRow[];
   consultations: ConsultationRow[];
+  quotedPrices: QuotedPriceRow[];
+  usdRateInfo: UsdRateInfo;
+  execBatches: ExecutionBatchRow[];
+  execBatchItems: ExecutionBatchItemRow[];
 };
 
 export default function ComprasBClient(props: Props) {
   const {
     revisions, projects, cases, suppliers, categories, levels, typologies,
-    items, sections, options, selections, approved, consultations,
+    items, sections, options, selections, approved, consultations, quotedPrices,
+    usdRateInfo, execBatches, execBatchItems,
   } = props;
 
   const [area, setArea]               = useState<AreaId>('ot_privada');
   const [activeRevId, setActiveRevId] = useState<string | null>(null);
   const [error, setError]             = useState<string | null>(null);
+  const [focusMode, setFocusMode]     = useState(false);
   const [isPending, startTransition]  = useTransition();
 
   // ── Lookup maps ───────────────────────────────────────────────────────────
   const projMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const caseByRevision = useMemo(() => new Map(cases.map((c) => [c.revision_id, c])), [cases]);
   const levelToRev = useMemo(() => new Map(levels.map((l) => [l.id, l.revision_id])), [levels]);
+  const lvlMultMap = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const l of levels) m.set(l.id, Number(l.multiplier ?? 1));
+    return m;
+  }, [levels]);
   const typoToRev  = useMemo(() => {
     const m = new Map<string, string>();
     for (const t of typologies) {
@@ -71,7 +141,51 @@ export default function ComprasBClient(props: Props) {
     }
     return m;
   }, [typologies, levelToRev]);
+  // Multiplicador combinado nivel × tipología por typology_id
+  const typoMultMap = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const t of typologies) {
+      const lvl = lvlMultMap.get(t.level_id) ?? 1;
+      m.set(t.id, Number(t.multiplier ?? 1) * lvl);
+    }
+    return m;
+  }, [typologies, lvlMultMap]);
   const catNameMap = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
+  const supplierNameMap = useMemo(() => new Map(suppliers.map((s) => [s.id, s.name])), [suppliers]);
+  const quotedByCatalog = useMemo(() => {
+    const m = new Map<string, QuotedPriceRow>();
+    for (const q of quotedPrices) m.set(q.catalog_item_id, q);
+    return m;
+  }, [quotedPrices]);
+
+  // Items enriquecidos por revisión (cantidad/total ya aplicados)
+  const itemsByRev = useMemo(() => {
+    const m = new Map<string, EnrichedItem[]>();
+    for (const it of items) {
+      const revId = typoToRev.get(it.typology_id);
+      if (!revId) continue;
+      const mult = typoMultMap.get(it.typology_id) ?? 1;
+      const appliedQty = Number(it.quantity_base ?? 0) * mult;
+      const appliedSub = appliedQty * Number(it.unit_price ?? 0);
+      const quoted = it.catalog_item_id ? quotedByCatalog.get(it.catalog_item_id) : null;
+      const enriched: EnrichedItem = {
+        ...it,
+        applied_quantity: appliedQty,
+        applied_subtotal: appliedSub,
+        quoted_supplier_name: quoted?.supplier_id ? (supplierNameMap.get(quoted.supplier_id) ?? null) : null,
+        quoted_brand: quoted?.brand ?? it.brand ?? null,
+        quoted_currency: quoted?.currency ?? null,
+        quoted_unit_price: quoted?.unit_price ?? quoted?.net_price ?? null,
+        quoted_price_date: quoted?.price_date ?? null,
+      };
+      if (!m.has(revId)) m.set(revId, []);
+      m.get(revId)!.push(enriched);
+    }
+    // Agrupación conservadora V1.3 — colapsa duplicados seguros por revisión
+    const grouped = new Map<string, EnrichedItem[]>();
+    for (const [rev, list] of m.entries()) grouped.set(rev, groupEnrichedItems(list));
+    return grouped;
+  }, [items, typoToRev, typoMultMap, quotedByCatalog, supplierNameMap]);
 
   // ── Stats por revisión: total cotizado materiales + avance ponderado ──────
   type Stats = {
@@ -99,21 +213,19 @@ export default function ComprasBClient(props: Props) {
       const pc = caseByRevision.get(rev.id);
       let mt = 0, pt = 0, st = 0, n = 0;
       const secCT = sectionMap.get(rev.id);
-      for (const it of items) {
-        const itemRevId = typoToRev.get(it.typology_id);
-        if (itemRevId !== rev.id) continue;
+      const enrichedRev = itemsByRev.get(rev.id) ?? [];
+      for (const it of enrichedRev) {
         const ct = it.subcategory_key && secCT ? secCT.get(it.subcategory_key) : null;
         if (ct === 'labor') continue;  // Compras B no compra MdO
         n++;
-        const sub = it.quantity_base * (it.unit_price ?? 0);
-        mt += sub;
+        mt += it.applied_subtotal;
         if (pc) {
           const sel = selByCaseItem.get(pc.id + '|' + it.id);
           if (sel?.selected_option_id) {
             const opt = optMap.get(sel.selected_option_id);
             if (opt) {
-              pt += sub;
-              st += it.quantity_base * (opt.net_price_ars ?? 0);
+              pt += it.applied_subtotal;
+              st += it.applied_quantity * (opt.net_price_ars ?? 0);
             }
           }
         }
@@ -128,7 +240,7 @@ export default function ComprasBClient(props: Props) {
       });
     }
     return result;
-  }, [revisions, sections, options, selections, items, typoToRev, caseByRevision]);
+  }, [revisions, sections, options, selections, itemsByRev, caseByRevision]);
 
   // ── Filtro por área lateral ────────────────────────────────────────────────
   const filteredRevisions = useMemo(() => {
@@ -140,10 +252,11 @@ export default function ComprasBClient(props: Props) {
           return p.operating_area === 'oficina_tecnica_privada' && p.status === 'activo';
         case 'ot_publica':
           return p.operating_area === 'oficina_tecnica_publica' && p.status === 'activo';
-        case 'gerencia':
-          // Preview: revisiones aprobadas/enviadas pero aún no aceptadas por cliente
-          return r.status === 'aprobada_para_enviar' || r.status === 'enviada_cliente'
-              || r.status === 'aprobado' || r.status === 'emitido';
+        case 'gerencia': {
+          // Casos cuya estrategia está en revisión por Gerencia
+          const pc = caseByRevision.get(r.id);
+          return pc?.status === 'strategy_review';
+        }
         case 'panol':
           return false;  // futuro
         case 'archivo':
@@ -152,7 +265,7 @@ export default function ComprasBClient(props: Props) {
           return false;
       }
     });
-  }, [revisions, projMap, area]);
+  }, [revisions, projMap, area, caseByRevision]);
 
   const activeRev  = revisions.find((r) => r.id === activeRevId) ?? null;
   const activeCase = activeRev ? caseByRevision.get(activeRev.id) ?? null : null;
@@ -175,11 +288,10 @@ export default function ComprasBClient(props: Props) {
     });
   }
 
-  // Datos del caso activo, filtrados/computados
+  // Datos del caso activo, filtrados/computados (items enriquecidos + secciones)
   const activeData = useMemo(() => {
     if (!activeRev) return null;
-    const revItems = items
-      .filter((it) => typoToRev.get(it.typology_id) === activeRev.id);
+    const revItems = itemsByRev.get(activeRev.id) ?? [];
     const sectionByCat = new Map(
       sections.filter((s) => s.revision_id === activeRev.id)
         .map((s) => [s.catalog_category_id, s.cost_type])
@@ -188,14 +300,17 @@ export default function ComprasBClient(props: Props) {
       items: revItems,
       sectionByCat,
     };
-  }, [activeRev, items, sections, typoToRev]);
+  }, [activeRev, itemsByRev, sections]);
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
     <div className="min-h-[calc(100vh-3rem)] bg-gray-50">
-      <div className="grid grid-cols-[200px_320px_1fr] min-h-[calc(100vh-3rem)]">
+      <div
+        className={`grid min-h-[calc(100vh-3rem)] ${focusMode ? 'grid-cols-[1fr]' : 'grid-cols-[200px_320px_1fr]'}`}
+      >
 
         {/* Col 1 — Áreas */}
+        {!focusMode && (
         <aside className="border-r border-gray-200 bg-white px-3 py-5">
           <div className="px-2 mb-3">
             <h2 className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Compras B</h2>
@@ -219,8 +334,10 @@ export default function ComprasBClient(props: Props) {
             })}
           </nav>
         </aside>
+        )}
 
         {/* Col 2 — Lista de obras/revisiones habilitadas */}
+        {!focusMode && (
         <aside className="border-r border-gray-200 bg-white">
           <div className="px-4 py-4 border-b border-gray-100">
             <h2 className="text-[11px] font-semibold text-gray-700">Obras habilitadas</h2>
@@ -277,9 +394,6 @@ export default function ComprasBClient(props: Props) {
                               {okGerencia && <span className="text-emerald-600 text-[9px]" title="OK Gerencia">✓</span>}
                               {pc?.urgent_authorization_at && <span className="text-amber-600 text-[9px]" title="Autorización urgente">⚡</span>}
                               {rev.replaces_revision_id && <span className="text-amber-600 text-[9px]" title="Revisión de reemplazo">↻</span>}
-                              {(rev.status === 'aprobada_para_enviar' || rev.status === 'enviada_cliente' || rev.status === 'aprobado' || rev.status === 'emitido') && (
-                                <span className="text-gray-500 text-[9px]" title="Preview — sin Compras B operativo">👁</span>
-                              )}
                             </div>
                             {s && s.materialTotal > 0 && (
                               <div className="mt-2">
@@ -307,6 +421,7 @@ export default function ComprasBClient(props: Props) {
             )}
           </div>
         </aside>
+        )}
 
         {/* Col 3 — Panel principal */}
         <main className="bg-gray-50 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 3rem)' }}>
@@ -342,6 +457,11 @@ export default function ComprasBClient(props: Props) {
               selections={selections.filter((s) => s.case_id === activeCase.id)}
               approved={approved.filter((a) => a.case_id === activeCase.id)}
               consultations={consultations.filter((c) => c.case_id === activeCase.id)}
+              focusMode={focusMode}
+              onToggleFocus={() => setFocusMode((v) => !v)}
+              usdRateInfo={usdRateInfo}
+              execBatches={execBatches.filter((b) => b.purchase_case_id === activeCase.id)}
+              execBatchItems={execBatchItems.filter((bi) => bi.purchase_case_id === activeCase.id)}
             />
           )}
         </main>

@@ -1,26 +1,28 @@
 import { redirect } from 'next/navigation';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
 import GerenciaClient from './GerenciaClient';
 import type {
   ProjectRow, RevisionRow, LevelRow, TypologyRow,
   ItemRow, SectionRow, CategoryRow,
 } from './types';
+import type {
+  CaseRow as PurchaseCaseRow, QuoteOptionRow, SelectionRow,
+  ApprovedItemRow, SupplierLite,
+} from '@/app/dashboard/compras-b/types';
+import { fetchOfficialUsdRate } from '@/lib/usd-rate';
+import { perfStart } from '@/lib/perf';
 
 export default async function GerenciaPage() {
+  const t = perfStart('gerencia:page');
+  const { user, orgId } = await getCurrentUserOrg();
+  if (!user) redirect('/login');
+  if (!orgId) redirect('/setup');
+  t.lap('auth+org');
+
   const supabase = await createServerSupabaseClient();
 
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect('/login');
-
-  const { data: membership } = await supabase
-    .from('organization_members')
-    .select('organization_id')
-    .eq('user_id', user.id)
-    .maybeSingle();
-  if (!membership) redirect('/setup');
-
-  const orgId = membership.organization_id as string;
-
+  // Un único Promise.all paraleliza las 13 queries (antes eran 2 round-trips
+  // secuenciales + 1 await suelto para usdRate).
   const [
     { data: projectsRaw },
     { data: revisionsRaw },
@@ -29,6 +31,12 @@ export default async function GerenciaPage() {
     { data: itemsRaw },
     { data: sectionsRaw },
     { data: categoriesRaw },
+    { data: purchaseCasesRaw },
+    { data: quoteOptionsRaw },
+    { data: selectionsRaw },
+    { data: approvedRaw },
+    { data: suppliersRaw },
+    usdRateInfo,
   ] = await Promise.all([
     supabase
       .from('projects')
@@ -51,16 +59,43 @@ export default async function GerenciaPage() {
       .eq('organization_id', orgId),
     supabase
       .from('budget_items')
-      .select('id, typology_id, subcategory_key, family_code, free_description, quantity_base, unit_price')
+      .select('id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, catalog_item_id, display_order')
       .eq('organization_id', orgId),
     supabase
       .from('budget_revision_compute_sections')
-      .select('revision_id, catalog_category_id, cost_type, display_order'),
+      .select('revision_id, catalog_category_id, cost_type, display_order, varios_pct'),
     supabase
       .from('catalog_categories')
       .select('id, name')
       .eq('organization_id', orgId),
+    supabase
+      .from('purchase_cases')
+      .select('id, project_id, revision_id, status, urgent_authorization_at, urgent_authorization_note, approved_at, notes')
+      .eq('organization_id', orgId),
+    supabase
+      .from('purchase_quote_options')
+      .select('id, case_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
+      .eq('organization_id', orgId),
+    supabase
+      .from('purchase_item_selections')
+      .select('id, case_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text')
+      .eq('organization_id', orgId),
+    supabase
+      .from('purchase_approved_items')
+      .select('id, case_id, budget_item_id, designation_snapshot, family_code_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, supplier_name_snapshot, brand_snapshot, currency, unit_price_approved, discount_pct_approved, net_price_ars_approved, usd_rate_used, lead_time_days_approved, approved_at, reason, reason_text, tracking_status, purchase_date, invoice_number, invoiced_price_ars, eta_date, tracking_notes, stage_label, purchase_kind')
+      .eq('organization_id', orgId),
+    supabase
+      .from('suppliers')
+      .select('id, name')
+      .eq('organization_id', orgId)
+      .eq('active', true)
+      .order('name'),
+    fetchOfficialUsdRate(),
   ]);
+  t.end(
+    `projects=${projectsRaw?.length ?? 0} revs=${revisionsRaw?.length ?? 0} ` +
+      `items=${itemsRaw?.length ?? 0} cases=${purchaseCasesRaw?.length ?? 0}`,
+  );
 
   return (
     <GerenciaClient
@@ -71,6 +106,12 @@ export default async function GerenciaPage() {
       items={(itemsRaw ?? []) as ItemRow[]}
       sections={(sectionsRaw ?? []) as SectionRow[]}
       categories={(categoriesRaw ?? []) as CategoryRow[]}
+      purchaseCases={(purchaseCasesRaw ?? []) as PurchaseCaseRow[]}
+      quoteOptions={(quoteOptionsRaw ?? []) as QuoteOptionRow[]}
+      selections={(selectionsRaw ?? []) as SelectionRow[]}
+      approved={(approvedRaw ?? []) as ApprovedItemRow[]}
+      suppliers={(suppliersRaw ?? []) as SupplierLite[]}
+      usdRateInfo={usdRateInfo}
     />
   );
 }
