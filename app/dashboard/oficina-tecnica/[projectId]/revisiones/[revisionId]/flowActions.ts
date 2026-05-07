@@ -404,22 +404,30 @@ export async function createReplacementRevisionFromAccepted(
     .single();
   if (newErr || !newRev) return { error: newErr?.message ?? 'Error al crear revisión' };
 
-  // 2. Copiar secciones de cómputo
+  // 2. Copiar secciones de cómputo (incluyendo varios_pct para preservar
+  //    el % editado en la revisión origen; default 15% material si la origen
+  //    estaba en 0 — protege contra regresión observada con secciones nuevas)
   const { data: srcSections } = await ctx.supabase
     .from('budget_revision_compute_sections')
-    .select('catalog_category_id, cost_type, display_order, source_template_id, source_template_subcategory_id')
+    .select('catalog_category_id, cost_type, display_order, source_template_id, source_template_subcategory_id, varios_pct')
     .eq('revision_id', revisionId)
     .order('display_order');
   if (srcSections && srcSections.length > 0) {
-    const rows = srcSections.map((s) => ({
-      organization_id: ctx.orgId,
-      revision_id: newRev.id,
-      catalog_category_id: s.catalog_category_id,
-      cost_type: s.cost_type,
-      display_order: s.display_order,
-      source_template_id: s.source_template_id,
-      source_template_subcategory_id: s.source_template_subcategory_id,
-    }));
+    const rows = srcSections.map((s) => {
+      const srcPct = Number(s.varios_pct ?? 0);
+      const variosPct =
+        s.cost_type === 'material' && srcPct === 0 ? 0.15 : srcPct;
+      return {
+        organization_id: ctx.orgId,
+        revision_id: newRev.id,
+        catalog_category_id: s.catalog_category_id,
+        cost_type: s.cost_type,
+        display_order: s.display_order,
+        source_template_id: s.source_template_id,
+        source_template_subcategory_id: s.source_template_subcategory_id,
+        varios_pct: variosPct,
+      };
+    });
     const { error } = await ctx.supabase.from('budget_revision_compute_sections').insert(rows);
     if (error) return { error: error.message };
   }

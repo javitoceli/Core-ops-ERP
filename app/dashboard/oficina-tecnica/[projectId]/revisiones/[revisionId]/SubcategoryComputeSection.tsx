@@ -1,7 +1,9 @@
 'use client';
 
-import { useId, useState, useTransition } from 'react';
+import { useEffect, useId, useRef, useState, useTransition } from 'react';
+import { createPortal } from 'react-dom';
 import { updateSectionVariosPct } from './actions';
+import { matchesQuery } from '@/lib/textSearch';
 
 // ── Types exported for parent components ─────────────────────────────────────
 
@@ -12,7 +14,11 @@ export type BestPriceEntry = {
 
 export type CatalogData = {
   categories: { id: string; name: string }[];
-  families:   { id: string; code: string; name: string }[];
+  // categoryIds: lista de categorías a las que pertenece la familia.
+  //   - Familias normales: vía catalog_subcategory_families → catalog_subcategories.category_id
+  //   - Familia Varios: incluye su category_id directo (catalog_families.category_id)
+  // Reemplaza la inferencia previa basada en items, que ocultaba familias sin items.
+  families:   { id: string; code: string; name: string; categoryIds: string[]; kind?: 'normal' | 'varios' }[];
   items:      { id: string; designation: string; family_id: string | null; unit_id: string | null; category_id: string | null }[];
   unitMap:    Record<string, string>;          // unit_id → symbol
   bestPrices: Record<string, BestPriceEntry>;  // catalog_item_id → best price
@@ -100,9 +106,9 @@ export type EditItemPatch = {
 const TABLE_HEADERS = [
   'Código / Familia',
   'Designación',
-  'Marca',
-  'Unidad',
   'Cantidad',
+  'Unidad',
+  'Marca',
   'Precio unit.',
   'Total base',
   'Observación',
@@ -189,12 +195,42 @@ export default function SubcategoryComputeSection({
   const [rowQty,        setRowQty]        = useState('1');
   const [rowPrice,      setRowPrice]      = useState('');
   const [rowNotes,      setRowNotes]      = useState('');
+  // Búsqueda textual tolerante dentro de la familia activa (Varios u otra).
+  // Se limpia al cambiar de familia. Vacío = mostrar todo (orden natural).
+  const [rowItemFilter, setRowItemFilter] = useState('');
+  const [rowComboOpen,  setRowComboOpen]  = useState(false);
+  const comboAnchorRef = useRef<HTMLDivElement>(null);
+  const [comboRect,     setComboRect]     = useState<DOMRect | null>(null);
+
+  // Recalcula posición del dropdown en scroll/resize mientras está abierto.
+  // Cierra si el anchor sale del viewport. Listeners pasivos → sin impacto en perf.
+  useEffect(() => {
+    if (!rowComboOpen) return;
+    function update() {
+      const el = comboAnchorRef.current;
+      if (!el) { setRowComboOpen(false); return; }
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > window.innerHeight) {
+        setRowComboOpen(false);
+        return;
+      }
+      setComboRect(rect);
+    }
+    window.addEventListener('scroll', update, { capture: true, passive: true });
+    window.addEventListener('resize', update,  { passive: true });
+    return () => {
+      window.removeEventListener('scroll', update, { capture: true });
+      window.removeEventListener('resize', update);
+    };
+  }, [rowComboOpen]);
 
   // ── Handlers fila unificada ────────────────────────────────────────────────
 
   function handleFamChange(newFamId: string) {
     setRowFamId(newFamId);
     setRowItemId('');
+    setRowItemFilter('');
+    setRowComboOpen(false);
     const fam = catalogData?.families.find((f) => f.id === newFamId);
     setRowFamilyCode(newFamId ? (fam?.code ?? '') : '');
     setRowDesc('');
@@ -220,6 +256,7 @@ export default function SubcategoryComputeSection({
     setRowFamId(''); setRowItemId(''); setRowFamilyCode('');
     setRowDesc(''); setRowBrand(''); setRowUnit('');
     setRowQty('1'); setRowPrice(''); setRowNotes('');
+    setRowItemFilter(''); setRowComboOpen(false);
   }
 
   // ── handleUnifiedAdd: 100% local-first ─────────────────────────────────
@@ -276,26 +313,23 @@ export default function SubcategoryComputeSection({
 
   // ── Derived values ─────────────────────────────────────────────────────────
 
-  // Families that have items linked to this category (via items.category_id)
-  const familiesInCategory: Set<string> | null = catalogCategoryId
-    ? new Set(
-        (catalogData?.items ?? [])
-          .filter((i) => i.category_id === catalogCategoryId && i.family_id)
-          .map((i) => i.family_id!)
-      )
-    : null;
-
-  // Options for the family selector in the add row
-  const famOptions = familiesInCategory
-    ? (catalogData?.families.filter((f) => familiesInCategory.has(f.id)) ?? [])
+  // Familias asociadas a la categoría — fuente de verdad: catalog_subcategory_families
+  // + catalog_families.category_id (Varios). Cada familia trae `categoryIds` ya armado
+  // desde el loader, lo que permite que aparezcan familias recién creadas SIN ítems.
+  const famOptions = catalogCategoryId
+    ? (catalogData?.families.filter((f) => f.categoryIds.includes(catalogCategoryId)) ?? [])
     : (catalogData?.families ?? []);
 
-  // Items filtered by selected family (or all items in category when no family)
-  const rowFilteredItems = rowFamId
+  // Items filtered by selected family (or all items in category when no family).
+  // Si hay rowItemFilter, aplicamos búsqueda textual tolerante (matchesQuery).
+  const baseItems = rowFamId
     ? (catalogData?.items.filter((i) => i.family_id === rowFamId) ?? [])
     : catalogCategoryId
       ? (catalogData?.items.filter((i) => i.category_id === catalogCategoryId) ?? [])
       : (catalogData?.items ?? []);
+  const rowFilteredItems = rowItemFilter.trim()
+    ? baseItems.filter((i) => matchesQuery(i.designation, rowItemFilter))
+    : baseItems;
 
   // Price status for selected catalog item (shown inline in price cell)
   const rowSelItem = catalogData?.items.find((i) => i.id === rowItemId) ?? null;
@@ -441,20 +475,20 @@ export default function SubcategoryComputeSection({
                               defaultValue={item.free_description ?? ''}
                               className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400" />
                           </td>
-                          <td className="px-2 py-1.5">
-                            <input form={editFormId} name="brand" type="text" maxLength={100}
-                              defaultValue={item.brand ?? ''}
-                              className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400" />
+                          <td className="px-2 py-1.5 text-right">
+                            <input form={editFormId} name="quantity_base" type="text" inputMode="decimal"
+                              defaultValue={String(item.quantity_base)}
+                              className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400" />
                           </td>
                           <td className="px-2 py-1.5">
                             <input form={editFormId} name="unit_symbol" type="text" maxLength={20}
                               defaultValue={item.unit_symbol ?? ''}
                               className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400" />
                           </td>
-                          <td className="px-2 py-1.5 text-right">
-                            <input form={editFormId} name="quantity_base" type="text" inputMode="decimal"
-                              defaultValue={String(item.quantity_base)}
-                              className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400" />
+                          <td className="px-2 py-1.5">
+                            <input form={editFormId} name="brand" type="text" maxLength={100}
+                              defaultValue={item.brand ?? ''}
+                              className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400" />
                           </td>
                           <td className="px-2 py-1.5 text-right">
                             <input form={editFormId} name="unit_price" type="text" inputMode="decimal"
@@ -507,12 +541,12 @@ export default function SubcategoryComputeSection({
                             </div>
                           )}
                         </td>
-                        <td className="px-3 py-2 text-gray-700">{item.brand || '—'}</td>
-                        <td className="px-3 py-2 text-gray-700">{item.unit_symbol || '—'}</td>
                         <td className="px-3 py-2 text-right text-gray-700 whitespace-nowrap">
                           <div>{fmtNum(item.quantity_base)}</div>
                           <div className="text-[10px] text-gray-400">Total: {fmtNum(qtyTotal)}</div>
                         </td>
+                        <td className="px-3 py-2 text-gray-700">{item.unit_symbol || '—'}</td>
+                        <td className="px-3 py-2 text-gray-700">{item.brand || '—'}</td>
                         <td className="px-3 py-2 text-right text-gray-700 whitespace-nowrap">
                           {fmtPesos(item.unit_price)}
                         </td>
@@ -620,15 +654,6 @@ export default function SubcategoryComputeSection({
                               <option key={f.id} value={f.id}>{f.code} — {f.name}</option>
                             ))}
                           </select>
-                          {!rowFamId && (
-                            <input
-                              value={rowFamilyCode}
-                              onChange={(e) => setRowFamilyCode(e.target.value)}
-                              maxLength={50}
-                              placeholder="Código libre"
-                              className={`${IN_S} mt-0.5`}
-                            />
-                          )}
                         </>
                       ) : (
                         <input
@@ -644,16 +669,48 @@ export default function SubcategoryComputeSection({
                     {/* Designación / Ítem */}
                     <td className="px-2 py-1.5 min-w-[180px]">
                       {catalogData && rowFamId ? (
-                        <select
-                          value={rowItemId}
-                          onChange={(e) => handleItemChange(e.target.value)}
-                          className={SEL_S}
-                        >
-                          <option value="">Seleccionar ítem…</option>
-                          {rowFilteredItems.map((i) => (
-                            <option key={i.id} value={i.id}>{i.designation}</option>
-                          ))}
-                        </select>
+                        <div className="relative" ref={comboAnchorRef}>
+                          <input
+                            type="text"
+                            value={rowComboOpen
+                              ? rowItemFilter
+                              : (rowItemId ? (catalogData.items.find((i) => i.id === rowItemId)?.designation ?? '') : '')}
+                            onChange={(e) => { setRowItemFilter(e.target.value); if (!rowComboOpen) setRowComboOpen(true); }}
+                            onFocus={() => {
+                              if (comboAnchorRef.current) setComboRect(comboAnchorRef.current.getBoundingClientRect());
+                              setRowComboOpen(true);
+                            }}
+                            onBlur={() => setTimeout(() => setRowComboOpen(false), 150)}
+                            placeholder="Buscar ítem…"
+                            className={IN_S}
+                          />
+                          {rowComboOpen && comboRect && createPortal(
+                            <div
+                              className="fixed z-[9999] max-h-52 overflow-y-auto rounded border border-gray-200 bg-white shadow-lg"
+                              style={{ top: comboRect.bottom + 2, left: comboRect.left, width: comboRect.width }}
+                            >
+                              {rowFilteredItems.length === 0 ? (
+                                <div className="px-3 py-2 text-[11px] text-gray-400 italic">Sin coincidencias</div>
+                              ) : (
+                                rowFilteredItems.map((i) => (
+                                  <button
+                                    key={i.id}
+                                    type="button"
+                                    onMouseDown={(e) => {
+                                      e.preventDefault();
+                                      handleItemChange(i.id);
+                                      setRowComboOpen(false);
+                                    }}
+                                    className="w-full text-left px-3 py-1.5 text-xs hover:bg-gray-50 text-gray-800 border-b border-gray-50 last:border-0"
+                                  >
+                                    {i.designation}
+                                  </button>
+                                ))
+                              )}
+                            </div>,
+                            document.body
+                          )}
+                        </div>
                       ) : (
                         <input
                           value={rowDesc}
@@ -665,14 +722,14 @@ export default function SubcategoryComputeSection({
                       )}
                     </td>
 
-                    {/* Marca */}
-                    <td className="px-2 py-1.5">
+                    {/* Cantidad */}
+                    <td className="px-2 py-1.5 text-right">
                       <input
-                        value={rowBrand}
-                        onChange={(e) => setRowBrand(e.target.value)}
-                        maxLength={100}
-                        placeholder="—"
-                        className={IN_S}
+                        type="text"
+                        inputMode="decimal"
+                        value={rowQty}
+                        onChange={(e) => setRowQty(e.target.value)}
+                        className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400"
                       />
                     </td>
 
@@ -687,14 +744,14 @@ export default function SubcategoryComputeSection({
                       />
                     </td>
 
-                    {/* Cantidad */}
-                    <td className="px-2 py-1.5 text-right">
+                    {/* Marca */}
+                    <td className="px-2 py-1.5">
                       <input
-                        type="text"
-                        inputMode="decimal"
-                        value={rowQty}
-                        onChange={(e) => setRowQty(e.target.value)}
-                        className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400"
+                        value={rowBrand}
+                        onChange={(e) => setRowBrand(e.target.value)}
+                        maxLength={100}
+                        placeholder="—"
+                        className={IN_S}
                       />
                     </td>
 

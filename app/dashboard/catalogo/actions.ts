@@ -90,15 +90,97 @@ export async function createCategory(formData: FormData) {
   if (error) return { error: error.message };
 
   // Auto-crear subcategoría interna (no visible en UI)
-  await supabase.from('catalog_subcategories').insert({
-    organization_id: orgId,
-    category_id: newCat.id,
-    name,
-    display_order: 0,
-  });
+  const { data: newSub } = await supabase
+    .from('catalog_subcategories')
+    .insert({
+      organization_id: orgId,
+      category_id: newCat.id,
+      name,
+      display_order: 0,
+    })
+    .select('id')
+    .single();
+
+  // Auto-crear familia especial "Varios <name>" + linkear a subcategoría
+  // Idempotente: si por alguna razón ya existe (race / re-run), no falla.
+  if (newSub) {
+    await ensureVariosFamily(supabase, orgId, newCat.id, name, newSub.id);
+  }
 
   revalidatePath(REVALIDATE);
   return { success: true };
+}
+
+/**
+ * Crea (si no existe) la familia especial "Varios <category>" para una
+ * categoría dada y la vincula a la subcategoría interna pasada.
+ * El code se genera como VAR-<slug>, con sufijo numérico si choca con
+ * otra familia ya creada en la org.
+ */
+async function ensureVariosFamily(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  orgId: string,
+  categoryId: string,
+  categoryName: string,
+  subcategoryId: string,
+): Promise<void> {
+  // ¿Ya existe la Varios para esta categoría?
+  const { data: existing } = await supabase
+    .from('catalog_families')
+    .select('id')
+    .eq('organization_id', orgId)
+    .eq('category_id', categoryId)
+    .eq('kind', 'varios')
+    .maybeSingle();
+  if (existing) return;
+
+  // Generar code base
+  const slug = categoryName
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '') // strip diacríticos
+    .replace(/[^A-Z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const baseCode = slug ? `VAR-${slug}` : 'VAR';
+
+  // Resolver colisión con (organization_id, code) unique
+  let code = baseCode;
+  let suffix = 1;
+  // Cap razonable; si la org tiene >50 colisiones algo está mal.
+  for (let i = 0; i < 50; i++) {
+    const { data: clash } = await supabase
+      .from('catalog_families')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('code', code)
+      .maybeSingle();
+    if (!clash) break;
+    suffix += 1;
+    code = `${baseCode}-${suffix}`;
+  }
+
+  const { data: newFam } = await supabase
+    .from('catalog_families')
+    .insert({
+      organization_id: orgId,
+      code,
+      name: `Varios ${categoryName}`,
+      kind: 'varios',
+      category_id: categoryId,
+      active: true,
+    })
+    .select('id')
+    .single();
+  if (!newFam) return;
+
+  // Linkear a la subcategoría interna (idempotente vía unique)
+  await supabase
+    .from('catalog_subcategory_families')
+    .insert({
+      organization_id: orgId,
+      subcategory_id: subcategoryId,
+      family_id: newFam.id,
+    });
 }
 
 export async function createFamily(formData: FormData) {

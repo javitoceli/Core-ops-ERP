@@ -156,6 +156,8 @@ export async function createRevisionFromTemplate(
       display_order: s.display_order,
       source_template_id: templateId,
       source_template_subcategory_id: s.id,
+      // Default Varios: 15% material, 0% otros (regla vigente OT)
+      varios_pct: s.cost_type === 'material' ? 0.15 : 0,
     }));
     const { error: secErr } = await supabase
       .from('budget_revision_compute_sections')
@@ -216,23 +218,29 @@ export async function createRevisionDuplicate(
     .single();
   if (revErr || !newRev) return { error: revErr?.message ?? 'Error al crear revisión' };
 
-  // 2. Copiar secciones de cómputo de la revisión fuente
+  // 2. Copiar secciones de cómputo de la revisión fuente (incluyendo varios_pct)
   const { data: srcSections } = await supabase
     .from('budget_revision_compute_sections')
-    .select('catalog_category_id, cost_type, display_order, source_template_id, source_template_subcategory_id')
+    .select('catalog_category_id, cost_type, display_order, source_template_id, source_template_subcategory_id, varios_pct')
     .eq('revision_id', sourceRevisionId)
     .order('display_order');
 
   if (srcSections && srcSections.length > 0) {
-    const sectionRows = srcSections.map((s) => ({
-      organization_id: orgId,
-      revision_id: newRev.id,
-      catalog_category_id: s.catalog_category_id,
-      cost_type: s.cost_type,
-      display_order: s.display_order,
-      source_template_id: s.source_template_id,
-      source_template_subcategory_id: s.source_template_subcategory_id,
-    }));
+    const sectionRows = srcSections.map((s) => {
+      const srcPct = Number(s.varios_pct ?? 0);
+      const variosPct =
+        s.cost_type === 'material' && srcPct === 0 ? 0.15 : srcPct;
+      return {
+        organization_id: orgId,
+        revision_id: newRev.id,
+        catalog_category_id: s.catalog_category_id,
+        cost_type: s.cost_type,
+        display_order: s.display_order,
+        source_template_id: s.source_template_id,
+        source_template_subcategory_id: s.source_template_subcategory_id,
+        varios_pct: variosPct,
+      };
+    });
     const { error: secErr } = await supabase
       .from('budget_revision_compute_sections')
       .insert(sectionRows);
