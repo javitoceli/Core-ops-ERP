@@ -55,6 +55,8 @@ export default async function RevisionComputePage({
     { data: catalogItemsRaw },
     { data: unitsRaw },
     { data: bestPricesRaw },
+    { data: subFamiliesRaw },
+    { data: subcatsRaw },
   ] = await Promise.all([
     supabase
       .from('budget_revisions')
@@ -88,7 +90,7 @@ export default async function RevisionComputePage({
       .order('display_order', { ascending: true }),
     supabase
       .from('catalog_families')
-      .select('id, code, name')
+      .select('id, code, name, kind, category_id')
       .eq('organization_id', orgId)
       .eq('active', true)
       .order('code', { ascending: true }),
@@ -107,6 +109,16 @@ export default async function RevisionComputePage({
       .eq('organization_id', orgId)
       .eq('is_min_price', true)
       .eq('active', true),
+    // Junction familia↔subcategoría — necesaria para listar familias por categoría
+    // sin depender de la presencia de ítems (regresión: familias sin ítems no aparecían).
+    supabase
+      .from('catalog_subcategory_families')
+      .select('subcategory_id, family_id')
+      .eq('organization_id', orgId),
+    supabase
+      .from('catalog_subcategories')
+      .select('id, category_id')
+      .eq('organization_id', orgId),
   ]);
   t.lap('parallel-queries(9)');
 
@@ -212,9 +224,36 @@ export default async function RevisionComputePage({
     if (p.catalog_item_id) bestPrices[p.catalog_item_id] = p;
   }
 
+  // Construir mapping family_id → categoryIds[] desde la junction
+  // (catalog_subcategory_families → catalog_subcategories.category_id) +
+  // category_id directo de la propia familia (caso Varios).
+  const subcatToCategory = new Map<string, string>();
+  for (const sc of (subcatsRaw ?? []) as { id: string; category_id: string }[]) {
+    subcatToCategory.set(sc.id, sc.category_id);
+  }
+  const familyCategoriesMap: Record<string, Set<string>> = {};
+  for (const sf of (subFamiliesRaw ?? []) as { subcategory_id: string; family_id: string }[]) {
+    const catId = subcatToCategory.get(sf.subcategory_id);
+    if (!catId) continue;
+    (familyCategoriesMap[sf.family_id] ??= new Set()).add(catId);
+  }
+
+  type RawFamily = { id: string; code: string; name: string; kind: 'normal' | 'varios' | null; category_id: string | null };
+  const families: CatalogData['families'] = ((familiesRaw as RawFamily[] | null) ?? []).map((f) => {
+    const set = familyCategoriesMap[f.id] ?? new Set<string>();
+    if (f.category_id) set.add(f.category_id); // Varios: relación directa
+    return {
+      id: f.id,
+      code: f.code,
+      name: f.name,
+      kind: (f.kind ?? 'normal') as 'normal' | 'varios',
+      categoryIds: Array.from(set),
+    };
+  });
+
   const catalogData: CatalogData = {
     categories: (categoriesRaw as CatalogData['categories'] | null) ?? [],
-    families:   (familiesRaw as CatalogData['families'] | null) ?? [],
+    families,
     items:      (catalogItemsRaw as CatalogData['items'] | null) ?? [],
     unitMap,
     bestPrices,

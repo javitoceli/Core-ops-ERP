@@ -53,3 +53,12 @@
 ## 13. No usar Agent cuando Grep/Read basta
 - Agent duplica todo el contexto en un subproceso. Solo usalo para busquedas amplias o tareas complejas.
 - Para buscar una funcion o archivo especifico, usa Grep o Glob directo.
+
+## Reglas específicas Core Ops ERP
+
+- App web modular configurable; IEC es el primer caso piloto, no hardcodear lógica ni nombres IEC salvo que se pida.
+- Stack: Next.js, React, TypeScript, Tailwind, Supabase, RLS, Server Actions.
+- No tocar schema, migraciones, RLS, snapshots comerciales ni dinero sin indicación explícita.
+- Oficina Técnica es editor local-first/optimistic UI; aprobaciones, snapshots y estados críticos deben confirmarse en servidor.
+- No tocar módulos fuera de alcance: si el pedido es Oficina Técnica, no modificar Compras B/Gerencia salvo necesidad justificada.
+- UX objetivo: sobria, profesional, rápida, apta para uso empresarial diario.
