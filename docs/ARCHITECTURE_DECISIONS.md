@@ -458,3 +458,199 @@ El enum SQL `cost_type` tiene 5 valores: `material`, `labor`, `service`, `equipm
 - Si en el futuro se habilita `service` o `equipment` en la UI, solo hay que agregar la `<option>` en los selectores afectados — sin migración.
 - **Deuda UX pendiente:** cuando se exponga `service/equipment/subcontract`, considerar si requieren lógica de agrupación separada en el render de la revisión (`ComputeWorkspace`).
 
+---
+
+## ADR-018 — Solicitudes OT → Compras A con RPC atómica y dedup en capas
+
+**Estado:** Aceptada
+
+**Contexto:**
+La lista global plana de "pendientes" en Compras A no escalaba: OT no podía señalar qué ítems de una revisión específica eran prioritarios, y Compras no veía contexto del impacto económico. Se necesitaba un flujo explícito de solicitudes por revisión, con snapshot resistente a cambios posteriores del catálogo, sin riesgo de cabeceras huérfanas ni duplicados activos.
+
+**Decisión:**
+- Tablas `price_review_requests` (cabecera por proyecto + revisión + usuario + nota + target_date) + `price_request_items` (detalle con snapshots de identidad: designación, categoría, familia, unidad, marca, source, precio actual, impacto estimado). Migraciones 023, 024, 025, 028.
+- Creación atómica vía RPC PL/pgSQL `create_price_review_request_atomic(uuid, uuid, text, date, jsonb) → jsonb` (mig 026 + 028). La función:
+  1. Verifica pertenencia revisión↔proyecto↔organización.
+  2. Bloquea si la revisión está en `REVISION_LOCKED_STATUSES` (constante compartida).
+  3. Deduplica server-side por `(budget_item_id, request abierta en misma revisión)`.
+  4. Si todos los ítems eran duplicados, rollback y error claro.
+  5. Retorna `{ request_id, inserted, skipped }`.
+- Dedup en tres capas, en orden de defensa:
+  1. UI: checkbox deshabilitado para ítems con `dupStates === 'open'`.
+  2. UI bulk: `selectAllVisible` y `sendAllCandidates` filtran ítems con dup `open`.
+  3. RPC: como defensa final ante cliente stale o submit concurrente.
+- Trigger DB `resolve_price_requests_for_official` (mig 023, refinado en 029): cuando llega un `supplier_price` oficial activo, cierra automáticamente los `price_request_items` abiertos con identidad coincidente (ver ADR-023).
+
+**Consecuencias:**
+- Sin condición de carrera lógica al nivel de RPC (transaccional PL/pgSQL).
+- Race residual entre llamadas concurrentes que pasan el `exists()` antes del insert; mitigada en práctica, sin partial unique index `(budget_item_id, revision_id) where status='open'`. Deuda conocida.
+- La acción cliente (`createPriceReviewRequest`) queda como wrapper de la RPC + revalidatePath, sin lógica de orquestación.
+- Las acciones huérfanas pre-existentes (`refreshPriceRequestStatus`, `promoteManualItemToVarios`) quedan como código exportado sin llamadores en el cliente actual.
+
+---
+
+## ADR-019 — Variante derivada de oficial modificado
+
+**Estado:** Aceptada
+
+**Contexto:**
+Cuando OT toma un ítem oficial del catálogo y modifica manualmente designación, unidad, marca o precio, el resultado no debe contaminar el catálogo oficial ni perderse el origen. Necesitamos trazabilidad para que Compras A vea "OT pidió una variante del oficial X" y pueda decidir si carga el precio contra el oficial original o crea una variante nueva.
+
+**Decisión:**
+- Columnas en `budget_items` (mig 024): `derived_from_catalog_item_id` + `derived_from_supplier_price_id` (ambas FK opcionales).
+- Columnas espejo en `price_request_items` (mig 024): para que el snapshot viaje a Compras.
+- Lógica de derivación en server actions:
+  - **`updateBudgetItem`** (V1.2.1): si el ítem estaba linkeado a un catalog_item kind='normal' (oficial) y `criticalChanged` AND NO es `validOfficialPick` → deriva. `criticalChanged` usa helper `normEq` (trim + lowercase + collapse spaces; epsilon 0.01 en precio) para evitar derivar por cambios cosméticos.
+  - **`createBudgetItem`** (V2.6): si el cliente envía `derived_from_*` en el FormData (señal del frontend cuando el usuario auto-completó desde una opción oficial y luego tipeó manual antes de "+ Agregar") → persiste como derivada, salta promoción a Varios, salta `syncManualOtPrice`.
+- Validación server-side de pick oficial: `validOfficialPick = true` si el `supplier_price_id` declarado por el cliente es oficial activo del mismo `catalog_item_id`. Suprime derivación aunque haya `criticalChanged`.
+- El budget_item derivado tiene `catalog_item_id = null` (no contamina el catálogo) + `derived_from_*` set (trazabilidad) + `supplier_price_id = null` (sin pin hasta que Compras cargue oficial).
+
+**Consecuencias:**
+- Identidad efectiva para consolidación y matching = `catalog_item_id ?? derived_from_catalog_item_id`. Aplicado en Panel V1.2.3, RequestDetail V2.4, trigger 029, `pickBestForRow` Compras A.
+- Compras A muestra badge "Oficial modificado" cuando `derived_from_catalog_item_id` está set, con diff visual de los campos efectivamente modificados (vs `derived_from_supplier_price` como base, no vs `catalog_item.unit_id` base — ver ADR-024).
+- Al llegar oficial vía Compras A, el cascade pin actualiza el `budget_item` derivado respetando su `unit_symbol`. El `catalog_item_id` sigue null (derivación se mantiene); solo se pinea `supplier_price_id`, `unit_price`, `brand`. La "des-derivación" automática queda como deuda cosmética.
+- No hay manual_ot fantasma: `syncManualOtPrice` se salta cuando el ítem está derivado o cuando el cliente envió un `supplier_price_id` válido.
+
+---
+
+## ADR-020 — Extender `supplier_prices` para variantes comerciales (vs entidad nueva)
+
+**Estado:** Aceptada
+
+**Contexto:**
+Compras A necesita modelar que un mismo `catalog_item` (ej. "Cable unipolar 10 mm²") se vende por múltiples proveedores en múltiples formatos: metro suelto, rollo de 100m, bobina de 5000m, paquete x25, caja, etc. Cada formato es una variante comercial distinta con su propia marca, precio, descuento, fecha y trazabilidad. Hubo dos alternativas reales:
+
+**Opción A:** Extender `supplier_prices` agregando columnas opcionales para el formato (`pack_size_label`, `pack_quantity`, `pack_unit_id`). Cada fila representa una tupla `(proveedor, formato, marca, precio, fecha, source)`.
+
+**Opción B:** Crear entidad nueva `supplier_price_variants` como hija de un `supplier_price_offers` reorganizado. Cada variante sería una fila hija; el "precio del proveedor" sería el padre.
+
+**Decisión:**
+Extender `supplier_prices`. Migraciones 027 (`pack_size_label`, `pack_quantity`) y 028 (`pack_unit_id` FK a `catalog_units` + `brand_snapshot` en `price_request_items`).
+
+**Justificación:**
+- Cada `supplier_price` ya representa una tupla discreta `(supplier, brand, currency, date, source)`. Agregar `pack_*` la convierte naturalmente en `(supplier, brand, variante, currency, ...)` — exactamente la unidad atómica del nuevo modelo.
+- `supplier_price_id` en `budget_items` (V1.2 pin) conserva semántica: sigue siendo "el ID de la variante específica que OT pinneó". Cero migración de datos pinneados.
+- Triggers (`is_min_price`, `resolve_price_requests_for_official`), RLS, validators y todo el flujo V1.2.x continúan funcionando sin cambios estructurales.
+- La opción B hubiera obligado a: (1) redefinir qué apunta `budget_items.supplier_price_id` (¿precio padre o variante hija?); (2) reescribir el trigger `is_min_price` para comparar a través de la junction; (3) migrar manualmente cada precio existente a una "variante default"; (4) adaptar V1.2.3 (`supplierPriceSourceById`) y V1.2.4 (`officialOptionsByCatalogId`) al join.
+
+**Consecuencias:**
+- Filas legacy quedan con `pack_*` null y se tratan como "unidad simple" (idéntico al comportamiento previo).
+- `is_min_price` trigger queda absoluto (no per-base). Conservador. La estrella informa, pero el "mejor precio principal" de la fila del ítem usa `pickBestForRow` que filtra solo variantes en unidad base (ver `isBaseUnitVariant` en `PurchasesClient`).
+- Modelo jerárquico Ítem → Proveedor → Formatos emerge naturalmente de agrupar `supplier_prices` por `supplier_id` para un mismo `catalog_item_id`. Sin tabla nueva `item_suppliers` (no hace falta).
+- La acción primaria en la UI cambia de "+ Precio" a "+ Proveedor" (V2.2). Dentro del bloque de cada proveedor: "+ Formato" inline.
+
+---
+
+## ADR-021 — Unidad/formato de venta como FK a `catalog_units` + selector separado en OT
+
+**Estado:** Aceptada
+
+**Contexto:**
+V2 base modelaba el formato comercial con `pack_size_label` texto libre ("rollo 100 m", "bobina 5000"). Esto generaba dos problemas:
+1. Compras podía tipear cualquier cosa, sin validación contra catálogo.
+2. OT no podía distinguir filtrar opciones oficiales por formato porque la comparación de texto libre era ambigua.
+
+Además, el `BrandSelectorInline` de OT mezclaba en un solo dropdown opciones de todos los formatos (metro, rollo, bobina) lo que era confuso visualmente.
+
+**Decisión:**
+- `supplier_prices.pack_unit_id` FK opcional a `catalog_units` (mig 028). Fuente de verdad para el formato. `pack_size_label` queda como display legacy/fallback para filas pre-V2.1.
+- En forms de Compras A: el campo "Formato" pasa de `<input>` a `<select>` poblado con `catalog_units` de la organización. Mensaje explícito: *"Desde catálogo. Si falta, crearla en Catálogo."*.
+- En OT (V2.3): selector de unidad/formato se separa del selector de marca/precio. Dos dropdowns inline:
+  - **`UnitSelectorInline`**: chevron ▾ solo si hay >1 formato oficial disponible para el `catalog_item`. Lista los formatos efectivamente ofrecidos por algún `supplier_price` oficial activo. Al elegir formato → auto-pickea el menor precio de ESE formato.
+  - **`BrandSelectorInline`**: dropdown de marcas filtrado a las opciones oficiales del formato actual. Chevron solo si hay >1.
+- Helpers `extractFormats`, `optionMatchesFormat`, `optionMatchesUnitSymbol` deduplican y filtran formatos por identidad de `pack_unit_id` (con fallback a símbolo normalizado).
+
+**Consecuencias:**
+- Elegir una opción oficial alternativa (otra marca/proveedor/formato) NO deriva (`validOfficialPick`).
+- Tipeo manual en cualquier campo (designación, unidad, marca, precio) sí deriva si era oficial.
+- Filas legacy con solo `pack_size_label` siguen visualizándose; aviso ámbar en `PriceEditForm` invita a migrar manualmente a `pack_unit_id`.
+- Sort de `officialOptionsByCatalogId` queda "base-unit primero, luego ASC por precio absoluto". Default operativo en OT nunca es un bobina/rollo si existe metro en stock.
+
+---
+
+## ADR-022 — Precio guardado en `budget_items.unit_price` respeta unidad/formato real
+
+**Estado:** Aceptada
+
+**Contexto:**
+V2 base inicialmente almacenaba siempre `per_base_ars` (precio por unidad base) en `budget_items.unit_price`, asumiendo que la fila OT estaba en unidad base. Si Compras A cargaba oficial rollo100 a $999.999 (pack_quantity=100), el cascade pin escribía $9.999 (per metro). Pero cuando OT tenía la fila en formato rollo100, el cómputo de "cantidad × unit_price" se hacía con $9.999/rollo → off por 100×.
+
+Regla correcta: el `unit_price` debe corresponder a la unidad/formato visible de esa fila. Si la fila está en `m`, per-base. Si está en `rollo100`, precio del pack.
+
+**Decisión:**
+- Helper `pinPriceToBudgetItem` (compras-a/actions.ts) recibe ambos valores + el `pack_unit_symbol` del supplier_price. Decide por `budget_item.unit_symbol`:
+  - Si coincide con `pack_unit_symbol` → `unit_price = net_price_ars` (precio del pack).
+  - Si no (fila en base u otra) → `unit_price = per_base_ars`.
+- Aplica en `addSupplierPrice` cascade pin Y en `updateSupplierPrice` re-pin.
+- En el cliente OT, helper `priceForRowUnit(opt, rowUnit, baseUnitSymbol)` usa la misma lógica al pre-rellenar `rowPrice` / `editPrice` cuando se pickea formato o marca.
+- `handleRowPickFormat`, `BrandSelectorInline.onPickOption` (load + edit) y `UnitSelectorInline.onPickFormat` (edit) lo usan.
+
+**Consecuencias:**
+- Cantidad 2 rollos × $999.999 = $1.999.998 (correcto). Antes daba $19.999,98 (precio per-metro × 2).
+- El "equivalente por unidad base" se sigue mostrando en Compras A (`PriceListView`) y en el dropdown de OT (`BrandSelectorInline`) como info comparativa, pero NO reemplaza el `unit_price` del budget_item.
+- `is_min_price` sigue absoluto (no per-base). Conservador. La comparación per-unit es solo display.
+- Mismatch raro (fila en una unidad que no es ni base ni el pack del pick) → fallback a `per_base_ars`. Backwards-compatible.
+- Backfill conceptual de `budget_items` pinneados pre-V2.5 que estaban en formato pack queda como deuda: se autocorrigen al editar el supplier_price (con `economicChanged=true`). Script one-shot pendiente si urge.
+
+---
+
+## ADR-023 — Trigger de resolución estricta por identidad
+
+**Estado:** Aceptada
+
+**Contexto:**
+El trigger `resolve_price_requests_for_official` (mig 023 original) cerraba TODOS los `price_request_items` abiertos del mismo `catalog_item`, sin importar si la unidad/formato o la marca pedidos coincidían con el nuevo oficial. Resultado: una solicitud pedida en `m` se cerraba al cargar oficial de `rollo100` (y viceversa). Mezclaba pedidos distintos.
+
+**Decisión:**
+Refinar la función PL/pgSQL en `CREATE OR REPLACE` (mig 029), manteniendo nombre y signatura del trigger. El UPDATE ahora exige match en:
+1. `catalog_item_id` (igual que antes).
+2. **Unidad/formato efectivo**: el símbolo del `pack_unit_id` del nuevo precio si lo tiene, sino la unidad base del catalog_item. Comparado contra `unit_symbol_snapshot` del request_item (normalizado: lowercase + trim).
+3. **Marca**: `brand_snapshot` vs `new.brand` normalizado. Snapshot vacío = "pedido genérico, cualquier marca cierra" (compatible con datos pre-V2.1 sin `brand_snapshot`).
+
+Snapshots vacíos en unit_symbol se interpretan permisivamente: solo matchea si el oficial es base (sin `pack_unit_id`). Conservador.
+
+**Consecuencias:**
+- Pedido en `m` ya no se cierra al cargar oficial de `rollo100`.
+- Ítems consolidados ×N en una solicitud siguen resolviéndose juntos (comparten identidad por construcción).
+- Backwards-compatible: filas pre-mig 029 sin `brand_snapshot` pasan por la rama "cualquier marca" → comportamiento equivalente al previo. Sin necesidad de backfill.
+- La acción `addSupplierPrice` sigue iterando `touched` (request_items resueltos por el trigger) para el cascade pin. Con menos resoluciones, menos pin innecesario. ✓
+- Riesgo residual: símbolos duplicados de `catalog_units` dentro de la misma org pueden cerrar pedidos cruzados. Mitigación pragmática: convención de unicidad de símbolos por org.
+
+---
+
+## ADR-024 — Consolidación por identidad efectiva en Panel y RequestDetail
+
+**Estado:** Aceptada
+
+**Contexto:**
+El mismo ítem repetido en N tipologías de una revisión aparecía como N filas separadas en el Panel de Análisis y en RequestDetail de Compras A. Eso saturaba la vista operativa y forzaba a Compras a tratar pedidos idénticos por separado. Necesitábamos consolidación visual + accionable.
+
+**Decisión:**
+Helpers locales en `RevisionAnalysisPanel` (V1.2.3) y `RequestDetail` (V2.4) construyen `ConsolidatedRow` / `CGroup` por clave de identidad efectiva:
+
+```
+key = [
+  effectiveCatalogId ?? `libre:${normDesignation}`,
+  normDesignation,
+  normUnit,
+  normBrand,
+  source,
+].join('|')
+```
+
+Donde:
+- `effectiveCatalogId = catalog_item_id ?? derived_from_catalog_item_id` (ADR-019).
+- `normUnit = budget_item.unit_symbol` normalizado (no `catalog_item.unit_id`, V2.6 fix).
+- `source` separa oficial / manual_ot / proyectado / sugerido / sin_precio.
+
+Cada grupo mantiene `members[]` (los `budget_items` o `request_items` que representa) para operaciones batch:
+- En Panel: submit a la RPC expande grupos → manda todos los miembros (la RPC dedupea si hay solicitudes abiertas previas).
+- En RequestDetail: "Cargar oficial" usa `openMembers[0].id` como representante; el trigger 029 cierra los demás miembros del grupo (mismo `catalog_item + unit + brand`). "Cerrar sin precio" itera y cancela cada `openMember`.
+
+**Consecuencias:**
+- UI con badge `×N` cuando `members.length > 1`. Estado agregado: "Resuelto (X/N)" / "Abierto (X/N)" / "Cerrado s/precio".
+- Diferentes unidades/formatos/marcas no consolidan. Si OT pide bandeja Techin / metro y bandeja Ruby / metro, son grupos separados.
+- Cambios en derivados (V2.4 fix): categoría/familia resueltas desde `derived_from_catalog_item_id` → no caen en "Sin categoría".
+- Bug V2.6 fix: `buildAnalysisRows` ahora respeta `budget_item.unit_symbol` siempre (antes priorizaba `catalog_item.unit_id` cuando había link, lo que hacía aparecer "metro" en lugar del formato real).
+- Diff visual de "oficial modificado" en RequestDetail compara contra `derived_from_supplier_price` (la opción oficial que OT había elegido como base), NO contra `catalog_item.unit_id` base. Si OT eligió rollo100 oficial y solo tipeó marca, unidad y precio NO se resaltan como modificados (porque el rollo100 era oficial).
+

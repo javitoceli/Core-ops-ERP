@@ -1,132 +1,265 @@
-# IEC-ERP — Estado Actual (checkpoint 2026-05-03)
+# IEC-ERP — Estado Actual (checkpoint 2026-05-12)
 
-> Actualiza el checkpoint anterior (2026-04-28). Cubre la implementación completa de Compras B (V1.1–V1.8) y el dashboard de aprobación en Gerencia.
+> Reemplaza checkpoint 2026-05-03. Cubre el bloque completo de OT⇄Compras A (V1.2.x) y Compras A V2 con variantes por proveedor (V2.0 → V2.6), más fixes de integridad y consolidación.
 
 ## Stack
 - Next.js 15 App Router · React 19 · TypeScript strict · Tailwind CSS
-- Supabase + PostgreSQL (BaaS) · Server Actions + `revalidatePath`
+- Supabase + PostgreSQL · Server Actions + `revalidatePath` · RPC PL/pgSQL para operaciones atómicas
+- RLS uniforme con `is_org_member(organization_id)`
+- Local-first / optimistic UI en Oficina Técnica (estado lifted en `RevisionWorkspace`)
 
 ---
 
 ## Módulos implementados
 
-### 1. Oficina Técnica (OT Privada / Pública)
+### 1. Oficina Técnica
 - CRUD proyectos, revisiones (vacía / desde plantilla / duplicada), niveles, tipologías, ítems
 - Workspace de cómputo 3 paneles: Niveles → Tipologías → Ítems
-- Carga asistida desde catálogo: selector Familia → Ítem, autocompleta precio/marca/unidad
+- Carga asistida desde catálogo: combobox de designación con flip auto arriba/abajo, `UnitSelectorInline` (formato de venta) y `BrandSelectorInline` (marca/proveedor)
 - `budget_revision_compute_sections`: secciones propias por revisión (ADR-016)
 - Resumen de costos: Tip. base / Tip. ×N / Nivel aplicado / Total cómputo, con desglose Mat/MdO
-- Dashboard Gerencia: `ProjectDashboard` con totales y contexto ejecutivo
+- `RevisionAnalysisPanel` V2: dos lecturas (cobertura por cantidad + confiabilidad por monto), alertas de riesgo, dos modos de listado (Mayor impacto / Por categoría), target_date, detección de duplicados, botón "Enviar todo"
+- Optimistic mutation lifecycle completo: `__draftStatus` con retry/discard, snapshot+rollback en edit, restore en delete
 
-### 2. Catálogo + Compras A
-- Catálogo: Categorías → Familias/Códigos → Ítems. Módulo admin en `/dashboard/catalogo`
-- Compras A: workspace de precios por proveedor, mejor precio ARS/USD, carga multi-fila
-- `supplier_prices` con `usd_rate`, badge de estado de precio (Actualizado/A revisar/Vencido/Sin precio)
+### 2. Catálogo
+- Categorías → Subcategorías → Familias/Códigos → Ítems
+- Familia `Varios` por categoría (mig 019)
+- Unidades en `catalog_units` (FK obligatoria, no texto libre desde V2.1)
+- Module admin en `/dashboard/catalogo`
 
-### 3. Compras B (flujo completo — V1.1 a V1.8)
-Archivos principales: `app/dashboard/compras-b/`
+### 3. Compras A (V2 — proveedor → formatos)
+Archivos principales: `app/dashboard/compras-a/`
 
-#### Flujo de estados (`purchase_cases.status`)
+#### Modelo Item → Proveedor → Formatos
 ```
-pending_pricing → strategy_review → [gerencia aprueba] → strategy_approved → tracking → closed
-                                  ↘ [gerencia devuelve] → pending_pricing
+Cable unipolar 10 mm² (unit_id=metro)
+├─ Proveedor Electron
+│   ├─ formato metro      / Samet / ARS 5.000   / fecha
+│   ├─ formato rollo100   / Samet / ARS 480.000 / pack_quantity=100
+│   └─ formato bobina5000 / Samet / USD 999     / pack_quantity=5000
+└─ Proveedor Feiro
+    ├─ formato metro      / Prysmian / USD 5    / pack_quantity=1
+    └─ formato rollo100   / Prysmian / USD 500  / pack_quantity=100
 ```
 
-#### Funcionalidades implementadas (por versión)
-| Versión | Feature |
-|---------|---------|
-| V1.1 | Grid compacto de cotización, separación visual de estados, SlotEditor |
-| V1.2 | Corrección bug slot editor, FlowPanel neutral, active strategy state |
-| V1.3 | Top críticos sort global, columnas referencia compactas, resumen por proveedor, barra de progreso |
-| V1.4 | Tasa USD global por caso (BCRA vía dolarapi.com), UsdRatePanel Auto/Manual, override por slot |
-| V1.5 | Fix bug override: detección por `usd_rate_source='manual'` (no comparación de valor) |
-| V1.6 | Fix `approveStrategy` USD efectivo; `applyEquilibrioRule` server action; Strategy tab rediseñado (agrupado por categoría, 15 columnas, lead diff, botón equilibrio con threshold) |
-| V1.7 | Snapshot congelado post-aprobación (`ApprovedSnapshotTable`); `reopenStrategy` con trazabilidad |
-| V1.8 | Dashboard de aprobación Gerencia (`ComprasBApprovalDashboard`); `returnToCompras` action; `lib/compras-b-strategy.ts` |
+- `PriceListView` agrupado por proveedor con tabla interna de formatos
+- Acción primaria por ítem: **"+ Proveedor"** (no "+ Precio"). Form pide supplier explícito + primer formato.
+- Dentro de cada grupo de proveedor: **"+ Formato"** abre form con supplier bloqueado
+- Selector de formato es `<select>` de `catalog_units` (no texto libre desde V2.1)
+- Mejor precio principal (`pickBestForRow`) compara SOLO variantes en unidad base — packs no falsean
+- Edición inline de precios activos con regla conservadora de fecha (no infla vigencia si solo cambió metadata)
 
-#### Semántica USD efectivo
-- `usd_rate_source = 'auto'`: sigue la tasa global en vivo → recalcula con `globalUsdRate` actual
-- `usd_rate_source = 'manual'`: override puntual → usa `opt.usd_rate` guardado
-- Al snapshot (`approveStrategy`): se pasa `globalUsdRate` al action y se recalcula en el momento
+#### Tab Solicitudes (OT → Compras A)
+- Agrupada por proyecto + revisión
+- Tarjetas con conteo abiertos/resueltos/sin precio, impacto, fecha objetivo, marcador "✓ Lote completado"
+- `RequestDetail` con consolidación V2.4 por identidad efectiva (×N badge)
+- Diff visual de "oficial modificado" (V2.4 corrigido): compara contra `derived_from_supplier_price`, no contra `catalog_item.unit_id` base. Solo resalta lo que OT tipeó a mano.
+- Botón dinámico "Cancelar / Cerrar solicitud" según haya trabajo previo
+- Form "Cargar oficial" preselecciona formato pedido + muestra unidad base real del catálogo (V2.4)
+- Columna renombrada "Precio al pedir" (snapshot) + hint "▸ oficial: $X" cuando está resuelto (V2.6)
 
-#### Helpers compartidos: `lib/compras-b-strategy.ts`
-- `netUsdUnit`, `isOverride`, `effectiveRate`, `effectiveNetArs`
-- `pickOptionForStrategy(itemId, strategy, options, selections, globalRate, thresholdDays)`
-- `computeStrategyAggregate(itemIds, cotizadoByItem, options, selections, globalRate, strategy, thresholdDays)`
-- `StrategyKind = 'proposal' | 'min_price' | 'min_lead' | 'equilibrio'`
+### 4. Compras B (sin tocar — heredado de checkpoint anterior)
+Flujo completo V1.1–V1.8 de cotización, estrategia, aprobación. Estados `pending_pricing → strategy_review → strategy_approved → tracking → closed`. Snapshot congelado post-aprobación. **Fuera de alcance del trabajo reciente.**
 
-#### Agrupación conservadora de ítems (siblings)
-- Catalogados: agrupa por `catalog_item_id + brand + unit`
-- Manuales: agrupa por `description + subcategory_key + unit + brand` (normalizado)
-- Acciones propagadas a siblings: save/delete/select en SlotEditor
-
-### 4. Gerencia
-Archivos principales: `app/dashboard/gerencia/`
-
-#### Áreas
-| Area key | Proyectos incluidos |
-|----------|---------------------|
-| `ot_privada` | `operating_area = 'oficina_tecnica_privada'` |
-| `ot_publica` | `operating_area = 'oficina_tecnica_publica'` |
-| `compras_b` | Con `purchase_case` activo (cualquier estado) |
-| `obras` | Status `aceptado` o `emitido` |
-
-#### ComprasBApprovalDashboard (`gerencia/ComprasBApprovalDashboard.tsx`)
-- 4 tarjetas de estrategia con delta precio/plazo vs propuesta
-- Executive summary: BigCards (total ARS/USD, avg lead, savings) + SmallCards
-- Lectura ejecutiva: texto automático basado en reglas (no IA)
-- Planilla de estrategia: tabla toggle por categoría (8 columnas)
-- Panel de acción: Aprobar / Devolver a Compras / Solicitar detalle técnico
-- Flujo approve: si estrategia ≠ proposal → aplica regla auto primero → `approveStrategy(caseId, globalUsdRate)`
-- Modo aprobado: oculta selectores de estrategia, muestra snapshot `approvedAgg`
-
-#### Modo foco (focus=true) — FIJADO en V1.8 fix
-```tsx
-// Renderiza ComprasBApprovalDashboard cuando area=compras_b && selectedCase
-// Renderiza ProjectDashboard para el resto de áreas
-if (focus && selectedProject && selectedRevision) { ... }
-```
+### 5. Gerencia (sin tocar — heredado)
+4 áreas (`ot_privada`, `ot_publica`, `compras_b`, `obras`). `ComprasBApprovalDashboard` con 4 tarjetas de estrategia, executive summary, aprobar/devolver/solicitar detalle. **Fuera de alcance del trabajo reciente.**
 
 ---
 
-## Esquema de tablas relevantes (Compras B)
+## Flujo OT ⇄ Compras A — estado al cierre
 
-| Tabla | Descripción |
-|-------|-------------|
-| `purchase_cases` | Caso de compra por revisión, con `status` y notas de trazabilidad |
-| `purchase_quote_options` | Cotizaciones por ítem/slot/proveedor con `usd_rate_source` |
-| `purchase_item_selections` | Selección activa por ítem (`fixed_manually`, `reason`) |
-| `purchase_approved_items` | Snapshot congelado post-aprobación (inmutable) |
-| `suppliers` | Proveedores activos por organización |
+### 1. Carga de ítem en OT
+- Combobox de designación (portal con flip + maxHeight adaptativo + onClick reabre)
+- Al elegir ítem catalogado: autopopula unidad base, marca y precio con la opción oficial más barata **en unidad base** (no auto-pickea rollo/bobina aunque sea cheapest per-unit)
+- `UnitSelectorInline` aparece con chevron solo si hay >1 formato oficial. Al cambiar formato → auto-pickea cheapest de ese formato.
+- `BrandSelectorInline` filtra opciones por unidad actual. Al pickear → pin oficial + pin "last official" para detectar derivación posterior.
+- Estado `rowSupplierPriceId` (pin actual) + `rowLastOfficialPickId` (referencia de derivación, no se limpia con tipeo manual).
+
+### 2. Derivación (oficial modificado)
+- **Al editar** (`updateBudgetItem`): si el ítem estaba linkeado a un oficial kind='normal' y `criticalChanged` AND no es `validOfficialPick` → deriva.
+- **Al crear** (`createBudgetItem`, V2.6): si el usuario auto-completó desde una opción oficial y luego tipeó manual antes de "+ Agregar" → frontend envía `catalog_item_id=null + derived_from_*` → server persiste, salta promoción Varios, salta `syncManualOtPrice`.
+- `criticalChanged` usa `normEq` (trim + lower + collapse spaces; epsilon 0.01 en precio) → cambios cosméticos no derivan.
+- Variante derivada NO se desvía a familia Varios. NO genera manual_ot fantasma.
+
+### 3. Precio guardado en budget_item (V2.5)
+- Si `budget_item.unit_symbol` coincide con `pack_unit_symbol` del oficial → `unit_price = net_price_ars` (precio del pack completo).
+- Si está en unidad base → `unit_price = per_base_ars` (net dividido por pack_quantity).
+- Aplica tanto en `addSupplierPrice` cascade como en `updateSupplierPrice` cascade y en el selector OT.
+- Resultado: 2 rollos × $999.999 = $1.999.998 correctamente. No se multiplica por per-metro.
+
+### 4. Solicitudes (OT → Compras A)
+- `RevisionAnalysisPanel` consolida ítems por identidad efectiva (catalog efectivo + designación + unidad + marca + source) — un ítem repetido en N tipologías = una fila con ×N.
+- Bug 2.4 + V2.6: derivados resuelven categoría/familia desde `derived_from_catalog_item_id` (no caen en "Sin categoría"). Unidad/formato real se respeta (no se reemplaza por base del catálogo).
+- Botón "Solicitar" expande grupos a sus N miembros, los manda al RPC.
+- RPC `create_price_review_request_atomic` (mig 026): valida revisión locked, deduplica por `(budget_item_id, request abierta en misma revisión)`, rollback si todo dup. Retorna `{request_id, inserted, skipped}`.
+- Snapshots persistidos: designation, category_name, family_code, unit_symbol, brand, current_source, current_price_ars, estimated_impact_ars, ot_note, derived_from_*.
+
+### 5. Compras A resuelve solicitud
+- Trigger DB `resolve_price_requests_for_official` (mig 029 estricto): cierra request_items solo si coinciden `catalog_item_id + unidad efectiva del nuevo precio + brand` (todos normalizados case/whitespace). Snapshots vacíos = "pedido genérico, cualquier marca cierra".
+- Antes (pre-029): cerraba todo con mismo `catalog_item_id` → cerraba pedidos en `m` al cargar oficial en `rollo100`. Corregido.
+- `addSupplierPrice` cascade pin: itera `touched` (request_items resueltos), pinea `budget_items` respetando `REVISION_LOCKED_STATUSES` y eligiendo precio según `budget_item.unit_symbol`.
+- `updateSupplierPrice` cascade: re-pinea cuando hay `economicChanged` (incluye cambio en `pack_quantity`).
+
+### 6. Selector V1.2.4 + V2.3
+- OT puede elegir entre opciones oficiales sin disparar derivación falsa.
+- Server valida con `validOfficialPick` (query a `supplier_prices` con filtro `id + organization_id + source='oficial' + active=true + mismo catalog_item_id`).
+- Solo derivación si `criticalChanged && !validOfficialPick`.
+
+### 7. Variantes derivadas operables (V1.2.1)
+- Variante con `catalog_item_id=null` pero `derived_from_catalog_item_id` set: el Panel la deja seleccionable; el RPC envía el oficial original como `catalog_item_id` del request_item para que el trigger DB la resuelva al llegar oficial.
+- Compras A acepta `effectiveCatalogId = catalog_item_id ?? derived_from_catalog_item_id` para el botón "Cargar oficial".
+- Badge violeta "Oficial modificado" en Compras A con tooltip explicativo.
+
+### 8. Source resolution V1.2.3
+- `buildAnalysisRows` resuelve source de derivadas pinneadas vía `supplierPriceSourceById` lookup (construido en page.tsx desde supplier_prices reales).
+- Derivada con `supplier_price_id` apuntando a oficial → source='oficial' (no manual_ot falso).
+
+---
+
+## Modelo de datos clave
+
+### Tablas principales del flujo
+| Tabla | Campos relevantes |
+|-------|-------------------|
+| `catalog_items` | id, designation, category_id, family_id, **unit_id** (FK obligatoria), cost_type |
+| `catalog_units` | id, symbol (org-scoped) |
+| `supplier_prices` | id, catalog_item_id, supplier_id, brand, unit_price, discount_pct, net_price (computed), currency, usd_rate, price_date, is_min_price, **source** (`oficial`/`manual_ot`/`proyectado`/`sugerido`), validated_at, **pack_size_label**, **pack_quantity**, **pack_unit_id** (FK a catalog_units) |
+| `budget_items` | id, typology_id, subcategory_key, free_description, unit_symbol (texto), unit_price, quantity_base, catalog_item_id (nullable), **supplier_price_id** (pin), **derived_from_catalog_item_id**, **derived_from_supplier_price_id** |
+| `price_review_requests` | id, project_id, revision_id, requested_by, status, note, **target_date**, resolved_at |
+| `price_request_items` | id, request_id, catalog_item_id, budget_item_id, designation_snapshot, category_name_snapshot, family_code_snapshot, **unit_symbol_snapshot**, **brand_snapshot**, current_source, current_price_ars, estimated_impact_ars, ot_note, status, resolved_supplier_price_id, **derived_from_***  |
+
+### Triggers DB activos
+- `refresh_min_price_for_item` (mig 020): solo `source='oficial'` puede ganar `is_min_price`.
+- `resolve_price_requests_for_official` (mig 029): resolución estricta por identidad.
+- `set_updated_at` en `price_review_requests` y `price_request_items`.
+
+### RPC
+- `create_price_review_request_atomic(uuid, uuid, text, date, jsonb) → jsonb` (mig 026 + 028): atómica con validación de locked, dedup, snapshot de brand.
+
+---
+
+## Migraciones aplicadas
+
+| # | Propósito |
+|---|-----------|
+| 001 | Schema base (catalog, projects, revisions, levels, typologies, budget_items, supplier_prices, suppliers) |
+| 002 | Bootstrap setup org |
+| 003 | `projects.cotizante` |
+| 004 | `budget_typologies.description` |
+| 005 | `manual_budget_items` legacy |
+| 006 | `supplier_prices.notes` |
+| 007 | Fix `is_min_price` trigger |
+| 008 | `usd_rate` y comparación ARS |
+| 009 | `budget_items.supplier_price_id` (V1.2 pin) |
+| 010 | Compute template categories |
+| 011 | Revision template link |
+| 012 | Revision compute sections (ADR-016) |
+| 013 | `projects.operating_area` |
+| 014 | Compras B base |
+| 015 | Revision flow estados |
+| 016 | Compras B ejecución (snapshots) |
+| 017 | `section.varios_pct` |
+| 018 | Índices org perf |
+| 019 | Familia Varios por categoría |
+| 020 | `supplier_prices.source` + `is_min_price` filtra oficial |
+| 021 | `catalog_item_acceptance` (creado) |
+| 022 | Reversa 021 (decisión de producto post-prueba) |
+| 023 | `price_review_requests` + `price_request_items` + trigger resolución |
+| 024 | `derived_from_catalog_item_id` + `derived_from_supplier_price_id` (V1.2) |
+| 025 | `price_review_requests.target_date` |
+| 026 | RPC `create_price_review_request_atomic` (V1.2.1) |
+| 027 | `supplier_prices.pack_size_label` + `pack_quantity` (V2 base) |
+| 028 | `supplier_prices.pack_unit_id` FK + `price_request_items.brand_snapshot` + RPC actualizada |
+| 029 | Trigger refinado por identidad estricta (V2.5) |
+
+Todas aditivas desde 023. RLS sin tocar. Schema sin cambios destructivos.
+
+---
+
+## Versiones cerradas (cronología)
+
+| Versión | Foco |
+|---------|------|
+| V1.2 | Solicitudes OT→Compras A, derivación de oficial modificado, USD pasivo, edición de precios activos |
+| V1.2.1 | RPC atómica, cascade pin en cascada (todos los request_items resueltos), dedup en 3 capas, normEq conservador, guard locked |
+| V1.2.2 | Combobox flip arriba/abajo, "Cancelar" vs "Cerrar solicitud", marcador "Lote completado", microcopy ítems |
+| V1.2.3 | `supplierPriceSourceById` lookup (derivadas con oficial resuelven correcto), consolidación V2 en Panel (dos lecturas, modos de listado, target_date, dup detection, "Enviar todo") |
+| V1.2.4 | Selector oficial unidad/marca en OT sin derivar, validación server `validOfficialPick`, pack info en BrandSelectorInline |
+| V2.0 base | Pack_size_label + pack_quantity, `PriceListView` agrupada por proveedor, `pickBestForRow` solo unidad base |
+| V2.1 | `pack_unit_id` FK a catalog_units, `brand_snapshot` en request_items, diff visual modificado en RequestDetail |
+| V2.2 | "+ Proveedor" como acción primaria, "+ Formato" inline por grupo, `lockedSupplierId` en PriceAddForm |
+| V2.3 | `UnitSelectorInline` separa unidad/formato de marca/precio, BrandSelectorInline filtra por unidad |
+| V2.4 | Derivados resuelven categoría/familia desde origen, consolidación en RequestDetail, form "Cargar oficial" usa unidad base correcta + preselecciona pack pedido |
+| V2.5 | Precio según unidad/formato real (no siempre per-base), trigger DB estricto (mig 029) |
+| V2.6 | Derivación al CREAR (no solo al editar), Análisis respeta unit_symbol real, "Precio al pedir" + "▸ oficial" en RequestDetail |
+
+---
+
+## Decisiones técnicas clave
+
+1. **`supplier_price_id` como pin** en `budget_items`: identifica la opción oficial específica elegida por OT. No se reemplaza por trigger automático salvo cascade explícita.
+2. **`is_min_price` sigue siendo absoluto** (no per-base). Conservador. La estrella solo informa; el "mejor precio principal" de la fila del ítem usa `pickBestForRow` filtrado por unidad base.
+3. **Schema extendido vs entidad nueva**: para variantes comerciales se extendió `supplier_prices` (cada fila es una (proveedor, formato) tupla) en lugar de crear `supplier_price_variants`. Preserva `supplier_price_id` semantics, triggers, V1.2.x compat. Justificado en V2 base.
+4. **Derivación**: única fuente de verdad para "oficial modificado" es la presencia de `derived_from_catalog_item_id` en `budget_items`. El budget_item pierde `catalog_item_id` para no contaminar el catálogo. `derived_from_supplier_price_id` guarda el oficial base elegido.
+5. **Consolidación en Panel y RequestDetail**: agrupa por identidad efectiva `(effectiveCatalogId, normDesignation, normUnit, normBrand, source)`. Diferentes unidades/marcas no consolidan.
+6. **Trigger DB estricto (029)**: resuelve por catalog_item + unidad efectiva + marca normalizada. Snapshots vacíos se interpretan permisivamente (pedido genérico). Mantiene cascade pin desde la action sin sobre-resolver.
+7. **Revalidación**: `revalidatePath('/dashboard/oficina-tecnica', 'layout')` invalida toda la rama OT cuando Compras A toca precios → próxima visita ve los pin actualizados.
+8. **Local-first OT**: optimistic UI con `__draftStatus`, snapshot+rollback en edit, restore en delete. Server actions retornan `{ error, row }` para reconciliación.
 
 ---
 
 ## Deudas técnicas conocidas
 
 ### Alta prioridad
-- [ ] **Tracking post-aprobación**: UI para actualizar `tracking_status`, `purchase_date`, `invoice_number`, `invoiced_price_ars`, `eta_date` en `purchase_approved_items`
-- [ ] **RBAC básico**: diferenciar rol `compras` vs `gerencia` vs `admin`; actualmente cualquier autenticado accede a Gerencia
+- [ ] **Tracking post-aprobación Compras B**: UI para actualizar `tracking_status`, `purchase_date`, `invoice_number`, `invoiced_price_ars`, `eta_date` en `purchase_approved_items` (heredado).
+- [ ] **RBAC básico**: diferenciar rol `compras` / `gerencia` / `admin`. Hoy cualquier autenticado accede a todo (heredado).
+- [ ] **Backfill conceptual `unit_price`** de `budget_items` en formato pack pinneados antes de V2.5 (quedaron en per_base). Se autocorrige al editar el supplier_price; script one-shot pendiente si urge.
 
 ### Media prioridad
-- [ ] **Notificaciones in-app**: cuando un caso cambia de estado (ej. gerencia devuelve → notificar comprador)
-- [ ] **Historial de revisiones de precio**: guardar `price_history` por opción de cotización
-- [ ] **Exportar planilla Excel/PDF** desde ComprasBApprovalDashboard
-- [ ] **Paginación/virtualización**: listas de ítems se cargan completas en cliente; puede escalar mal
+- [ ] **Backfill `pack_unit_id`** en `supplier_prices` con solo `pack_size_label` (V2.0 → V2.1). Aviso ámbar invita a migrar manualmente.
+- [ ] **Race en RPC dedup**: sin partial unique index `(budget_item_id, revision_id) where status='open'`, dos llamadas concurrentes pueden pasar el `exists` antes del insert. Mitigado por RPC pero no eliminado.
+- [ ] **Sin unique constraint en Varios**: `(org, family_id, unit_id, normalized(designation))` ausente. Race puede duplicar catalog_items.
+- [ ] **Audit log inexistente** en `updateSupplierPrice` (cambios destructivos sin rastro).
+- [ ] **`refreshPriceRequestStatus` y `promoteManualItemToVarios`** acciones huérfanas exportadas sin invocaciones en cliente actual. Código muerto público.
+- [ ] **Notificaciones in-app**: cuando un caso cambia de estado (heredado).
+- [ ] **Historial de revisiones de precio**: guardar `price_history` por opción de cotización (heredado).
+- [ ] **Exportar planilla Excel/PDF** desde Compras B (heredado).
 
 ### Baja prioridad
-- [ ] Tests E2E para el flujo completo de aprobación
-- [ ] USD rate cache más granular por organización
-- [ ] Módulo Obras: pestaña existe pero sin contenido funcional
+- [ ] **`is_min_price` per-base**: trigger sigue comparando absoluto. Una bobina puede ganar la estrella aunque per-metro sea más caro. Cambiar requiere análisis de impacto histórico.
+- [ ] **OT no ve oficiales no-min en autocomplete combobox de designación** (solo en BrandSelectorInline desde V1.2.4).
+- [ ] **Símbolos de `catalog_units` duplicados** dentro de la org: trigger 029 hace matching por símbolo normalizado. Si dos units distintos comparten símbolo, pueden cerrar pedidos cruzados. Mitigación: convención de unicidad.
+- [ ] **Distinguir "manual_ot puro" vs "derivado sin pin"** en Panel: ambos resuelven como `manual_ot` en el bucket de fuente. Cosmético.
+- [ ] **Paginación/virtualización** de listas largas (heredado).
+- [ ] **Módulo Obras**: tab existe pero placeholder (heredado).
+- [ ] **Tests E2E** del flujo OT⇄Compras A end-to-end (solo hay smoke test).
+- [ ] **USD rate cache más granular** por organización (heredado).
 
 ---
 
 ## Orden de desarrollo recomendado
 
-1. **Tracking post-aprobación** — completar el ciclo de vida de cada compra aprobada
-2. **RBAC básico** — roles mínimos para operación segura
-3. **Notificaciones in-app** — al menos una señal cuando cambia estado
-4. **Módulo Obras** — actualmente placeholder
-5. **Exportaciones** — PDF de presupuesto aprobado, Excel de comparativa de cotizaciones
+1. **Tracking post-aprobación Compras B** — completar ciclo de vida de cada compra.
+2. **RBAC básico** — roles mínimos para operación segura.
+3. **Backfill scripts** para datos legacy de V2 (pack_unit_id, unit_price).
+4. **Notificaciones in-app** — al menos una señal cuando cambia estado.
+5. **Módulo Obras** — actualmente placeholder.
+6. **Exportaciones** — PDF de presupuesto aprobado, Excel de comparativa de cotizaciones.
+7. **Tests E2E** del flujo crítico OT⇄Compras A.
+
+---
+
+## Reglas del proyecto (`CLAUDE.md`)
+
+- Respuestas cortas. Sin preámbulos ni resúmenes finales innecesarios. Sin aduladura.
+- Edit sobre Write (excepto reescrituras >80%).
+- No releer archivos ya leídos en la conversación.
+- Validar antes de declarar listo (`npx tsc --noEmit` + `npm run lint` + `npm run build`).
+- Soluciones mínimas; no abstracciones prematuras.
+- No tocar schema/RLS/snapshots/dinero sin indicación explícita.
+- No tocar Compras B / Gerencia si el pedido es OT.
+- OT es local-first; aprobaciones y estados críticos van confirmados en server.
+- Skill `erp-safe-change` disponible para checklist pre-cambio.
 
 ---
 
@@ -138,5 +271,12 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY
 SUPABASE_SERVICE_ROLE_KEY   # solo server actions
 ```
 
-La tasa USD se obtiene de `https://dolarapi.com/v1/dolares/oficial` (pública, sin API key).
-Revalidación: cada 3600 segundos en el servidor (Next.js `fetch` con `revalidate`).
+La tasa USD se obtiene de `https://dolarapi.com/v1/dolares/oficial` (pública, sin API key). Revalidación: cada 3600 segundos.
+
+---
+
+## Estado al cierre
+
+Build, tsc, lint limpios. Todas las versiones V1.2.x y V2.x integradas y compatibles. Flujo end-to-end probado conceptualmente: OT carga ítem oficial → modifica manual antes o después de "+ Agregar" → deriva → pide revisión → Compras A ve grupos consolidados con diff visual correcto → carga oficial → trigger 029 resuelve solo identidad coincidente → cascade pin actualiza `budget_items` respetando unidad de cada fila (pack o base) → revisiones locked no mutan.
+
+Próximo bloque grande pendiente: tracking post-aprobación Compras B + RBAC.

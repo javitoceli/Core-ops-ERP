@@ -10,6 +10,7 @@ import TypologyComputeBlock from './TypologyComputeBlock';
 import EditLevelInline from './EditLevelInline';
 import EditTypologyInline from './EditTypologyInline';
 import RevisionFlowControls from './RevisionFlowControls';
+import RevisionAnalysisPanel from './RevisionAnalysisPanel';
 import type {
   ManualItemRow,
   CatalogData,
@@ -55,6 +56,8 @@ type Props = {
   catalogData: CatalogData | null;
   computeSections: ComputeSection[];
   sectionsOrigin: 'owned' | 'legacy_fallback' | 'empty';
+  existingRequests: { id: string; status: string }[];
+  existingRequestItems: { id: string; request_id: string; budget_item_id: string | null; status: string }[];
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -88,6 +91,8 @@ export default function RevisionWorkspace({
   catalogData,
   computeSections,
   sectionsOrigin,
+  existingRequests,
+  existingRequestItems,
 }: Props) {
   // null = sin selección explícita; la derivación usa el primer elemento disponible
   const [selectedLevelId, setSelectedLevelId] = useState<string | null>(null);
@@ -95,6 +100,7 @@ export default function RevisionWorkspace({
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [gadgetOpen, setGadgetOpen] = useState(true);
   const [showSummary, setShowSummary] = useState(false);
+  const [showAnalysis, setShowAnalysis] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
 
   // ── Estado lifted: items y secciones ───────────────────────────────────────
@@ -107,6 +113,36 @@ export default function RevisionWorkspace({
   const [sectionsState, setSectionsState] = useState<ComputeSection[]>(computeSections);
   useEffect(() => { setItemsState(items); }, [items, revisionId]);
   useEffect(() => { setSectionsState(computeSections); }, [computeSections, revisionId]);
+
+  // ── catalog_items creados en sesión vía promoción a Varios family ──────────
+  // Al cargar un ítem manual, createBudgetItem puede devolver un catalog_item
+  // nuevo. Lo acumulamos aquí para que aparezca de inmediato en el combobox
+  // de otras tipologías sin esperar un page reload. Se resetea al cambiar revisión.
+  const [extraCatalogItems, setExtraCatalogItems] = useState<NonNullable<Props['catalogData']>['items']>([]);
+  useEffect(() => { setExtraCatalogItems([]); }, [revisionId]);
+
+  const effectiveCatalogData = useMemo(
+    () =>
+      catalogData
+        ? {
+            ...catalogData,
+            items:
+              extraCatalogItems.length === 0
+                ? catalogData.items
+                : [
+                    // Existing items: override con extraCatalogItems si hay update para el mismo id
+                    ...catalogData.items.map(
+                      (ci) => extraCatalogItems.find((ni) => ni.id === ci.id) ?? ci,
+                    ),
+                    // Nuevos ítems provisionales (no estaban en el loader)
+                    ...extraCatalogItems.filter(
+                      (ni) => !catalogData.items.some((ci) => ci.id === ni.id),
+                    ),
+                  ],
+          }
+        : null,
+    [catalogData, extraCatalogItems],
+  );
 
   // ── Optimistic mutation lifecycle (local-first) ────────────────────────
   // El padre dispara las actions del server y maneja TODO el ciclo:
@@ -125,6 +161,13 @@ export default function RevisionWorkspace({
     if (fields.notes) fd.set('notes', fields.notes);
     if (fields.catalog_item_id) fd.set('catalog_item_id', fields.catalog_item_id);
     if (fields.supplier_price_id) fd.set('supplier_price_id', fields.supplier_price_id);
+    // V2.6 — derivación al crear (manual edit antes de "+ Agregar").
+    if (fields.derived_from_catalog_item_id) {
+      fd.set('derived_from_catalog_item_id', fields.derived_from_catalog_item_id);
+    }
+    if (fields.derived_from_supplier_price_id) {
+      fd.set('derived_from_supplier_price_id', fields.derived_from_supplier_price_id);
+    }
     return fd;
   };
 
@@ -137,6 +180,12 @@ export default function RevisionWorkspace({
     fd.set('quantity_base', String(patch.quantity_base));
     fd.set('unit_price', patch.unit_price == null ? '' : String(patch.unit_price));
     if (patch.notes) fd.set('notes', patch.notes);
+    // V1.2.4 — supplier_price_id: solo lo incluimos si el cliente lo declaró
+    // explícitamente (string o null). Si patch.supplier_price_id es undefined,
+    // omitimos la key → server preserva el valor actual (compat legacy).
+    if (patch.supplier_price_id !== undefined) {
+      fd.set('supplier_price_id', patch.supplier_price_id ?? '');
+    }
     return fd;
   };
 
@@ -159,6 +208,14 @@ export default function RevisionWorkspace({
             setItemsState((prev) =>
               prev.map((it) => (it.id === tempId ? (result.row as ManualItemRow) : it)),
             );
+            // Si la acción creó un catalog_item nuevo (promoción Varios), agregarlo
+            // al catálogo en-sesión para que aparezca en combobox sin page reload.
+            if ('newCatalogItem' in result && result.newCatalogItem) {
+              const ni = result.newCatalogItem;
+              setExtraCatalogItems((prev) =>
+                prev.some((i) => i.id === ni.id) ? prev : [...prev, ni],
+              );
+            }
           }
         } catch (e) {
           setItemsState((prev) =>
@@ -262,6 +319,15 @@ export default function RevisionWorkspace({
             setItemsState((prev) =>
               prev.map((it) => (it.id === itemId ? (result.row as ManualItemRow) : it)),
             );
+            // Si la edición actualizó un catalog_item provisional (Varios), reflejar en catálogo.
+            if ('updatedCatalogItem' in result && result.updatedCatalogItem) {
+              const uc = result.updatedCatalogItem;
+              setExtraCatalogItems((prev) =>
+                prev.some((i) => i.id === uc.id)
+                  ? prev.map((i) => (i.id === uc.id ? { ...i, ...uc } : i))
+                  : [...prev, uc],
+              );
+            }
           }
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
@@ -625,6 +691,14 @@ export default function RevisionWorkspace({
         <div className="ml-auto flex items-center gap-1 shrink-0">
           <button
             type="button"
+            onClick={() => setShowAnalysis(true)}
+            className="text-xs text-indigo-600 hover:text-indigo-800 px-2.5 py-1 rounded hover:bg-indigo-50 transition-colors"
+            title="Análisis de madurez de precios y solicitudes a Compras"
+          >
+            Análisis
+          </button>
+          <button
+            type="button"
             onClick={() => setShowSummary(true)}
             className="text-xs text-gray-500 hover:text-gray-700 px-2.5 py-1 rounded hover:bg-gray-100 transition-colors"
           >
@@ -804,7 +878,7 @@ export default function RevisionWorkspace({
                 typologyMultiplier={parseFloat(String(displayTypology.multiplier))}
                 items={itemsState.filter((i) => i.typology_id === displayTypology.id)}
                 locked={revLocked}
-                catalogData={catalogData}
+                catalogData={effectiveCatalogData}
                 computeSections={sectionsState}
                 sectionsOrigin={sectionsOrigin}
                 onItemCreate={onItemCreate}
@@ -814,6 +888,7 @@ export default function RevisionWorkspace({
                 onItemDiscardDraft={onItemDiscardDraft}
                 onItemDismissError={onItemDismissError}
                 onVariosChanged={onVariosChanged}
+                allRevisionItems={itemsState}
               />
             </div>
           )}
@@ -950,6 +1025,20 @@ export default function RevisionWorkspace({
         )}
 
       </div>
+
+      {/* ── Análisis de revisión (panel separado, madurez + solicitudes) ─────── */}
+      <RevisionAnalysisPanel
+        open={showAnalysis}
+        onClose={() => setShowAnalysis(false)}
+        projectId={projectId}
+        revisionId={revisionId}
+        revisionLabel={`${fmtRev(revision.revision_number)}${revision.name ? ` · ${revision.name}` : ''}`}
+        items={itemsState}
+        levels={levels}
+        catalogData={effectiveCatalogData}
+        existingRequests={existingRequests}
+        existingRequestItems={existingRequestItems}
+      />
 
       {/* ── Resumen de revisión (panel lateral) ──────────────────────────────── */}
       {showSummary && (

@@ -1,4 +1,11 @@
 import { defineConfig, devices } from '@playwright/test';
+import { loadEnvConfig } from '@next/env';
+
+// Cargar .env.local antes de definir la config para que los tests vean
+// TEST_USER_EMAIL / TEST_USER_PASSWORD y otras vars de runtime. Usamos el
+// loader oficial de Next para mantener exactamente la misma precedencia
+// (.env < .env.local < .env.<NODE_ENV>) que el resto de la app.
+loadEnvConfig(process.cwd());
 
 /**
  * Configuración mínima para smoke tests de performance.

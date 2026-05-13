@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, useTransition } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, useTransition } from 'react';
 import { createPortal } from 'react-dom';
 import { updateSectionVariosPct } from './actions';
 import { matchesQuery } from '@/lib/textSearch';
@@ -10,6 +10,9 @@ import { matchesQuery } from '@/lib/textSearch';
 export type BestPriceEntry = {
   id: string; net_price: number | null; brand: string | null;
   currency: string; usd_rate: number | null; price_date: string;
+  // 'oficial' = validado por Compras (gana is_min_price).
+  // 'manual_ot' = fallback cargado por OT, no validado.
+  source?: 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido';
 };
 
 export type CatalogData = {
@@ -22,15 +25,55 @@ export type CatalogData = {
   items:      { id: string; designation: string; family_id: string | null; unit_id: string | null; category_id: string | null }[];
   unitMap:    Record<string, string>;          // unit_id → symbol
   bestPrices: Record<string, BestPriceEntry>;  // catalog_item_id → best price
+  // V1.2.3 — supplier_price_id → source. Permite al Panel resolver la
+  // madurez de derivadas pinneadas a un supplier_price que no necesariamente
+  // es is_min_price (ej: oficial histórico). Opcional para compatibilidad.
+  supplierPriceSourceById?: Record<string, 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido'>;
+  // V1.2.4 — opciones oficiales por catalog_item_id (sorted asc por net_price_ars).
+  // Permite que OT elija entre varias marcas/proveedores/precios oficiales del
+  // mismo catalog_item sin disparar derivación falsa.
+  officialOptionsByCatalogId?: Record<string, OfficialOption[]>;
+};
+
+// V1.2.4 — una opción oficial concreta de un catalog_item.
+// V2 base (mig 027) — extendida con pack info para variantes comerciales.
+export type OfficialOption = {
+  id:            string;       // supplier_price_id
+  supplier_id:   string | null;
+  supplier_name: string | null;
+  brand:         string | null;
+  unit_price:    number;
+  discount_pct:  number;
+  net_price:     number;       // en moneda original
+  currency:      string;
+  usd_rate:      number | null;
+  price_date:    string;
+  net_price_ars: number;       // ABSOLUTO: precio del pack convertido a ARS
+  // V2 base — variante comercial.
+  //   · pack_size_label: "rollo 100 m", "bobina 5000 m"... null = unidad simple.
+  //   · pack_quantity:   cantidad en unidad BASE por pack (null = 1).
+  //   · per_base_ars:    net_price_ars / pack_quantity (o = net_price_ars si null).
+  //                      Es el valor que va a budget_items.unit_price.
+  pack_size_label: string | null;
+  pack_quantity:   number | null;
+  per_base_ars:    number;
+  // V2.1 — símbolo del catalog_unit del formato (resuelto en page.tsx).
+  // Fuente de verdad para mostrar la unidad de venta. Si null, fallback a pack_size_label.
+  pack_unit_symbol?: string | null;
+  // V2.2 — FK al catalog_unit (para comparar identidad de formato).
+  pack_unit_id?: string | null;
 };
 
 // ── Price status helpers ──────────────────────────────────────────────────────
 
-type PriceStatus = 'sin_precio' | 'actualizado' | 'a_revisar' | 'vencido';
+type PriceStatus = 'sin_precio' | 'actualizado' | 'a_revisar' | 'vencido' | 'manual_ot';
 
 const STATUS_LABEL: Record<PriceStatus, string> = {
   sin_precio: 'Sin precio', actualizado: 'Actualizado',
   a_revisar: 'A revisar', vencido: 'Vencido',
+  // Etiqueta corta para cuando solo hay precio manual de OT (no validado).
+  // OT puede usarlo para avanzar; queda explícito que no es oficial.
+  manual_ot: 'Manual OT',
 };
 
 function comparableArs(p: BestPriceEntry | undefined): number | null {
@@ -42,6 +85,9 @@ function comparableArs(p: BestPriceEntry | undefined): number | null {
 
 function calcPriceStatus(p: BestPriceEntry | undefined): PriceStatus {
   if (!p || comparableArs(p) === null) return 'sin_precio';
+  // Si el precio "ganador" es manual_ot, OT lo usa pero NO lo trata como
+  // oficial. El badge dice "Manual OT" en vez de actualizado/vencido.
+  if (p.source === 'manual_ot') return 'manual_ot';
   const days = Math.floor(
     (Date.now() - new Date(p.price_date + 'T12:00:00').getTime()) / 86_400_000,
   );
@@ -66,6 +112,11 @@ export type ManualItemRow = {
   unit_price: number | null;
   notes: string | null;
   display_order: number;
+  catalog_item_id?: string | null;
+  // V1.2 — variante derivada de un oficial modificado por OT.
+  derived_from_catalog_item_id?: string | null;
+  derived_from_supplier_price_id?: string | null;
+  supplier_price_id?: string | null;
   // ── Estado optimista (cliente only) ─────────────────────────────────────
   // Server nunca devuelve estos campos; existen sólo para reflejar
   // mutaciones en vuelo en la UI sin bloquearla.
@@ -90,6 +141,14 @@ export type NewItemFields = {
   notes: string | null;
   catalog_item_id: string | null;
   supplier_price_id: string | null;
+  // V2.6 — si el usuario auto-completó desde una opción oficial y luego
+  // tipeó manualmente sobre marca/unidad/precio, se trata como variante
+  // derivada (mismo flujo que update). El frontend envía:
+  //   · catalog_item_id = null (no linkear al oficial),
+  //   · derived_from_catalog_item_id = el oficial original,
+  //   · derived_from_supplier_price_id = la opción oficial elegida antes del manual edit.
+  derived_from_catalog_item_id?: string | null;
+  derived_from_supplier_price_id?: string | null;
 };
 
 // Patch de edición — sólo los campos editables inline.
@@ -101,7 +160,382 @@ export type EditItemPatch = {
   quantity_base: number;
   unit_price: number | null;
   notes: string | null;
+  // V1.2.4 — pin a una opción oficial concreta.
+  //   · undefined  → campo NO incluido en el form (legacy, no cambiar).
+  //   · string     → pinear a ese supplier_price (oficial pick válido).
+  //   · null       → limpiar pin (modo manual → derivar si critical changed).
+  supplier_price_id?: string | null;
 };
+
+// V2.3 — Formato/unidad de venta: derivado del pack_unit_id de las opciones
+// oficiales. Cada catalog_item puede tener su unidad base + N formatos pack
+// (rollo100, bobina, caja). Esta función dedupa los formatos efectivamente
+// ofrecidos por algún supplier_price oficial.
+type FormatOption = {
+  unitId: string | null;     // pack_unit_id; null = base unit
+  unitSymbol: string;
+  isBase: boolean;
+};
+
+function extractFormats(
+  options: OfficialOption[],
+  baseUnitSymbol: string | null,
+  baseUnitId: string | null,
+): FormatOption[] {
+  const seen = new Map<string, FormatOption>();
+  for (const o of options) {
+    const isBase = !o.pack_unit_id || o.pack_unit_id === baseUnitId;
+    const key = isBase ? '__base__' : (o.pack_unit_id as string);
+    const symbol = isBase ? (baseUnitSymbol ?? '') : (o.pack_unit_symbol ?? '');
+    if (!symbol) continue;
+    if (!seen.has(key)) {
+      seen.set(key, {
+        unitId: isBase ? null : (o.pack_unit_id ?? null),
+        unitSymbol: symbol,
+        isBase,
+      });
+    }
+  }
+  return [...seen.values()].sort((a, b) => {
+    if (a.isBase !== b.isBase) return a.isBase ? -1 : 1;
+    return a.unitSymbol.localeCompare(b.unitSymbol);
+  });
+}
+
+function optionMatchesFormat(
+  o: OfficialOption,
+  format: FormatOption,
+  baseUnitId: string | null,
+): boolean {
+  if (format.isBase) return !o.pack_unit_id || o.pack_unit_id === baseUnitId;
+  return o.pack_unit_id === format.unitId;
+}
+
+function optionMatchesUnitSymbol(
+  o: OfficialOption,
+  unitSymbol: string,
+  baseUnitSymbol: string | null,
+): boolean {
+  const sym = (unitSymbol ?? '').trim();
+  if (!sym) return false;
+  if (o.pack_unit_symbol) return o.pack_unit_symbol === sym;
+  // Sin pack_unit_symbol: opción base. Empareja si rowUnit coincide con base.
+  return sym === (baseUnitSymbol ?? '');
+}
+
+// V2.5 — Decide el precio a usar en la fila de OT según la unidad actual:
+//   · Si la unidad de la fila == pack_unit_symbol de la opción → precio del PACK
+//     (net_price_ars, ej. $999.999 del rollo100).
+//   · Si la unidad de la fila == unidad base (sin pack en la opción) → per_base_ars.
+//   · Mismatch (raro) → per_base_ars como conservador.
+function priceForRowUnit(
+  opt: OfficialOption,
+  rowUnit: string,
+  baseUnitSymbol: string | null,
+): number {
+  const norm = (s: string | null | undefined) =>
+    (s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const optUnit = opt.pack_unit_symbol ?? baseUnitSymbol ?? '';
+  if (norm(optUnit) === norm(rowUnit)) {
+    return opt.pack_unit_symbol ? opt.net_price_ars : opt.per_base_ars;
+  }
+  return opt.per_base_ars;
+}
+
+// V2.3 — Selector inline de unidad/formato de venta. Análogo a
+// BrandSelectorInline pero más compacto: chevron solo si hay >1 formato
+// oficial disponible. Clic en opción → llama onPickFormat (no deriva).
+// Tipeo manual → onManualChange (rompe pin oficial si había uno).
+function UnitSelectorInline({
+  value, onManualChange, formats, onPickFormat,
+  form, name, placeholder = 'm, u…',
+}: {
+  value: string;
+  onManualChange: (v: string) => void;
+  formats: FormatOption[];
+  onPickFormat: (f: FormatOption) => void;
+  form?: string;
+  name?: string;
+  placeholder?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  type Pos = { top: number; left: number; width: number; maxHeight: number };
+  const [pos, setPos] = useState<Pos | null>(null);
+  const anchorRef = useRef<HTMLDivElement>(null);
+
+  const computePos = useCallback((): Pos | null => {
+    const el = anchorRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.bottom < 0 || rect.top > window.innerHeight) return null;
+    const desired   = 200;
+    const safeMargin = 8;
+    const spaceBelow = window.innerHeight - rect.bottom - safeMargin;
+    const spaceAbove = rect.top - safeMargin;
+    const minWidth = Math.max(160, rect.width);
+    if (spaceBelow >= desired || spaceBelow >= spaceAbove) {
+      return {
+        top: rect.bottom + 2, left: rect.left, width: minWidth,
+        maxHeight: Math.max(80, Math.min(desired, spaceBelow)),
+      };
+    }
+    const maxHeight = Math.max(80, Math.min(desired, spaceAbove));
+    return { top: rect.top - maxHeight - 2, left: rect.left, width: minWidth, maxHeight };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    function update() {
+      const p = computePos();
+      if (!p) { setOpen(false); return; }
+      setPos(p);
+    }
+    window.addEventListener('scroll', update, { capture: true, passive: true });
+    window.addEventListener('resize', update, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', update, { capture: true });
+      window.removeEventListener('resize', update);
+    };
+  }, [open, computePos]);
+
+  // Sin opciones múltiples → input plano (sin chevron, sin dropdown).
+  if (formats.length <= 1) {
+    return (
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onManualChange(e.target.value)}
+        maxLength={20}
+        placeholder={placeholder}
+        form={form}
+        name={name}
+        className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
+      />
+    );
+  }
+
+  return (
+    <div className="relative inline-block" ref={anchorRef}>
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onManualChange(e.target.value)}
+        maxLength={20}
+        placeholder={placeholder}
+        form={form}
+        name={name}
+        className="w-20 rounded border border-gray-300 bg-white px-2 py-1 pr-5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
+      />
+      <button
+        type="button"
+        onClick={() => {
+          if (open) { setOpen(false); return; }
+          const p = computePos();
+          if (p) setPos(p);
+          setOpen(true);
+        }}
+        className="absolute right-1 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 text-xs leading-none"
+        title={`${formats.length} formatos oficiales disponibles`}
+        tabIndex={-1}
+      >
+        ▾
+      </button>
+      {open && pos && createPortal(
+        <div
+          className="fixed z-[9999] overflow-y-auto rounded border border-gray-200 bg-white shadow-lg"
+          style={{ top: pos.top, left: pos.left, width: pos.width, maxHeight: pos.maxHeight }}
+        >
+          <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-gray-400 border-b border-gray-100 bg-gray-50">
+            Formato / unidad de venta · {formats.length}
+          </div>
+          {formats.map((f) => (
+            <button
+              key={f.unitId ?? '__base__'}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                onPickFormat(f);
+                setOpen(false);
+              }}
+              className="w-full text-left px-3 py-1.5 text-xs hover:bg-emerald-50 border-b border-gray-50 last:border-0"
+            >
+              <span className="font-mono text-gray-800">{f.unitSymbol}</span>
+              {f.isBase && (
+                <span className="ml-1 text-[9px] text-emerald-700">(base)</span>
+              )}
+            </button>
+          ))}
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+}
+
+// V1.2.4 — Selector inline de marca con opciones oficiales.
+// Cuando el catalog_item tiene >1 opciones oficiales, muestra un chevron que
+// despliega un combobox con (marca · proveedor · precio ARS · USD si aplica).
+// Clic en opción → llama onPickOption (oficial pick, no deriva).
+// Tipeo manual → llama onManualChange (limpia supplier_price_id → derivará si
+// el server detecta criticalChanged contra el oficial original).
+function BrandSelectorInline({
+  value, onManualChange, options, onPickOption,
+  form, name, placeholder = '—',
+}: {
+  value: string;
+  onManualChange: (v: string) => void;
+  options: OfficialOption[];
+  onPickOption: (opt: OfficialOption) => void;
+  form?: string;
+  name?: string;
+  placeholder?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  type Pos = { top: number; left: number; width: number; maxHeight: number };
+  const [pos, setPos] = useState<Pos | null>(null);
+  const anchorRef = useRef<HTMLDivElement>(null);
+
+  const computePos = useCallback((): Pos | null => {
+    const el = anchorRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.bottom < 0 || rect.top > window.innerHeight) return null;
+    const desired   = 220;
+    const safeMargin = 8;
+    const spaceBelow = window.innerHeight - rect.bottom - safeMargin;
+    const spaceAbove = rect.top - safeMargin;
+    // Mismo patrón que combobox de designación: prefiere abajo si entra,
+    // si no entra abajo abre arriba.
+    const minWidth = Math.max(240, rect.width);
+    if (spaceBelow >= desired || spaceBelow >= spaceAbove) {
+      return {
+        top: rect.bottom + 2,
+        left: rect.left,
+        width: minWidth,
+        maxHeight: Math.max(80, Math.min(desired, spaceBelow)),
+      };
+    }
+    const maxHeight = Math.max(80, Math.min(desired, spaceAbove));
+    return {
+      top: rect.top - maxHeight - 2,
+      left: rect.left,
+      width: minWidth,
+      maxHeight,
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    function update() {
+      const p = computePos();
+      if (!p) { setOpen(false); return; }
+      setPos(p);
+    }
+    window.addEventListener('scroll', update, { capture: true, passive: true });
+    window.addEventListener('resize', update, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', update, { capture: true });
+      window.removeEventListener('resize', update);
+    };
+  }, [open, computePos]);
+
+  // Sin opciones múltiples → input plano, sin selector.
+  // (1 opción ya está aplicada vía handleItemChange; no hay nada que elegir.)
+  if (options.length <= 1) {
+    return (
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onManualChange(e.target.value)}
+        maxLength={100}
+        placeholder={placeholder}
+        form={form}
+        name={name}
+        className={IN_S}
+      />
+    );
+  }
+
+  function fmtArs(n: number) { return Math.round(n).toLocaleString('es-AR'); }
+
+  return (
+    <div className="relative" ref={anchorRef}>
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onManualChange(e.target.value)}
+        maxLength={100}
+        placeholder={placeholder}
+        form={form}
+        name={name}
+        className={`${IN_S} pr-6`}
+      />
+      <button
+        type="button"
+        onClick={() => {
+          if (open) { setOpen(false); return; }
+          const p = computePos();
+          if (p) setPos(p);
+          setOpen(true);
+        }}
+        className="absolute right-1 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 text-xs leading-none"
+        title={`${options.length} opciones oficiales disponibles`}
+        tabIndex={-1}
+      >
+        ▾
+      </button>
+      {open && pos && createPortal(
+        <div
+          className="fixed z-[9999] overflow-y-auto rounded border border-gray-200 bg-white shadow-lg"
+          style={{ top: pos.top, left: pos.left, width: pos.width, maxHeight: pos.maxHeight }}
+        >
+          <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-gray-400 border-b border-gray-100 bg-gray-50">
+            Opciones oficiales · {options.length}
+          </div>
+          {options.map((o) => {
+            const hasPack = !!o.pack_quantity && o.pack_quantity > 0;
+            // V2.1 — preferir pack_unit_symbol (FK catalog_units) sobre pack_size_label (legacy).
+            const formatLabel = o.pack_unit_symbol
+              ? (hasPack ? `${o.pack_unit_symbol} × ${o.pack_quantity}` : o.pack_unit_symbol)
+              : o.pack_size_label;
+            return (
+              <button
+                key={o.id}
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  onPickOption(o);
+                  setOpen(false);
+                }}
+                className="w-full text-left px-3 py-1.5 text-xs hover:bg-emerald-50 border-b border-gray-50 last:border-0"
+              >
+                <div>
+                  <span className="font-medium text-gray-800">{o.brand ?? 'Sin marca'}</span>
+                  <span className="text-gray-500"> · {o.supplier_name ?? 'Sin proveedor'}</span>
+                  {formatLabel && (
+                    <span className="text-violet-700"> · {formatLabel}</span>
+                  )}
+                </div>
+                <div className="font-mono text-[11px] text-gray-700 mt-0.5">
+                  $ {fmtArs(o.net_price_ars)}
+                  {o.currency === 'USD' && (
+                    <span className="text-[10px] text-gray-400"> (USD {fmtArs(o.net_price)})</span>
+                  )}
+                  {hasPack && (
+                    <span className="text-[10px] text-emerald-700 ml-2">
+                      ≈ $ {fmtArs(o.per_base_ars)}/unidad base
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+}
 
 const TABLE_HEADERS = [
   'Código / Familia',
@@ -149,6 +583,7 @@ export default function SubcategoryComputeSection({
   onItemDiscardDraft,
   onItemDismissError,
   onVariosChanged,
+  allRevisionItems,
 }: {
   subcategoryKey: string;
   subcategoryLabel: string;
@@ -177,12 +612,22 @@ export default function SubcategoryComputeSection({
   onItemDiscardDraft: (tempId: string) => void;
   onItemDismissError: (itemId: string) => void;
   onVariosChanged: (sectionId: string, pct: number) => void;
+  /** Todos los ítems de la revisión (cross-typology) para lookup de marca/precio provisional. */
+  allRevisionItems?: ManualItemRow[];
 }) {
   const editFormId = useId();
   const [open, setOpen]           = useState(false);
   const [error, setError]         = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
+  // V1.2.4 — estado controlado para marca/precio + supplier_price_id en modo
+  // edición. Permite que el selector de opciones oficiales actualice los
+  // inputs y propague supplier_price_id al submit del form de edición.
+  const [editBrand,            setEditBrand]            = useState('');
+  const [editPrice,            setEditPrice]            = useState('');
+  const [editSupplierPriceId,  setEditSupplierPriceId]  = useState<string | null>(null);
+  // V2.3 — unit controlled para que el selector de formato pueda actualizarla.
+  const [editUnit,             setEditUnit]             = useState('');
 
   // ── Estado fila unificada de carga ─────────────────────────────────────────
   // rowFamId === '' → modo Manual; rowFamId !== '' → familia del catálogo elegida
@@ -195,26 +640,70 @@ export default function SubcategoryComputeSection({
   const [rowQty,        setRowQty]        = useState('1');
   const [rowPrice,      setRowPrice]      = useState('');
   const [rowNotes,      setRowNotes]      = useState('');
+  // V1.2.4 — supplier_price_id pinneado por la selección oficial actual
+  // (null = manual/sin pick). Se actualiza al elegir opción y se limpia
+  // si el usuario tipea manualmente sobre marca/precio.
+  const [rowSupplierPriceId, setRowSupplierPriceId] = useState<string | null>(null);
+  // V2.6 — última opción oficial que el usuario aplicó (auto o pick explícito).
+  // NO se limpia al tipear manual (sí rowSupplierPriceId). Sirve para que el
+  // submit detecte "el usuario partió de un oficial y se desvió" → derivar.
+  const [rowLastOfficialPickId, setRowLastOfficialPickId] = useState<string | null>(null);
   // Búsqueda textual tolerante dentro de la familia activa (Varios u otra).
   // Se limpia al cambiar de familia. Vacío = mostrar todo (orden natural).
   const [rowItemFilter, setRowItemFilter] = useState('');
   const [rowComboOpen,  setRowComboOpen]  = useState(false);
   const comboAnchorRef = useRef<HTMLDivElement>(null);
-  const [comboRect,     setComboRect]     = useState<DOMRect | null>(null);
+  // V1.2.2 — auto-flip arriba/abajo + max-height ajustada al viewport.
+  // Antes el dropdown abría siempre hacia abajo y quedaba tapado por la barra
+  // de Windows cuando el input estaba cerca del borde inferior. Ahora elegimos
+  // el lado con más espacio y limitamos la altura al espacio disponible.
+  type ComboPos = {
+    placement: 'below' | 'above';
+    top: number; left: number; width: number; maxHeight: number;
+  };
+  const [comboPos,      setComboPos]      = useState<ComboPos | null>(null);
+
+  const computeComboPos = useCallback((): ComboPos | null => {
+    const el = comboAnchorRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    // Si el anchor salió del viewport, no hay posición válida.
+    if (rect.bottom < 0 || rect.top > window.innerHeight) return null;
+
+    const desired   = 208;  // max-h-52 original (~13rem)
+    const safeMargin = 8;   // gap mínimo al borde del viewport
+    const spaceBelow = window.innerHeight - rect.bottom - safeMargin;
+    const spaceAbove = rect.top - safeMargin;
+
+    // Preferimos abajo si entra. Si no, abrimos arriba si hay más espacio ahí.
+    // Si ninguno alcanza, abrimos en el lado más grande con altura cap.
+    if (spaceBelow >= desired || spaceBelow >= spaceAbove) {
+      return {
+        placement: 'below',
+        top:       rect.bottom + 2,
+        left:      rect.left,
+        width:     rect.width,
+        maxHeight: Math.max(80, Math.min(desired, spaceBelow)),
+      };
+    }
+    const maxHeight = Math.max(80, Math.min(desired, spaceAbove));
+    return {
+      placement: 'above',
+      top:       rect.top - maxHeight - 2,
+      left:      rect.left,
+      width:     rect.width,
+      maxHeight,
+    };
+  }, []);
 
   // Recalcula posición del dropdown en scroll/resize mientras está abierto.
   // Cierra si el anchor sale del viewport. Listeners pasivos → sin impacto en perf.
   useEffect(() => {
     if (!rowComboOpen) return;
     function update() {
-      const el = comboAnchorRef.current;
-      if (!el) { setRowComboOpen(false); return; }
-      const rect = el.getBoundingClientRect();
-      if (rect.bottom < 0 || rect.top > window.innerHeight) {
-        setRowComboOpen(false);
-        return;
-      }
-      setComboRect(rect);
+      const p = computeComboPos();
+      if (!p) { setRowComboOpen(false); return; }
+      setComboPos(p);
     }
     window.addEventListener('scroll', update, { capture: true, passive: true });
     window.addEventListener('resize', update,  { passive: true });
@@ -222,7 +711,7 @@ export default function SubcategoryComputeSection({
       window.removeEventListener('scroll', update, { capture: true });
       window.removeEventListener('resize', update);
     };
-  }, [rowComboOpen]);
+  }, [rowComboOpen, computeComboPos]);
 
   // ── Handlers fila unificada ────────────────────────────────────────────────
 
@@ -237,6 +726,8 @@ export default function SubcategoryComputeSection({
     setRowBrand('');
     setRowUnit('');
     setRowPrice('');
+    setRowSupplierPriceId(null);
+    setRowLastOfficialPickId(null);
   }
 
   function handleItemChange(newItemId: string) {
@@ -245,11 +736,43 @@ export default function SubcategoryComputeSection({
     const item = catalogData?.items.find((i) => i.id === newItemId);
     if (!item) return;
     setRowDesc(item.designation);
-    const bp = catalogData?.bestPrices[newItemId];
-    setRowBrand(bp?.brand ?? '');
     setRowUnit(item.unit_id ? (catalogData?.unitMap[item.unit_id] ?? '') : '');
-    const ars = comparableArs(bp);
-    setRowPrice(ars !== null ? String(Math.round(ars)) : '');
+
+    // V1.2.4 — preferir opciones oficiales explícitas: default cheapest absoluto.
+    // V2.5 — el precio guardado depende de la unidad de la fila: si la fila
+    // está en unidad base, per_base_ars; si está en pack, net_price_ars.
+    const options = catalogData?.officialOptionsByCatalogId?.[newItemId] ?? [];
+    if (options.length > 0) {
+      const cheapest = options[0]; // V2.2 sort: base-unit-variants primero, luego ASC
+      const baseSym = item.unit_id ? (catalogData?.unitMap[item.unit_id] ?? null) : null;
+      const targetUnit = baseSym ?? '';  // default rowUnit ya está en base
+      setRowBrand(cheapest.brand ?? '');
+      setRowPrice(String(Math.round(priceForRowUnit(cheapest, targetUnit, baseSym))));
+      setRowSupplierPriceId(cheapest.id);
+      setRowLastOfficialPickId(cheapest.id);
+      return;
+    }
+
+    // Fallback (sin oficiales): bestPrices (manual_ot) o ítem provisional cross-typology.
+    const bp = catalogData?.bestPrices[newItemId];
+    const officialArs = comparableArs(bp);
+    const needsRef = !bp || bp.brand == null || officialArs === null;
+    const refItem = needsRef
+      ? (allRevisionItems?.find(
+          (ri) => ri.catalog_item_id === newItemId && (ri.brand || ri.unit_price != null),
+        ) ?? null)
+      : null;
+    setRowBrand(bp?.brand ?? refItem?.brand ?? '');
+    setRowPrice(
+      officialArs !== null
+        ? String(Math.round(officialArs))
+        : refItem?.unit_price != null
+          ? String(refItem.unit_price)
+          : '',
+    );
+    // bp puede ser un manual_ot — NO es oficial pick, queda null.
+    setRowSupplierPriceId(null);
+    setRowLastOfficialPickId(null);
   }
 
   function resetRow() {
@@ -257,6 +780,8 @@ export default function SubcategoryComputeSection({
     setRowDesc(''); setRowBrand(''); setRowUnit('');
     setRowQty('1'); setRowPrice(''); setRowNotes('');
     setRowItemFilter(''); setRowComboOpen(false);
+    setRowSupplierPriceId(null);
+    setRowLastOfficialPickId(null);
   }
 
   // ── handleUnifiedAdd: 100% local-first ─────────────────────────────────
@@ -274,9 +799,14 @@ export default function SubcategoryComputeSection({
       if (!rowItemId) { setError('Seleccioná un ítem o elegí "— Manual —"'); return; }
       const item = catalogData?.items.find((i) => i.id === rowItemId);
       if (!item) { setError('Ítem no encontrado'); return; }
-      const bp = catalogData?.bestPrices[rowItemId];
       const qtyNum = parseFloat((rowQty || '1').replace(',', '.'));
       const priceNum = rowPrice === '' ? null : parseFloat(rowPrice.replace(',', '.'));
+      // V2.6 — detección de derivación al crear:
+      // si el usuario partió de una opción oficial (rowLastOfficialPickId set)
+      // pero ahora no hay pin (rowSupplierPriceId null), significa que tipeó
+      // algo manual sobre marca/unidad/precio. Se trata como variante derivada
+      // (mismo modelo que V1.2.1 en updateBudgetItem).
+      const isDerived = !rowSupplierPriceId && !!rowLastOfficialPickId;
       fields = {
         free_description: rowDesc || item.designation,
         family_code:       rowFamilyCode || null,
@@ -285,8 +815,12 @@ export default function SubcategoryComputeSection({
         quantity_base:     Number.isFinite(qtyNum) ? qtyNum : 0,
         unit_price:        priceNum != null && Number.isFinite(priceNum) ? priceNum : null,
         notes:             rowNotes || null,
-        catalog_item_id:   item.id,
-        supplier_price_id: bp?.id ?? null,
+        // Si es derivada: catalog_item_id null + derived_from_*.
+        // Si no: linkea normalmente al catálogo con su supplier_price_id (o null si no hay).
+        catalog_item_id:                  isDerived ? null         : item.id,
+        supplier_price_id:                isDerived ? null         : rowSupplierPriceId,
+        derived_from_catalog_item_id:     isDerived ? item.id      : null,
+        derived_from_supplier_price_id:   isDerived ? rowLastOfficialPickId : null,
       };
     } else {
       // Modo manual
@@ -335,6 +869,40 @@ export default function SubcategoryComputeSection({
   const rowSelItem = catalogData?.items.find((i) => i.id === rowItemId) ?? null;
   const rowBpData  = rowSelItem ? catalogData?.bestPrices[rowSelItem.id] : undefined;
   const rowStatus  = calcPriceStatus(rowBpData);
+
+  // V2.3 — formatos oficiales disponibles para el ítem seleccionado (load row).
+  // Mostramos chevron en Unidad solo si hay >1. Mostramos chevron en Marca solo
+  // si hay >1 opción del formato seleccionado.
+  const rowAllOptions = rowItemId
+    ? (catalogData?.officialOptionsByCatalogId?.[rowItemId] ?? [])
+    : [];
+  const rowBaseUnitSymbol = rowSelItem?.unit_id
+    ? (catalogData?.unitMap[rowSelItem.unit_id] ?? null)
+    : null;
+  const rowBaseUnitId = rowSelItem?.unit_id ?? null;
+  const rowAvailableFormats = extractFormats(rowAllOptions, rowBaseUnitSymbol, rowBaseUnitId);
+  // Opciones de marca filtradas por la unidad actual (rowUnit).
+  // Si rowUnit no matchea ningún formato oficial → array vacío (modo manual).
+  const rowBrandOptionsForUnit = rowAllOptions.filter((o) =>
+    optionMatchesUnitSymbol(o, rowUnit, rowBaseUnitSymbol),
+  );
+
+  function handleRowPickFormat(f: FormatOption) {
+    setRowUnit(f.unitSymbol);
+    // Auto-pickear el menor precio de ESE formato.
+    const candidates = rowAllOptions.filter((o) => optionMatchesFormat(o, f, rowBaseUnitId));
+    if (candidates.length === 0) {
+      setRowSupplierPriceId(null);
+      return;
+    }
+    const cheap = candidates[0];
+    setRowBrand(cheap.brand ?? '');
+    // V2.5 — si el formato elegido es pack (no base), el unit_price del row
+    // es el precio del PACK, no el equivalente per-base.
+    setRowPrice(String(Math.round(priceForRowUnit(cheap, f.unitSymbol, rowBaseUnitSymbol))));
+    setRowSupplierPriceId(cheap.id);
+    setRowLastOfficialPickId(cheap.id);
+  }
 
   const totalMultiplier = levelMultiplier * typologyMultiplier;
 
@@ -399,6 +967,10 @@ export default function SubcategoryComputeSection({
       quantity_base:    Number.isFinite(qtyNum) ? qtyNum : 0,
       unit_price:       priceNum != null && Number.isFinite(priceNum) ? priceNum : null,
       notes:            ((fd.get('notes')       as string) ?? '').trim() || null,
+      // V1.2.4 — supplier_price_id: opción oficial pinneada (o null si manual).
+      // El server valida; si está vacío y criticalChanged sobre un oficial,
+      // dispara derivación de V1.2.1.
+      supplier_price_id: editSupplierPriceId,
     };
     onItemEdit(editingId, patch);
     setEditingId(null);
@@ -481,18 +1053,88 @@ export default function SubcategoryComputeSection({
                               className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400" />
                           </td>
                           <td className="px-2 py-1.5">
-                            <input form={editFormId} name="unit_symbol" type="text" maxLength={20}
-                              defaultValue={item.unit_symbol ?? ''}
-                              className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400" />
+                            {/* V2.3 — selector inline de unidad/formato oficial. */}
+                            {(() => {
+                              const editAllOptions = item.catalog_item_id
+                                ? (catalogData?.officialOptionsByCatalogId?.[item.catalog_item_id] ?? [])
+                                : [];
+                              const editBaseUnitSymbol = item.catalog_item_id
+                                ? (catalogData?.items.find((ci) => ci.id === item.catalog_item_id)?.unit_id
+                                    ? (catalogData?.unitMap[catalogData.items.find((ci) => ci.id === item.catalog_item_id)!.unit_id!] ?? null)
+                                    : null)
+                                : null;
+                              const editBaseUnitId = item.catalog_item_id
+                                ? (catalogData?.items.find((ci) => ci.id === item.catalog_item_id)?.unit_id ?? null)
+                                : null;
+                              const editFormats = extractFormats(editAllOptions, editBaseUnitSymbol, editBaseUnitId);
+                              return (
+                                <UnitSelectorInline
+                                  value={editUnit}
+                                  onManualChange={(v) => {
+                                    setEditUnit(v);
+                                    if (editSupplierPriceId) setEditSupplierPriceId(null);
+                                  }}
+                                  formats={editFormats}
+                                  onPickFormat={(f) => {
+                                    setEditUnit(f.unitSymbol);
+                                    const candidates = editAllOptions.filter((o) => optionMatchesFormat(o, f, editBaseUnitId));
+                                    if (candidates.length > 0) {
+                                      const cheap = candidates[0];
+                                      setEditBrand(cheap.brand ?? '');
+                                      // V2.5 — precio según unidad elegida.
+                                      setEditPrice(String(Math.round(priceForRowUnit(cheap, f.unitSymbol, editBaseUnitSymbol))));
+                                      setEditSupplierPriceId(cheap.id);
+                                    } else {
+                                      setEditSupplierPriceId(null);
+                                    }
+                                  }}
+                                  form={editFormId}
+                                  name="unit_symbol"
+                                />
+                              );
+                            })()}
                           </td>
                           <td className="px-2 py-1.5">
-                            <input form={editFormId} name="brand" type="text" maxLength={100}
-                              defaultValue={item.brand ?? ''}
-                              className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400" />
+                            {/* V2.3 — marca filtrada al formato/unidad actual. */}
+                            {(() => {
+                              const editAllOptions = item.catalog_item_id
+                                ? (catalogData?.officialOptionsByCatalogId?.[item.catalog_item_id] ?? [])
+                                : [];
+                              const editBaseUnitSymbol = item.catalog_item_id
+                                ? (catalogData?.items.find((ci) => ci.id === item.catalog_item_id)?.unit_id
+                                    ? (catalogData?.unitMap[catalogData.items.find((ci) => ci.id === item.catalog_item_id)!.unit_id!] ?? null)
+                                    : null)
+                                : null;
+                              const editBrandOptions = editAllOptions.filter((o) =>
+                                optionMatchesUnitSymbol(o, editUnit, editBaseUnitSymbol),
+                              );
+                              return (
+                                <BrandSelectorInline
+                                  value={editBrand}
+                                  onManualChange={(v) => {
+                                    setEditBrand(v);
+                                    if (editSupplierPriceId) setEditSupplierPriceId(null);
+                                  }}
+                                  options={editBrandOptions}
+                                  onPickOption={(o) => {
+                                    setEditBrand(o.brand ?? '');
+                                    // V2.5 — precio según editUnit vs pack del oficial.
+                                    setEditPrice(String(Math.round(priceForRowUnit(o, editUnit, editBaseUnitSymbol))));
+                                    setEditSupplierPriceId(o.id);
+                                  }}
+                                  form={editFormId}
+                                  name="brand"
+                                />
+                              );
+                            })()}
                           </td>
                           <td className="px-2 py-1.5 text-right">
                             <input form={editFormId} name="unit_price" type="text" inputMode="decimal"
-                              defaultValue={item.unit_price != null ? String(item.unit_price) : ''}
+                              value={editPrice}
+                              onChange={(e) => {
+                                setEditPrice(e.target.value);
+                                if (editSupplierPriceId) setEditSupplierPriceId(null);
+                              }}
                               placeholder="—"
                               className="w-28 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400" />
                           </td>
@@ -547,8 +1189,32 @@ export default function SubcategoryComputeSection({
                         </td>
                         <td className="px-3 py-2 text-gray-700">{item.unit_symbol || '—'}</td>
                         <td className="px-3 py-2 text-gray-700">{item.brand || '—'}</td>
-                        <td className="px-3 py-2 text-right text-gray-700 whitespace-nowrap">
-                          {fmtPesos(item.unit_price)}
+                        <td className="px-3 py-2 text-right whitespace-nowrap">
+                          {(() => {
+                            // Sutilizar precio si no es oficial: gris suave + punto ámbar.
+                            // Detalle completo del estado vive en el panel "Análisis".
+                            const bp = item.catalog_item_id
+                              ? catalogData?.bestPrices[item.catalog_item_id]
+                              : undefined;
+                            const isOfficial = bp && (bp.source ?? 'oficial') === 'oficial';
+                            const hasPrice = item.unit_price != null;
+                            const cls = !hasPrice
+                              ? 'text-gray-400'
+                              : isOfficial
+                                ? 'text-gray-700'
+                                : 'text-gray-500 italic';
+                            return (
+                              <span className={`${cls} inline-flex items-center gap-1`}>
+                                {fmtPesos(item.unit_price)}
+                                {hasPrice && !isOfficial && (
+                                  <span
+                                    title="Precio no oficial — ver Análisis de revisión"
+                                    className="inline-block h-1.5 w-1.5 rounded-full bg-amber-400"
+                                  />
+                                )}
+                              </span>
+                            );
+                          })()}
                         </td>
                         <td className="px-3 py-2 text-right font-medium text-gray-900 whitespace-nowrap">
                           {item.unit_price == null ? '—' : fmtPesos(itemBase)}
@@ -581,7 +1247,17 @@ export default function SubcategoryComputeSection({
                           ) : !locked ? (
                             <div className="flex gap-2">
                               <button type="button"
-                                onClick={() => { setEditingId(item.id); setEditError(null); }}
+                                onClick={() => {
+                                  setEditingId(item.id);
+                                  setEditError(null);
+                                  // V1.2.4 — estado controlado para selector de
+                                  // marca/precio + pin actual.
+                                  // V2.3 — también unit (controlled).
+                                  setEditBrand(item.brand ?? '');
+                                  setEditPrice(item.unit_price != null ? String(item.unit_price) : '');
+                                  setEditUnit(item.unit_symbol ?? '');
+                                  setEditSupplierPriceId(item.supplier_price_id ?? null);
+                                }}
                                 className="text-[10px] text-gray-400 hover:text-gray-700 transition-colors">
                                 Editar
                               </button>
@@ -677,17 +1353,36 @@ export default function SubcategoryComputeSection({
                               : (rowItemId ? (catalogData.items.find((i) => i.id === rowItemId)?.designation ?? '') : '')}
                             onChange={(e) => { setRowItemFilter(e.target.value); if (!rowComboOpen) setRowComboOpen(true); }}
                             onFocus={() => {
-                              if (comboAnchorRef.current) setComboRect(comboAnchorRef.current.getBoundingClientRect());
+                              // Calcular posición ANTES de abrir para evitar flash
+                              // en el primer render. El useEffect mantiene la posición
+                              // al hacer scroll/resize.
+                              const p = computeComboPos();
+                              if (p) setComboPos(p);
                               setRowComboOpen(true);
+                            }}
+                            onClick={() => {
+                              // V1.2.3 — si el input ya tiene foco (post-selección),
+                              // un click no dispara onFocus → el dropdown no reabre.
+                              // Reabrimos explícitamente desde click también.
+                              if (!rowComboOpen) {
+                                const p = computeComboPos();
+                                if (p) setComboPos(p);
+                                setRowComboOpen(true);
+                              }
                             }}
                             onBlur={() => setTimeout(() => setRowComboOpen(false), 150)}
                             placeholder="Buscar ítem…"
                             className={IN_S}
                           />
-                          {rowComboOpen && comboRect && createPortal(
+                          {rowComboOpen && comboPos && createPortal(
                             <div
-                              className="fixed z-[9999] max-h-52 overflow-y-auto rounded border border-gray-200 bg-white shadow-lg"
-                              style={{ top: comboRect.bottom + 2, left: comboRect.left, width: comboRect.width }}
+                              className="fixed z-[9999] overflow-y-auto rounded border border-gray-200 bg-white shadow-lg"
+                              style={{
+                                top:       comboPos.top,
+                                left:      comboPos.left,
+                                width:     comboPos.width,
+                                maxHeight: comboPos.maxHeight,
+                              }}
                             >
                               {rowFilteredItems.length === 0 ? (
                                 <div className="px-3 py-2 text-[11px] text-gray-400 italic">Sin coincidencias</div>
@@ -733,25 +1428,39 @@ export default function SubcategoryComputeSection({
                       />
                     </td>
 
-                    {/* Unidad */}
+                    {/* Unidad — V2.3: selector inline con formatos oficiales del ítem. */}
                     <td className="px-2 py-1.5">
-                      <input
+                      <UnitSelectorInline
                         value={rowUnit}
-                        onChange={(e) => setRowUnit(e.target.value)}
-                        maxLength={20}
-                        placeholder="m, u…"
-                        className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
+                        onManualChange={(v) => {
+                          setRowUnit(v);
+                          // Tipeo manual de unidad → rompe pin oficial.
+                          if (rowSupplierPriceId) setRowSupplierPriceId(null);
+                        }}
+                        formats={rowAvailableFormats}
+                        onPickFormat={handleRowPickFormat}
                       />
                     </td>
 
-                    {/* Marca */}
+                    {/* Marca — V2.3: filtrada al formato/unidad seleccionada. */}
                     <td className="px-2 py-1.5">
-                      <input
+                      <BrandSelectorInline
                         value={rowBrand}
-                        onChange={(e) => setRowBrand(e.target.value)}
-                        maxLength={100}
-                        placeholder="—"
-                        className={IN_S}
+                        onManualChange={(v) => {
+                          setRowBrand(v);
+                          // V1.2.4 — tipeo manual rompe el pin oficial.
+                          if (rowSupplierPriceId) setRowSupplierPriceId(null);
+                        }}
+                        options={rowBrandOptionsForUnit}
+                        onPickOption={(o) => {
+                          setRowBrand(o.brand ?? '');
+                          // V2.5 — precio según la unidad de la fila: si rowUnit
+                          // coincide con el pack del oficial, usar net_price_ars
+                          // (precio del pack); si está en base, per_base_ars.
+                          setRowPrice(String(Math.round(priceForRowUnit(o, rowUnit, rowBaseUnitSymbol))));
+                          setRowSupplierPriceId(o.id);
+                          setRowLastOfficialPickId(o.id);
+                        }}
                       />
                     </td>
 
@@ -761,7 +1470,11 @@ export default function SubcategoryComputeSection({
                         type="text"
                         inputMode="decimal"
                         value={rowPrice}
-                        onChange={(e) => setRowPrice(e.target.value)}
+                        onChange={(e) => {
+                          setRowPrice(e.target.value);
+                          // V1.2.4 — tipeo manual de precio rompe el pin oficial.
+                          if (rowSupplierPriceId) setRowSupplierPriceId(null);
+                        }}
                         placeholder="0.00"
                         className="w-28 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400"
                       />

@@ -55,6 +55,7 @@ export default async function RevisionComputePage({
     { data: catalogItemsRaw },
     { data: unitsRaw },
     { data: bestPricesRaw },
+    { data: suppliersRaw },
     { data: subFamiliesRaw },
     { data: subcatsRaw },
   ] = await Promise.all([
@@ -103,12 +104,21 @@ export default async function RevisionComputePage({
       .from('catalog_units')
       .select('id, symbol')
       .eq('organization_id', orgId),
+    // Precios para autocomplete OT (V1.2.4 — expandido):
+    //   · todos los oficiales activos → bestPrices (winner) + officialOptions
+    //     (lista por catalog_item para que OT elija marca/proveedor/precio).
+    //   · source='manual_ot' activos → fallback cuando aún no hay oficial.
     supabase
       .from('supplier_prices')
-      .select('id, catalog_item_id, net_price, brand, currency, usd_rate, price_date')
+      .select('id, catalog_item_id, supplier_id, brand, unit_price, discount_pct, net_price, currency, usd_rate, price_date, source, is_min_price, pack_size_label, pack_quantity, pack_unit_id')
       .eq('organization_id', orgId)
-      .eq('is_min_price', true)
-      .eq('active', true),
+      .eq('active', true)
+      .or('source.eq.oficial,source.eq.manual_ot'),
+    // V1.2.4 — suppliers para mostrar nombre en selector de opciones oficiales.
+    supabase
+      .from('suppliers')
+      .select('id, name')
+      .eq('organization_id', orgId),
     // Junction familia↔subcategoría — necesaria para listar familias por categoría
     // sin depender de la presencia de ítems (regresión: familias sin ítems no aparecían).
     supabase
@@ -143,18 +153,35 @@ export default async function RevisionComputePage({
     lvl.budget_typologies?.sort((a, b) => a.display_order - b.display_order);
   });
 
-  // Items manuales para todas las tipologías de la revisión
+  // Items manuales + solicitudes existentes para esta revisión (para detección de duplicados en Panel)
   const typologyIds = levels.flatMap((l) => l.budget_typologies.map((t) => t.id));
   let items: ManualItemRow[] = [];
+  let existingRequests: { id: string; status: string }[] = [];
+  let existingRequestItems: { id: string; request_id: string; budget_item_id: string | null; status: string }[] = [];
   if (typologyIds.length > 0) {
-    const { data: itemsRaw } = await supabase
-      .from('budget_items')
-      .select(
-        'id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, display_order, catalog_item_id'
-      )
-      .in('typology_id', typologyIds)
-      .order('display_order', { ascending: true });
+    const [{ data: itemsRaw }, { data: reqRaw }] = await Promise.all([
+      supabase
+        .from('budget_items')
+        .select(
+          'id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, display_order, catalog_item_id, derived_from_catalog_item_id, derived_from_supplier_price_id, supplier_price_id'
+        )
+        .in('typology_id', typologyIds)
+        .order('display_order', { ascending: true }),
+      supabase
+        .from('price_review_requests')
+        .select('id, status')
+        .eq('organization_id', orgId)
+        .eq('revision_id', revisionId),
+    ]);
     items = (itemsRaw as ManualItemRow[] | null) ?? [];
+    existingRequests = (reqRaw ?? []) as typeof existingRequests;
+    if (existingRequests.length > 0) {
+      const { data: riRaw } = await supabase
+        .from('price_request_items')
+        .select('id, request_id, budget_item_id, status')
+        .in('request_id', existingRequests.map((r) => r.id));
+      existingRequestItems = (riRaw ?? []) as typeof existingRequestItems;
+    }
   }
   t.lap(`budget_items(${items.length})`);
 
@@ -216,12 +243,115 @@ export default async function RevisionComputePage({
     unitMap[u.id] = u.symbol;
   }
 
+  // Index de precios para autocomplete: por catalog_item_id, preferimos
+  // oficial (is_min_price=true) sobre manual_ot. Si solo hay manual_ot,
+  // queda como fallback con source='manual_ot' para que el cliente lo marque
+  // como "No validado".
   const bestPrices: CatalogData['bestPrices'] = {};
-  for (const p of (bestPricesRaw ?? []) as {
-    id: string; catalog_item_id: string; net_price: number | null;
-    brand: string | null; currency: string; usd_rate: number | null; price_date: string;
-  }[]) {
-    if (p.catalog_item_id) bestPrices[p.catalog_item_id] = p;
+  type RawPrice = {
+    id: string; catalog_item_id: string;
+    supplier_id: string | null; brand: string | null;
+    unit_price: number | null; discount_pct: number | null;
+    net_price: number | null; currency: string; usd_rate: number | null;
+    price_date: string; source: string | null; is_min_price: boolean | null;
+    pack_size_label: string | null; pack_quantity: number | null;
+    pack_unit_id: string | null;
+  };
+  for (const p of (bestPricesRaw ?? []) as RawPrice[]) {
+    if (!p.catalog_item_id) continue;
+    const existing = bestPrices[p.catalog_item_id];
+    const isOficialWinner = !!p.is_min_price; // post-mig 020 ⇒ siempre source='oficial'
+    // Reemplazamos solo si:
+    //   · no había nada, OR
+    //   · el nuevo es oficial (is_min_price=true) y el existente no.
+    if (!existing || isOficialWinner) {
+      bestPrices[p.catalog_item_id] = {
+        id: p.id,
+        net_price: p.net_price,
+        brand: p.brand,
+        currency: p.currency,
+        usd_rate: p.usd_rate,
+        price_date: p.price_date,
+        source: (p.source ?? 'oficial') as 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido',
+      };
+    }
+  }
+
+  // V1.2.4 — Opciones oficiales por catalog_item_id.
+  // Permite que OT elija entre marcas/proveedores/precios oficiales activos
+  // del mismo catalog_item sin caer en derivación falsa. Solo oficiales:
+  // manual_ot no es opción válida (no garantizada por Compras).
+  const suppliersMap: Record<string, string> = {};
+  for (const s of (suppliersRaw ?? []) as Array<{ id: string; name: string }>) {
+    suppliersMap[s.id] = s.name;
+  }
+  const officialOptionsByCatalogId: CatalogData['officialOptionsByCatalogId'] = {};
+  for (const p of (bestPricesRaw ?? []) as RawPrice[]) {
+    if (p.source !== 'oficial') continue;
+    if (!p.catalog_item_id) continue;
+    const net = Number(p.net_price ?? 0);
+    const netArs = p.currency === 'USD' && p.usd_rate
+      ? net * Number(p.usd_rate)
+      : net;
+    const packQty = p.pack_quantity != null ? Number(p.pack_quantity) : null;
+    // V2 base — precio por unidad BASE: si hay pack_quantity > 0, dividir;
+    // si no, es el mismo neto. Este es el valor que se pinea al budget_item.
+    const perBaseArs = packQty && packQty > 0 ? netArs / packQty : netArs;
+    // V2.1 — pack_unit_id (FK catalog_units) resuelto a símbolo para display.
+    // Fallback a pack_size_label si pack_unit_id no está set (legacy).
+    const packUnitSymbol = p.pack_unit_id ? (unitMap[p.pack_unit_id] ?? null) : null;
+    const opt = {
+      id:             p.id,
+      supplier_id:    p.supplier_id,
+      supplier_name:  p.supplier_id ? (suppliersMap[p.supplier_id] ?? null) : null,
+      brand:          p.brand,
+      unit_price:     Number(p.unit_price ?? 0),
+      discount_pct:   Number(p.discount_pct ?? 0),
+      net_price:      net,
+      currency:       p.currency,
+      usd_rate:       p.usd_rate != null ? Number(p.usd_rate) : null,
+      price_date:     p.price_date,
+      net_price_ars:  netArs,        // ABSOLUTO (precio del pack completo)
+      pack_size_label: p.pack_size_label,
+      pack_unit_id:    p.pack_unit_id,
+      pack_unit_symbol: packUnitSymbol,
+      pack_quantity:   packQty,
+      per_base_ars:   perBaseArs,    // precio por unidad base (para budget_items)
+    };
+    (officialOptionsByCatalogId[p.catalog_item_id] ??= []).push(opt);
+  }
+  // V2.2 — orden conservador, "base-unit-aware":
+  //   1. Variantes cuya unidad de venta == unidad BASE del ítem primero.
+  //   2. Dentro de cada tier, menor precio ABSOLUTO primero.
+  // El default operativo es siempre la variante en unidad base más barata.
+  // Otros formatos (rollo/bobina/caja) quedan listados pero no se autoeligen.
+  // La estrategia de volumen queda para Compras B.
+  type CatalogItemSlim = { id: string; unit_id: string | null };
+  const itemUnitMap: Record<string, string | null> = {};
+  for (const ci of (catalogItemsRaw ?? []) as CatalogItemSlim[]) {
+    itemUnitMap[ci.id] = ci.unit_id ?? null;
+  }
+  function isBaseUnitOption(
+    o: {
+      pack_quantity: number | null;
+      pack_unit_id?: string | null;
+      pack_size_label: string | null;
+    },
+    itemUnitId: string | null,
+  ): boolean {
+    if ((o.pack_quantity ?? 0) > 1) return false;
+    if (o.pack_unit_id) return o.pack_unit_id === itemUnitId;
+    if (o.pack_size_label && o.pack_size_label.trim() !== '') return false;
+    return true;
+  }
+  for (const [catalogId, opts] of Object.entries(officialOptionsByCatalogId)) {
+    const itemUnitId = itemUnitMap[catalogId] ?? null;
+    opts.sort((a, b) => {
+      const aBase = isBaseUnitOption(a, itemUnitId);
+      const bBase = isBaseUnitOption(b, itemUnitId);
+      if (aBase !== bBase) return aBase ? -1 : 1;
+      return a.net_price_ars - b.net_price_ars;
+    });
   }
 
   // Construir mapping family_id → categoryIds[] desde la junction
@@ -251,12 +381,39 @@ export default async function RevisionComputePage({
     };
   });
 
+  // V1.2.3 — supplier_price_id → source para resolver correctamente derivadas
+  // pinneadas vía cascada (budget_item.catalog_item_id=null pero
+  // supplier_price_id apunta a un oficial). Primero sembramos desde
+  // bestPricesRaw (ya cargado para autocomplete); luego, para pin ids que
+  // no entraron en esa query (ej: oficiales no-min), un fetch chico extra.
+  type SourceLite = 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido';
+  const pinnedSourceById: Record<string, SourceLite> = {};
+  for (const p of (bestPricesRaw ?? []) as Array<{ id: string; source: string | null }>) {
+    if (p.id) pinnedSourceById[p.id] = (p.source ?? 'oficial') as SourceLite;
+  }
+  const allPinIds = Array.from(new Set(
+    items.map((i) => i.supplier_price_id).filter((x): x is string => !!x),
+  ));
+  const missingPinIds = allPinIds.filter((id) => !(id in pinnedSourceById));
+  if (missingPinIds.length > 0) {
+    const { data: extraPins } = await supabase
+      .from('supplier_prices')
+      .select('id, source')
+      .eq('organization_id', orgId)
+      .in('id', missingPinIds);
+    for (const p of (extraPins ?? []) as Array<{ id: string; source: string | null }>) {
+      pinnedSourceById[p.id] = (p.source ?? 'oficial') as SourceLite;
+    }
+  }
+
   const catalogData: CatalogData = {
     categories: (categoriesRaw as CatalogData['categories'] | null) ?? [],
     families,
     items:      (catalogItemsRaw as CatalogData['items'] | null) ?? [],
     unitMap,
     bestPrices,
+    supplierPriceSourceById: pinnedSourceById,
+    officialOptionsByCatalogId,
   };
 
   t.end(`levels=${levels.length} typs=${typologyIds.length} items=${items.length}`);
@@ -278,6 +435,8 @@ export default async function RevisionComputePage({
       catalogData={catalogData}
       computeSections={computeSections}
       sectionsOrigin={sectionsOrigin}
+      existingRequests={existingRequests}
+      existingRequestItems={existingRequestItems}
     />
   );
 }

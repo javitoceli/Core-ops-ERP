@@ -6,6 +6,113 @@ import type { CostType } from '@/types';
 import { COST_TYPES } from '@/lib/constants';
 import { perfStart } from '@/lib/perf';
 
+// ── Helpers privados para promoción a Varios family ──────────────────────────
+
+/** UUID v4 regex — distingue subcategoryKeys nuevos (category UUID) de claves legacy. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Normalización conservadora para dedup de designaciones. */
+function normalizeDesignation(s: string): string {
+  return s.trim()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+/**
+ * Comparación conservadora de strings — trim + collapse spaces + lowercase.
+ * Usada en `criticalChanged` (V1.2.1) para evitar que cambios cosméticos
+ * (typo, espacio extra, mayúscula) disparen la derivación de un oficial.
+ */
+function normEq(a: string | null | undefined, b: string | null | undefined): boolean {
+  const na = (a ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const nb = (b ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return na === nb;
+}
+
+// ── syncManualOtPrice ─────────────────────────────────────────────────────
+// Sincroniza un supplier_price con source='manual_ot' para reflejar el precio
+// que OT cargó a mano. Idempotente: 1 manual_ot activo por catalog_item.
+// Si existe → update unit_price/brand/fecha. Si no → insert.
+// El supplier_id queda null y validated_at queda null hasta que Compras valide.
+//
+// Este precio NUNCA gana is_min_price (trigger filtra source='oficial' desde
+// migración 020). No contamina "mejor precio" del catálogo.
+//
+// No-blocking: errores acá no cancelan el guardado del budget_item.
+async function syncManualOtPrice(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  orgId: string,
+  catalogItemId: string,
+  budgetItemId: string,
+  unitPrice: number,
+  brand: string | null,
+  itemNotes: string | null,
+): Promise<string | null> {
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    const { data: existing } = await supabase
+      .from('supplier_prices')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('catalog_item_id', catalogItemId)
+      .eq('source', 'manual_ot')
+      .eq('active', true)
+      .maybeSingle();
+
+    if (existing) {
+      await supabase
+        .from('supplier_prices')
+        .update({
+          unit_price: unitPrice,
+          brand,
+          price_date: today,
+          discount_pct: 0,
+          // Copiamos la observación del budget_item para que Compras la vea
+          // en Pendientes (ej: "Debe ser Schneider por pliego").
+          notes: itemNotes,
+        })
+        .eq('id', existing.id);
+      // Re-vincular budget_item al manual_ot existente (idempotente).
+      await supabase
+        .from('budget_items')
+        .update({ supplier_price_id: existing.id })
+        .eq('id', budgetItemId);
+      return existing.id;
+    }
+
+    const { data: newPrice } = await supabase
+      .from('supplier_prices')
+      .insert({
+        organization_id: orgId,
+        catalog_item_id: catalogItemId,
+        supplier_id: null,
+        brand,
+        unit_price: unitPrice,
+        discount_pct: 0,
+        currency: 'ARS',
+        price_date: today,
+        source: 'manual_ot',
+        validated_at: null,
+        validated_by: null,
+        notes: itemNotes,
+      })
+      .select('id')
+      .single();
+    if (newPrice) {
+      await supabase
+        .from('budget_items')
+        .update({ supplier_price_id: newPrice.id })
+        .eq('id', budgetItemId);
+      return newPrice.id;
+    }
+  } catch {
+    /* no-blocking */
+  }
+  return null;
+}
+
 async function getOrgId(supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>, userId: string) {
   const { data } = await supabase
     .from('organization_members')
@@ -244,6 +351,10 @@ export async function createBudgetItem(
   const notes             = (formData.get('notes')             as string)?.trim() || null;
   const catalog_item_id   = (formData.get('catalog_item_id')   as string)?.trim() || null;
   const supplier_price_id = (formData.get('supplier_price_id') as string)?.trim() || null;
+  // V2.6 — derivación al crear: el cliente envía estos cuando detectó que
+  // el usuario auto-completó desde una opción oficial y luego tipeó manual.
+  const derived_from_catalog_item_id   = (formData.get('derived_from_catalog_item_id')   as string)?.trim() || null;
+  const derived_from_supplier_price_id = (formData.get('derived_from_supplier_price_id') as string)?.trim() || null;
 
   const quantity_base = parseFloat(formData.get('quantity_base') as string) || 0;
   const unit_price_raw = formData.get('unit_price') as string | null;
@@ -261,7 +372,7 @@ export async function createBudgetItem(
 
   // .select(...).single() devuelve la fila recién insertada para que el
   // cliente pueda hacer update local sin router.refresh().
-  const { data: row, error } = await supabase
+  const { data: insertedRow, error } = await supabase
     .from('budget_items')
     .insert({
       organization_id: orgId,
@@ -276,20 +387,141 @@ export async function createBudgetItem(
       notes,
       catalog_item_id,
       supplier_price_id,
+      derived_from_catalog_item_id,
+      derived_from_supplier_price_id,
       display_order: last !== null ? last.display_order + 1 : 0,
     })
-    .select('id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, display_order, catalog_item_id')
+    .select('id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, display_order, catalog_item_id, derived_from_catalog_item_id, derived_from_supplier_price_id, supplier_price_id')
     .single();
   t.lap('insert');
 
-  if (error) return { error: error.message };
+  if (error || !insertedRow) return { error: error?.message ?? 'No se pudo insertar el ítem' };
+
+  let row = insertedRow;
+
+  // ── Promover a Varios <categoría> ────────────────────────────────────────
+  // Solo para ítems manuales (catalog_item_id null) en secciones de la
+  // arquitectura nueva (subcategoryKey = UUID de catalog_category).
+  // No-blocking: cualquier fallo aquí no cancela el guardado del ítem.
+  type CatalogItemSlim = { id: string; designation: string; family_id: string | null; unit_id: string | null; category_id: string | null };
+  let newCatalogItem: CatalogItemSlim | null = null;
+
+  // V2.6 — derivados (catalog_item_id null + derived_from_catalog_item_id set)
+  // NO van a Varios: son variantes manuales de un oficial existente y tienen
+  // traza propia. Solo promovemos a Varios los ítems libres (sin link ni
+  // derivación).
+  if (!catalog_item_id && !derived_from_catalog_item_id && UUID_RE.test(subcategoryKey)) {
+    try {
+      // 1. Buscar familia Varios para esta categoría
+      const { data: variosFam } = await supabase
+        .from('catalog_families')
+        .select('id')
+        .eq('organization_id', orgId)
+        .eq('category_id', subcategoryKey)
+        .eq('kind', 'varios')
+        .maybeSingle();
+
+      if (variosFam) {
+        const normDesc = normalizeDesignation(free_description);
+
+        // 2. Resolver unit_id antes del dedup para poder incluirlo en la comparación
+        let unit_id_resolved: string | null = null;
+        if (unit_symbol) {
+          const { data: unitRow } = await supabase
+            .from('catalog_units')
+            .select('id')
+            .eq('organization_id', orgId)
+            .eq('symbol', unit_symbol)
+            .maybeSingle();
+          unit_id_resolved = unitRow?.id ?? null;
+        }
+
+        // 3. Buscar ítem existente: misma designación normalizada + misma unidad (si aplica).
+        // Dedup conservador: si el nuevo ítem tiene unidad, exige que coincida.
+        const { data: existingItems } = await supabase
+          .from('catalog_items')
+          .select('id, designation, family_id, unit_id, category_id')
+          .eq('organization_id', orgId)
+          .eq('family_id', variosFam.id);
+
+        const match = (existingItems ?? []).find((i) => {
+          const sameDesig = normalizeDesignation(i.designation) === normDesc;
+          const sameUnit  = unit_id_resolved ? i.unit_id === unit_id_resolved : true;
+          return sameDesig && sameUnit;
+        });
+
+        if (match) {
+          // Reutilizar: vincular budget_item al catalog_item existente
+          await supabase
+            .from('budget_items')
+            .update({ catalog_item_id: match.id })
+            .eq('id', row.id);
+          row = { ...row, catalog_item_id: match.id };
+          // No retornar como newCatalogItem — ya está en catalogData del loader
+        } else {
+          // 4. Resolver subcategory_id para la familia Varios
+          const { data: sf } = await supabase
+            .from('catalog_subcategory_families')
+            .select('subcategory_id')
+            .eq('family_id', variosFam.id)
+            .limit(1)
+            .maybeSingle();
+
+          if (sf?.subcategory_id) {
+            // 5. Crear catalog_item provisional en familia Varios
+            const { data: createdItem } = await supabase
+              .from('catalog_items')
+              .insert({
+                organization_id: orgId,
+                designation: free_description,
+                category_id: subcategoryKey,
+                family_id: variosFam.id,
+                subcategory_id: sf.subcategory_id,
+                unit_id: unit_id_resolved,
+                cost_type: 'material',
+                status: 'sin_precio',
+              })
+              .select('id, designation, family_id, unit_id, category_id')
+              .single();
+
+            if (createdItem) {
+              // 6. Vincular budget_item al nuevo catalog_item
+              await supabase
+                .from('budget_items')
+                .update({ catalog_item_id: createdItem.id })
+                .eq('id', row.id);
+              row = { ...row, catalog_item_id: createdItem.id };
+              newCatalogItem = createdItem;
+            }
+          }
+        }
+      }
+    } catch {
+      // No-blocking: la promoción a Varios no cancela el guardado del ítem.
+    }
+  }
+  t.lap('varios-promote');
+
+  // ── Sincronizar manual_ot supplier_price ──────────────────────────────────
+  // Si el ítem quedó vinculado a un catalog_item y OT cargó precio, reflejarlo
+  // como supplier_price source='manual_ot' (no validado, pendiente de Compras).
+  // notes (observación) viaja para que Compras vea restricciones técnicas
+  // (ej: "Debe ser Schneider por pliego").
+  // V1.2.4 — si el usuario eligió una opción oficial (supplier_price_id set),
+  // NO creamos manual_ot: el precio ya está validado por Compras.
+  if (row.catalog_item_id && unit_price != null && unit_price > 0 && !supplier_price_id) {
+    await syncManualOtPrice(
+      supabase, orgId, row.catalog_item_id, row.id, unit_price, brand, notes,
+    );
+  }
+  t.lap('manual-ot-price');
 
   // revalidatePath: invalida el cache del segmento para que la PRÓXIMA
   // visita server-side traiga datos frescos. NO dispara nada ahora — el
   // cliente ya recibe la fila y actualiza state local sin refresh.
   revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
   t.end();
-  return { success: true, row };
+  return { success: true, row, newCatalogItem: newCatalogItem ?? undefined };
 }
 
 export async function updateLevel(
@@ -386,7 +618,7 @@ export async function updateBudgetItem(
 
   const { data: item } = await supabase
     .from('budget_items')
-    .select('id')
+    .select('id, catalog_item_id, supplier_price_id, free_description, brand, unit_symbol, unit_price')
     .eq('id', itemId)
     .eq('organization_id', orgId)
     .maybeSingle();
@@ -404,17 +636,157 @@ export async function updateBudgetItem(
   const unit_price =
     unit_price_raw == null || unit_price_raw === '' ? null : parseFloat(unit_price_raw);
 
+  // ── Detección de modificación de oficial ─────────────────────────────────
+  // Regla 3 V1.2: si el ítem estaba vinculado a un catalog_item NO-Varios
+  // (oficial) y OT modifica designación / unidad / marca / precio, NO
+  // mutamos el catálogo: convertimos el budget_item en variante manual
+  // trazable (catalog_item_id ← null, derived_from_* ← origen).
+  type ItemSlim = {
+    id: string; catalog_item_id: string | null; supplier_price_id: string | null;
+    free_description: string | null; brand: string | null; unit_symbol: string | null;
+    unit_price: number | null;
+  };
+  const itemTyped = item as ItemSlim;
+  const linkedCatalogItemId = itemTyped.catalog_item_id;
+
+  let isOfficialKind = false;
+  if (linkedCatalogItemId) {
+    const { data: linkedFam } = await supabase
+      .from('catalog_items')
+      .select('family_id, catalog_families(kind)')
+      .eq('id', linkedCatalogItemId)
+      .maybeSingle();
+    type FamSlim = { catalog_families: { kind: string }[] | { kind: string } | null } | null;
+    const fam = (linkedFam as FamSlim)?.catalog_families;
+    const kind = Array.isArray(fam) ? fam[0]?.kind : fam?.kind;
+    isOfficialKind = kind === 'normal'; // Varios o sin family → no es oficial
+  }
+
+  // V1.2.1 — comparación conservadora: cambios cosméticos (typo, espacio,
+  // mayúscula) NO derivan. Para unit_price exigimos diferencia > 0.01 ARS.
+  const criticalChanged =
+    !normEq(itemTyped.free_description, free_description) ||
+    !normEq(itemTyped.brand, brand) ||
+    !normEq(itemTyped.unit_symbol, unit_symbol) ||
+    Math.abs(Number(itemTyped.unit_price ?? 0) - Number(unit_price ?? 0)) > 0.01;
+
+  // V1.2.4 — supplier_price_id: el cliente puede pinear una opción oficial.
+  //   · key ausente   → undefined → no cambiar (compat legacy).
+  //   · string vacío  → null      → limpiar pin (modo manual → derivar).
+  //   · string id     → validar contra DB: si es oficial activo del mismo
+  //                     catalog_item, es un "valid official pick" y SUPRIME
+  //                     la derivación aunque haya criticalChanged.
+  const supplierPriceIdRaw = formData.get('supplier_price_id');
+  let newSupplierPriceId: string | null | undefined;
+  if (supplierPriceIdRaw == null) {
+    newSupplierPriceId = undefined;
+  } else {
+    const v = String(supplierPriceIdRaw).trim();
+    newSupplierPriceId = v || null;
+  }
+
+  let validOfficialPick = false;
+  if (newSupplierPriceId && linkedCatalogItemId) {
+    const { data: sp } = await supabase
+      .from('supplier_prices')
+      .select('id, catalog_item_id, source, active')
+      .eq('id', newSupplierPriceId)
+      .eq('organization_id', orgId)
+      .maybeSingle();
+    validOfficialPick = !!sp
+      && sp.catalog_item_id === linkedCatalogItemId
+      && sp.source === 'oficial'
+      && sp.active === true;
+  }
+
+  // V1.2.4 — solo derivar si el cambio crítico NO se apoya en una opción
+  // oficial válida del mismo catalog_item. Elegir otra marca oficial = no
+  // es oficial modificado.
+  const shouldDerive = isOfficialKind && criticalChanged && !validOfficialPick;
+
+  const updatePayload: Record<string, unknown> = {
+    free_description, family_code, brand, unit_symbol, notes, quantity_base, unit_price,
+  };
+  if (shouldDerive) {
+    updatePayload.catalog_item_id = null;
+    updatePayload.derived_from_catalog_item_id = linkedCatalogItemId;
+    updatePayload.derived_from_supplier_price_id = itemTyped.supplier_price_id;
+    updatePayload.supplier_price_id = null;
+  } else if (newSupplierPriceId !== undefined) {
+    // El cliente declaró explícitamente un pin (válido o null). Aplicarlo.
+    updatePayload.supplier_price_id = newSupplierPriceId;
+  }
+
   const { data: row, error } = await supabase
     .from('budget_items')
-    .update({ free_description, family_code, brand, unit_symbol, notes, quantity_base, unit_price })
+    .update(updatePayload)
     .eq('id', itemId)
-    .select('id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, display_order, catalog_item_id')
+    .select('id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, display_order, catalog_item_id, derived_from_catalog_item_id, derived_from_supplier_price_id, supplier_price_id')
     .single();
 
   if (error) return { error: error.message };
 
+  // ── Actualizar catalog_item provisional si el ítem está vinculado a uno de Varios ──
+  // No-blocking: cualquier fallo aquí no cancela el guardado del budget_item.
+  type CatalogItemSlim = { id: string; designation: string; family_id: string | null; unit_id: string | null; category_id: string | null };
+  let updatedCatalogItem: CatalogItemSlim | null = null;
+
+  // Si convertimos a derivada, el linked oficial original ya NO se toca. La
+  // rama de Varios sigue funcionando para los manuales que ya estaban en Varios.
+  if (linkedCatalogItemId && !shouldDerive) {
+    try {
+      const { data: catItem } = await supabase
+        .from('catalog_items')
+        .select('id, family_id, category_id')
+        .eq('id', linkedCatalogItemId)
+        .maybeSingle();
+
+      if (catItem?.family_id) {
+        const { data: fam } = await supabase
+          .from('catalog_families')
+          .select('kind')
+          .eq('id', catItem.family_id)
+          .maybeSingle();
+
+        if (fam?.kind === 'varios') {
+          // Solo actualizamos ítems provisionales (kind='varios')
+          let unit_id_resolved: string | null = null;
+          if (unit_symbol) {
+            const { data: unitRow } = await supabase
+              .from('catalog_units')
+              .select('id')
+              .eq('organization_id', orgId)
+              .eq('symbol', unit_symbol)
+              .maybeSingle();
+            unit_id_resolved = unitRow?.id ?? null;
+          }
+          const { data: updated } = await supabase
+            .from('catalog_items')
+            .update({ designation: free_description, unit_id: unit_id_resolved })
+            .eq('id', linkedCatalogItemId)
+            .select('id, designation, family_id, unit_id, category_id')
+            .single();
+          if (updated) updatedCatalogItem = updated;
+        }
+      }
+    } catch { /* non-blocking */ }
+  }
+
+  // Sincronizar manual_ot supplier_price (mismo helper que createBudgetItem).
+  // Ojo: usamos el catalog_item_id POST-update — si convertimos a derivada,
+  // queda null y NO sincronizamos contra el oficial original (eso lo
+  // contaminaría con un manual_ot bajo el oficial).
+  // V1.2.4 — además, si el usuario eligió una opción oficial válida, NO
+  // creamos un manual_ot redundante: el precio ya está validado.
+  const postCatalogItemId = (row as { catalog_item_id: string | null }).catalog_item_id;
+  if (postCatalogItemId && unit_price != null && unit_price > 0 && !validOfficialPick) {
+    await syncManualOtPrice(
+      supabase, orgId, postCatalogItemId, itemId, unit_price, brand, notes,
+    );
+  }
+
   revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
-  return { success: true, row };
+  return { success: true, row, updatedCatalogItem: updatedCatalogItem ?? undefined };
 }
 
 export async function deleteBudgetItem(
@@ -495,4 +867,99 @@ export async function createTypology(
 
   revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
   return { success: true };
+}
+
+// ── createPriceReviewRequest (V1.2.1) ─────────────────────────────────────
+// Solicitud OT → Compras A. Delegado en RPC SQL transaccional (mig 026):
+//   · Atómico: header + items en una operación, sin huérfanos.
+//   · Guard: rechaza si la revisión está en estado locked.
+//   · Dedup: omite silenciosamente budget_items con request abierta previa
+//     en la MISMA revisión; si todo era dup, rollback + error claro.
+//   · Variante derivada: si OT seleccionó un ítem con catalog_item_id=null
+//     pero derived_from_catalog_item_id presente, viajamos el original como
+//     request_item.catalog_item_id (para que el trigger DB resuelva en
+//     cascada al llegar oficial), conservando derived_from_* informativo.
+//
+// Retorna { success, requestId, inserted, skipped } para que el cliente
+// avise al usuario cuántos ítems quedaron afuera por duplicado.
+
+type PriceRequestItemInput = {
+  catalogItemId: string | null;
+  budgetItemId: string | null;
+  designation: string;
+  categoryName: string | null;
+  familyCode: string | null;
+  unitSymbol: string | null;
+  // V2.1: marca pedida por OT al momento de la solicitud. Compras la muestra
+  // y, si es derivada, la compara contra la marca original del oficial.
+  brand?: string | null;
+  currentSource: 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido' | 'sin_precio';
+  currentPriceArs: number | null;
+  estimatedImpactArs: number | null;
+  otNote: string | null;
+  // V1.2: si el ítem viene de un oficial modificado (variante derivada), OT
+  // pasa el origen para que Compras lo vea en la solicitud y decida si carga
+  // el precio en el oficial original o en el catalog_item actual / Varios.
+  derivedFromCatalogItemId?: string | null;
+  derivedFromSupplierPriceId?: string | null;
+};
+
+export async function createPriceReviewRequest(args: {
+  projectId: string;
+  revisionId: string;
+  note: string | null;
+  targetDate?: string | null;
+  items: PriceRequestItemInput[];
+}) {
+  const supabase = await createServerSupabaseClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: 'No autenticado' };
+
+  if (!args.items?.length) return { error: 'Seleccioná al menos un ítem' };
+
+  // V1.2.1 — RPC transaccional (mig 026):
+  //   · Valida org, pertenencia revisión↔proyecto, revisión NO locked.
+  //   · Deduplica por (budget_item_id, request abierta en misma revisión).
+  //   · Rollback automático si todo era duplicado o si algún insert falla.
+  // Para variantes derivadas: si no hay catalog_item_id pero sí
+  // derived_from_catalog_item_id, mandamos el original como catalog_item_id
+  // del request_item (así el trigger DB resuelve cuando llega oficial), y
+  // mantenemos derived_from_* como snapshot informativo.
+  const itemsPayload = args.items.map((it) => ({
+    catalog_item_id:
+      it.catalogItemId ?? it.derivedFromCatalogItemId ?? null,
+    budget_item_id:                  it.budgetItemId,
+    designation_snapshot:            it.designation,
+    category_name_snapshot:          it.categoryName,
+    family_code_snapshot:            it.familyCode,
+    unit_symbol_snapshot:            it.unitSymbol,
+    brand_snapshot:                  it.brand ?? null,
+    current_source:                  it.currentSource,
+    current_price_ars:               it.currentPriceArs,
+    estimated_impact_ars:            it.estimatedImpactArs,
+    ot_note:                         it.otNote,
+    derived_from_catalog_item_id:    it.derivedFromCatalogItemId ?? null,
+    derived_from_supplier_price_id:  it.derivedFromSupplierPriceId ?? null,
+  }));
+
+  const { data, error } = await supabase.rpc('create_price_review_request_atomic', {
+    p_project_id:  args.projectId,
+    p_revision_id: args.revisionId,
+    p_note:        args.note,
+    p_target_date: args.targetDate ?? null,
+    p_items:       itemsPayload,
+  });
+
+  if (error) return { error: error.message };
+
+  const result = (data ?? {}) as { request_id?: string; inserted?: number; skipped?: number };
+
+  revalidatePath(`/dashboard/oficina-tecnica/${args.projectId}/revisiones/${args.revisionId}`);
+  revalidatePath('/dashboard/compras-a');
+  return {
+    success:   true,
+    requestId: result.request_id ?? null,
+    inserted:  result.inserted   ?? 0,
+    skipped:   result.skipped    ?? 0,
+  };
 }

@@ -1,0 +1,257 @@
+// ── lib/priceMaturity.ts ──────────────────────────────────────────────────
+// Helpers para calcular la madurez de precios de una colección de items y
+// armar el detalle por ítem (con impacto económico aplicado por
+// multiplicadores de tipología y nivel) que consume el panel "Análisis de
+// revisión" de Oficina Técnica.
+//
+// Niveles de madurez (de más a menos confiable):
+//   · oficial    → cargado/validado por Compras (supplier_price.source='oficial').
+//   · proyectado → oficial viejo + factor (no implementado en V1).
+//   · manual_ot  → cargado por OT (supplier_price.source='manual_ot') sin validar.
+//   · sugerido   → referencial web/manual (no implementado en V1).
+//   · sin_precio → unit_price null o 0.
+
+import type { PriceSource } from '@/types';
+
+export type PriceMaturity = PriceSource | 'sin_precio';
+
+export type MaturityBucket = {
+  count: number;     // cantidad de items en este bucket
+  weight: number;    // peso económico ARS — Σ qty * unit_price * tipMult * lvlMult
+};
+
+export type MaturityBreakdown = {
+  oficial:    MaturityBucket;
+  proyectado: MaturityBucket;
+  manual_ot:  MaturityBucket;
+  sugerido:   MaturityBucket;
+  sin_precio: MaturityBucket;
+  totalCount:  number;
+  totalWeight: number;
+};
+
+/** Etiqueta humana corta para cada bucket. */
+export const MATURITY_LABEL: Record<PriceMaturity, string> = {
+  oficial:    'Oficial',
+  proyectado: 'Proyectado',
+  manual_ot:  'Manual OT',
+  sugerido:   'Sugerido',
+  sin_precio: 'Sin precio',
+};
+
+/** Color/estado visual sugerido para UI (verde/amarillo/rojo según riesgo). */
+export const MATURITY_TONE: Record<PriceMaturity, 'good' | 'warn' | 'bad' | 'info'> = {
+  oficial:    'good',
+  proyectado: 'info',
+  manual_ot:  'warn',
+  sugerido:   'warn',
+  sin_precio: 'bad',
+};
+
+// ── Tipos de input flexibles ────────────────────────────────────────────────
+
+/** Item enriquecido con info de origen del precio referencial. */
+export type PricedItem = {
+  quantity_base: number;
+  unit_price: number | null;
+  /**
+   * Origen del precio. undefined o null:
+   *   · si hay unit_price, lo tratamos como manual_ot (cargado a mano).
+   *   · si no hay precio, sin_precio.
+   */
+  price_source?: PriceSource | null;
+};
+
+/** Resuelve el bucket de un item — sin_precio si no hay unit_price utilizable. */
+export function resolveMaturity(it: PricedItem): PriceMaturity {
+  if (it.unit_price == null || it.unit_price <= 0) return 'sin_precio';
+  if (it.price_source) return it.price_source;
+  // unit_price > 0 sin source vinculado → cargado a mano por OT (no validado)
+  return 'manual_ot';
+}
+
+function emptyBucket(): MaturityBucket {
+  return { count: 0, weight: 0 };
+}
+
+function emptyBreakdown(): MaturityBreakdown {
+  return {
+    oficial:    emptyBucket(),
+    proyectado: emptyBucket(),
+    manual_ot:  emptyBucket(),
+    sugerido:   emptyBucket(),
+    sin_precio: emptyBucket(),
+    totalCount:  0,
+    totalWeight: 0,
+  };
+}
+
+/** Calcula breakdown plano sobre una colección de items (sin multiplicadores). */
+export function computeMaturity(items: PricedItem[]): MaturityBreakdown {
+  const acc = emptyBreakdown();
+  for (const it of items) {
+    const bucket = resolveMaturity(it);
+    const weight = it.unit_price != null && it.unit_price > 0
+      ? it.quantity_base * it.unit_price
+      : 0;
+    acc[bucket].count += 1;
+    acc[bucket].weight += weight;
+    acc.totalCount += 1;
+    acc.totalWeight += weight;
+  }
+  return acc;
+}
+
+// ── Análisis de revisión completo ───────────────────────────────────────────
+// Toma items de OT + estructura de niveles/tipologías + lookup de bestPrices
+// (oficial/manual_ot resueltos en page.tsx) y devuelve filas analizables con
+// impacto aplicado.
+
+export type AnalysisItem = {
+  id: string;                  // budget_items.id (estable, sirve de key)
+  catalog_item_id: string | null;
+  budget_item_id: string;
+  typology_id: string;
+  designation: string;
+  category_id: string | null;
+  category_name: string | null;
+  family_code: string | null;
+  unit_symbol: string | null;
+  brand: string | null;
+  unit_price: number | null;
+  quantity_base: number;
+  // Fuente del precio resuelta a nivel revisión:
+  //   · si el item tiene catalog_item_id Y existe bestPrices → su source.
+  //   · si no, manual_ot si hay unit_price > 0, sin_precio si no.
+  source: PriceMaturity;
+  // Impacto económico aplicado: qty * price * typMult * lvlMult.
+  impactArs: number;
+  // Sólo informativo: total sin multiplicadores
+  baseArs: number;
+  // V1.2 — origen si el ítem es variante derivada de un oficial modificado.
+  derived_from_catalog_item_id: string | null;
+  derived_from_supplier_price_id: string | null;
+};
+
+/** Lookups que el caller arma desde page.tsx (ya tipados, sin acoplarse a
+ *  shapes Supabase específicos). */
+export type AnalysisCatalogLookup = {
+  /** category_id → name (ya filtrado por org). */
+  categoriesById: Record<string, string>;
+  /** family_id → code. */
+  familyCodeById: Record<string, string>;
+  /** unit_id → symbol. */
+  unitSymbolById: Record<string, string>;
+  /** catalog_item_id → { category_id, family_id, unit_id }. */
+  catalogItemsById: Record<string, {
+    category_id: string | null;
+    family_id: string | null;
+    unit_id: string | null;
+  }>;
+  /** catalog_item_id → fuente de precio confiable resuelta. */
+  bestPriceSourceById: Record<string, PriceSource>;
+  /**
+   * V1.2.3 — supplier_price_id → source. Necesario para resolver correctamente
+   * derivadas pinneadas a oficial via cascada (catalog_item_id=null pero
+   * supplier_price_id apunta a un oficial). Sin este lookup, esas filas
+   * caen erróneamente a 'manual_ot' aunque tengan precio oficial pinneado.
+   */
+  supplierPriceSourceById?: Record<string, PriceSource>;
+};
+
+export type AnalysisInputItem = {
+  id: string;
+  typology_id: string;
+  catalog_item_id?: string | null;
+  free_description: string | null;
+  family_code: string | null;
+  brand: string | null;
+  unit_symbol: string | null;
+  unit_price: number | null;
+  quantity_base: number;
+  notes: string | null;
+  derived_from_catalog_item_id?: string | null;
+  derived_from_supplier_price_id?: string | null;
+  /** V1.2.3 — supplier_price actualmente pinneado al budget_item. */
+  supplier_price_id?: string | null;
+};
+
+export type TypologyMultiplierMap = Record<string, { typMult: number; lvlMult: number }>;
+
+export function buildAnalysisRows(
+  items: AnalysisInputItem[],
+  multipliers: TypologyMultiplierMap,
+  lookup: AnalysisCatalogLookup,
+): AnalysisItem[] {
+  const out: AnalysisItem[] = [];
+  for (const it of items) {
+    const m = multipliers[it.typology_id] ?? { typMult: 1, lvlMult: 1 };
+    const cId = it.catalog_item_id ?? null;
+    // V2.4 — derivados (catalog_item_id=null + derived_from_catalog_item_id set)
+    // resuelven categoría/familia desde el ORIGINAL para no caer en "Sin categoría".
+    const derivedCId = it.derived_from_catalog_item_id ?? null;
+    const effectiveCId = cId ?? derivedCId;
+    const cat = effectiveCId ? lookup.catalogItemsById[effectiveCId] : null;
+    const categoryId = cat?.category_id ?? null;
+    const categoryName = categoryId ? (lookup.categoriesById[categoryId] ?? null) : null;
+    const familyCode = cat?.family_id ? (lookup.familyCodeById[cat.family_id] ?? null) : it.family_code;
+    // V2.6 — unidad/formato del budget_item siempre tiene prioridad sobre la
+    // unidad base del catalog_item. Antes (V2.4) los ítems linkeados al
+    // catálogo se mostraban con la unidad base aunque OT hubiera elegido un
+    // formato (rollo100/bobina5000), generando una línea "fantasma" en m.
+    // Sólo caemos a la unidad base del catálogo cuando it.unit_symbol está
+    // vacío (legacy / nunca seteado).
+    const unitSymbol = it.unit_symbol
+      ?? (cat?.unit_id ? (lookup.unitSymbolById[cat.unit_id] ?? null) : null);
+    const baseArs    = it.unit_price != null && it.unit_price > 0 ? it.quantity_base * it.unit_price : 0;
+    const impactArs  = baseArs * m.typMult * m.lvlMult;
+
+    let source: PriceMaturity;
+    if (it.unit_price == null || it.unit_price <= 0) {
+      source = 'sin_precio';
+    } else if (cId && lookup.bestPriceSourceById[cId]) {
+      source = lookup.bestPriceSourceById[cId];
+    } else if (it.supplier_price_id && lookup.supplierPriceSourceById?.[it.supplier_price_id]) {
+      // V1.2.3 — derivada pinneada vía cascada: supplier_price_id apunta a
+      // un oficial (u otro source). Tomamos esa fuente como autoritaria
+      // aunque catalog_item_id sea null por derivación.
+      source = lookup.supplierPriceSourceById[it.supplier_price_id];
+    } else {
+      // Hay precio pero no link a catálogo y sin pin reconocido → manual.
+      source = 'manual_ot';
+    }
+
+    out.push({
+      id: it.id,
+      catalog_item_id: cId,
+      budget_item_id: it.id,
+      typology_id: it.typology_id,
+      designation: it.free_description ?? '—',
+      category_id: categoryId,
+      category_name: categoryName,
+      family_code: familyCode,
+      unit_symbol: unitSymbol,
+      brand: it.brand,
+      unit_price: it.unit_price,
+      quantity_base: it.quantity_base,
+      source,
+      impactArs,
+      baseArs,
+      derived_from_catalog_item_id: it.derived_from_catalog_item_id ?? null,
+      derived_from_supplier_price_id: it.derived_from_supplier_price_id ?? null,
+    });
+  }
+  return out;
+}
+
+/** Breakdown ponderado por impacto aplicado (con multiplicadores). */
+export function summarizeAnalysis(rows: AnalysisItem[]): MaturityBreakdown {
+  const acc = emptyBreakdown();
+  for (const r of rows) {
+    acc[r.source].count += 1;
+    acc[r.source].weight += r.impactArs;
+    acc.totalCount += 1;
+    acc.totalWeight += r.impactArs;
+  }
+  return acc;
+}

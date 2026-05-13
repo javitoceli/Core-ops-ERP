@@ -1,19 +1,26 @@
-'use client';
+﻿'use client';
 
 import { useState, useTransition, Fragment } from 'react';
-import type { CostType } from '@/types';
+import { useRouter } from 'next/navigation';
+import type {
+  CostType, PriceSource, PriceRequestStatus, PriceRequestItemStatus, PriceRequestItemSource,
+} from '@/types';
+import type { UsdRateInfo } from '@/lib/usd-rate';
 import {
   createSupplier,
   createPurchaseItem,
   addSupplierPrice,
+  updateSupplierPrice,
   deactivatePrice,
+  cancelPriceRequest,
+  cancelPriceRequestItem,
 } from './actions';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type Cat      = { id: string; name: string; active: boolean };
 type Sub      = { id: string; category_id: string };
 type SubFam   = { subcategory_id: string; family_id: string };
-type Fam      = { id: string; code: string; name: string };
+type Fam      = { id: string; code: string; name: string; kind?: 'normal' | 'varios' };
 type Unit     = { id: string; symbol: string };
 type Item     = {
   id: string; designation: string; category_id: string;
@@ -25,6 +32,40 @@ type Price    = {
   brand: string | null; unit_price: number; discount_pct: number;
   net_price: number | null; currency: string; usd_rate: number | null;
   price_date: string; is_min_price: boolean; notes: string | null;
+  source?: PriceSource;        // default 'oficial' por compatibilidad
+  validated_at?: string | null;
+  // V2 base (mig 027) — variante comercial / formato de venta.
+  // Null/0 → "unidad simple", se trata como 1 a efectos de cálculo.
+  pack_size_label?: string | null;
+  pack_quantity?: number | null;
+  // V2.1 (mig 028) — FK a catalog_units. Manda sobre pack_size_label cuando está set.
+  pack_unit_id?: string | null;
+};
+type ProjectRow  = { id: string; name: string; client: string | null };
+type RevisionRow = { id: string; revision_number: number; name: string | null };
+type RequestRow  = {
+  id: string; project_id: string; revision_id: string | null;
+  requested_by: string | null; status: PriceRequestStatus;
+  note: string | null; created_at: string; resolved_at: string | null;
+  target_date: string | null;
+};
+type RequestItemRow = {
+  id: string; request_id: string;
+  catalog_item_id: string | null; budget_item_id: string | null;
+  designation_snapshot: string;
+  category_name_snapshot: string | null;
+  family_code_snapshot: string | null;
+  unit_symbol_snapshot: string | null;
+  // V2.1 (mig 028) — marca pedida por OT, para diff visual en derivadas.
+  brand_snapshot: string | null;
+  current_source: PriceRequestItemSource;
+  current_price_ars: number | null;
+  estimated_impact_ars: number | null;
+  ot_note: string | null;
+  status: PriceRequestItemStatus;
+  resolved_supplier_price_id: string | null;
+  derived_from_catalog_item_id: string | null;
+  derived_from_supplier_price_id: string | null;
 };
 type PriceStatus = 'sin_precio' | 'actualizado' | 'a_revisar' | 'vencido';
 
@@ -86,6 +127,48 @@ function fmtBestPrice(best: Price | undefined): string {
   return fmtPrice(best.net_price, best.currency); // USD sin cotización
 }
 
+/**
+ * V2.2 — selección del "mejor precio principal" para la fila del ítem.
+ *
+ * Regla: SOLO compiten variantes cuya unidad de venta es la unidad BASE del
+ * ítem. No mezclamos rollos/bobinas/cajas con el precio principal — esos
+ * formatos quedan visibles dentro de su proveedor pero no se ofrecen como
+ * precio principal del ítem.
+ *
+ * Criterio "es base unit":
+ *   · pack_quantity <= 1 (o null), Y
+ *   · pack_unit_id == itemUnitId (o ambos null/legacy sin pack), Y
+ *   · pack_size_label vacío (legacy) o pack_unit_id explícito = itemUnitId.
+ *
+ * Si no hay variantes base, devolvemos undefined → la fila muestra "—"
+ * (el ítem aún no tiene precio en su unidad base, hay solo packs).
+ * is_min_price del trigger se conserva como ★ pero solo informa.
+ */
+function isBaseUnitVariant(p: Price, itemUnitId: string | null): boolean {
+  const packQty = p.pack_quantity ?? 0;
+  if (packQty > 1) return false; // pack con > 1 base → no compite directo
+  // Si pack_unit_id explícito, debe ser igual a la unidad base.
+  if (p.pack_unit_id) return p.pack_unit_id === itemUnitId;
+  // Sin pack_unit_id: legacy. Si pack_size_label set, asumimos pack legacy
+  // (no podemos verificar unidad) → excluir.
+  if (p.pack_size_label && p.pack_size_label.trim() !== '') return false;
+  // Variante simple sin pack info → unidad base.
+  return true;
+}
+
+function pickBestForRow(prices: Price[], itemUnitId: string | null): Price | undefined {
+  if (prices.length === 0) return undefined;
+  const base = prices.filter((p) => isBaseUnitVariant(p, itemUnitId));
+  if (base.length === 0) return undefined;
+  return [...base].sort((a, b) => {
+    const aA = a.currency === 'USD' && a.usd_rate && a.net_price != null
+      ? a.net_price * a.usd_rate : (a.net_price ?? Infinity);
+    const bA = b.currency === 'USD' && b.usd_rate && b.net_price != null
+      ? b.net_price * b.usd_rate : (b.net_price ?? Infinity);
+    return aA - bA;
+  })[0];
+}
+
 // ── Shared CSS ────────────────────────────────────────────────────────────────
 const IN    = 'w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400';
 const SEL   = 'w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400 bg-white';
@@ -96,6 +179,8 @@ const BTN_S = 'rounded border border-gray-200 px-2 py-0.5 text-[10px] text-gray-
 export default function PurchasesClient({
   categories, subcategories, subfamilies, families,
   units, items, suppliers, prices,
+  requests, requestItems, projects, revisions,
+  usdRateInfo,
 }: {
   categories: Cat[];
   subcategories: Sub[];
@@ -105,14 +190,25 @@ export default function PurchasesClient({
   items: Item[];
   suppliers: Supplier[];
   prices: Price[];
+  requests: RequestRow[];
+  requestItems: RequestItemRow[];
+  projects: ProjectRow[];
+  revisions: RevisionRow[];
+  usdRateInfo: UsdRateInfo;
 }) {
   const [selectedCatId, setSelectedCatId] = useState('');
   const [selectedFamId, setSelectedFamId] = useState('');
   const [searchQuery,   setSearchQuery]   = useState('');
   const [showSuppliers, setShowSuppliers] = useState(false);
+  const [showRequests,  setShowRequests]  = useState(false);
   const [priceViewId,   setPriceViewId]   = useState<string | null>(null);
   const [priceFormId,   setPriceFormId]   = useState<string | null>(null);
   const [showQuickAdd,  setShowQuickAdd]  = useState(false);
+
+  // Solicitudes abiertas / en progreso = lo que requiere atención de Compras.
+  const openRequestCount = requests.filter(
+    (r) => r.status === 'open' || r.status === 'in_progress',
+  ).length;
 
   // Lookups
   const catMap  = Object.fromEntries(categories.map((c) => [c.id, c.name]));
@@ -278,7 +374,25 @@ export default function PurchasesClient({
             className="w-64 rounded border border-gray-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
           />
           <button
-            onClick={() => setShowSuppliers((p) => !p)}
+            onClick={() => {
+              setShowRequests((p) => !p);
+              setShowSuppliers(false);
+            }}
+            className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-colors ${
+              showRequests
+                ? 'bg-indigo-600 text-white border-indigo-600'
+                : openRequestCount > 0
+                  ? 'border-indigo-300 text-indigo-700 bg-indigo-50 hover:bg-indigo-100'
+                  : 'border-gray-300 text-gray-600 hover:bg-gray-50'
+            }`}
+          >
+            Solicitudes{openRequestCount > 0 ? ` (${openRequestCount})` : ''}
+          </button>
+          <button
+            onClick={() => {
+              setShowSuppliers((p) => !p);
+              setShowRequests(false);
+            }}
             className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-colors ${
               showSuppliers
                 ? 'bg-gray-900 text-white border-gray-900'
@@ -291,7 +405,19 @@ export default function PurchasesClient({
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto bg-gray-50">
-          {showSuppliers ? (
+          {showRequests ? (
+            <RequestsSection
+              requests={requests}
+              requestItems={requestItems}
+              projects={projects}
+              revisions={revisions}
+              suppliers={suppliers}
+              usdRateInfo={usdRateInfo}
+              units={units}
+              items={items}
+              prices={prices}
+            />
+          ) : showSuppliers ? (
             <SuppliersSection suppliers={suppliers} />
           ) : q.length >= 2 ? (
             <SearchSection
@@ -299,6 +425,7 @@ export default function PurchasesClient({
               catMap={catMap}
               famMap={famMap}
               unitMap={unitMap}
+              units={units}
               supMap={supMap}
               pricesByItem={pricesByItem}
               priceViewId={priceViewId}
@@ -306,6 +433,7 @@ export default function PurchasesClient({
               toggleView={toggleView}
               toggleForm={toggleForm}
               suppliers={suppliers}
+              usdRateInfo={usdRateInfo}
             />
           ) : selectedFamId ? (
             <ItemsSection
@@ -323,6 +451,7 @@ export default function PurchasesClient({
               setShowQuickAdd={setShowQuickAdd}
               units={units}
               suppliers={suppliers}
+              usdRateInfo={usdRateInfo}
             />
           ) : (
             <EmptySection categories={categories} />
@@ -469,13 +598,16 @@ function SuppliersSection({ suppliers }: { suppliers: Supplier[] }) {
 
 // ── SearchSection ─────────────────────────────────────────────────────────────
 function SearchSection({
-  results, catMap, famMap, unitMap, supMap,
+  results, catMap, famMap, unitMap, units, supMap,
   pricesByItem, priceViewId, priceFormId, toggleView, toggleForm, suppliers,
+  usdRateInfo,
 }: {
   results: Item[];
   catMap: Record<string, string>;
   famMap: Record<string, Fam>;
   unitMap: Record<string, string>;
+  // V2.1 — units catálogo para selector de formato del proveedor.
+  units: Unit[];
   supMap: Record<string, string>;
   pricesByItem: Record<string, Price[]>;
   priceViewId: string | null;
@@ -483,6 +615,7 @@ function SearchSection({
   toggleView: (id: string) => void;
   toggleForm: (id: string) => void;
   suppliers: Supplier[];
+  usdRateInfo: UsdRateInfo;
 }) {
   if (results.length === 0) {
     return (
@@ -515,7 +648,7 @@ function SearchSection({
             {results.map((item) => {
               const itemPrices = pricesByItem[item.id] ?? [];
               const status     = calcStatus(itemPrices);
-              const best       = itemPrices.find((p) => p.is_min_price) ?? itemPrices[0];
+              const best       = pickBestForRow(itemPrices, item.unit_id ?? null);
               return (
                 <Fragment key={item.id}>
                   <tr className="hover:bg-gray-50/60">
@@ -538,11 +671,21 @@ function SearchSection({
                       {best?.brand ?? '—'}
                     </td>
                     <td className="px-3 py-2 font-mono font-medium text-gray-900 whitespace-nowrap">
-                      <div>{fmtBestPrice(best)}</div>
-                      {best?.currency === 'USD' && best.net_price !== null && (
-                        <div className="text-[10px] text-gray-400 font-normal">
-                          USD {Math.round(best.net_price).toLocaleString('es-AR')}
-                        </div>
+                      {best ? (
+                        <>
+                          <div>{fmtBestPrice(best)}</div>
+                          {best.currency === 'USD' && best.net_price !== null && (
+                            <div className="text-[10px] text-gray-400 font-normal">
+                              USD {Math.round(best.net_price).toLocaleString('es-AR')}
+                            </div>
+                          )}
+                        </>
+                      ) : itemPrices.length > 0 ? (
+                        <span className="text-[10px] text-amber-600 italic font-normal">
+                          Solo packs cargados
+                        </span>
+                      ) : (
+                        <span className="text-gray-300">—</span>
                       )}
                     </td>
                     <td className="px-3 py-2 text-gray-600 whitespace-nowrap">
@@ -556,7 +699,7 @@ function SearchSection({
                           </button>
                         )}
                         <button onClick={() => toggleForm(item.id)} className={BTN_S}>
-                          {priceFormId === item.id ? 'Cerrar' : '+ Precio'}
+                          {priceFormId === item.id ? 'Cerrar' : '+ Proveedor'}
                         </button>
                       </div>
                     </td>
@@ -564,14 +707,29 @@ function SearchSection({
                   {priceViewId === item.id && (
                     <tr>
                       <td colSpan={8} className="px-4 py-3 bg-sky-50/30 border-b border-sky-100">
-                        <PriceListView prices={itemPrices} supMap={supMap} />
+                        <PriceListView
+                          prices={itemPrices}
+                          supMap={supMap}
+                          suppliers={suppliers}
+                          usdRateInfo={usdRateInfo}
+                          itemUnitSymbol={item.unit_id ? (unitMap[item.unit_id] ?? null) : null}
+                          units={units}
+                          unitMap={unitMap}
+                        />
                       </td>
                     </tr>
                   )}
                   {priceFormId === item.id && (
                     <tr>
                       <td colSpan={8} className="px-4 py-3 bg-amber-50/20 border-b border-amber-100">
-                        <PriceAddForm itemId={item.id} suppliers={suppliers} onDone={() => toggleForm(item.id)} />
+                        <PriceAddForm
+                          itemId={item.id}
+                          suppliers={suppliers}
+                          usdRateInfo={usdRateInfo}
+                          itemUnitSymbol={item.unit_id ? (unitMap[item.unit_id] ?? null) : null}
+                          units={units}
+                          onDone={() => toggleForm(item.id)}
+                        />
                       </td>
                     </tr>
                   )}
@@ -589,7 +747,7 @@ function SearchSection({
 function ItemsSection({
   items, catId, famId, unitMap, supMap, pricesByItem,
   priceViewId, priceFormId, toggleView, toggleForm,
-  showQuickAdd, setShowQuickAdd, units, suppliers,
+  showQuickAdd, setShowQuickAdd, units, suppliers, usdRateInfo,
 }: {
   items: Item[];
   catId: string;
@@ -605,6 +763,7 @@ function ItemsSection({
   setShowQuickAdd: (v: boolean) => void;
   units: Unit[];
   suppliers: Supplier[];
+  usdRateInfo: UsdRateInfo;
 }) {
   return (
     <div className="p-4 space-y-3">
@@ -660,7 +819,7 @@ function ItemsSection({
               {items.map((item) => {
                 const itemPrices = pricesByItem[item.id] ?? [];
                 const status     = calcStatus(itemPrices);
-                const best       = itemPrices.find((p) => p.is_min_price) ?? itemPrices[0];
+                const best       = pickBestForRow(itemPrices, item.unit_id ?? null);
                 return (
                   <Fragment key={item.id}>
                     <tr className="hover:bg-gray-50/40">
@@ -680,11 +839,21 @@ function ItemsSection({
                         {best?.brand ?? '—'}
                       </td>
                       <td className="px-3 py-2 font-mono font-medium text-gray-900 whitespace-nowrap">
-                        <div>{fmtBestPrice(best)}</div>
-                        {best?.currency === 'USD' && best.net_price !== null && (
-                          <div className="text-[10px] text-gray-400 font-normal">
-                            USD {Math.round(best.net_price).toLocaleString('es-AR')}
-                          </div>
+                        {best ? (
+                          <>
+                            <div>{fmtBestPrice(best)}</div>
+                            {best.currency === 'USD' && best.net_price !== null && (
+                              <div className="text-[10px] text-gray-400 font-normal">
+                                USD {Math.round(best.net_price).toLocaleString('es-AR')}
+                              </div>
+                            )}
+                          </>
+                        ) : itemPrices.length > 0 ? (
+                          <span className="text-[10px] text-amber-600 italic font-normal">
+                            Solo packs cargados
+                          </span>
+                        ) : (
+                          <span className="text-gray-300">—</span>
                         )}
                       </td>
                       <td className="px-3 py-2 text-gray-600 whitespace-nowrap">
@@ -703,7 +872,7 @@ function ItemsSection({
                             </button>
                           )}
                           <button onClick={() => toggleForm(item.id)} className={BTN_S}>
-                            {priceFormId === item.id ? 'Cerrar' : '+ Precio'}
+                            {priceFormId === item.id ? 'Cerrar' : '+ Proveedor'}
                           </button>
                         </div>
                       </td>
@@ -712,7 +881,15 @@ function ItemsSection({
                     {priceViewId === item.id && (
                       <tr>
                         <td colSpan={9} className="px-4 py-3 bg-sky-50/30 border-b border-sky-100">
-                          <PriceListView prices={itemPrices} supMap={supMap} />
+                          <PriceListView
+                            prices={itemPrices}
+                            supMap={supMap}
+                            suppliers={suppliers}
+                            usdRateInfo={usdRateInfo}
+                            itemUnitSymbol={item.unit_id ? (unitMap[item.unit_id] ?? null) : null}
+                            units={units}
+                            unitMap={unitMap}
+                          />
                         </td>
                       </tr>
                     )}
@@ -722,6 +899,9 @@ function ItemsSection({
                           <PriceAddForm
                             itemId={item.id}
                             suppliers={suppliers}
+                            usdRateInfo={usdRateInfo}
+                            itemUnitSymbol={item.unit_id ? (unitMap[item.unit_id] ?? null) : null}
+                            units={units}
                             onDone={() => toggleForm(item.id)}
                           />
                         </td>
@@ -891,15 +1071,39 @@ function QuickAddForm({
   );
 }
 
-// ── PriceListView ─────────────────────────────────────────────────────────────
+// ── PriceListView V2 base ──────────────────────────────────────────────────
+// Precios agrupados por proveedor. Dentro de cada grupo, una fila por variante
+// (formato de venta: metro, rollo, bobina, etc). Si la variante tiene
+// pack_quantity > 0, se muestra el equivalente por unidad base junto al precio.
+//
+// is_min_price se mantiene como ESTRELLA en la fila ganadora (sin cambio de
+// trigger). Para variantes con pack distinto, el ganador absoluto puede no
+// coincidir con el ganador per-base — esto es intencional y conservador.
 function PriceListView({
-  prices, supMap,
+  prices, supMap, suppliers, usdRateInfo, itemUnitSymbol, units, unitMap,
 }: {
   prices: Price[];
   supMap: Record<string, string>;
+  suppliers: Supplier[];
+  usdRateInfo: UsdRateInfo;
+  // V2 stabilization — unidad base del ítem (desde catalog_items.unit_id).
+  // Se muestra en el header del grupo y como "Formato" implícito de variantes
+  // sin pack, para no confundir la unidad base con un formato de venta.
+  itemUnitSymbol: string | null;
+  // V2.1 — catálogo de unidades para selector de formato del proveedor.
+  units: Unit[];
+  // V2.1 — id → symbol para resolver pack_unit_id en display.
+  unitMap: Record<string, string>;
 }) {
   const [pending, start] = useTransition();
   const [err,     setErr] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  // V2.2 — supplierId del grupo donde el usuario clickeó "+ Formato".
+  // Render inline PriceAddForm con lockedSupplierId para que no vuelva a
+  // pedir proveedor (ya estamos dentro de ese bloque).
+  const [addFormatFor, setAddFormatFor] = useState<{ supplierId: string; supplierName: string } | null>(null);
+  // itemId derivado de la primera fila — todas comparten catalog_item.
+  const itemId = prices[0]?.catalog_item_id ?? null;
 
   function handleDeactivate(priceId: string) {
     if (!window.confirm('¿Desactivar este precio?')) return;
@@ -909,93 +1113,286 @@ function PriceListView({
     });
   }
 
+  // Agrupar por supplier_id. null → "Sin proveedor".
+  type SupplierGroup = { id: string | null; name: string; rows: Price[] };
+  const groups: SupplierGroup[] = (() => {
+    const map = new Map<string, SupplierGroup>();
+    for (const p of prices) {
+      const key = p.supplier_id ?? '__none__';
+      const name = p.supplier_id ? (supMap[p.supplier_id] ?? '—') : 'Sin proveedor';
+      if (!map.has(key)) map.set(key, { id: p.supplier_id, name, rows: [] });
+      map.get(key)!.rows.push(p);
+    }
+    // Orden interno por precio neto absoluto ARS asc.
+    for (const g of map.values()) {
+      g.rows.sort((a, b) => {
+        const aA = a.currency === 'USD' && a.usd_rate && a.net_price != null
+          ? a.net_price * a.usd_rate
+          : (a.net_price ?? 0);
+        const bA = b.currency === 'USD' && b.usd_rate && b.net_price != null
+          ? b.net_price * b.usd_rate
+          : (b.net_price ?? 0);
+        return aA - bA;
+      });
+    }
+    // Orden de grupos: el que tiene el min_price arriba, luego por nombre.
+    return Array.from(map.values()).sort((a, b) => {
+      const aHasMin = a.rows.some((r) => r.is_min_price);
+      const bHasMin = b.rows.some((r) => r.is_min_price);
+      if (aHasMin !== bHasMin) return aHasMin ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+  })();
+
+  const hasActiveOfficial = prices.some((p) => !p.source || p.source === 'oficial');
+
   return (
     <div>
-      <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
-        Precios activos
-      </p>
-      {err && <p className="mb-2 text-[10px] text-red-600">{err}</p>}
-      <div className="overflow-auto">
-        <table className="w-full text-xs">
-          <thead>
-            <tr className="text-gray-400 text-left border-b border-gray-200">
-              <th className="pb-1 pr-4 font-medium">Proveedor</th>
-              <th className="pb-1 pr-4 font-medium">Marca</th>
-              <th className="pb-1 pr-4 font-medium">Mon.</th>
-              <th className="pb-1 pr-4 font-medium whitespace-nowrap">P. informado</th>
-              <th className="pb-1 pr-4 font-medium">Desc. %</th>
-              <th className="pb-1 pr-4 font-medium whitespace-nowrap">P. neto</th>
-              <th className="pb-1 pr-4 font-medium whitespace-nowrap">≈ ARS</th>
-              <th className="pb-1 pr-4 font-medium">Fecha</th>
-              <th className="pb-1 pr-4 font-medium">Observación</th>
-              <th className="pb-1 font-medium"></th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {prices.map((p) => (
-              <tr key={p.id} className={p.is_min_price ? 'bg-emerald-50/40' : ''}>
-                <td className="py-1.5 pr-4 text-gray-700 whitespace-nowrap">
-                  {p.supplier_id ? (supMap[p.supplier_id] ?? '—') : 'Sin prov.'}
-                  {p.is_min_price && (
-                    <span className="ml-1 text-[9px] text-emerald-600 font-bold">★</span>
-                  )}
-                </td>
-                <td className="py-1.5 pr-4 text-gray-500">{p.brand || '—'}</td>
-                <td className="py-1.5 pr-4 font-mono text-gray-500">{p.currency}</td>
-                <td className="py-1.5 pr-4 font-mono text-gray-700 whitespace-nowrap">
-                  {p.unit_price.toLocaleString('es-AR', {
-                    minimumFractionDigits: 2, maximumFractionDigits: 2,
-                  })}
-                </td>
-                <td className="py-1.5 pr-4 text-gray-500">
-                  {p.discount_pct > 0 ? `${p.discount_pct}%` : '—'}
-                </td>
-                <td className="py-1.5 pr-4 font-mono font-medium text-gray-900 whitespace-nowrap">
-                  {fmtPrice(p.net_price, p.currency)}
-                </td>
-                <td className="py-1.5 pr-4 font-mono text-gray-500 whitespace-nowrap">
-                  {p.currency === 'USD' && p.usd_rate && p.net_price !== null
-                    ? fmtPrice(p.net_price * p.usd_rate, 'ARS')
-                    : '—'}
-                </td>
-                <td className="py-1.5 pr-4 text-gray-400 whitespace-nowrap">
-                  {fmtDate(p.price_date)}
-                </td>
-                <td className="py-1.5 pr-4 text-gray-400 max-w-[160px] truncate">
-                  {p.notes || '—'}
-                </td>
-                <td className="py-1.5">
-                  <button
-                    onClick={() => handleDeactivate(p.id)}
-                    disabled={pending}
-                    className="rounded border border-red-200 px-2 py-0.5 text-[10px] text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
-                  >
-                    Desactivar
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className="flex items-baseline justify-between mb-2">
+        <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+          Precios por proveedor
+        </p>
+        {itemUnitSymbol && (
+          <p className="text-[10px] text-gray-500">
+            Unidad base del ítem: <span className="font-mono font-medium text-gray-700">{itemUnitSymbol}</span>
+            <span className="text-gray-400"> · los formatos del proveedor (rollo/caja/etc.) no la reemplazan.</span>
+          </p>
+        )}
       </div>
+      {err && <p className="mb-2 text-[10px] text-red-600">{err}</p>}
+      {groups.length === 0 ? (
+        <p className="text-[11px] text-gray-400 italic">Sin precios cargados.</p>
+      ) : (
+        <div className="space-y-3">
+          {groups.map((g) => (
+            <div key={g.id ?? '__none__'} className="rounded border border-gray-200 overflow-hidden">
+              <div className="px-3 py-1.5 bg-gray-50 border-b border-gray-200 flex items-center gap-2">
+                <span className="text-xs font-semibold text-gray-800">{g.name}</span>
+                <span className="text-[10px] text-gray-400">
+                  {g.rows.length} formato{g.rows.length !== 1 ? 's' : ''}
+                </span>
+                {g.rows.some((r) => r.is_min_price) && (
+                  <span className="text-[10px] text-emerald-600 font-medium">★ mejor precio</span>
+                )}
+                {g.id && itemId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const gid = g.id as string;
+                      setAddFormatFor(
+                        addFormatFor?.supplierId === gid ? null : { supplierId: gid, supplierName: g.name }
+                      );
+                    }}
+                    className="ml-auto text-[10px] rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-emerald-700 hover:bg-emerald-100 transition-colors"
+                  >
+                    {addFormatFor?.supplierId === g.id ? 'Cerrar' : '+ Formato'}
+                  </button>
+                )}
+              </div>
+              {addFormatFor?.supplierId === g.id && itemId && (
+                <div className="px-3 py-3 bg-emerald-50/30 border-b border-emerald-100">
+                  <PriceAddForm
+                    itemId={itemId}
+                    suppliers={suppliers}
+                    usdRateInfo={usdRateInfo}
+                    itemUnitSymbol={itemUnitSymbol}
+                    units={units}
+                    lockedSupplierId={g.id}
+                    lockedSupplierName={g.name}
+                    onDone={() => setAddFormatFor(null)}
+                  />
+                </div>
+              )}
+              <div className="overflow-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-gray-400 text-left border-b border-gray-100">
+                      <th className="px-3 py-1 font-medium whitespace-nowrap">Formato</th>
+                      <th className="px-3 py-1 font-medium">Marca</th>
+                      <th className="px-3 py-1 font-medium">Mon.</th>
+                      <th className="px-3 py-1 font-medium whitespace-nowrap">P. informado</th>
+                      <th className="px-3 py-1 font-medium">Desc.</th>
+                      <th className="px-3 py-1 font-medium whitespace-nowrap">P. neto</th>
+                      <th className="px-3 py-1 font-medium whitespace-nowrap">≈ /unidad base</th>
+                      <th className="px-3 py-1 font-medium whitespace-nowrap">Fecha</th>
+                      <th className="px-3 py-1 font-medium">Obs.</th>
+                      <th className="px-3 py-1 font-medium"></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {g.rows.map((p) => {
+                      const isOficial = !p.source || p.source === 'oficial';
+                      const subordinated = !isOficial && hasActiveOfficial;
+                      const isEditing = editingId === p.id;
+                      const netArs = p.currency === 'USD' && p.usd_rate && p.net_price != null
+                        ? p.net_price * p.usd_rate
+                        : (p.net_price ?? 0);
+                      const hasPack = !!p.pack_quantity && p.pack_quantity > 0;
+                      const perBaseArs = hasPack && p.pack_quantity ? netArs / p.pack_quantity : null;
+                      return (
+                        <Fragment key={p.id}>
+                          <tr className={
+                            p.is_min_price
+                              ? 'bg-emerald-50/40'
+                              : subordinated
+                                ? 'bg-gray-50/40 text-gray-400'
+                                : !isOficial ? 'bg-amber-50/30' : ''
+                          }>
+                            <td className="px-3 py-1.5 whitespace-nowrap">
+                              {(() => {
+                                // V2.1 — fuente de verdad: pack_unit_id (FK catalog_units).
+                                // Fallback: pack_size_label (legacy). Sino: unidad base del ítem.
+                                const packSym = p.pack_unit_id ? unitMap[p.pack_unit_id] : null;
+                                if (packSym) {
+                                  return (
+                                    <span className="text-violet-700 font-medium">
+                                      {packSym}
+                                      {p.pack_quantity && p.pack_quantity > 1 && (
+                                        <span className="text-gray-500"> × {p.pack_quantity}</span>
+                                      )}
+                                    </span>
+                                  );
+                                }
+                                if (p.pack_size_label && p.pack_size_label.trim() !== '') {
+                                  return <span className="text-violet-700 font-medium">{p.pack_size_label}</span>;
+                                }
+                                if (itemUnitSymbol) {
+                                  return <span className="text-gray-600 font-mono">{itemUnitSymbol}</span>;
+                                }
+                                return <span className="text-gray-400 italic">simple</span>;
+                              })()}
+                              {p.is_min_price && (
+                                <span className="ml-1 text-[9px] text-emerald-600 font-bold">★</span>
+                              )}
+                              {!isOficial && (
+                                <span className={`ml-1 text-[9px] border rounded px-1 py-0.5 font-medium ${
+                                  subordinated
+                                    ? 'text-gray-500 border-gray-200 bg-gray-50'
+                                    : 'text-amber-700 border-amber-300 bg-amber-50'
+                                }`}>
+                                  {p.source === 'manual_ot' ? (subordinated ? 'OT (ref.)' : 'OT') : (p.source ?? '?')}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-1.5 text-gray-500">{p.brand || '—'}</td>
+                            <td className="px-3 py-1.5 font-mono text-gray-500">{p.currency}</td>
+                            <td className="px-3 py-1.5 font-mono text-gray-700 whitespace-nowrap">
+                              {p.unit_price.toLocaleString('es-AR', {
+                                minimumFractionDigits: 2, maximumFractionDigits: 2,
+                              })}
+                            </td>
+                            <td className="px-3 py-1.5 text-gray-500">
+                              {p.discount_pct > 0 ? `${p.discount_pct}%` : '—'}
+                            </td>
+                            <td className="px-3 py-1.5 font-mono font-medium text-gray-900 whitespace-nowrap">
+                              {fmtPrice(p.net_price, p.currency)}
+                              {p.currency === 'USD' && p.usd_rate && p.net_price !== null && (
+                                <div className="text-[9px] text-gray-400">
+                                  ≈ {fmtPrice(netArs, 'ARS')}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-3 py-1.5 font-mono text-emerald-700 whitespace-nowrap">
+                              {perBaseArs != null ? (
+                                <>
+                                  <span>{fmtPrice(perBaseArs, 'ARS')}</span>
+                                  <span className="text-[9px] text-gray-400 ml-0.5">/u base</span>
+                                </>
+                              ) : (
+                                <span className="text-gray-300">—</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-1.5 text-gray-400 whitespace-nowrap">
+                              {fmtDate(p.price_date)}
+                            </td>
+                            <td className="px-3 py-1.5 text-gray-400 max-w-[140px] truncate">
+                              {p.notes || '—'}
+                            </td>
+                            <td className="px-3 py-1.5 whitespace-nowrap">
+                              <div className="flex gap-1 justify-end">
+                                <button
+                                  onClick={() => setEditingId((cur) => (cur === p.id ? null : p.id))}
+                                  disabled={pending}
+                                  className="rounded border border-gray-300 px-2 py-0.5 text-[10px] text-gray-600 hover:bg-gray-50 transition-colors disabled:opacity-50"
+                                >
+                                  {isEditing ? 'Cerrar' : 'Editar'}
+                                </button>
+                                <button
+                                  onClick={() => handleDeactivate(p.id)}
+                                  disabled={pending}
+                                  className="rounded border border-red-200 px-2 py-0.5 text-[10px] text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
+                                >
+                                  Desactivar
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                          {isEditing && (
+                            <tr>
+                              <td colSpan={10} className="py-3 px-2 bg-amber-50/20 border-y border-amber-100">
+                                <PriceEditForm
+                                  price={p}
+                                  suppliers={suppliers}
+                                  usdRateInfo={usdRateInfo}
+                                  itemUnitSymbol={itemUnitSymbol}
+                                  units={units}
+                                  onDone={() => setEditingId(null)}
+                                />
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
 // ── PriceAddForm ──────────────────────────────────────────────────────────────
+// Form unificado para alta y carga desde solicitud:
+//   · sin requestItemId: alta libre.
+//   · con requestItemId: la action server-side propaga el precio al budget_item
+//     solicitante y revalida OT (ver compras-a/actions.ts addSupplierPrice).
 function PriceAddForm({
-  itemId, suppliers, onDone,
+  itemId, suppliers, onDone, requestItemId, usdRateInfo, itemUnitSymbol, units,
+  lockedSupplierId, lockedSupplierName, defaultPackUnitId,
 }: {
   itemId: string;
   suppliers: Supplier[];
   onDone: () => void;
+  requestItemId?: string;
+  usdRateInfo: UsdRateInfo;
+  // V2 stabilization — unidad base para clarificar labels de variante.
+  itemUnitSymbol?: string | null;
+  // V2.1 — catálogo de unidades para selector de formato del proveedor.
+  units: Unit[];
+  // V2.2 — cuando el flujo es "+ Formato" dentro de un proveedor ya
+  // existente, el supplier viene fijo y NO se muestra el selector.
+  lockedSupplierId?: string | null;
+  lockedSupplierName?: string | null;
+  // V2.4 — preseleccionar formato pedido por OT cuando se abre desde
+  // una solicitud con unit_symbol_snapshot que es un formato (no base).
+  defaultPackUnitId?: string | null;
 }) {
   const [unitPrice, setUnitPrice] = useState('');
   const [discPct,   setDiscPct]   = useState('0');
   const [currency,  setCurrency]  = useState('ARS');
-  const [usdRate,   setUsdRate]   = useState('');
+  // Pre-poblamos con cotización oficial vía dolarapi/BCRA cuando el form
+  // arranca en USD. El usuario puede sobrescribir manualmente. No hay
+  // persistencia auto/manual a nivel fila (ver USD global en deudas).
+  const [usdRate,   setUsdRate]   = useState(
+    usdRateInfo.available && usdRateInfo.rate ? String(usdRateInfo.rate) : ''
+  );
   const [error,     setError]     = useState<string | null>(null);
   const [pending,   start]        = useTransition();
+  const router = useRouter();
 
   const netPrice = (parseFloat(unitPrice) || 0) * (1 - (parseFloat(discPct) || 0) / 100);
   const arsEquiv = currency === 'USD' && usdRate
@@ -1009,33 +1406,55 @@ function PriceAddForm({
     start(async () => {
       const r = await addSupplierPrice(new FormData(f));
       if (r.error) setError(r.error);
-      else { f.reset(); setUnitPrice(''); setDiscPct('0'); setUsdRate(''); onDone(); }
+      else {
+        f.reset();
+        setUnitPrice(''); setDiscPct('0');
+        setUsdRate(usdRateInfo.available && usdRateInfo.rate ? String(usdRateInfo.rate) : '');
+        // V1.2.3 — fuerza re-fetch de datos SSR (items resueltos, pin
+        // actualizado en cascada, tarjetas con estado nuevo).
+        router.refresh();
+        onDone();
+      }
     });
   }
 
   return (
     <div>
       <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
-        Agregar precio
+        {lockedSupplierId
+          ? <>Agregar formato / precio · <span className="text-gray-700 normal-case tracking-normal">{lockedSupplierName ?? 'proveedor'}</span></>
+          : 'Agregar proveedor (con su primer formato/precio)'}
+        {itemUnitSymbol && (
+          <span className="ml-2 text-gray-500 normal-case tracking-normal font-normal">
+            · unidad base del ítem: <span className="font-mono font-medium text-gray-700">{itemUnitSymbol}</span>
+          </span>
+        )}
       </p>
-      {suppliers.length === 0 && (
+      {!lockedSupplierId && suppliers.length === 0 && (
         <p className="mb-2 text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
           No hay proveedores. Cerrá este panel, abrí &quot;Proveedores&quot; y creá uno primero.
         </p>
       )}
       <form onSubmit={onSubmit}>
         <input type="hidden" name="catalog_item_id" value={itemId} />
+        {requestItemId && (
+          <input type="hidden" name="request_item_id" value={requestItemId} />
+        )}
         <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
-          <div className="col-span-2">
-            <label className="block text-[10px] text-gray-500 mb-1">Proveedor</label>
-            <select name="supplier_id" className={SEL} defaultValue="">
-              <option value="">Sin proveedor</option>
-              {suppliers.filter((s) => s.active).map((s) => (
-                <option key={s.id} value={s.id}>{s.name}</option>
-              ))}
-            </select>
-          </div>
-          <div>
+          {lockedSupplierId ? (
+            <input type="hidden" name="supplier_id" value={lockedSupplierId} />
+          ) : (
+            <div className="col-span-2">
+              <label className="block text-[10px] text-gray-500 mb-1">Proveedor *</label>
+              <select name="supplier_id" className={SEL} defaultValue="" required>
+                <option value="">— Elegí proveedor —</option>
+                {suppliers.filter((s) => s.active).map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className={lockedSupplierId ? 'col-span-2' : ''}>
             <label className="block text-[10px] text-gray-500 mb-1">Marca</label>
             <input name="brand" maxLength={100} placeholder="Opcional" className={IN} />
           </div>
@@ -1105,12 +1524,26 @@ function PriceAddForm({
                 value={usdRate}
                 onChange={(e) => setUsdRate(e.target.value)}
               />
+              {usdRateInfo.available && usdRateInfo.rate && (
+                <button
+                  type="button"
+                  onClick={() => setUsdRate(String(usdRateInfo.rate))}
+                  className="mt-1 text-[10px] text-amber-700 underline hover:text-amber-900"
+                >
+                  Usar oficial: {usdRateInfo.rate}
+                </button>
+              )}
             </div>
             <div className="flex-1">
               <p className="text-[10px] text-gray-500 mb-1">Equivalente ARS (precio neto)</p>
               <div className="w-full rounded border border-amber-300 bg-white px-2 py-1.5 text-xs font-mono font-medium text-amber-800">
                 {arsEquiv !== null && unitPrice ? fmtPrice(arsEquiv, 'ARS') : '—'}
               </div>
+              {usdRateInfo.available && (
+                <p className="mt-1 text-[9px] text-gray-400">
+                  Oficial vigente: {usdRateInfo.source}
+                </p>
+              )}
             </div>
           </div>
         )}
@@ -1131,9 +1564,896 @@ function PriceAddForm({
             <label className="block text-[10px] text-gray-500 mb-1">Observación</label>
             <input name="notes" maxLength={300} placeholder="Opcional" className={IN} />
           </div>
+        </div>
+
+        {/* V2.1 — variante / formato de venta del proveedor (opcional).
+            El formato se elige desde Catálogo (catalog_units), no texto libre.
+            Si la unidad que querés no existe, hay que crearla primero en Catálogo. */}
+        <div className="mt-2 mb-1 grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4 rounded border border-gray-100 bg-gray-50/40 px-2 py-2">
+          <div className="col-span-full text-[10px] text-gray-600">
+            ¿El proveedor vende en pack/rollo/caja? <span className="text-gray-400 italic">(opcional)</span>
+            {itemUnitSymbol && (
+              <span className="text-gray-400">
+                {' '}— si vende por {itemUnitSymbol} suelto, dejá &ldquo;Por unidad base&rdquo;.
+              </span>
+            )}
+          </div>
+          <div className="col-span-2">
+            <label className="block text-[10px] text-gray-500 mb-1">Formato de venta</label>
+            <select name="pack_unit_id" defaultValue={defaultPackUnitId ?? ''} className={SEL}>
+              <option value="">— Por unidad base —</option>
+              {units.map((u) => (
+                <option key={u.id} value={u.id}>{u.symbol}</option>
+              ))}
+            </select>
+            <p className="mt-0.5 text-[9px] text-gray-400">
+              Desde catálogo. Si falta, crearla en Catálogo.
+            </p>
+          </div>
+          <div className="col-span-2">
+            <label className="block text-[10px] text-gray-500 mb-1">
+              ¿Cuántos <span className="font-mono text-gray-700">{itemUnitSymbol ?? 'u base'}</span> trae cada pack?
+            </label>
+            <input
+              name="pack_quantity" type="number" step="0.01" min="0.01"
+              placeholder="ej: 100"
+              className={IN}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
           <div className="col-span-2 flex items-center gap-2 pt-1">
             <button type="submit" disabled={pending} className={BTN}>
               {pending ? 'Guardando…' : 'Guardar precio'}
+            </button>
+            <button type="button" onClick={onDone} className={BTN_S}>
+              Cancelar
+            </button>
+          </div>
+        </div>
+        {error && <p className="mt-1.5 text-[10px] text-red-600">{error}</p>}
+      </form>
+    </div>
+  );
+}
+
+// ── RequestsSection ──────────────────────────────────────────────────────────
+// Listado de solicitudes OT → Compras A como burbujas/tarjetas por proyecto/
+// revisión. Al abrir una tarjeta, se ven sus items con la observación de OT
+// y un botón "Cargar precio oficial" inline (PriceAddForm). Al guardar, el
+// trigger DB cierra el item; el rollup de la cabecera lo hace addSupplierPrice.
+//
+// Filtros: por defecto mostramos abiertas + en progreso. Resueltas quedan
+// visibles con badge para auditoría rápida.
+const STATUS_REQ_LABEL: Record<PriceRequestStatus, string> = {
+  open: 'Abierta', in_progress: 'En curso',
+  resolved: 'Resuelta', cancelled: 'Cancelada',
+};
+const STATUS_REQ_STYLE: Record<PriceRequestStatus, string> = {
+  open:        'text-indigo-700 bg-indigo-50 border-indigo-200',
+  in_progress: 'text-amber-700  bg-amber-50  border-amber-200',
+  resolved:    'text-emerald-700 bg-emerald-50 border-emerald-200',
+  cancelled:   'text-gray-500 bg-gray-100 border-gray-200',
+};
+const SOURCE_REQ_LABEL: Record<PriceRequestItemSource, string> = {
+  oficial:    'Oficial',
+  manual_ot:  'Manual OT',
+  proyectado: 'Proyectado',
+  sugerido:   'Sugerido',
+  sin_precio: 'Sin precio',
+};
+const SOURCE_REQ_STYLE: Record<PriceRequestItemSource, string> = {
+  oficial:    'text-emerald-700 bg-emerald-50 border-emerald-200',
+  manual_ot:  'text-amber-700  bg-amber-50  border-amber-200',
+  proyectado: 'text-sky-700    bg-sky-50    border-sky-200',
+  sugerido:   'text-violet-700 bg-violet-50 border-violet-200',
+  sin_precio: 'text-red-600    bg-red-50    border-red-200',
+};
+
+function RequestsSection({
+  requests, requestItems, projects, revisions, suppliers, usdRateInfo,
+  units, items, prices,
+}: {
+  requests: RequestRow[];
+  requestItems: RequestItemRow[];
+  projects: ProjectRow[];
+  revisions: RevisionRow[];
+  suppliers: Supplier[];
+  usdRateInfo: UsdRateInfo;
+  // V2.1 — para form de "Cargar oficial" desde solicitud (select de unidad)
+  // y diff visual contra original (catalog_item + supplier_price derivados).
+  units: Unit[];
+  items: Item[];
+  prices: Price[];
+}) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<'active' | 'all'>('active');
+
+  const projectMap  = Object.fromEntries(projects.map((p)  => [p.id, p]));
+  const revisionMap = Object.fromEntries(revisions.map((r) => [r.id, r]));
+
+  // index items por request
+  const itemsByReq: Record<string, RequestItemRow[]> = {};
+  for (const it of requestItems) (itemsByReq[it.request_id] ??= []).push(it);
+
+  const visibleRequests = requests.filter((r) =>
+    filter === 'all' ? true : (r.status === 'open' || r.status === 'in_progress'),
+  );
+
+  // Agrupar por proyecto + revisión, ordenados por solicitud más reciente
+  type ReqGroup = { key: string; projectId: string; revisionId: string | null; reqs: RequestRow[]; latestAt: string };
+  const groups: ReqGroup[] = [];
+  const groupIndex: Record<string, number> = {};
+  for (const req of visibleRequests) {
+    const k = `${req.project_id}|${req.revision_id ?? ''}`;
+    if (k in groupIndex) {
+      const g = groups[groupIndex[k]];
+      g.reqs.push(req);
+      if (req.created_at > g.latestAt) g.latestAt = req.created_at;
+    } else {
+      groupIndex[k] = groups.length;
+      groups.push({ key: k, projectId: req.project_id, revisionId: req.revision_id, reqs: [req], latestAt: req.created_at });
+    }
+  }
+  groups.sort((a, b) => b.latestAt.localeCompare(a.latestAt));
+
+  const FilterBar = () => (
+    <div className="flex items-center gap-1.5">
+      <p className="text-[10px] text-gray-400">Filtro:</p>
+      {(['active', 'all'] as const).map((f) => (
+        <button key={f} onClick={() => setFilter(f)}
+          className={`text-[10px] px-2 py-0.5 rounded border ${
+            filter === f
+              ? 'bg-gray-900 text-white border-gray-900'
+              : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+          }`}>
+          {f === 'active' ? 'Activas' : 'Todas'}
+        </button>
+      ))}
+    </div>
+  );
+
+  if (groups.length === 0) {
+    return (
+      <div className="p-6 max-w-4xl mx-auto">
+        <div className="flex items-center gap-2 mb-4"><FilterBar /></div>
+        <div className="rounded-lg border border-dashed border-gray-200 bg-white py-12 text-center">
+          <p className="text-sm font-medium text-gray-700">Sin solicitudes</p>
+          <p className="mt-1 text-xs text-gray-400 max-w-md mx-auto">
+            Cuando Oficina Técnica seleccione ítems para revisar precios, aparecerán
+            acá agrupados por proyecto y revisión.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-4 max-w-5xl mx-auto space-y-5">
+      <div className="flex items-center justify-between">
+        <p className="text-xs text-gray-600">
+          {visibleRequests.length} solicitud{visibleRequests.length !== 1 ? 'es' : ''}
+          {' '}en {groups.length} grupo{groups.length !== 1 ? 's' : ''}
+        </p>
+        <FilterBar />
+      </div>
+
+      {groups.map((g) => {
+        const proj = projectMap[g.projectId];
+        const rev  = g.revisionId ? revisionMap[g.revisionId] : null;
+        return (
+          <div key={g.key} className="space-y-2">
+            {/* Cabecera del grupo */}
+            <div className="flex items-center gap-2 border-b border-gray-100 pb-1.5">
+              <p className="text-xs font-semibold text-gray-800 truncate">
+                {proj?.name ?? '—'}
+              </p>
+              {rev && (
+                <>
+                  <span className="text-gray-300">·</span>
+                  <span className="text-[10px] text-gray-500 whitespace-nowrap">
+                    Rev.{String(rev.revision_number).padStart(2, '0')}
+                    {rev.name ? ` · ${rev.name}` : ''}
+                  </span>
+                </>
+              )}
+              <span className="text-[10px] text-gray-400 ml-auto whitespace-nowrap">
+                {g.reqs.length} lote{g.reqs.length !== 1 ? 's' : ''}
+              </span>
+            </div>
+
+            {/* Tarjetas del grupo */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {g.reqs.map((req) => {
+                const reqItems       = itemsByReq[req.id] ?? [];
+                const openItems      = reqItems.filter((i) => i.status === 'open').length;
+                const resolvedItems  = reqItems.filter((i) => i.status === 'resolved').length;
+                const cancelledItems = reqItems.filter((i) => i.status === 'cancelled').length;
+                const totalImpact    = reqItems.reduce(
+                  (acc, i) => acc + (Number(i.estimated_impact_ars) || 0), 0,
+                );
+                const isOpenCard = openId === req.id;
+                // V1.2.2 — el lote está "completado" cuando no quedan ítems abiertos.
+                // Se conserva en histórico (no se borra ni se oculta sin opción de ver).
+                const isCompleted = openItems === 0 && (resolvedItems > 0 || cancelledItems > 0);
+                return (
+                  <div
+                    key={req.id}
+                    className={`rounded-lg border bg-white overflow-hidden transition-shadow ${
+                      isOpenCard ? 'border-indigo-300 shadow-md md:col-span-2' : 'border-gray-200 hover:shadow-sm'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setOpenId((cur) => (cur === req.id ? null : req.id))}
+                      className="w-full text-left px-4 py-3 hover:bg-gray-50/40 transition-colors"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-[10px] text-gray-500">
+                          {fmtDate(req.created_at.slice(0, 10))}
+                          {req.target_date && (
+                            <span className="ml-2 text-amber-600">
+                              · necesario para {fmtDate(req.target_date)}
+                            </span>
+                          )}
+                        </p>
+                        <span className={`shrink-0 text-[10px] border rounded px-1.5 py-0.5 font-medium ${STATUS_REQ_STYLE[req.status]}`}>
+                          {STATUS_REQ_LABEL[req.status]}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-3 mt-1.5 text-[11px]">
+                        <span className="text-gray-600">
+                          {reqItems.length} ítem{reqItems.length !== 1 ? 's' : ''}
+                        </span>
+                        {openItems > 0 && (
+                          <span className="text-amber-700">{openItems} abierto{openItems !== 1 ? 's' : ''}</span>
+                        )}
+                        {resolvedItems > 0 && (
+                          <span className="text-emerald-700">{resolvedItems} resuelto{resolvedItems !== 1 ? 's' : ''}</span>
+                        )}
+                        {cancelledItems > 0 && (
+                          <span className="text-gray-500">{cancelledItems} sin precio</span>
+                        )}
+                        {totalImpact > 0 && (
+                          <span className="ml-auto font-mono text-gray-700">
+                            Impacto ≈ {fmtPrice(totalImpact)}
+                          </span>
+                        )}
+                      </div>
+                      {isCompleted && (
+                        <p className="mt-1.5 text-[10px] text-emerald-700">
+                          ✓ Lote completado
+                        </p>
+                      )}
+                      {req.note && (
+                        <p className="mt-1.5 text-[11px] text-gray-500 italic line-clamp-2">
+                          &ldquo;{req.note}&rdquo;
+                        </p>
+                      )}
+                    </button>
+
+                    {isOpenCard && (
+                      <RequestDetail
+                        request={req}
+                        items={reqItems}
+                        suppliers={suppliers}
+                        usdRateInfo={usdRateInfo}
+                        units={units}
+                        catalogItems={items}
+                        allPrices={prices}
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function RequestDetail({
+  request, items, suppliers, usdRateInfo,
+  units, catalogItems, allPrices,
+}: {
+  request: RequestRow;
+  items: RequestItemRow[];
+  suppliers: Supplier[];
+  usdRateInfo: UsdRateInfo;
+  // V2.1 — para selector de unidad en PriceAddForm y diff visual de derivadas.
+  units: Unit[];
+  catalogItems: Item[];
+  allPrices: Price[];
+}) {
+  // V2.1 — lookups para detectar campos modificados por OT cuando el ítem
+  // es una variante derivada (derived_from_*). Memoizados localmente.
+  const catalogItemMap: Record<string, Item> = {};
+  for (const ci of catalogItems) catalogItemMap[ci.id] = ci;
+  const priceMap: Record<string, Price> = {};
+  for (const p of allPrices) priceMap[p.id] = p;
+  const unitSymById: Record<string, string> = {};
+  for (const u of units) unitSymById[u.id] = u.symbol;
+  const norm = (s: string | null | undefined) =>
+    (s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+  function computeArs(p: Price | undefined): number | null {
+    if (!p || p.net_price == null) return null;
+    if (p.currency === 'USD' && p.usd_rate) return Number(p.net_price) * Number(p.usd_rate);
+    return Number(p.net_price);
+  }
+
+  // V2.4 — Consolidación de request_items por identidad efectiva. Si OT pidió
+  // el mismo ítem (mismo catálogo efectivo + designación + unidad + marca +
+  // source) en N tipologías, Compras ve UNA fila con ×N. Cargar oficial para
+  // esa fila cierra todos los miembros via cascade del trigger DB.
+  type CGroup = {
+    key: string;
+    representative: RequestItemRow;
+    members: RequestItemRow[];
+    openMembers: RequestItemRow[];
+    impactSum: number;
+  };
+  function consolidateKey(it: RequestItemRow): string {
+    const eff = it.catalog_item_id ?? it.derived_from_catalog_item_id ?? null;
+    return [
+      eff ?? `libre:${norm(it.designation_snapshot)}`,
+      norm(it.designation_snapshot),
+      norm(it.unit_symbol_snapshot),
+      norm(it.brand_snapshot),
+      it.current_source ?? 'sin_precio',
+    ].join('|');
+  }
+  const groups: CGroup[] = (() => {
+    const map = new Map<string, CGroup>();
+    for (const it of items) {
+      const k = consolidateKey(it);
+      if (!map.has(k)) {
+        map.set(k, { key: k, representative: it, members: [], openMembers: [], impactSum: 0 });
+      }
+      const g = map.get(k)!;
+      g.members.push(it);
+      if (it.status === 'open') g.openMembers.push(it);
+      g.impactSum += Number(it.estimated_impact_ars ?? 0);
+    }
+    return Array.from(map.values());
+  })();
+
+  // V2.4 — diff visual: ahora compara contra derived_from_supplier_price
+  // (la opción oficial que OT había elegido como base de la derivación), no
+  // contra el catalog_item base. Así si OT eligió rollo100 oficial y solo
+  // tipeó marca, unidad/precio NO se marcan como modificados.
+  function diffsForGroup(g: CGroup): {
+    designation: boolean; unit: boolean; brand: boolean; price: boolean;
+  } {
+    const empty = { designation: false, unit: false, brand: false, price: false };
+    const rep = g.representative;
+    if (!rep.derived_from_catalog_item_id) return empty;
+    const origItem = catalogItemMap[rep.derived_from_catalog_item_id];
+    const origPrice = rep.derived_from_supplier_price_id
+      ? priceMap[rep.derived_from_supplier_price_id]
+      : undefined;
+
+    // Unidad: si el supplier_price original tenía pack_unit_id, ESA es la
+    // unidad/formato que OT seleccionó como base. Si no, cae a la unidad base
+    // del catalog_item. Comparar contra eso, NO contra catalog_item.unit_id
+    // siempre (porque si OT eligió rollo100 oficial, su unidad esperada es
+    // rollo100, no "metro" base).
+    let origUnitSym: string | null = null;
+    if (origPrice?.pack_unit_id) origUnitSym = unitSymById[origPrice.pack_unit_id] ?? null;
+    else if (origItem?.unit_id)  origUnitSym = unitSymById[origItem.unit_id]       ?? null;
+
+    const origBrand = origPrice?.brand ?? null;
+
+    // Precio: el oficial elegido tenía un per-base-ars (net_price_ars / pack_qty).
+    // El snapshot.current_price_ars también es per-base (V2 base lo persiste así).
+    // Comparar contra el per-base del oficial original.
+    let origPerBaseArs: number | null = null;
+    if (origPrice) {
+      const netArs = computeArs(origPrice);
+      if (netArs !== null) {
+        const pq = origPrice.pack_quantity ?? null;
+        origPerBaseArs = pq && pq > 0 ? netArs / pq : netArs;
+      }
+    }
+
+    return {
+      designation: !!origItem && norm(rep.designation_snapshot) !== norm(origItem.designation),
+      unit:        !!origUnitSym && norm(rep.unit_symbol_snapshot) !== norm(origUnitSym),
+      brand:       origBrand !== null && norm(rep.brand_snapshot) !== norm(origBrand),
+      price:       origPerBaseArs !== null && rep.current_price_ars != null
+                    && Math.abs(Number(rep.current_price_ars) - origPerBaseArs) > 0.01,
+    };
+  }
+
+  // V2.4 — preseleccionar formato pedido y unidad base correcta en el form.
+  function computeFormDefaults(rep: RequestItemRow): {
+    baseUnitSymbol: string | null;
+    defaultPackUnitId: string | null;
+  } {
+    const effId = rep.catalog_item_id ?? rep.derived_from_catalog_item_id ?? null;
+    const effItem = effId ? catalogItemMap[effId] : undefined;
+    const baseUnitId = effItem?.unit_id ?? null;
+    const baseUnitSymbol = baseUnitId ? (unitSymById[baseUnitId] ?? null) : null;
+    // Si snapshot.unit_symbol no es la unidad base, lo tratamos como formato
+    // de venta pedido por OT → preseleccionar pack_unit_id matcheando.
+    const snap = norm(rep.unit_symbol_snapshot);
+    if (!snap || snap === norm(baseUnitSymbol)) {
+      return { baseUnitSymbol, defaultPackUnitId: null };
+    }
+    const found = units.find((u) => norm(u.symbol) === snap);
+    return { baseUnitSymbol, defaultPackUnitId: found?.id ?? null };
+  }
+
+  const [openItemForm, setOpenItemForm] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const [err, setErr]    = useState<string | null>(null);
+
+  // V1.2.2 — el botón cambia de "Cancelar" a "Cerrar" según haya trabajo hecho.
+  //   · sin resueltos       → "Cancelar solicitud" (nada se cargó, OK cancelar)
+  //   · con algún resuelto  → "Cerrar solicitud"   (precios cargados se mantienen,
+  //                                                 ítems abiertos se marcan
+  //                                                 "cerrado sin precio")
+  // El action `cancelPriceRequest` NO hace rollback de supplier_prices ya cargados.
+  const hasResolved   = items.some((it) => it.status === 'resolved');
+  const openCount     = items.filter((it) => it.status === 'open').length;
+  const closeLabel    = hasResolved ? 'Cerrar solicitud' : 'Cancelar solicitud';
+  const closeConfirm  = hasResolved
+    ? (openCount > 0
+        ? `¿Cerrar la solicitud? Los ${openCount} ítem${openCount !== 1 ? 's' : ''} abierto${openCount !== 1 ? 's' : ''} quedará${openCount !== 1 ? 'n' : ''} como "cerrado sin precio". Los precios ya cargados se conservan.`
+        : '¿Cerrar la solicitud? Los precios ya cargados se conservan.')
+    : '¿Cancelar la solicitud completa? Se cerrarán todos los ítems sin cargar precio.';
+
+  function handleCancelRequest() {
+    if (!window.confirm(closeConfirm)) return;
+    setErr(null);
+    start(async () => {
+      const r = await cancelPriceRequest(request.id);
+      if (r.error) setErr(r.error);
+    });
+  }
+  function handleCancelGroup(g: CGroup) {
+    if (g.openMembers.length === 0) return;
+    const n = g.openMembers.length;
+    const msg = n === 1
+      ? '¿Cerrar este ítem sin precio oficial?'
+      : `¿Cerrar ${n} ítems de este grupo sin precio oficial?`;
+    if (!window.confirm(msg)) return;
+    setErr(null);
+    start(async () => {
+      for (const m of g.openMembers) {
+        const r = await cancelPriceRequestItem(m.id);
+        if (r.error) { setErr(r.error); return; }
+      }
+    });
+  }
+
+  return (
+    <div className="border-t border-gray-100 bg-gray-50/40 px-4 py-3 space-y-3">
+      {err && (
+        <p className="text-[10px] text-red-600 bg-red-50 border border-red-200 rounded px-2 py-1">
+          {err}
+        </p>
+      )}
+      <div className="rounded-md border border-gray-200 overflow-hidden bg-white">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="bg-gray-50 text-gray-500 text-left">
+              <th className="px-3 py-2 font-medium">Designación</th>
+              <th className="px-3 py-2 font-medium whitespace-nowrap">Categoría · Familia</th>
+              <th className="px-3 py-2 font-medium">Un.</th>
+              <th className="px-3 py-2 font-medium">Marca</th>
+              <th className="px-3 py-2 font-medium">Estado precio</th>
+              <th
+                className="px-3 py-2 font-medium whitespace-nowrap"
+                title="Snapshot del precio que OT tenía al crear la solicitud. No se actualiza con el precio oficial resuelto."
+              >
+                Precio al pedir
+              </th>
+              <th className="px-3 py-2 font-medium whitespace-nowrap">Impacto ≈</th>
+              <th className="px-3 py-2 font-medium">Observación OT</th>
+              <th className="px-3 py-2 font-medium">Estado</th>
+              <th className="px-3 py-2 font-medium"></th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {groups.map((g) => {
+              // V2.4 — el "showForm" se keya por group.key.
+              const showForm = openItemForm === g.key;
+              const rep = g.representative;
+              const itemSrc  = rep.current_source ?? 'sin_precio';
+              const memberCount = g.members.length;
+              const openCount   = g.openMembers.length;
+              const resolvedCount = g.members.filter((m) => m.status === 'resolved').length;
+              const cancelledCount = g.members.filter((m) => m.status === 'cancelled').length;
+              // Estado agregado: any open → open; else any resolved → resolved; else cancelled.
+              const isResolved  = openCount === 0 && resolvedCount > 0;
+              const isCancelled = openCount === 0 && resolvedCount === 0 && cancelledCount > 0;
+              const isOpen      = openCount > 0;
+              // Effective catalog id: variantes derivadas usan derived_from.
+              const effectiveCatalogId = rep.catalog_item_id ?? rep.derived_from_catalog_item_id;
+              const canLoadPrice = !!effectiveCatalogId && isOpen;
+              const diff = diffsForGroup(g);
+              const modCls = 'bg-violet-50 text-violet-800 border-l-2 border-violet-400';
+              const modTip = 'Modificado por OT';
+              // Representative para abrir el form (primer open member).
+              const openRep = g.openMembers[0] ?? rep;
+              const formDefaults = computeFormDefaults(openRep);
+              // ot_note: tomamos la del openRep o cualquier miembro con nota.
+              const groupNote = g.members.find((m) => m.ot_note)?.ot_note ?? null;
+              return (
+                <Fragment key={g.key}>
+                  <tr className={`hover:bg-gray-50/30 ${isResolved ? 'bg-emerald-50/20' : isCancelled ? 'opacity-50' : ''}`}>
+                    <td
+                      className={`px-3 py-2 text-gray-900 ${diff.designation ? modCls : ''}`}
+                      title={diff.designation ? modTip : undefined}
+                    >
+                      {rep.designation_snapshot}
+                      {memberCount > 1 && (
+                        <span className="ml-1.5 text-[10px] text-gray-400">×{memberCount}</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-gray-500 whitespace-nowrap">
+                      {rep.category_name_snapshot || '—'}
+                      {rep.family_code_snapshot && (
+                        <span className="text-gray-400"> · {rep.family_code_snapshot}</span>
+                      )}
+                    </td>
+                    <td
+                      className={`px-3 py-2 font-mono whitespace-nowrap ${diff.unit ? modCls : 'text-gray-500'}`}
+                      title={diff.unit ? modTip : undefined}
+                    >
+                      {rep.unit_symbol_snapshot || '—'}
+                    </td>
+                    <td
+                      className={`px-3 py-2 whitespace-nowrap ${diff.brand ? modCls : 'text-gray-500'}`}
+                      title={diff.brand ? modTip : undefined}
+                    >
+                      {rep.brand_snapshot || <span className="text-gray-300">—</span>}
+                    </td>
+                    <td className="px-3 py-2">
+                      <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${SOURCE_REQ_STYLE[itemSrc]}`}>
+                        {SOURCE_REQ_LABEL[itemSrc]}
+                      </span>
+                      {rep.derived_from_catalog_item_id && (
+                        <span
+                          title="OT modificó un ítem oficial. Solo los campos resaltados fueron tipeados a mano respecto del oficial elegido."
+                          className="ml-1 inline-block text-[9px] text-violet-700 border border-violet-300 bg-violet-50 rounded px-1 py-0.5 font-medium"
+                        >
+                          Oficial modificado
+                        </span>
+                      )}
+                    </td>
+                    <td
+                      className={`px-3 py-2 font-mono whitespace-nowrap ${diff.price ? modCls : 'text-gray-700'}`}
+                      title={diff.price ? modTip : 'Snapshot del precio al crear la solicitud.'}
+                    >
+                      {rep.current_price_ars != null ? fmtPrice(Number(rep.current_price_ars)) : '—'}
+                      {/* V2.6 — si el grupo se resolvió, mostrar el precio oficial cargado
+                          para evitar confusión con el snapshot del pedido. */}
+                      {isResolved && (() => {
+                        const resolvedIds = g.members
+                          .map((m) => m.resolved_supplier_price_id)
+                          .filter((x): x is string => !!x);
+                        if (resolvedIds.length === 0) return null;
+                        const resolvedPrice = priceMap[resolvedIds[0]];
+                        const ars = computeArs(resolvedPrice);
+                        if (ars == null) return null;
+                        return (
+                          <div className="text-[9px] text-emerald-700 font-normal">
+                            ▸ oficial: {fmtPrice(ars)}
+                          </div>
+                        );
+                      })()}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-gray-500 whitespace-nowrap">
+                      {g.impactSum > 0 ? fmtPrice(g.impactSum) : '—'}
+                    </td>
+                    <td className={`px-3 py-2 max-w-[220px] ${groupNote ? 'text-violet-800 bg-violet-50/50' : 'text-gray-600'}`}>
+                      {groupNote ? (
+                        <span className="text-[11px] italic">&ldquo;{groupNote}&rdquo;</span>
+                      ) : (
+                        <span className="text-gray-300">—</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap">
+                      {isResolved ? (
+                        <span className="inline-block text-[10px] text-emerald-700 border border-emerald-200 bg-emerald-50 rounded px-1.5 py-0.5 font-medium">
+                          Resuelto{memberCount > 1 ? ` (${resolvedCount}/${memberCount})` : ''}
+                        </span>
+                      ) : isCancelled ? (
+                        <span className="inline-block text-[10px] text-gray-500 border border-gray-200 bg-gray-50 rounded px-1.5 py-0.5 font-medium">
+                          Cerrado s/precio
+                        </span>
+                      ) : (
+                        <span className="inline-block text-[10px] text-amber-700 border border-amber-300 bg-amber-50 rounded px-1.5 py-0.5 font-medium">
+                          Abierto{memberCount > 1 ? ` (${openCount}/${memberCount})` : ''}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap">
+                      <div className="flex gap-1 justify-end">
+                        {canLoadPrice && (
+                          <>
+                            <button
+                              onClick={() =>
+                                setOpenItemForm((cur) => (cur === g.key ? null : g.key))
+                              }
+                              className="rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-emerald-700 transition-colors"
+                            >
+                              {showForm ? 'Cerrar' : 'Cargar oficial'}
+                            </button>
+                            <button
+                              onClick={() => handleCancelGroup(g)}
+                              disabled={pending}
+                              className="rounded border border-gray-300 px-2 py-0.5 text-[10px] text-gray-600 hover:bg-gray-50 disabled:opacity-50 transition-colors"
+                            >
+                              Cerrar sin precio
+                            </button>
+                          </>
+                        )}
+                        {!canLoadPrice && isOpen && (
+                          <span className="text-[10px] text-gray-400 italic">
+                            Ítem sin link al catálogo
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                  {showForm && effectiveCatalogId && (
+                    <tr>
+                      <td colSpan={10} className="px-4 py-3 bg-emerald-50/20 border-b border-emerald-100">
+                        <PriceAddForm
+                          itemId={effectiveCatalogId}
+                          requestItemId={openRep.id}
+                          suppliers={suppliers}
+                          usdRateInfo={usdRateInfo}
+                          // V2.4 — itemUnitSymbol es la unidad BASE real del
+                          // catalog_item, no el snapshot del request. El formato
+                          // pedido se preselecciona vía defaultPackUnitId.
+                          itemUnitSymbol={formDefaults.baseUnitSymbol}
+                          defaultPackUnitId={formDefaults.defaultPackUnitId}
+                          units={units}
+                          onDone={() => setOpenItemForm(null)}
+                        />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {(request.status === 'open' || request.status === 'in_progress') && (
+        <div className="flex justify-end">
+          <button
+            onClick={handleCancelRequest}
+            disabled={pending}
+            className={`text-[10px] underline underline-offset-2 disabled:opacity-50 ${
+              hasResolved
+                ? 'text-gray-600 hover:text-gray-900'
+                : 'text-red-600 hover:text-red-800'
+            }`}
+          >
+            {closeLabel}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── PriceEditForm ────────────────────────────────────────────────────────────
+// Edición inline de un supplier_price activo. Reusa el shape visual de
+// PriceAddForm pero llama a updateSupplierPrice y prepoblá los defaults
+// con la fila existente. Si el usuario solo cambia metadata (proveedor,
+// marca, notes), la action mantiene price_date original — no infla la
+// vigencia artificialmente.
+function PriceEditForm({
+  price, suppliers, usdRateInfo, onDone, itemUnitSymbol, units,
+}: {
+  price: Price;
+  suppliers: Supplier[];
+  usdRateInfo: UsdRateInfo;
+  onDone: () => void;
+  itemUnitSymbol?: string | null;
+  units: Unit[];
+}) {
+  const [unitPrice, setUnitPrice] = useState(String(price.unit_price));
+  const [discPct,   setDiscPct]   = useState(String(price.discount_pct));
+  const [currency,  setCurrency]  = useState(price.currency);
+  const [usdRate,   setUsdRate]   = useState(price.usd_rate ? String(price.usd_rate) : '');
+  const [error,     setError]     = useState<string | null>(null);
+  const [pending,   start]        = useTransition();
+
+  const netPrice = (parseFloat(unitPrice) || 0) * (1 - (parseFloat(discPct) || 0) / 100);
+  const arsEquiv = currency === 'USD' && usdRate
+    ? netPrice * (parseFloat(usdRate) || 0)
+    : null;
+
+  const router = useRouter();
+  function onSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault(); setError(null);
+    const f = e.currentTarget;
+    start(async () => {
+      const r = await updateSupplierPrice(price.id, new FormData(f));
+      if (r.error) setError(r.error);
+      else {
+        // V1.2.3 — refresca tabla de precios + re-pin propagado a budget_items.
+        router.refresh();
+        onDone();
+      }
+    });
+  }
+
+  return (
+    <div>
+      <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
+        Editar precio
+      </p>
+      <form onSubmit={onSubmit}>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
+          <div className="col-span-2">
+            <label className="block text-[10px] text-gray-500 mb-1">Proveedor</label>
+            <select name="supplier_id" className={SEL} defaultValue={price.supplier_id ?? ''}>
+              <option value="">Sin proveedor</option>
+              {suppliers.filter((s) => s.active).map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[10px] text-gray-500 mb-1">Marca</label>
+            <input name="brand" maxLength={100} defaultValue={price.brand ?? ''} className={IN} />
+          </div>
+          <div>
+            <label className="block text-[10px] text-gray-500 mb-1">Moneda</label>
+            <select
+              name="currency"
+              className={SEL}
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value)}
+            >
+              <option value="ARS">ARS</option>
+              <option value="USD">USD</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-[10px] text-gray-500 mb-1">Precio informado *</label>
+            <input
+              name="unit_price"
+              type="number"
+              step="0.01"
+              min="0"
+              required
+              className={IN}
+              value={unitPrice}
+              onChange={(e) => setUnitPrice(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] text-gray-500 mb-1">Desc. %</label>
+            <input
+              name="discount_pct"
+              type="number"
+              step="0.01"
+              min="0"
+              max="100"
+              className={IN}
+              value={discPct}
+              onChange={(e) => setDiscPct(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] text-gray-500 mb-1">Precio neto</label>
+            <div className="w-full rounded border border-gray-200 bg-gray-50 px-2 py-1.5 text-xs font-mono text-gray-700">
+              {fmtPrice(netPrice, currency)}
+            </div>
+          </div>
+        </div>
+
+        {currency === 'USD' && (
+          <div className="mt-2 mb-2 flex gap-3 items-end rounded border border-amber-200 bg-amber-50/60 p-2">
+            <div className="w-36">
+              <label className="block text-[10px] text-gray-600 mb-1 font-medium">
+                Cotización USD * <span className="text-gray-400 font-normal">(ARS por USD)</span>
+              </label>
+              <input
+                name="usd_rate"
+                type="number"
+                step="0.01"
+                min="0.01"
+                required
+                className={IN}
+                value={usdRate}
+                onChange={(e) => setUsdRate(e.target.value)}
+              />
+              {usdRateInfo.available && usdRateInfo.rate && (
+                <button
+                  type="button"
+                  onClick={() => setUsdRate(String(usdRateInfo.rate))}
+                  className="mt-1 text-[10px] text-amber-700 underline hover:text-amber-900"
+                >
+                  Usar oficial: {usdRateInfo.rate}
+                </button>
+              )}
+            </div>
+            <div className="flex-1">
+              <p className="text-[10px] text-gray-500 mb-1">Equivalente ARS (precio neto)</p>
+              <div className="w-full rounded border border-amber-300 bg-white px-2 py-1.5 text-xs font-mono font-medium text-amber-800">
+                {arsEquiv !== null ? fmtPrice(arsEquiv, 'ARS') : '—'}
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
+          <div>
+            <label className="block text-[10px] text-gray-500 mb-1">Fecha</label>
+            <input
+              name="price_date"
+              type="date"
+              defaultValue={price.price_date}
+              className={IN}
+            />
+            <p className="mt-0.5 text-[9px] text-gray-400">
+              Si solo cambia metadata, mantenemos esta fecha.
+            </p>
+          </div>
+          <div className="col-span-2">
+            <label className="block text-[10px] text-gray-500 mb-1">Observación</label>
+            <input name="notes" maxLength={300} defaultValue={price.notes ?? ''} className={IN} />
+          </div>
+        </div>
+
+        {/* V2.1 — variante / formato de venta del proveedor (opcional, desde catálogo). */}
+        <div className="mt-2 mb-1 grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4 rounded border border-gray-100 bg-gray-50/40 px-2 py-2">
+          <div className="col-span-full text-[10px] text-gray-600">
+            ¿El proveedor vende en pack/rollo/caja? <span className="text-gray-400 italic">(opcional)</span>
+            {itemUnitSymbol && (
+              <span className="text-gray-400">
+                {' '}— si vende por {itemUnitSymbol} suelto, dejá &ldquo;Por unidad base&rdquo;.
+              </span>
+            )}
+          </div>
+          <div className="col-span-2">
+            <label className="block text-[10px] text-gray-500 mb-1">Formato de venta</label>
+            <select name="pack_unit_id" defaultValue={price.pack_unit_id ?? ''} className={SEL}>
+              <option value="">— Por unidad base —</option>
+              {units.map((u) => (
+                <option key={u.id} value={u.id}>{u.symbol}</option>
+              ))}
+            </select>
+            {price.pack_size_label && !price.pack_unit_id && (
+              <p className="mt-0.5 text-[9px] text-amber-600">
+                Legacy: &ldquo;{price.pack_size_label}&rdquo;. Elegí unidad para migrar.
+              </p>
+            )}
+          </div>
+          <div className="col-span-2">
+            <label className="block text-[10px] text-gray-500 mb-1">
+              ¿Cuántos <span className="font-mono text-gray-700">{itemUnitSymbol ?? 'u base'}</span> trae cada pack?
+            </label>
+            <input
+              name="pack_quantity" type="number" step="0.01" min="0.01"
+              defaultValue={price.pack_quantity != null ? String(price.pack_quantity) : ''}
+              placeholder="ej: 100"
+              className={IN}
+            />
+            <p className="mt-0.5 text-[9px] text-gray-400">
+              Cambiarlo re-pinea budget_items en revisiones editables.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
+          <div className="col-span-2 flex items-center gap-2 pt-1">
+            <button type="submit" disabled={pending} className={BTN}>
+              {pending ? 'Guardando…' : 'Guardar cambios'}
             </button>
             <button type="button" onClick={onDone} className={BTN_S}>
               Cancelar

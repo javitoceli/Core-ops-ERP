@@ -28,6 +28,7 @@ type Props = {
   onItemDiscardDraft: (tempId: string) => void;
   onItemDismissError: (itemId: string) => void;
   onVariosChanged: (sectionId: string, pct: number) => void;
+  allRevisionItems?: ManualItemRow[];
 };
 
 export default function TypologyComputeBlock({
@@ -48,6 +49,7 @@ export default function TypologyComputeBlock({
   onItemDiscardDraft,
   onItemDismissError,
   onVariosChanged,
+  allRevisionItems,
 }: Props) {
   // Agrupar items por subcategory_key
   const itemsBySubKey: Record<string, ManualItemRow[]> = {};
@@ -151,6 +153,7 @@ export default function TypologyComputeBlock({
                     onItemDiscardDraft={onItemDiscardDraft}
                     onItemDismissError={onItemDismissError}
                     onVariosChanged={onVariosChanged}
+                    allRevisionItems={allRevisionItems}
                   />
                 ))}
               </div>

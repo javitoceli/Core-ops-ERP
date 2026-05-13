@@ -28,6 +28,12 @@ export type RevisionStatus =
 export type PriceMode = 'auto' | 'forzado';
 export type MinorRuleScope = 'global' | 'subcategoria';
 export type PendingReason = 'sin_precio' | 'precio_cero' | 'varios' | 'precio_vencido';
+// Origen del precio (migración 020). 'oficial' = cargado/validado por Compras.
+// 'manual_ot' = cargado por Oficina Técnica para no frenar el cómputo, pendiente
+// de validación. 'proyectado' = derivado de un oficial viejo + factor (no
+// implementado en V1, modelo preparado). 'sugerido' = referencial web/manual
+// no confiable (no implementado en V1).
+export type PriceSource = 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido';
 
 // ── Interfaces (mirrors SQL tables) ─────────────────────────────────────────
 
@@ -120,6 +126,50 @@ export interface CatalogItem {
   updated_at: string;
 }
 
+// ── Solicitudes de revisión de precios OT → Compras A (migración 023) ────
+export type PriceRequestStatus = 'open' | 'in_progress' | 'resolved' | 'cancelled';
+export type PriceRequestItemStatus = 'open' | 'resolved' | 'cancelled';
+export type PriceRequestItemSource = PriceSource | 'sin_precio';
+
+export interface PriceReviewRequest {
+  id: string;
+  organization_id: string;
+  project_id: string;
+  revision_id: string | null;
+  requested_by: string | null;
+  status: PriceRequestStatus;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+  resolved_at: string | null;
+}
+
+export interface PriceRequestItem {
+  id: string;
+  organization_id: string;
+  request_id: string;
+  catalog_item_id: string | null;
+  budget_item_id: string | null;
+  designation_snapshot: string;
+  category_name_snapshot: string | null;
+  family_code_snapshot: string | null;
+  unit_symbol_snapshot: string | null;
+  current_source: PriceRequestItemSource;
+  current_price_ars: number | null;
+  estimated_impact_ars: number | null;
+  ot_note: string | null;
+  status: PriceRequestItemStatus;
+  resolved_supplier_price_id: string | null;
+  resolved_at: string | null;
+  // V1.2 (migración 024): trazabilidad cuando el ítem viene de un oficial
+  // modificado por OT (variante derivada). Compras A los lee para distinguir
+  // manual puro de oficial modificado en la UI.
+  derived_from_catalog_item_id: string | null;
+  derived_from_supplier_price_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Supplier {
   id: string;
   organization_id: string;
@@ -144,6 +194,18 @@ export interface SupplierPrice {
   price_date: string;
   is_min_price: boolean;
   active: boolean;
+  // Origen y validación (migración 020). Default DB = 'oficial'.
+  source: PriceSource;
+  validated_at: string | null;
+  validated_by: string | null;
+  // V2 base (mig 027): variantes comerciales por formato de venta.
+  // Null/0 → "unidad simple", se trata como 1 unidad base.
+  pack_size_label: string | null;
+  pack_quantity: number | null;
+  // V2.1 (mig 028): FK a catalog_units para el formato del proveedor.
+  // Reemplaza a pack_size_label como fuente de verdad de la unidad.
+  // pack_size_label queda para compat de filas legacy.
+  pack_unit_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -272,6 +334,11 @@ export interface BudgetItem {
   unit_price: number | null;
   notes: string | null;
   display_order: number;
+  // V1.2 (migración 024): si OT modificó un ítem oficial, el catalog_item_id
+  // se desvincula y el origen queda guardado acá para auditoría/Compras.
+  derived_from_catalog_item_id?: string | null;
+  derived_from_supplier_price_id?: string | null;
+  supplier_price_id?: string | null;
   created_at: string;
   updated_at: string;
 }

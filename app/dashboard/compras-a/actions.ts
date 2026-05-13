@@ -2,8 +2,14 @@
 
 import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { REVISION_LOCKED_STATUSES } from '@/lib/constants';
 
 const REVALIDATE = '/dashboard/compras-a';
+// Layout-level revalidate para invalidar cualquier ruta de OT.
+// Sirve para que cuando Compras carga oficial desde una solicitud, la próxima
+// visita de OT a la revisión solicitante traiga datos frescos (precio nuevo,
+// bestPrices actualizado, badge de madurez recalculado).
+const REVALIDATE_OT_LAYOUT = '/dashboard/oficina-tecnica';
 
 async function getCtx() {
   const supabase = await createServerSupabaseClient();
@@ -15,6 +21,116 @@ async function getCtx() {
     .eq('user_id', user.id)
     .maybeSingle();
   return { supabase, user, orgId: data?.organization_id ?? null };
+}
+
+// ── pinPriceToBudgetItem ────────────────────────────────────────────────────
+// Helper V1.2.1 / V2.5: propaga un supplier_price a un budget_item respetando
+// LA UNIDAD del budget_item (no asume per-base siempre).
+//
+// Regla V2.5:
+//   · Si budget_item.unit_symbol == packUnitSymbol → unit_price = netArsAbsolute
+//     (precio del pack completo: la fila está en formato pack, ej. rollo100).
+//   · Si no (la fila está en unidad base o en algo no-pack) → unit_price = perBaseArs.
+//
+// No-blocking: revisión locked / no resoluble → return false.
+async function pinPriceToBudgetItem(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  orgId: string,
+  budgetItemId: string,
+  priceInfo: {
+    id: string;
+    netArsAbsolute: number;        // precio neto del pack en ARS
+    perBaseArs: number;            // precio por unidad base en ARS
+    packUnitSymbol: string | null; // símbolo del pack_unit (null = sin pack)
+    brand: string | null;
+  },
+): Promise<boolean> {
+  try {
+    const { data: bi } = await supabase
+      .from('budget_items')
+      .select('id, typology_id, unit_symbol')
+      .eq('id', budgetItemId)
+      .eq('organization_id', orgId)
+      .maybeSingle();
+    if (!bi?.typology_id) return false;
+
+    const { data: typ } = await supabase
+      .from('budget_typologies')
+      .select('id, level_id')
+      .eq('id', bi.typology_id)
+      .eq('organization_id', orgId)
+      .maybeSingle();
+    if (!typ?.level_id) return false;
+
+    const { data: lvl } = await supabase
+      .from('budget_levels')
+      .select('id, revision_id')
+      .eq('id', typ.level_id)
+      .eq('organization_id', orgId)
+      .maybeSingle();
+    if (!lvl?.revision_id) return false;
+
+    const { data: rev } = await supabase
+      .from('budget_revisions')
+      .select('id, status')
+      .eq('id', lvl.revision_id)
+      .eq('organization_id', orgId)
+      .maybeSingle();
+    if (!rev) return false;
+    if (REVISION_LOCKED_STATUSES.includes(rev.status as never)) return false;
+
+    // V2.5 — decidir precio según unidad efectiva del budget_item.
+    const biUnitNorm = ((bi as { unit_symbol: string | null }).unit_symbol ?? '')
+      .trim().toLowerCase();
+    const packSymNorm = (priceInfo.packUnitSymbol ?? '').trim().toLowerCase();
+    const priceToUse = packSymNorm && biUnitNorm === packSymNorm
+      ? priceInfo.netArsAbsolute   // fila en formato pack → precio del pack
+      : priceInfo.perBaseArs;      // fila en base → per-unidad-base
+
+    await supabase
+      .from('budget_items')
+      .update({
+        unit_price: Math.round(priceToUse * 100) / 100,
+        supplier_price_id: priceInfo.id,
+        brand: priceInfo.brand,
+      })
+      .eq('id', budgetItemId)
+      .eq('organization_id', orgId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Calcula precio neto en ARS desde una fila de supplier_prices.
+ *  ABSOLUTO: no divide por pack_quantity. Es el precio del PACK completo. */
+function computeNetArs(
+  unitPrice: number,
+  discountPct: number,
+  currency: string,
+  usdRate: number | null,
+): number {
+  const net = unitPrice * (1 - (discountPct || 0) / 100);
+  if (currency === 'USD' && usdRate && usdRate > 0) return net * usdRate;
+  return net;
+}
+
+/**
+ * V2 base — precio neto ARS dividido por pack_quantity (equivalente por
+ * unidad base). Si packQuantity es null o <=0, devuelve el neto absoluto.
+ * Este es el valor que va a budget_items.unit_price, porque la cantidad del
+ * budget_item está expresada en unidades BASE (ej: metros), no en packs.
+ */
+function computePerBaseArs(
+  unitPrice: number,
+  discountPct: number,
+  currency: string,
+  usdRate: number | null,
+  packQuantity: number | null,
+): number {
+  const absArs = computeNetArs(unitPrice, discountPct, currency, usdRate);
+  if (packQuantity && packQuantity > 0) return absArs / packQuantity;
+  return absArs;
 }
 
 /** Busca o crea la subcategoría interna de una categoría (igual que en catálogo). */
@@ -135,6 +251,26 @@ export async function addSupplierPrice(formData: FormData) {
     || new Date().toISOString().slice(0, 10);
   const notes        = (formData.get('notes')         as string)?.trim() || null;
 
+  // V2 base — variante comercial / formato de venta (opcional).
+  //   · pack_unit_id (V2.1, mig 028): FK a catalog_units, fuente de verdad.
+  //   · pack_size_label: legacy fallback (texto). Sólo se guarda si vino del form.
+  //   · pack_quantity:   cantidad en unidad base por pack. Null/<=0 → 1 (sin equivalencia).
+  const pack_unit_id = (formData.get('pack_unit_id') as string)?.trim() || null;
+  const pack_size_label = (formData.get('pack_size_label') as string)?.trim() || null;
+  const pack_quantity_raw = formData.get('pack_quantity') as string | null;
+  const pack_quantity = pack_quantity_raw && pack_quantity_raw.trim() !== ''
+    ? parseFloat(pack_quantity_raw.replace(',', '.'))
+    : null;
+  if (pack_quantity !== null && (!Number.isFinite(pack_quantity) || pack_quantity <= 0)) {
+    return { error: 'Cantidad por pack inválida (debe ser > 0 o vacío)' };
+  }
+
+  // Si el form viene desde el detalle de una solicitud, este id permite:
+  //   · pinear ese precio al budget_item solicitante (regla 2 — variante
+  //     específica gana sobre is_min_price global),
+  //   · saber qué revisión necesita revalidación inmediata.
+  const fromRequestItemId = (formData.get('request_item_id') as string)?.trim() || null;
+
   // Cotización para precios USD — requerida para comparación correcta vs ARS
   const usd_rate_raw = currency === 'USD'
     ? parseFloat(formData.get('usd_rate') as string)
@@ -143,22 +279,261 @@ export async function addSupplierPrice(formData: FormData) {
     return { error: 'La cotización USD es requerida para precios en dólares' };
   const usd_rate = usd_rate_raw ?? null;
 
-  const { error } = await supabase.from('supplier_prices').insert({
-    organization_id: orgId,
-    catalog_item_id,
-    supplier_id,
-    brand,
-    currency,
-    unit_price:    unit_price_raw,
-    discount_pct,
-    price_date,
-    notes,
-    usd_rate,
-  });
+  const { data: inserted, error } = await supabase
+    .from('supplier_prices')
+    .insert({
+      organization_id: orgId,
+      catalog_item_id,
+      supplier_id,
+      brand,
+      currency,
+      unit_price:    unit_price_raw,
+      discount_pct,
+      price_date,
+      notes,
+      usd_rate,
+      pack_size_label,
+      pack_quantity,
+      pack_unit_id,
+    })
+    .select('id, net_price, currency, usd_rate, pack_quantity')
+    .single();
 
   if (error) return { error: error.message };
+
+  // V1.2.1 — Pin en cascada + rollup de cabeceras.
+  //
+  // El trigger DB (mig 023) cerró TODOS los price_request_items abiertos del
+  // mismo catalog_item con resolved_supplier_price_id = inserted.id (incluye
+  // múltiples revisiones distintas pidiendo el mismo ítem).
+  //
+  // Acá:
+  //   1. Pinneamos el precio en TODOS los budget_items vinculados a esos
+  //      request_items, no solo al "fromRequestItemId". Respeta locked.
+  //   2. Roleamos la cabecera de cada request tocado.
+  //
+  // fromRequestItemId queda como "hint" para devolver mensajes amistosos al
+  // usuario, pero el pin no depende ya de ese parámetro.
+  if (inserted?.id) {
+    const { data: touched } = await supabase
+      .from('price_request_items')
+      .select('id, request_id, budget_item_id')
+      .eq('resolved_supplier_price_id', inserted.id)
+      .eq('organization_id', orgId);
+
+    // 1. Pin en cascada (todos los budget_items afectados).
+    // V2.5 — pasamos AMBOS precios al helper para que decida por unit_symbol
+    // del budget_item: pack-format → netArsAbsolute; base → perBaseArs.
+    const effectiveCurrency = inserted.currency ?? currency;
+    const effectiveUsdRate  = inserted.usd_rate != null ? Number(inserted.usd_rate) : usd_rate;
+    const effectivePackQty  = inserted.pack_quantity != null ? Number(inserted.pack_quantity) : pack_quantity;
+    const netArsAbsolute = computeNetArs(
+      unit_price_raw, discount_pct, effectiveCurrency, effectiveUsdRate,
+    );
+    const perBaseArs = computePerBaseArs(
+      unit_price_raw, discount_pct, effectiveCurrency, effectiveUsdRate, effectivePackQty,
+    );
+    // packUnitSymbol del nuevo precio (si tiene pack_unit_id).
+    let packUnitSymbol: string | null = null;
+    if (pack_unit_id) {
+      const { data: u } = await supabase
+        .from('catalog_units')
+        .select('symbol')
+        .eq('id', pack_unit_id)
+        .eq('organization_id', orgId)
+        .maybeSingle();
+      packUnitSymbol = u?.symbol ?? null;
+    }
+    for (const t of touched ?? []) {
+      if (!t.budget_item_id) continue;
+      await pinPriceToBudgetItem(supabase, orgId, t.budget_item_id, {
+        id:              inserted.id,
+        netArsAbsolute,
+        perBaseArs,
+        packUnitSymbol,
+        brand,
+      });
+    }
+
+    // 2. Rollup de cabeceras (idempotente)
+    const requestIds = Array.from(new Set((touched ?? []).map((t) => t.request_id)));
+    for (const rid of requestIds) {
+      await rollupPriceRequest(supabase, orgId, rid);
+    }
+  }
+
+  // Hint: si vino fromRequestItemId pero el trigger no resolvió este request
+  // (caso borde: catalog_item_id del request null y supplier_price con otro
+  // catalog_item), no hacemos nada extra — el caller ya cargó precio igual.
+  void fromRequestItemId;
+
   revalidatePath(REVALIDATE);
+  // Layout-level: la próxima visita a cualquier revisión OT trae datos frescos.
+  revalidatePath(REVALIDATE_OT_LAYOUT, 'layout');
   return { success: true };
+}
+
+// ── updateSupplierPrice ─────────────────────────────────────────────────────
+// Edita un precio activo. Permite corregir precio, descuento, marca, proveedor,
+// moneda, fecha y observación.
+//
+// Regla de fecha (price_date):
+//   · Si cambian unit_price / discount_pct / currency / usd_rate → se asume
+//     un dato económico nuevo: si el caller no especificó price_date, lo
+//     refrescamos a hoy.
+//   · Si solo cambia metadata (marca, proveedor, notes) → mantenemos
+//     price_date original (no inflamos vigencia artificialmente).
+//
+// El trigger refresh_min_price_for_item se reactiva por el update y reasigna
+// is_min_price si la edición vuelve este precio el más barato oficial.
+//
+// Deuda V1: no estamos guardando histórico de la edición (audit log). Si en
+// el futuro hace falta, conviene un trigger genérico de auditoría.
+
+export async function updateSupplierPrice(priceId: string, formData: FormData) {
+  const { supabase, user, orgId } = await getCtx();
+  if (!user || !orgId) return { error: 'No autenticado' };
+
+  const { data: existing, error: lookupErr } = await supabase
+    .from('supplier_prices')
+    .select('id, unit_price, discount_pct, currency, usd_rate, price_date, brand, supplier_id, notes, pack_size_label, pack_quantity')
+    .eq('id', priceId)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (lookupErr) return { error: lookupErr.message };
+  if (!existing) return { error: 'Precio no encontrado' };
+
+  const unit_price_raw = parseFloat(formData.get('unit_price') as string);
+  if (isNaN(unit_price_raw) || unit_price_raw < 0) return { error: 'Precio inválido' };
+
+  const supplier_id  = (formData.get('supplier_id')  as string)?.trim() || null;
+  const brand        = (formData.get('brand')         as string)?.trim() || null;
+  const currency     = (formData.get('currency')      as string)?.trim() || 'ARS';
+  const discount_pct = parseFloat(formData.get('discount_pct') as string) || 0;
+  const notes        = (formData.get('notes')         as string)?.trim() || null;
+  const price_date_raw = (formData.get('price_date') as string)?.trim() || null;
+
+  // V2 base / V2.1 — variante: leer pack fields y validar.
+  const pack_unit_id = (formData.get('pack_unit_id') as string)?.trim() || null;
+  const pack_size_label = (formData.get('pack_size_label') as string)?.trim() || null;
+  const pack_quantity_raw = formData.get('pack_quantity') as string | null;
+  const pack_quantity = pack_quantity_raw && pack_quantity_raw.trim() !== ''
+    ? parseFloat(pack_quantity_raw.replace(',', '.'))
+    : null;
+  if (pack_quantity !== null && (!Number.isFinite(pack_quantity) || pack_quantity <= 0)) {
+    return { error: 'Cantidad por pack inválida (debe ser > 0 o vacío)' };
+  }
+
+  const usd_rate_raw = currency === 'USD'
+    ? parseFloat(formData.get('usd_rate') as string)
+    : null;
+  if (currency === 'USD' && (isNaN(usd_rate_raw!) || usd_rate_raw! <= 0))
+    return { error: 'La cotización USD es requerida para precios en dólares' };
+  const usd_rate = usd_rate_raw ?? null;
+
+  // Detectar si el cambio toca dato económico vs solo metadata.
+  // V2 base — cambios en pack_quantity también son económicos: alteran el
+  // per-base-ars y por tanto el cascade pin a budget_items.
+  const existingPackQty = existing.pack_quantity != null ? Number(existing.pack_quantity) : null;
+  const economicChanged =
+    Number(existing.unit_price) !== unit_price_raw ||
+    Number(existing.discount_pct) !== discount_pct ||
+    existing.currency !== currency ||
+    Number(existing.usd_rate ?? 0) !== Number(usd_rate ?? 0) ||
+    (existingPackQty ?? 0) !== (pack_quantity ?? 0);
+
+  // Si el caller mandó fecha, respetarla. Si no, refrescar solo cuando hay
+  // cambio económico real.
+  const today = new Date().toISOString().slice(0, 10);
+  const price_date = price_date_raw
+    ? price_date_raw
+    : economicChanged ? today : existing.price_date;
+
+  const { error } = await supabase
+    .from('supplier_prices')
+    .update({
+      unit_price: unit_price_raw,
+      discount_pct,
+      currency,
+      usd_rate,
+      brand,
+      supplier_id,
+      notes,
+      price_date,
+      pack_size_label,
+      pack_quantity,
+      pack_unit_id,
+    })
+    .eq('id', priceId)
+    .eq('organization_id', orgId);
+  if (error) return { error: error.message };
+
+  // V1.2.1 — re-pin a budget_items vinculados (solo si hubo cambio económico).
+  // V2.5 — pasamos AMBOS precios al helper para que decida por unit_symbol.
+  if (economicChanged) {
+    const { data: pinned } = await supabase
+      .from('budget_items')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('supplier_price_id', priceId);
+
+    if (pinned && pinned.length > 0) {
+      const netArsAbsolute = computeNetArs(unit_price_raw, discount_pct, currency, usd_rate);
+      const perBaseArs     = computePerBaseArs(unit_price_raw, discount_pct, currency, usd_rate, pack_quantity);
+      let packUnitSymbol: string | null = null;
+      if (pack_unit_id) {
+        const { data: u } = await supabase
+          .from('catalog_units')
+          .select('symbol')
+          .eq('id', pack_unit_id)
+          .eq('organization_id', orgId)
+          .maybeSingle();
+        packUnitSymbol = u?.symbol ?? null;
+      }
+      for (const bi of pinned) {
+        await pinPriceToBudgetItem(supabase, orgId, bi.id, {
+          id:              priceId,
+          netArsAbsolute,
+          perBaseArs,
+          packUnitSymbol,
+          brand,
+        });
+      }
+    }
+  }
+
+  revalidatePath(REVALIDATE);
+  revalidatePath(REVALIDATE_OT_LAYOUT, 'layout');
+  return { success: true };
+}
+
+// Helper interno (mismo módulo) para rollup sin volver a chequear auth.
+async function rollupPriceRequest(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  orgId: string,
+  requestId: string,
+) {
+  const { data: items } = await supabase
+    .from('price_request_items')
+    .select('status')
+    .eq('request_id', requestId)
+    .eq('organization_id', orgId);
+  const open      = items?.filter((i) => i.status === 'open').length      ?? 0;
+  const resolved  = items?.filter((i) => i.status === 'resolved').length  ?? 0;
+  const cancelled = items?.filter((i) => i.status === 'cancelled').length ?? 0;
+  let nextStatus: 'open' | 'in_progress' | 'resolved' | 'cancelled' = 'open';
+  if (open === 0 && resolved > 0) nextStatus = 'resolved';
+  else if (open === 0 && cancelled > 0 && resolved === 0) nextStatus = 'cancelled';
+  else if (resolved > 0 && open > 0) nextStatus = 'in_progress';
+  const update: Record<string, string | null> = { status: nextStatus };
+  update.resolved_at = (nextStatus === 'resolved' || nextStatus === 'cancelled')
+    ? new Date().toISOString()
+    : null;
+  await supabase
+    .from('price_review_requests')
+    .update(update)
+    .eq('id', requestId)
+    .eq('organization_id', orgId);
 }
 
 export async function deactivatePrice(priceId: string) {
@@ -174,6 +549,95 @@ export async function deactivatePrice(priceId: string) {
   if (error) return { error: error.message };
   revalidatePath(REVALIDATE);
   return { success: true };
+}
+
+// NOTA: la antigua action `acceptCatalogItem` fue eliminada (migración 022).
+// La normalización ocurre cuando Compras carga un precio oficial vía
+// addSupplierPrice — el acto de cargar oficial ES la aceptación operativa.
+
+// ── cancelPriceRequest / cancelPriceRequestItem ─────────────────────────────
+// Permiten cerrar una solicitud (cabecera) o un item individual sin trabajarlo.
+
+export async function cancelPriceRequestItem(itemId: string) {
+  const { supabase, user, orgId } = await getCtx();
+  if (!user || !orgId) return { error: 'No autenticado' };
+
+  const { error } = await supabase
+    .from('price_request_items')
+    .update({ status: 'cancelled' })
+    .eq('id', itemId)
+    .eq('organization_id', orgId)
+    .eq('status', 'open');
+  if (error) return { error: error.message };
+  revalidatePath(REVALIDATE);
+  return { success: true };
+}
+
+export async function cancelPriceRequest(requestId: string) {
+  const { supabase, user, orgId } = await getCtx();
+  if (!user || !orgId) return { error: 'No autenticado' };
+
+  const { error } = await supabase
+    .from('price_review_requests')
+    .update({ status: 'cancelled' })
+    .eq('id', requestId)
+    .eq('organization_id', orgId)
+    .in('status', ['open', 'in_progress']);
+  if (error) return { error: error.message };
+
+  // Cancelar items abiertos en cascada (idempotente).
+  await supabase
+    .from('price_request_items')
+    .update({ status: 'cancelled' })
+    .eq('request_id', requestId)
+    .eq('organization_id', orgId)
+    .eq('status', 'open');
+
+  revalidatePath(REVALIDATE);
+  return { success: true };
+}
+
+// ── refreshPriceRequestStatus ───────────────────────────────────────────────
+// Recalcula el estado de la cabecera según los items. El trigger DB cierra
+// items individuales al insertar oficial; esta función rolea la cabecera.
+//
+//   · open         → todos los items abiertos
+//   · in_progress  → algún resuelto + algún abierto
+//   · resolved     → ningún abierto, al menos uno resuelto
+//   · cancelled    → todos cancelados, sin resueltos ni abiertos
+export async function refreshPriceRequestStatus(requestId: string) {
+  const { supabase, user, orgId } = await getCtx();
+  if (!user || !orgId) return { error: 'No autenticado' };
+
+  const { data: items } = await supabase
+    .from('price_request_items')
+    .select('status')
+    .eq('request_id', requestId)
+    .eq('organization_id', orgId);
+
+  const open      = items?.filter((i) => i.status === 'open').length      ?? 0;
+  const resolved  = items?.filter((i) => i.status === 'resolved').length  ?? 0;
+  const cancelled = items?.filter((i) => i.status === 'cancelled').length ?? 0;
+
+  let nextStatus: 'open' | 'in_progress' | 'resolved' | 'cancelled' = 'open';
+  if (open === 0 && resolved > 0) nextStatus = 'resolved';
+  else if (open === 0 && cancelled > 0 && resolved === 0) nextStatus = 'cancelled';
+  else if (resolved > 0 && open > 0) nextStatus = 'in_progress';
+
+  const update: Record<string, string | null> = { status: nextStatus };
+  if (nextStatus === 'resolved' || nextStatus === 'cancelled') {
+    update.resolved_at = new Date().toISOString();
+  } else {
+    update.resolved_at = null;
+  }
+  const { error } = await supabase
+    .from('price_review_requests')
+    .update(update)
+    .eq('id', requestId)
+    .eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  revalidatePath(REVALIDATE);
+  return { success: true, status: nextStatus };
 }
 
 // ── promoteManualItemToVarios ────────────────────────────────────────────────
