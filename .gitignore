@@ -29,3 +29,13 @@ supabase/.temp/
 Thumbs.db
 .claude/*.local.json
 .claude/*.local.json
+
+# Backups locales
+backups/
+
+# Excel fuente del piloto (propiedad de IEC, no en repo)
+scripts/import/*/source/
+
+# Python bytecode
+__pycache__/
+*.pyc
