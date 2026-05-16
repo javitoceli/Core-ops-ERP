@@ -31,9 +31,9 @@ export default async function CatalogoPage() {
       .order('display_order'),
     supabase
       .from('catalog_families')
-      .select('id, code, name, active')
+      .select('id, name, active')
       .eq('organization_id', orgId)
-      .order('code'),
+      .order('name'),
     supabase
       .from('catalog_subcategory_families')
       .select('id, subcategory_id, family_id')

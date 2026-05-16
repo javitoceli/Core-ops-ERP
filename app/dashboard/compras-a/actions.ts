@@ -739,30 +739,14 @@ export async function promoteManualItemToVarios(args: PromoteArgs) {
   if (!subcategoryId) return { error: 'No se pudo resolver subcategoría interna' };
 
   // 5. Si la Varios family no existía (org pre-migración o categoría nueva sin
-  //    backfill), crearla acá.
+  //    backfill), crearla acá. Mig 031: ya no hay code; unicidad la garantiza
+  //    el partial index ux_catalog_families_varios_per_category (org, category_id)
+  //    where kind='varios'.
   if (!variosFam) {
-    const slug = cat.name
-      .toUpperCase()
-      .normalize('NFD')
-      .replace(/[̀-ͯ]/g, '')
-      .replace(/[^A-Z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '');
-    let code = slug ? `VAR-${slug}` : 'VAR';
-    for (let i = 2; i < 50; i++) {
-      const { data: clash } = await supabase
-        .from('catalog_families')
-        .select('id')
-        .eq('organization_id', orgId)
-        .eq('code', code)
-        .maybeSingle();
-      if (!clash) break;
-      code = `${slug ? `VAR-${slug}` : 'VAR'}-${i}`;
-    }
     const { data: newFam, error: famErr } = await supabase
       .from('catalog_families')
       .insert({
         organization_id: orgId,
-        code,
         name: `Varios ${cat.name}`,
         kind: 'varios',
         category_id: categoryId,

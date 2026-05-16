@@ -138,8 +138,11 @@ export type AnalysisItem = {
 export type AnalysisCatalogLookup = {
   /** category_id → name (ya filtrado por org). */
   categoriesById: Record<string, string>;
-  /** family_id → code. */
-  familyCodeById: Record<string, string>;
+  /** family_id → name. Mig 031 reemplazó code por name como identificador
+   *  de familia. La salida AnalysisItem.family_code conserva el nombre del
+   *  campo (mismo que budget_items.family_code) y guarda el name para items
+   *  vinculados al catálogo, o el texto manual para items libres. */
+  familyNameById: Record<string, string>;
   /** unit_id → symbol. */
   unitSymbolById: Record<string, string>;
   /** catalog_item_id → { category_id, family_id, unit_id }. */
@@ -194,7 +197,10 @@ export function buildAnalysisRows(
     const cat = effectiveCId ? lookup.catalogItemsById[effectiveCId] : null;
     const categoryId = cat?.category_id ?? null;
     const categoryName = categoryId ? (lookup.categoriesById[categoryId] ?? null) : null;
-    const familyCode = cat?.family_id ? (lookup.familyCodeById[cat.family_id] ?? null) : it.family_code;
+    // family_code: para items vinculados al catálogo, usamos el name de la
+    // familia (mig 031: ya no hay code). Para items libres/manuales, el texto
+    // que OT cargó en budget_items.family_code.
+    const familyCode = cat?.family_id ? (lookup.familyNameById[cat.family_id] ?? null) : it.family_code;
     // V2.6 — unidad/formato del budget_item siempre tiene prioridad sobre la
     // unidad base del catalog_item. Antes (V2.4) los ítems linkeados al
     // catálogo se mostraban con la unidad base aunque OT hubiera elegido un

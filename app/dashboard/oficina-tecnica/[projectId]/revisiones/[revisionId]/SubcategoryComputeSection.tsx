@@ -21,7 +21,7 @@ export type CatalogData = {
   //   - Familias normales: vía catalog_subcategory_families → catalog_subcategories.category_id
   //   - Familia Varios: incluye su category_id directo (catalog_families.category_id)
   // Reemplaza la inferencia previa basada en items, que ocultaba familias sin items.
-  families:   { id: string; code: string; name: string; categoryIds: string[]; kind?: 'normal' | 'varios' }[];
+  families:   { id: string; name: string; categoryIds: string[]; kind?: 'normal' | 'varios' }[];
   items:      { id: string; designation: string; family_id: string | null; unit_id: string | null; category_id: string | null }[];
   unitMap:    Record<string, string>;          // unit_id → symbol
   bestPrices: Record<string, BestPriceEntry>;  // catalog_item_id → best price
@@ -720,8 +720,10 @@ export default function SubcategoryComputeSection({
     setRowItemId('');
     setRowItemFilter('');
     setRowComboOpen(false);
+    // Mig 031: catalog_families ya no tiene code; el "family_code" del row
+    // (texto libre asociado al budget_item) se autocompleta con el name.
     const fam = catalogData?.families.find((f) => f.id === newFamId);
-    setRowFamilyCode(newFamId ? (fam?.code ?? '') : '');
+    setRowFamilyCode(newFamId ? (fam?.name ?? '') : '');
     setRowDesc('');
     setRowBrand('');
     setRowUnit('');
@@ -1327,7 +1329,7 @@ export default function SubcategoryComputeSection({
                           >
                             <option value="">— Manual —</option>
                             {famOptions.map((f) => (
-                              <option key={f.id} value={f.id}>{f.code} — {f.name}</option>
+                              <option key={f.id} value={f.id}>{f.name}</option>
                             ))}
                           </select>
                         </>
@@ -1376,7 +1378,7 @@ export default function SubcategoryComputeSection({
                           />
                           {rowComboOpen && comboPos && createPortal(
                             <div
-                              className="fixed z-[9999] overflow-y-auto rounded border border-gray-200 bg-white shadow-lg"
+                              className="fixed z-[9999] overflow-y-auto rounded border border-gray-200 bg-white shadow-lg min-w-[26rem]"
                               style={{
                                 top:       comboPos.top,
                                 left:      comboPos.left,
@@ -1391,12 +1393,13 @@ export default function SubcategoryComputeSection({
                                   <button
                                     key={i.id}
                                     type="button"
+                                    title={i.designation}
                                     onMouseDown={(e) => {
                                       e.preventDefault();
                                       handleItemChange(i.id);
                                       setRowComboOpen(false);
                                     }}
-                                    className="w-full text-left px-3 py-1.5 text-xs hover:bg-gray-50 text-gray-800 border-b border-gray-50 last:border-0"
+                                    className="w-full text-left px-3 py-2.5 text-xs hover:bg-zinc-50 text-gray-800 border-b border-zinc-200 last:border-0 truncate"
                                   >
                                     {i.designation}
                                   </button>

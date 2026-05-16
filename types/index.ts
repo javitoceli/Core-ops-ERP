@@ -85,7 +85,6 @@ export interface CatalogSubcategory {
 export interface CatalogFamily {
   id: string;
   organization_id: string;
-  code: string;
   name: string;
   active: boolean;
   created_at: string;

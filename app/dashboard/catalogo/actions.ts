@@ -114,8 +114,9 @@ export async function createCategory(formData: FormData) {
 /**
  * Crea (si no existe) la familia especial "Varios <category>" para una
  * categoría dada y la vincula a la subcategoría interna pasada.
- * El code se genera como VAR-<slug>, con sufijo numérico si choca con
- * otra familia ya creada en la org.
+ * Mig 031: ya no hay code. Unicidad garantizada por el partial index
+ * `ux_catalog_families_varios_per_category` sobre (org, category_id) where
+ * kind='varios'.
  */
 async function ensureVariosFamily(
   supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
@@ -134,36 +135,10 @@ async function ensureVariosFamily(
     .maybeSingle();
   if (existing) return;
 
-  // Generar code base
-  const slug = categoryName
-    .toUpperCase()
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '') // strip diacríticos
-    .replace(/[^A-Z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  const baseCode = slug ? `VAR-${slug}` : 'VAR';
-
-  // Resolver colisión con (organization_id, code) unique
-  let code = baseCode;
-  let suffix = 1;
-  // Cap razonable; si la org tiene >50 colisiones algo está mal.
-  for (let i = 0; i < 50; i++) {
-    const { data: clash } = await supabase
-      .from('catalog_families')
-      .select('id')
-      .eq('organization_id', orgId)
-      .eq('code', code)
-      .maybeSingle();
-    if (!clash) break;
-    suffix += 1;
-    code = `${baseCode}-${suffix}`;
-  }
-
   const { data: newFam } = await supabase
     .from('catalog_families')
     .insert({
       organization_id: orgId,
-      code,
       name: `Varios ${categoryName}`,
       kind: 'varios',
       category_id: categoryId,
@@ -194,8 +169,6 @@ export async function createFamily(formData: FormData) {
   const category_id = (formData.get('category_id') as string)?.trim();
   if (!category_id) return { error: 'La categoría es obligatoria' };
 
-  const code = (formData.get('code') as string)?.trim();
-  if (!code) return { error: 'El código es obligatorio' };
   const name = (formData.get('name') as string)?.trim();
   if (!name) return { error: 'El nombre es obligatorio' };
 
@@ -203,9 +176,11 @@ export async function createFamily(formData: FormData) {
   const subcategoryId = await findOrCreateSubcategory(supabase, orgId, category_id);
   if (!subcategoryId) return { error: 'No se pudo resolver la subcategoría interna' };
 
+  // Mig 031: setear category_id para que el unique (org, category_id,
+  // lower(trim(name))) tenga efecto y evite duplicados de familia en la categoría.
   const { data: newFam, error } = await supabase
     .from('catalog_families')
-    .insert({ organization_id: orgId, code, name })
+    .insert({ organization_id: orgId, name, category_id })
     .select('id')
     .single();
 

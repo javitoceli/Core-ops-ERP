@@ -20,7 +20,7 @@ import {
 type Cat      = { id: string; name: string; active: boolean };
 type Sub      = { id: string; category_id: string };
 type SubFam   = { subcategory_id: string; family_id: string };
-type Fam      = { id: string; code: string; name: string; kind?: 'normal' | 'varios' };
+type Fam      = { id: string; name: string; kind?: 'normal' | 'varios' };
 type Unit     = { id: string; symbol: string };
 type Item     = {
   id: string; designation: string; category_id: string;
@@ -239,7 +239,6 @@ export default function PurchasesClient({
   const searchResults = q.length >= 2
     ? items.filter((i) =>
         i.designation.toLowerCase().includes(q) ||
-        (i.family_id && (famMap[i.family_id]?.code ?? '').toLowerCase().includes(q)) ||
         (i.family_id && (famMap[i.family_id]?.name ?? '').toLowerCase().includes(q)) ||
         (catMap[i.category_id] ?? '').toLowerCase().includes(q),
       ).slice(0, 60)
@@ -324,13 +323,6 @@ export default function PurchasesClient({
                 }`}
               >
                 <span
-                  className={`block font-mono text-[10px] truncate ${
-                    selectedFamId === fam.id ? 'text-gray-300' : 'text-gray-400'
-                  }`}
-                >
-                  {fam.code}
-                </span>
-                <span
                   className={`block text-xs truncate ${
                     selectedFamId === fam.id ? 'text-white font-medium' : 'text-gray-700'
                   }`}
@@ -350,8 +342,6 @@ export default function PurchasesClient({
           <div className="flex-1 min-w-0">
             {selectedFam ? (
               <p className="text-xs truncate">
-                <span className="font-mono text-gray-400">{selectedFam.code}</span>
-                {' — '}
                 <span className="font-medium text-gray-800">{selectedFam.name}</span>
                 {selectedCatId && (
                   <span className="text-gray-400"> · {catMap[selectedCatId]}</span>
@@ -656,7 +646,7 @@ function SearchSection({
                     <td className="px-3 py-2 text-gray-500 whitespace-nowrap">
                       {catMap[item.category_id] ?? '—'}
                       {item.family_id && famMap[item.family_id] && (
-                        <span className="text-gray-400"> · {famMap[item.family_id].code}</span>
+                        <span className="text-gray-400"> · {famMap[item.family_id].name}</span>
                       )}
                     </td>
                     <td className="px-3 py-2 font-mono text-gray-500 whitespace-nowrap">

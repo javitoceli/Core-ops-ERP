@@ -268,8 +268,8 @@ export default function RevisionAnalysisPanel({
   const lookup = useMemo<AnalysisCatalogLookup>(() => {
     const categoriesById: Record<string, string> = {};
     if (catalogData) for (const c of catalogData.categories) categoriesById[c.id] = c.name;
-    const familyCodeById: Record<string, string> = {};
-    if (catalogData) for (const f of catalogData.families) familyCodeById[f.id] = f.code;
+    const familyNameById: Record<string, string> = {};
+    if (catalogData) for (const f of catalogData.families) familyNameById[f.id] = f.name;
     const unitSymbolById: Record<string, string> = catalogData?.unitMap ?? {};
     const catalogItemsById: Record<string, { category_id: string | null; family_id: string | null; unit_id: string | null }> = {};
     if (catalogData) {
@@ -292,7 +292,7 @@ export default function RevisionAnalysisPanel({
     // resuelvan como 'oficial' en el bucket de madurez en lugar de 'manual_ot'.
     const supplierPriceSourceById = catalogData?.supplierPriceSourceById ?? {};
     return {
-      categoriesById, familyCodeById, unitSymbolById,
+      categoriesById, familyNameById, unitSymbolById,
       catalogItemsById, bestPriceSourceById, supplierPriceSourceById,
     };
   }, [catalogData]);

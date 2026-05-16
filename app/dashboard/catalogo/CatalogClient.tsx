@@ -16,7 +16,7 @@ import { COST_TYPE_GROUP_LABEL } from '@/lib/constants';
 // ── Local row types ────────────────────────────────────────────────────────────
 type Cat    = { id: string; name: string; active: boolean };
 type Sub    = { id: string; category_id: string; name: string; active: boolean };
-type Fam    = { id: string; code: string; name: string; active: boolean };
+type Fam    = { id: string; name: string; active: boolean };
 type SubFam = { id: string; subcategory_id: string; family_id: string };
 type Unit   = { id: string; symbol: string; name: string; active: boolean };
 type Preset = { id: string; name: string; active: boolean; created_at: string };
@@ -282,7 +282,7 @@ function FamiliasTab({
       {/* List */}
       <div className="lg:col-span-3">
         <h2 className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-3">
-          Familias / Códigos
+          Familias
           {families.length > 0 && (
             <span className="ml-2 font-normal text-gray-300">{families.length}</span>
           )}
@@ -319,7 +319,6 @@ function FamiliasTab({
                     <tbody className="divide-y divide-gray-100 bg-white">
                       {grouped[catName].map((fam) => (
                         <tr key={fam.id} className="hover:bg-gray-50/60">
-                          <td className="px-3 py-2 font-mono text-gray-700 whitespace-nowrap w-28">{fam.code}</td>
                           <td className="px-3 py-2 text-gray-800">{fam.name}</td>
                           <td className="px-3 py-2 text-right">
                             {!fam.active && <span className="text-[10px] text-gray-400">Inactiva</span>}
@@ -340,7 +339,6 @@ function FamiliasTab({
                     <tbody className="divide-y divide-gray-100 bg-white">
                       {uncategorized.map((fam) => (
                         <tr key={fam.id} className="hover:bg-gray-50/60">
-                          <td className="px-3 py-2 font-mono text-gray-700 whitespace-nowrap w-28">{fam.code}</td>
                           <td className="px-3 py-2 text-gray-800">{fam.name}</td>
                           <td className="px-3 py-2" />
                         </tr>
@@ -359,7 +357,7 @@ function FamiliasTab({
         {isAdmin ? (
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 space-y-2">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-              Nueva familia / código
+              Nueva familia
             </p>
             <form onSubmit={onSubmit} className="space-y-2">
               <select name="category_id" required className={SEL} defaultValue="">
@@ -368,13 +366,6 @@ function FamiliasTab({
                   <option key={c.id} value={c.id}>{c.name}</option>
                 ))}
               </select>
-              <input
-                name="code"
-                required
-                maxLength={50}
-                placeholder="Código *  (ej: BPC-PERF)"
-                className={IN}
-              />
               <input
                 name="name"
                 required
@@ -510,7 +501,7 @@ function ItemsTab({
   units: Unit[];
 }) {
   const catMap  = Object.fromEntries(categories.map((c) => [c.id, c.name]));
-  const famMap  = Object.fromEntries(families.map((f) => [f.id, `${f.code} — ${f.name}`]));
+  const famMap  = Object.fromEntries(families.map((f) => [f.id, f.name]));
   const unitMap = Object.fromEntries(units.map((u) => [u.id, u.symbol]));
 
   return (
@@ -669,7 +660,7 @@ function ItemForm({
                 : 'Primero elegí categoría'}
             </option>
             {filteredFamilies.map((f) => (
-              <option key={f.id} value={f.id}>{f.code} — {f.name}</option>
+              <option key={f.id} value={f.id}>{f.name}</option>
             ))}
           </select>
         </div>
