@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
+import { fetchAllRows } from '@/lib/supabaseHelpers';
 import GerenciaClient from './GerenciaClient';
 import type {
   ProjectRow, RevisionRow, LevelRow, TypologyRow,
@@ -57,10 +58,13 @@ export default async function GerenciaPage() {
       .from('budget_typologies')
       .select('id, level_id, name, multiplier')
       .eq('organization_id', orgId),
-    supabase
-      .from('budget_items')
-      .select('id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, catalog_item_id, display_order')
-      .eq('organization_id', orgId),
+    fetchAllRows(() =>
+      supabase
+        .from('budget_items')
+        .select('id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, catalog_item_id, display_order')
+        .eq('organization_id', orgId),
+    ),
+
     supabase
       .from('budget_revision_compute_sections')
       .select('revision_id, catalog_category_id, cost_type, display_order, varios_pct'),
@@ -72,10 +76,12 @@ export default async function GerenciaPage() {
       .from('purchase_cases')
       .select('id, project_id, revision_id, status, urgent_authorization_at, urgent_authorization_note, approved_at, notes')
       .eq('organization_id', orgId),
-    supabase
-      .from('purchase_quote_options')
-      .select('id, case_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
-      .eq('organization_id', orgId),
+    fetchAllRows(() =>
+      supabase
+        .from('purchase_quote_options')
+        .select('id, case_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
+        .eq('organization_id', orgId),
+    ),
     supabase
       .from('purchase_item_selections')
       .select('id, case_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text')

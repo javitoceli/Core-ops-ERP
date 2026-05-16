@@ -62,3 +62,4 @@
 - Oficina Técnica es editor local-first/optimistic UI; aprobaciones, snapshots y estados críticos deben confirmarse en servidor.
 - No tocar módulos fuera de alcance: si el pedido es Oficina Técnica, no modificar Compras B/Gerencia salvo necesidad justificada.
 - UX objetivo: sobria, profesional, rápida, apta para uso empresarial diario.
+- PostgREST en Supabase tiene un cap server-side de 1000 filas por query que ignora `.range()` con límites mayores. Para queries de listado que pueden exceder 1000 filas, usar el helper `fetchAllRows` de `lib/supabaseHelpers.ts` (paginación real con múltiples queries de 1000). Excepciones: `.single()`, `.maybeSingle()` o filtros que acoten naturalmente a <1000 filas.

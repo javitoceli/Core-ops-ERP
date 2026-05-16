@@ -3,7 +3,9 @@ import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/se
 import ComprasBClient from './ComprasBClient';
 import { COMPRAS_B_ENABLED_STATUSES } from '@/lib/constants';
 import { fetchOfficialUsdRate } from '@/lib/usd-rate';
+import { fetchAllRows } from '@/lib/supabaseHelpers';
 import { perfStart } from '@/lib/perf';
+import type { BudgetItemRow, QuoteOptionRow, QuotedPriceRow } from './types';
 
 // Compras B operativo: sólo revisiones aceptada_cliente (+ legacy 'aceptado').
 // El preview de revisiones aprobadas/enviadas queda fuera de "Obras habilitadas"
@@ -75,17 +77,21 @@ export default async function ComprasBPage() {
       .from('budget_typologies')
       .select('id, level_id, name, multiplier')
       .eq('organization_id', orgId),
-    supabase
-      .from('budget_items')
-      .select('id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, catalog_item_id, display_order')
-      .eq('organization_id', orgId),
+    fetchAllRows<BudgetItemRow>(() =>
+      supabase
+        .from('budget_items')
+        .select('id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, catalog_item_id, display_order')
+        .eq('organization_id', orgId),
+    ),
     supabase
       .from('budget_revision_compute_sections')
       .select('revision_id, catalog_category_id, cost_type, display_order'),
-    supabase
-      .from('purchase_quote_options')
-      .select('id, case_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
-      .eq('organization_id', orgId),
+    fetchAllRows<QuoteOptionRow>(() =>
+      supabase
+        .from('purchase_quote_options')
+        .select('id, case_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
+        .eq('organization_id', orgId),
+    ),
     supabase
       .from('purchase_item_selections')
       .select('id, case_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text')
@@ -109,12 +115,14 @@ export default async function ComprasBPage() {
       .from('purchase_execution_batch_items')
       .select('id, organization_id, batch_id, purchase_case_id, approved_item_id, designation_snapshot, category_snapshot, unit_snapshot, supplier_snapshot, approved_quantity, approved_unit_price_ars, approved_subtotal_ars, planned_quantity, purchased_quantity, real_unit_price_ars, real_subtotal_ars, status, notes, created_at, updated_at')
       .eq('organization_id', orgId),
-    supabase
-      .from('supplier_prices')
-      .select('catalog_item_id, supplier_id, brand, currency, usd_rate, net_price, unit_price, price_date')
-      .eq('organization_id', orgId)
-      .eq('is_min_price', true)
-      .eq('active', true),
+    fetchAllRows<QuotedPriceRow>(() =>
+      supabase
+        .from('supplier_prices')
+        .select('catalog_item_id, supplier_id, brand, currency, usd_rate, net_price, unit_price, price_date')
+        .eq('organization_id', orgId)
+        .eq('is_min_price', true)
+        .eq('active', true),
+    ),
     fetchOfficialUsdRate(),
   ]);
   t.end(

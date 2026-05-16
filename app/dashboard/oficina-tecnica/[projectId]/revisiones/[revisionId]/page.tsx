@@ -2,6 +2,7 @@ import { notFound, redirect } from 'next/navigation';
 import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
 import type { RevisionStatus } from '@/types';
 import { type ComputeSection, defaultComputeSections } from '@/lib/constants';
+import { fetchAllRows } from '@/lib/supabaseHelpers';
 import { perfStart } from '@/lib/perf';
 import RevisionWorkspace from './RevisionWorkspace';
 import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
@@ -91,15 +92,18 @@ export default async function RevisionComputePage({
       .order('display_order', { ascending: true }),
     supabase
       .from('catalog_families')
-      .select('id, code, name, kind, category_id')
+      .select('id, name, kind, category_id')
       .eq('organization_id', orgId)
       .eq('active', true)
-      .order('code', { ascending: true }),
-    supabase
-      .from('catalog_items')
-      .select('id, designation, family_id, unit_id, category_id')
-      .eq('organization_id', orgId)
-      .order('designation', { ascending: true }),
+      .order('name', { ascending: true }),
+    fetchAllRows(() =>
+      supabase
+        .from('catalog_items')
+        .select('id, designation, family_id, unit_id, category_id')
+        .eq('organization_id', orgId)
+        .order('designation', { ascending: true }),
+    ),
+
     supabase
       .from('catalog_units')
       .select('id, symbol')
@@ -108,12 +112,14 @@ export default async function RevisionComputePage({
     //   · todos los oficiales activos → bestPrices (winner) + officialOptions
     //     (lista por catalog_item para que OT elija marca/proveedor/precio).
     //   · source='manual_ot' activos → fallback cuando aún no hay oficial.
-    supabase
-      .from('supplier_prices')
-      .select('id, catalog_item_id, supplier_id, brand, unit_price, discount_pct, net_price, currency, usd_rate, price_date, source, is_min_price, pack_size_label, pack_quantity, pack_unit_id')
-      .eq('organization_id', orgId)
-      .eq('active', true)
-      .or('source.eq.oficial,source.eq.manual_ot'),
+    fetchAllRows(() =>
+      supabase
+        .from('supplier_prices')
+        .select('id, catalog_item_id, supplier_id, brand, unit_price, discount_pct, net_price, currency, usd_rate, price_date, source, is_min_price, pack_size_label, pack_quantity, pack_unit_id')
+        .eq('organization_id', orgId)
+        .eq('active', true)
+        .or('source.eq.oficial,source.eq.manual_ot'),
+    ),
     // V1.2.4 — suppliers para mostrar nombre en selector de opciones oficiales.
     supabase
       .from('suppliers')
@@ -368,13 +374,12 @@ export default async function RevisionComputePage({
     (familyCategoriesMap[sf.family_id] ??= new Set()).add(catId);
   }
 
-  type RawFamily = { id: string; code: string; name: string; kind: 'normal' | 'varios' | null; category_id: string | null };
+  type RawFamily = { id: string; name: string; kind: 'normal' | 'varios' | null; category_id: string | null };
   const families: CatalogData['families'] = ((familiesRaw as RawFamily[] | null) ?? []).map((f) => {
     const set = familyCategoriesMap[f.id] ?? new Set<string>();
     if (f.category_id) set.add(f.category_id); // Varios: relación directa
     return {
       id: f.id,
-      code: f.code,
       name: f.name,
       kind: (f.kind ?? 'normal') as 'normal' | 'varios',
       categoryIds: Array.from(set),

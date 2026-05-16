@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
 import { fetchOfficialUsdRate } from '@/lib/usd-rate';
+import { fetchAllRows } from '@/lib/supabaseHelpers';
 import PurchasesClient from './PurchasesClient';
 
 export default async function ComprasAPage() {
@@ -40,30 +41,36 @@ export default async function ComprasAPage() {
       .eq('organization_id', orgId),
     supabase
       .from('catalog_families')
-      .select('id, code, name, kind')
+      .select('id, name, kind')
       .eq('organization_id', orgId)
-      .order('code'),
+      .order('name'),
     supabase
       .from('catalog_units')
       .select('id, symbol')
       .eq('organization_id', orgId)
       .order('symbol'),
-    supabase
-      .from('catalog_items')
-      .select('id, designation, category_id, family_id, unit_id, cost_type')
-      .eq('organization_id', orgId)
-      .order('designation'),
+    fetchAllRows(() =>
+      supabase
+        .from('catalog_items')
+        .select('id, designation, category_id, family_id, unit_id, cost_type')
+        .eq('organization_id', orgId)
+        .order('designation'),
+    ),
+
     supabase
       .from('suppliers')
       .select('id, name, contact, active')
       .eq('organization_id', orgId)
       .order('name'),
-    supabase
-      .from('supplier_prices')
-      .select('id, catalog_item_id, supplier_id, brand, unit_price, discount_pct, net_price, currency, usd_rate, price_date, is_min_price, notes, source, validated_at, pack_size_label, pack_quantity, pack_unit_id')
-      .eq('organization_id', orgId)
-      .eq('active', true)
-      .order('price_date', { ascending: false }),
+    fetchAllRows(() =>
+      supabase
+        .from('supplier_prices')
+        .select('id, catalog_item_id, supplier_id, brand, unit_price, discount_pct, net_price, currency, usd_rate, price_date, is_min_price, notes, source, validated_at, pack_size_label, pack_quantity, pack_unit_id')
+        .eq('organization_id', orgId)
+        .eq('active', true)
+        .order('price_date', { ascending: false }),
+    ),
+
     supabase
       .from('price_review_requests')
       .select('id, project_id, revision_id, requested_by, status, note, created_at, resolved_at, target_date')
@@ -74,6 +81,7 @@ export default async function ComprasAPage() {
       .from('price_request_items')
       .select('id, request_id, catalog_item_id, budget_item_id, designation_snapshot, category_name_snapshot, family_code_snapshot, unit_symbol_snapshot, brand_snapshot, current_source, current_price_ars, estimated_impact_ars, ot_note, status, resolved_supplier_price_id, resolved_at, derived_from_catalog_item_id, derived_from_supplier_price_id')
       .eq('organization_id', orgId),
+
     supabase
       .from('projects')
       .select('id, name, client')
