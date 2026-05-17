@@ -689,56 +689,55 @@ function ComponentRow({
         />
       </td>
 
-      {/* Marca — rediseñada en P4 (commit siguiente) */}
+      {/* Marca — input editable + checkbox "Fijar marca" */}
       <td className="py-2 px-2">
-        <div className="flex items-center gap-1.5">
-          <input
-            type="checkbox"
-            checked={component.brand_locked}
-            onChange={(e) => {
-              const checked = e.target.checked;
-              if (!checked) {
-                onUpdate({ brand_locked: false });
-              } else {
-                const initial = component.brand_text ?? brands[0] ?? '';
-                if (!initial) {
-                  window.alert('Este ítem no tiene marcas conocidas. Cargá una marca manual en el form de Compras A primero.');
-                  return;
+        {isComposite ? (
+          <span className="text-[10px] text-gray-400">—</span>
+        ) : (
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              list={brands.length > 0 ? `brands-${component.id}` : undefined}
+              value={brandText}
+              onChange={(e) => setBrandText(e.target.value)}
+              onBlur={() => {
+                if (brandText !== (component.brand_text ?? '')) {
+                  onUpdate({ brand_text: brandText.trim() || null });
                 }
-                setBrandText(initial);
-                onUpdate({ brand_locked: true, brand_text: initial });
-              }
-            }}
-            disabled={disabled || isComposite}
-            className="shrink-0"
-          />
-          {component.brand_locked ? (
-            brands.length > 0 ? (
-              <select
-                value={brandText}
-                onChange={(e) => {
-                  setBrandText(e.target.value);
-                  onUpdate({ brand_text: e.target.value });
-                }}
-                disabled={disabled}
-                className="flex-1 min-w-0 rounded border border-gray-300 px-1.5 py-1 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-gray-400"
-              >
-                {brands.map((b) => <option key={b} value={b}>{b}</option>)}
-              </select>
-            ) : (
+                // Si se vació el texto y la marca estaba lockeada, destildar.
+                if (!brandText.trim() && component.brand_locked) {
+                  onUpdate({ brand_locked: false });
+                }
+              }}
+              placeholder="Tipear marca (opcional)"
+              disabled={disabled}
+              className="flex-1 min-w-0 rounded border border-gray-300 px-1.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
+            />
+            {brands.length > 0 && (
+              <datalist id={`brands-${component.id}`}>
+                {brands.map((b) => <option key={b} value={b} />)}
+              </datalist>
+            )}
+            <label
+              className={[
+                'flex items-center gap-1 text-[10px] shrink-0 select-none',
+                !brandText.trim() ? 'text-gray-300' : 'text-gray-600 cursor-pointer',
+              ].join(' ')}
+              title={!brandText.trim()
+                ? 'Tipeá una marca antes de poder fijarla'
+                : 'Si se fija, Compras A debe respetarla; si no, es sugerencia'}
+            >
               <input
-                value={brandText}
-                onChange={(e) => setBrandText(e.target.value)}
-                onBlur={() => onUpdate({ brand_text: brandText })}
-                placeholder="Marca…"
-                disabled={disabled}
-                className="flex-1 min-w-0 rounded border border-gray-300 px-1.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
+                type="checkbox"
+                checked={component.brand_locked}
+                onChange={(e) => onUpdate({ brand_locked: e.target.checked })}
+                disabled={disabled || !brandText.trim()}
+                className="shrink-0"
               />
-            )
-          ) : (
-            <span className="text-[10px] text-gray-400">cualquier marca</span>
-          )}
-        </div>
+              Fijar
+            </label>
+          </div>
+        )}
       </td>
 
       {/* Precio */}
