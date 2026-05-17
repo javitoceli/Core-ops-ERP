@@ -399,6 +399,204 @@ begin
 end;
 $$;
 
+-- --------------------------------------------------------------------------
+-- 6. Trigger anti-ciclos en catalog_item_components
+-- --------------------------------------------------------------------------
+-- Garantía dura contra recetas circulares. Una CTE recursiva expande todos
+-- los descendientes (component_item_id por receta) desde el componente que
+-- se intenta insertar; si en cualquier nivel aparece el composite_item_id
+-- de la receta destino, se rechaza con EXCEPTION.
+--
+-- Funciona para auto-referencia directa (componente apunta al mismo
+-- compuesto de su receta) y para ciclos indirectos vía compuestos
+-- anidados de cualquier profundidad. Esta garantía permite que
+-- compute_recipe_unit_price recurse sin riesgo (max_depth=5 es defensa
+-- secundaria por si datos pre-existentes fueran inconsistentes).
+
+create or replace function check_recipe_not_cyclic()
+returns trigger language plpgsql as $$
+declare
+  v_target_composite uuid;
+  v_target_name      text;
+  v_component_name   text;
+begin
+  -- Compuesto al que pertenece la receta destino (lo que NO puede aparecer
+  -- en la cadena descendente del nuevo componente).
+  select r.composite_item_id, ci.designation
+    into v_target_composite, v_target_name
+  from catalog_item_recipes r
+  left join catalog_items ci on ci.id = r.composite_item_id
+  where r.id = new.recipe_id;
+
+  if v_target_composite is null then
+    raise exception 'recipe_id % no existe en catalog_item_recipes', new.recipe_id;
+  end if;
+
+  -- Caso trivial: el componente apunta directo al compuesto contenedor.
+  if new.component_item_id = v_target_composite then
+    raise exception 'Ciclo detectado: el compuesto % no puede contenerse a sí mismo directamente',
+      coalesce(v_target_name, v_target_composite::text);
+  end if;
+
+  -- Caso recursivo: el componente apunta a otro compuesto que (directa o
+  -- indirectamente, vía cualquier receta) contiene al compuesto destino.
+  if exists (
+    with recursive descendants(item_id, depth) as (
+      select new.component_item_id, 0
+      union
+      select c.component_item_id, d.depth + 1
+      from descendants d
+      join catalog_item_recipes r on r.composite_item_id = d.item_id
+      join catalog_item_components c on c.recipe_id = r.id
+      where d.depth < 20  -- safety cap muy por encima del max_depth=5 operativo
+    )
+    select 1 from descendants where item_id = v_target_composite
+  ) then
+    select designation into v_component_name from catalog_items where id = new.component_item_id;
+    raise exception 'Ciclo detectado: % contiene (directa o indirectamente) al compuesto % vía recetas anidadas',
+      coalesce(v_component_name, new.component_item_id::text),
+      coalesce(v_target_name, v_target_composite::text);
+  end if;
+
+  return new;
+end;
+$$;
+
+create trigger trg_check_recipe_cycles
+  before insert or update on catalog_item_components
+  for each row execute function check_recipe_not_cyclic();
+
+-- --------------------------------------------------------------------------
+-- 7. recompute_recipe_state + triggers de recálculo
+-- --------------------------------------------------------------------------
+-- recompute_recipe_state ajusta automáticamente el state de la receta
+-- según si todos sus componentes tienen precio resuelto:
+--   · state='borrador' → no se toca (transición a 'pendiente' es manual desde UI).
+--   · state='pendiente' o 'listo':
+--       — is_ready=true  → state='listo'.
+--       — is_ready=false → state='pendiente'.
+--
+-- Se invoca desde dos triggers:
+--   a) AFTER INSERT/UPDATE/DELETE en catalog_item_components → recompute
+--      la receta cuyo componente cambió.
+--   b) AFTER INSERT/UPDATE/DELETE en supplier_prices → identifica TODAS
+--      las recetas con componentes que usan ese catalog_item_id y recompute
+--      cada una. Solo se dispara si cambian campos económicamente relevantes
+--      (source/active/net_price/usd_rate/pack_quantity/brand/supplier_id/
+--      catalog_item_id).
+
+create or replace function recompute_recipe_state(p_recipe_id uuid)
+returns text
+language plpgsql
+as $$
+declare
+  v_current_state text;
+  v_ready         boolean;
+  v_new_state     text;
+begin
+  select state into v_current_state
+  from catalog_item_recipes
+  where id = p_recipe_id;
+
+  if v_current_state is null then
+    return null;  -- receta no existe
+  end if;
+
+  -- Borrador no se ajusta automáticamente: la transición a 'pendiente' es
+  -- decisión explícita del usuario (UI). Mientras esté en borrador, el
+  -- valor de is_ready no impacta state.
+  if v_current_state = 'borrador' then
+    return v_current_state;
+  end if;
+
+  select is_ready into v_ready
+  from compute_recipe_unit_price(p_recipe_id);
+
+  v_new_state := case when coalesce(v_ready, false) then 'listo' else 'pendiente' end;
+
+  if v_new_state <> v_current_state then
+    update catalog_item_recipes
+       set state = v_new_state
+     where id = p_recipe_id;
+  end if;
+
+  return v_new_state;
+end;
+$$;
+
+-- Trigger en catalog_item_components: cualquier cambio toca recompute.
+create or replace function trg_recompute_recipe_on_components()
+returns trigger language plpgsql as $$
+begin
+  if tg_op = 'DELETE' then
+    perform recompute_recipe_state(old.recipe_id);
+    return old;
+  else
+    perform recompute_recipe_state(new.recipe_id);
+    -- Si el UPDATE cambió recipe_id (raro), también recompute el original.
+    if tg_op = 'UPDATE' and old.recipe_id is distinct from new.recipe_id then
+      perform recompute_recipe_state(old.recipe_id);
+    end if;
+    return new;
+  end if;
+end;
+$$;
+
+create trigger trg_components_recompute_state
+  after insert or update or delete on catalog_item_components
+  for each row execute function trg_recompute_recipe_on_components();
+
+-- Trigger en supplier_prices: identifica recetas afectadas y recompute.
+-- Filtra UPDATE para evitar trabajo innecesario cuando cambian campos
+-- no económicos (notes, validated_at, etc.). El index
+-- catalog_item_components_component_item_idx hace eficiente el lookup.
+create or replace function trg_recompute_recipes_on_supplier_prices()
+returns trigger language plpgsql as $$
+declare
+  v_recipe_id uuid;
+  v_changed   boolean := true;
+begin
+  if tg_op = 'UPDATE' then
+    -- Solo dispara si cambió algo económicamente relevante para recetas.
+    v_changed := (
+      old.source           is distinct from new.source
+      or old.active        is distinct from new.active
+      or old.net_price     is distinct from new.net_price
+      or old.usd_rate      is distinct from new.usd_rate
+      or old.pack_quantity is distinct from new.pack_quantity
+      or old.brand         is distinct from new.brand
+      or old.supplier_id   is distinct from new.supplier_id
+      or old.catalog_item_id is distinct from new.catalog_item_id
+    );
+    if not v_changed then
+      return new;
+    end if;
+  end if;
+
+  -- Identificar todas las recetas con componentes que usan el catalog_item
+  -- afectado. En UPDATE con cambio de catalog_item_id, recompute ambos sets.
+  for v_recipe_id in
+    select distinct c.recipe_id
+    from catalog_item_components c
+    where c.component_item_id = coalesce(new.catalog_item_id, old.catalog_item_id)
+    union
+    select distinct c.recipe_id
+    from catalog_item_components c
+    where tg_op = 'UPDATE'
+      and c.component_item_id = old.catalog_item_id
+      and old.catalog_item_id is distinct from new.catalog_item_id
+  loop
+    perform recompute_recipe_state(v_recipe_id);
+  end loop;
+
+  if tg_op = 'DELETE' then return old; else return new; end if;
+end;
+$$;
+
+create trigger trg_supplier_prices_recompute_recipes
+  after insert or update or delete on supplier_prices
+  for each row execute function trg_recompute_recipes_on_supplier_prices();
+
 -- ==========================================================================
 -- FIN 032_items_compuestos.sql (se completará en commits siguientes)
 -- ==========================================================================
