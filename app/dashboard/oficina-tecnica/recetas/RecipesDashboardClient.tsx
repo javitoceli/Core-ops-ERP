@@ -1,7 +1,8 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import type { RecipeState } from '@/types';
 
 // ── Props (shapes vienen de page.tsx) ──────────────────────────────────────
@@ -99,6 +100,24 @@ export default function RecipesDashboardClient({
 }) {
   const [stateFilter, setStateFilter] = useState<StateFilter>('todos');
   const [query, setQuery] = useState('');
+
+  // ── Banner notice (?notice=enviada) — patrón mínimo sin lib de toast.
+  // Auto-dismiss 4s + limpieza del query param.
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const noticeRaw = searchParams.get('notice');
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (noticeRaw === 'enviada') {
+      setNotice('Receta enviada a Compras A.');
+      const url = new URL(window.location.href);
+      url.searchParams.delete('notice');
+      window.history.replaceState({}, '', url.toString());
+      const t = setTimeout(() => setNotice(null), 4000);
+      return () => clearTimeout(t);
+    }
+  }, [noticeRaw, router]);
 
   // Lookups
   const catName = useMemo(() => {
@@ -216,6 +235,20 @@ export default function RecipesDashboardClient({
   return (
     <div className="px-6 py-6">
       <div className="mx-auto max-w-5xl">
+
+        {/* Notice banner */}
+        {notice && (
+          <div className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 flex items-center justify-between">
+            <span>✓ {notice}</span>
+            <button
+              onClick={() => setNotice(null)}
+              className="text-emerald-700 hover:text-emerald-900 text-[14px] leading-none"
+              aria-label="Cerrar"
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         {/* Header */}
         <div className="flex items-start justify-between gap-4 mb-5">

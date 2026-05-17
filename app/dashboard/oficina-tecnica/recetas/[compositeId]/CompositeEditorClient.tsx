@@ -674,7 +674,17 @@ export default function CompositeEditorClient({
             {activeRecipe.state === 'borrador' && (
               <button
                 type="button"
-                onClick={() => runAction(() => transitionRecipeState(activeRecipe.id, 'pendiente'))}
+                onClick={() => {
+                  startTransition(async () => {
+                    const res = await transitionRecipeState(activeRecipe.id, 'pendiente');
+                    if ('error' in res && res.error) {
+                      setHeaderError(res.error);
+                      return;
+                    }
+                    setHeaderError(null);
+                    router.push('/dashboard/oficina-tecnica/recetas?notice=enviada');
+                  });
+                }}
                 disabled={pending || activeComponents.length === 0}
                 className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-40 transition-colors"
               >
