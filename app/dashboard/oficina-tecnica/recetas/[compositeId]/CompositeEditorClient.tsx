@@ -161,6 +161,21 @@ export default function CompositeEditorClient({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
 
+  // ── Estado local optimista de componentes ────────────────────────────────
+  // Patrón replicado de RevisionWorkspace (cómputo OT):
+  //  · `__draftStatus: 'saving'` → render con opacidad reducida.
+  //  · `__draftStatus: 'failed'` → banner rojo inline + revert al snapshot.
+  // Sync al recibir nuevos `components` desde el server (router.refresh).
+  type LocalComponent = ComponentRow & {
+    __draftStatus?: 'saving' | 'failed';
+    __draftError?: string;
+  };
+  const [localComponents, setLocalComponents] = useState<LocalComponent[]>(components);
+  useEffect(() => { setLocalComponents(components); }, [components]);
+
+  // Estado local optimista de nombre de recetas (rename inmediato).
+  const [recipeNameOverrides, setRecipeNameOverrides] = useState<Record<string, string>>({});
+
   // Auto-refresh cada 30s para reflejar cambios de precios desde Compras A.
   useEffect(() => {
     const id = setInterval(() => router.refresh(), 30_000);
@@ -220,10 +235,10 @@ export default function CompositeEditorClient({
   }, [recipes, activeRecipeId]);
 
   const activeRecipe = recipes.find((r) => r.id === activeRecipeId);
-  const activeComponents = components.filter((c) => c.recipe_id === activeRecipeId);
+  const activeComponents = localComponents.filter((c) => c.recipe_id === activeRecipeId);
   const activePrice = activeRecipeId ? recipePrices[activeRecipeId] : null;
 
-  // ── Acciones ─────────────────────────────────────────────────────────────
+  // ── Acciones (no-optimistic, para flujos no críticos) ───────────────────
 
   const [headerError, setHeaderError] = useState<string | null>(null);
 
@@ -237,6 +252,87 @@ export default function CompositeEditorClient({
         router.refresh();
       }
     });
+  }
+
+  // ── Acciones optimistas (componentes) ───────────────────────────────────
+  // Patrón: snapshot previo → mutación optimista → server → revert si falla.
+  // Si el componente está ya en draft 'failed', un update nuevo lo limpia.
+
+  type ComponentPatch = {
+    quantity?: number;
+    brand_locked?: boolean;
+    brand_text?: string | null;
+    notes?: string | null;
+  };
+
+  async function patchComponentOptimistic(id: string, patch: ComponentPatch) {
+    const prev = localComponents.find((c) => c.id === id);
+    if (!prev) return;
+    setLocalComponents((cs) => cs.map((c) =>
+      c.id === id
+        ? { ...c, ...patch, __draftStatus: 'saving' as const, __draftError: undefined }
+        : c,
+    ));
+    const res = await updateComponent(id, patch);
+    if ('error' in res && res.error) {
+      const errMsg = res.error;
+      setLocalComponents((cs) => cs.map((c) =>
+        c.id === id
+          ? { ...prev, __draftStatus: 'failed' as const, __draftError: errMsg }
+          : c,
+      ));
+    } else {
+      setLocalComponents((cs) => cs.map((c) =>
+        c.id === id
+          ? { ...c, __draftStatus: undefined, __draftError: undefined }
+          : c,
+      ));
+      // No router.refresh() acá — el servidor ya está consistente, el state
+      // local ya refleja el patch. Refresh solo si el precio recompute hace
+      // falta (lo trae el auto-refresh de 30s o cualquier add/delete).
+    }
+  }
+
+  async function removeComponentOptimistic(id: string) {
+    const prev = localComponents.find((c) => c.id === id);
+    if (!prev) return;
+    setLocalComponents((cs) => cs.filter((c) => c.id !== id));
+    const res = await removeComponent(id);
+    if ('error' in res && res.error) {
+      const errMsg = res.error;
+      setLocalComponents((cs) => [
+        ...cs,
+        { ...prev, __draftStatus: 'failed' as const, __draftError: errMsg },
+      ]);
+    } else {
+      router.refresh();  // refresca recipePrices del server.
+    }
+  }
+
+  async function dismissComponentFailure(id: string) {
+    setLocalComponents((cs) => cs.map((c) =>
+      c.id === id ? { ...c, __draftStatus: undefined, __draftError: undefined } : c,
+    ));
+  }
+
+  async function renameRecipeOptimistic(recipeId: string, newName: string) {
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+    setRecipeNameOverrides((m) => ({ ...m, [recipeId]: trimmed }));
+    const res = await renameRecipe(recipeId, trimmed);
+    if ('error' in res && res.error) {
+      setHeaderError(res.error);
+      setRecipeNameOverrides((m) => {
+        const n = { ...m }; delete n[recipeId]; return n;
+      });
+    } else {
+      setHeaderError(null);
+      router.refresh();
+    }
+  }
+
+  function recipeDisplayName(r: Recipe): string {
+    return recipeNameOverrides[r.id] ?? r.name;
   }
 
   // ── Form de ítem (designación + unidad) ──────────────────────────────────
@@ -397,7 +493,7 @@ export default function CompositeEditorClient({
                                                 'bg-emerald-500',
                     ].join(' ')}
                   />
-                  <span>{r.name}</span>
+                  <span>{recipeDisplayName(r)}</span>
                   {r.is_default && (
                     <span className="text-[9px] uppercase tracking-wider text-gray-400">default</span>
                   )}
@@ -412,7 +508,7 @@ export default function CompositeEditorClient({
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-3 text-xs text-gray-500">
               <span>
-                Receta <strong className="text-gray-700">{activeRecipe.name}</strong>
+                Receta <strong className="text-gray-700">{recipeDisplayName(activeRecipe)}</strong>
                 {' · '}
                 <span className={['inline-block text-[10px] font-medium border rounded px-1.5 py-0.5',
                   STATE_CLASS[activeRecipe.state]].join(' ')}>
@@ -435,10 +531,9 @@ export default function CompositeEditorClient({
                 type="button"
                 onClick={() => {
                   setRenamingId(activeRecipe.id);
-                  setRenameValue(activeRecipe.name);
+                  setRenameValue(recipeDisplayName(activeRecipe));
                 }}
-                disabled={pending}
-                className="text-[11px] text-gray-500 hover:text-gray-900 disabled:opacity-40"
+                className="text-[11px] text-gray-500 hover:text-gray-900"
               >
                 Renombrar
               </button>
@@ -480,7 +575,7 @@ export default function CompositeEditorClient({
                 onChange={(e) => setRenameValue(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
-                    runAction(() => renameRecipe(renamingId!, renameValue));
+                    void renameRecipeOptimistic(renamingId!, renameValue);
                     setRenamingId(null);
                   } else if (e.key === 'Escape') {
                     setRenamingId(null);
@@ -497,7 +592,7 @@ export default function CompositeEditorClient({
                 </button>
                 <button
                   onClick={() => {
-                    runAction(() => renameRecipe(renamingId!, renameValue));
+                    void renameRecipeOptimistic(renamingId!, renameValue);
                     setRenamingId(null);
                   }}
                   className="rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700"
@@ -544,12 +639,12 @@ export default function CompositeEditorClient({
                           brands={item ? (brandsByItem[item.id] ?? []) : []}
                           unitSym={unitSym}
                           catName={catName}
-                          disabled={pending}
-                          onUpdate={(patch) => runAction(() => updateComponent(cmp.id, patch))}
+                          onUpdate={(patch) => patchComponentOptimistic(cmp.id, patch)}
                           onRemove={() => {
                             if (!window.confirm('¿Eliminar este componente de la receta?')) return;
-                            runAction(() => removeComponent(cmp.id));
+                            void removeComponentOptimistic(cmp.id);
                           }}
+                          onDismissFailure={() => dismissComponentFailure(cmp.id)}
                         />
                       );
                     })}
@@ -620,18 +715,17 @@ function ComponentRow({
   brands,
   unitSym,
   catName,
-  disabled,
   onUpdate,
   onRemove,
+  onDismissFailure,
 }: {
-  component: ComponentRow;
+  component: ComponentRow & { __draftStatus?: 'saving' | 'failed'; __draftError?: string };
   item: ItemSlim | undefined;
   resolvedPrice: number | null;
   missing: boolean;
   brands: string[];
   unitSym: Record<string, string>;
   catName: Record<string, string>;
-  disabled: boolean;
   onUpdate: (patch: {
     quantity?: number;
     brand_locked?: boolean;
@@ -639,6 +733,7 @@ function ComponentRow({
     notes?: string | null;
   }) => void;
   onRemove: () => void;
+  onDismissFailure: () => void;
 }) {
   const [quantity, setQuantity] = useState(String(component.quantity));
   const [brandText, setBrandText] = useState(component.brand_text ?? '');
@@ -649,9 +744,19 @@ function ComponentRow({
   useEffect(() => { setNotes(component.notes ?? ''); }, [component.notes]);
 
   const isComposite = item?.kind === 'composite';
+  const isSaving = component.__draftStatus === 'saving';
+  const isFailed = component.__draftStatus === 'failed';
+  // Replicamos visual del cómputo OT (RevisionWorkspace):
+  //   saving → opacity 60%; failed → tinte rojo. Sin disabled en inputs
+  //   para permitir edición continua.
+  const rowCls = isFailed
+    ? 'border-b border-red-200 bg-red-50/40 last:border-0'
+    : isSaving
+    ? 'border-b border-gray-100 last:border-0 opacity-60'
+    : 'border-b border-gray-100 last:border-0 hover:bg-white';
 
   return (
-    <tr className="border-b border-gray-100 last:border-0 hover:bg-white">
+    <tr className={rowCls}>
       {/* Componente */}
       <td className="py-2 pl-2 pr-2">
         <div className="flex items-center gap-2 min-w-0">
@@ -669,6 +774,11 @@ function ComponentRow({
               [{item ? (catName[item.category_id] ?? '—') : '—'}]
               {item?.unit_id && ` · u. base ${unitSym[item.unit_id] ?? '—'}`}
             </div>
+            {isFailed && component.__draftError && (
+              <div className="text-[10px] text-red-600 mt-0.5">
+                ✕ {component.__draftError}
+              </div>
+            )}
           </div>
         </div>
       </td>
@@ -688,7 +798,6 @@ function ComponentRow({
             }
             if (n !== component.quantity) onUpdate({ quantity: n });
           }}
-          disabled={disabled}
           className="w-16 rounded border border-gray-300 px-1.5 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400"
         />
       </td>
@@ -708,13 +817,11 @@ function ComponentRow({
                 if (brandText !== (component.brand_text ?? '')) {
                   onUpdate({ brand_text: brandText.trim() || null });
                 }
-                // Si se vació el texto y la marca estaba lockeada, destildar.
                 if (!brandText.trim() && component.brand_locked) {
                   onUpdate({ brand_locked: false });
                 }
               }}
               placeholder="Tipear marca (opcional)"
-              disabled={disabled}
               className="flex-1 min-w-0 rounded border border-gray-300 px-1.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
             />
             {brands.length > 0 && (
@@ -735,7 +842,7 @@ function ComponentRow({
                 type="checkbox"
                 checked={component.brand_locked}
                 onChange={(e) => onUpdate({ brand_locked: e.target.checked })}
-                disabled={disabled || !brandText.trim()}
+                disabled={!brandText.trim()}
                 className="shrink-0"
               />
               Fijar
@@ -756,7 +863,6 @@ function ComponentRow({
             if (v !== prev) onUpdate({ notes: v || null });
           }}
           placeholder="Notas para Compras (opcional)"
-          disabled={disabled}
           className="w-full rounded border border-gray-300 px-1.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
         />
       </td>
@@ -772,15 +878,25 @@ function ComponentRow({
 
       {/* Acciones */}
       <td className="py-2 px-2">
-        <button
-          type="button"
-          onClick={onRemove}
-          disabled={disabled}
-          className="text-gray-400 hover:text-red-600 disabled:opacity-40"
-          title="Eliminar componente"
-        >
-          <TrashIcon className="w-3.5 h-3.5" />
-        </button>
+        {isFailed ? (
+          <button
+            type="button"
+            onClick={onDismissFailure}
+            className="text-red-600 hover:text-red-800 text-[10px] font-medium"
+            title="Descartar error"
+          >
+            ✕
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onRemove}
+            className="text-gray-400 hover:text-red-600"
+            title="Eliminar componente"
+          >
+            <TrashIcon className="w-3.5 h-3.5" />
+          </button>
+        )}
       </td>
     </tr>
   );
