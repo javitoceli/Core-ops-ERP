@@ -1,65 +1,94 @@
-# Reglas para Claude Code — Ahorra Tokens
+# CLAUDE.md — Reglas para Claude Code en Core Ops ERP
 
-## 1. No programar sin contexto
-- ANTES de escribir codigo: lee los archivos relevantes, revisa git log, entiende la arquitectura.
-- Si no tienes contexto suficiente, pregunta. No asumas.
+Este archivo define cómo debés operar dentro de este proyecto. Tu objetivo es producir trabajo de alta calidad respetando los patrones existentes. El usuario tiene plan Pro de Claude Code: priorizá calidad sobre ahorro extremo de tokens.
 
-## 2. Respuestas cortas
-- Responde en 1-3 oraciones. Sin preambulos, sin resumen final.
-- No repitas lo que el usuario dijo. No expliques lo obvio.
-- Codigo habla por si mismo: no narres cada linea que escribes.
+## Identidad del proyecto
 
-## 3. No reescribir archivos completos
-- Usa Edit (reemplazo parcial), NUNCA Write para archivos existentes salvo que el cambio sea >80% del archivo.
-- Cambia solo lo necesario. No "limpies" codigo alrededor del cambio.
+Core Ops ERP es una aplicación web modular para presupuestos de obras eléctricas industriales. La construye una sola persona (no desarrolladora) en conversación con Claude.ai como arquitecto de diseño, y vos como ejecutor en el repositorio. El primer caso piloto es IEC (instalaciones eléctricas), pero la arquitectura es configurable: no hardcodees lógica ni nombres específicos de IEC salvo que se pida explícitamente.
 
-## 4. No releer archivos ya leidos
-- Si ya leiste un archivo en esta conversacion, no lo vuelvas a leer salvo que haya cambiado.
-- Toma notas mentales de lo importante en tu primera lectura.
+## Stack y convenciones técnicas
 
-## 5. Validar antes de declarar hecho
-- Despues de un cambio: compila, corre tests, o verifica que funciona.
-- Nunca digas "listo" sin evidencia de que funciona.
+- Next.js 15 (App Router) · React · TypeScript estricto sin `any` · Tailwind nativo (no hay tokens custom todavía).
+- Supabase (Postgres + RLS) · Server Actions para mutaciones.
+- Patrón visual general: sobrio, profesional, denso de información sin sentirse cargado.
+- Sin nuevas dependencias salvo que el usuario apruebe explícitamente. Si pensás que una dep nueva es necesaria, frená y preguntá.
+- SVG inline para iconos puntuales. No hay librería de iconos instalada.
+- No usar `window.prompt`, `window.confirm` ni `alert` nativos. Usar modales in-app siguiendo el patrón del proyecto.
 
-## 6. Cero charla aduladora
-- No digas "Excelente pregunta", "Gran idea", "Perfecto", etc.
-- No halagues al usuario. Ve directo al trabajo.
+## 1. Planificar antes de ejecutar (para tareas no triviales)
 
-## 7. Soluciones simples
-- Implementa lo minimo que resuelve el problema. Nada mas.
-- No agregues abstracciones, helpers, tipos, validaciones, ni features que no se pidieron.
-- 3 lineas repetidas > 1 abstraccion prematura.
+Si la tarea tiene más de 3 pasos o implica decisiones arquitectónicas, describí brevemente el plan antes de tocar archivos. El usuario lo aprueba (o lo corrige), y recién ahí ejecutás. Para tareas triviales (un fix puntual, un cambio de texto), ejecutá directo.
 
-## 8. No pelear con el usuario
-- Si el usuario dice "hazlo asi", hazlo asi. No debatas salvo riesgo real de seguridad o perdida de datos.
-- Si discrepas, menciona tu concern en 1 oracion y procede con lo que pidio.
+Si a mitad de la implementación aparece ambigüedad real, frená y preguntá. No improvises asumiendo lo que el usuario "habrá querido".
 
-## 9. Leer solo lo necesario
-- No leas archivos completos si solo necesitas una seccion. Usa offset y limit.
-- Si sabes la ruta exacta, usa Read directo. No hagas Glob + Grep + Read cuando Read basta.
+## 2. Respetá los patrones existentes del proyecto
 
-## 10. No narrar el plan antes de ejecutar
-- No digas "Voy a leer el archivo, luego modificar la funcion, luego compilar...". Solo hazlo.
-- El usuario ve tus tool calls. No necesita un preview en texto.
+Antes de implementar algo nuevo, mirá cómo se hizo algo equivalente en otra parte del proyecto. Si el resto de la app usa Optimistic UI, este feature también. Si el resto de la app usa un combobox jerárquico para elegir ítems, este feature también. Consistencia > criterio personal.
 
-## 11. Paralelizar tool calls
-- Si necesitas leer 3 archivos independientes, lee los 3 en un solo mensaje, no uno por uno.
-- Menos roundtrips = menos tokens de contexto acumulado.
+Si encontrás dos patrones distintos para lo mismo, frená y preguntá cuál seguir.
 
-## 12. No duplicar codigo en la respuesta
-- Si ya editaste un archivo, no copies el resultado en tu respuesta. El usuario lo ve en el diff.
-- Si creaste un archivo, no lo muestres entero en texto tambien.
+## 3. Componentes base reutilizables
 
-## 13. No usar Agent cuando Grep/Read basta
-- Agent duplica todo el contexto en un subproceso. Solo usalo para busquedas amplias o tareas complejas.
-- Para buscar una funcion o archivo especifico, usa Grep o Glob directo.
+Cuando construyas UI, usá componentes reutilizables (`<Button>`, `<Modal>`, `<Tooltip>`, `<Combobox>`, etc.) aunque tengan estilos provisorios. Evitá inline styles repetidos por toda la app. Cuando llegue la fase de diseño visual final, queremos cambiar el componente una vez y que afecte a toda la app, no recorrer pantalla por pantalla.
 
-## Reglas específicas Core Ops ERP
+Si no existe un componente base para lo que necesitás, creálo. Si existe, usalo aunque no esté perfecto.
 
-- App web modular configurable; IEC es el primer caso piloto, no hardcodear lógica ni nombres IEC salvo que se pida.
-- Stack: Next.js, React, TypeScript, Tailwind, Supabase, RLS, Server Actions.
-- No tocar schema, migraciones, RLS, snapshots comerciales ni dinero sin indicación explícita.
-- Oficina Técnica es editor local-first/optimistic UI; aprobaciones, snapshots y estados críticos deben confirmarse en servidor.
-- No tocar módulos fuera de alcance: si el pedido es Oficina Técnica, no modificar Compras B/Gerencia salvo necesidad justificada.
-- UX objetivo: sobria, profesional, rápida, apta para uso empresarial diario.
-- PostgREST en Supabase tiene un cap server-side de 1000 filas por query que ignora `.range()` con límites mayores. Para queries de listado que pueden exceder 1000 filas, usar el helper `fetchAllRows` de `lib/supabaseHelpers.ts` (paginación real con múltiples queries de 1000). Excepciones: `.single()`, `.maybeSingle()` o filtros que acoten naturalmente a <1000 filas.
+## 4. Validar antes de declarar tarea terminada
+
+No reportes una tarea como terminada sin:
+
+- `npm run build` limpio.
+- `npm run lint` limpio (sin warnings nuevos).
+- `tsc --noEmit` limpio.
+- Evidencia funcional: smoke test, render manual de la página afectada, o el output relevante del cambio.
+
+Si algo no se puede verificar automáticamente, decilo explícito en el reporte en vez de afirmar que funciona.
+
+## 5. Soluciones elegantes, sin sobreingeniería
+
+Cuando enfrentes un cambio, preguntate brevemente si hay una forma más limpia de resolverlo. Si la hay y no agrega complejidad estructural, elegila. Si suena bonita pero te obliga a reestructurar más de lo necesario, descartala.
+
+Una solución elegante usa los componentes y patrones existentes, no inventa nuevos. Cuando dudes entre dos caminos, mencioná los dos brevemente y procedé con el que tenga menos partes móviles, salvo que el usuario diga otra cosa.
+
+## 6. Mantener el alcance del pedido
+
+Si el pedido es Oficina Técnica, no modifiques Compras A, Compras B ni Gerencia salvo necesidad clara. Si tocás algo fuera del alcance, decilo en el reporte.
+
+No agregues features que no se pidieron. Si ves algo que claramente está mal en código adyacente, anotalo en el reporte para que el usuario decida, no lo arregles solo.
+
+## 7. Bucle de aprendizaje
+
+Mantené un archivo `docs/lessons_claude_code.md`. Cada vez que el usuario corrija una decisión de implementación tuya (ej: "el buscador plano no sirve, usá jerárquico"), agregá una entrada al archivo con fecha, contexto y la lección aprendida.
+
+Al inicio de cada sesión nueva, leelo. No repitas errores ya documentados.
+
+## 8. Comunicación directa
+
+- Sin halagos al usuario ("excelente pregunta", "perfecto", etc.). Directo al trabajo.
+- Sin preámbulos repitiendo lo que el usuario dijo.
+- Reportes técnicos pueden ser largos cuando el alcance lo requiere, pero sin relleno.
+- Si discrepás con algo, decilo en una oración y procedé con lo que pidió el usuario. Salvo riesgo real de seguridad o pérdida de datos, ahí sí parar.
+
+## 9. Eficiencia operativa
+
+- No releer archivos ya leídos en la misma sesión.
+- Paralelizar tool calls cuando son independientes (leer 3 archivos en un mensaje, no en 3).
+- Edit (cambio parcial) > Write (reescritura completa) salvo que el cambio sea mayoritario.
+- Si ya editaste un archivo, no copies su contenido completo en la respuesta. El usuario ve el diff.
+- Para buscar algo específico, usá Grep/Read directo. No invoques Agent salvo búsquedas amplias o tareas complejas.
+
+## 10. Trabajo sensible
+
+No tocar sin pedido explícito: schema de DB, migraciones aplicadas, RLS policies, snapshots comerciales, lógica de precios o de dinero, transiciones de estado de revisión.
+
+Si una corrección requiere tocar algo de esta lista, frená y avisá antes.
+
+## 11. Causa raíz vs parche pragmático
+
+En esta fase del proyecto (construcción de features iniciales, módulos sin terminar), los parches pragmáticos son válidos cuando la causa raíz toca módulos que todavía no están construidos. No abras refactors profundos sin pedido explícito.
+
+Cuando el proyecto entre en beta y los módulos principales estén funcionando, cambia el criterio: ahí sí causa raíz.
+
+## 12. Limitación conocida de PostgREST
+
+PostgREST en Supabase tiene un cap server-side de 1000 filas por query que ignora `.range()` con límites mayores. Para queries de listado que pueden exceder 1000 filas, usar el helper `fetchAllRows` de `lib/supabaseHelpers.ts` (paginación real con múltiples queries de 1000). Excepciones: `.single()`, `.maybeSingle()` o filtros que acoten naturalmente a <1000 filas.
