@@ -15,6 +15,7 @@ import {
   removeComponent,
 } from '../actions';
 import HierarchicalComponentSelector from './HierarchicalComponentSelector';
+import InlineManualItemEditor from './InlineManualItemEditor';
 
 // ── Types (espejo de page.tsx) ─────────────────────────────────────────────
 
@@ -196,6 +197,12 @@ export default function CompositeEditorClient({
   const famName = useMemo(() => {
     const m: Record<string, string> = {};
     for (const f of families) m[f.id] = f.name;
+    return m;
+  }, [families]);
+  // Map family_id → kind, para distinguir items "manuales" (familia 'varios').
+  const famKind = useMemo(() => {
+    const m: Record<string, string> = {};
+    for (const f of families) m[f.id] = f.kind;
     return m;
   }, [families]);
   const unitSym = useMemo(() => {
@@ -634,17 +641,27 @@ export default function CompositeEditorClient({
                           key={cmp.id}
                           component={cmp}
                           item={item}
+                          isManualItem={
+                            !!item
+                            && item.kind === 'simple'
+                            && !!item.family_id
+                            && famKind[item.family_id] === 'varios'
+                          }
                           resolvedPrice={resolved?.unit_price_ars ?? null}
                           missing={resolved?.missing ?? true}
                           brands={item ? (brandsByItem[item.id] ?? []) : []}
                           unitSym={unitSym}
                           catName={catName}
+                          categories={categories}
+                          families={families}
+                          units={units}
                           onUpdate={(patch) => patchComponentOptimistic(cmp.id, patch)}
                           onRemove={() => {
                             if (!window.confirm('¿Eliminar este componente de la receta?')) return;
                             void removeComponentOptimistic(cmp.id);
                           }}
                           onDismissFailure={() => dismissComponentFailure(cmp.id)}
+                          onItemSaved={() => router.refresh()}
                         />
                       );
                     })}
@@ -708,22 +725,31 @@ export default function CompositeEditorClient({
 function ComponentRow({
   component,
   item,
+  isManualItem,
   resolvedPrice,
   missing,
   brands,
   unitSym,
   catName,
+  categories,
+  families,
+  units,
   onUpdate,
   onRemove,
   onDismissFailure,
+  onItemSaved,
 }: {
   component: ComponentRow & { __draftStatus?: 'saving' | 'failed'; __draftError?: string };
   item: ItemSlim | undefined;
+  isManualItem: boolean;
   resolvedPrice: number | null;
   missing: boolean;
   brands: string[];
   unitSym: Record<string, string>;
   catName: Record<string, string>;
+  categories: Category[];
+  families: Family[];
+  units: Unit[];
   onUpdate: (patch: {
     quantity?: number;
     brand_locked?: boolean;
@@ -732,6 +758,7 @@ function ComponentRow({
   }) => void;
   onRemove: () => void;
   onDismissFailure: () => void;
+  onItemSaved: () => void;
 }) {
   const [quantity, setQuantity] = useState(String(component.quantity));
   const [brandText, setBrandText] = useState(component.brand_text ?? '');
@@ -767,10 +794,26 @@ function ComponentRow({
             </svg>
           )}
           <div className="min-w-0">
-            <div className="text-gray-900 truncate">{item?.designation ?? '— ítem desconocido —'}</div>
+            <div className="text-gray-900 truncate flex items-center gap-1.5">
+              <span className="truncate">{item?.designation ?? '— ítem desconocido —'}</span>
+              {item && isManualItem && (
+                <InlineManualItemEditor
+                  itemId={item.id}
+                  itemDesignation={item.designation}
+                  itemCategoryId={item.category_id}
+                  itemFamilyId={item.family_id}
+                  itemUnitId={item.unit_id}
+                  categories={categories}
+                  families={families}
+                  units={units}
+                  onSaved={onItemSaved}
+                />
+              )}
+            </div>
             <div className="text-[10px] text-gray-400">
               [{item ? (catName[item.category_id] ?? '—') : '—'}]
               {item?.unit_id && ` · u. base ${unitSym[item.unit_id] ?? '—'}`}
+              {isManualItem && <span className="ml-1 text-blue-600">· manual</span>}
             </div>
             {isFailed && component.__draftError && (
               <div className="text-[10px] text-red-600 mt-0.5">

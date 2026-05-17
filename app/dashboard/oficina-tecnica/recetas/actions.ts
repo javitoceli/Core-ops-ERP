@@ -523,6 +523,85 @@ export async function createManualSimpleItem(formData: FormData) {
   return { success: true, itemId: data!.id };
 }
 
+/**
+ * Actualiza un ítem simple creado manualmente desde el editor de recetas.
+ * Vive en una familia kind='varios' (convención: items creados por OT desde
+ * el HierarchicalComponentSelector). Permite corregir designación,
+ * categoría/familia y unidad sin ir al catálogo principal.
+ *
+ * Restricciones:
+ * - Solo aplica a catalog_items con kind='simple'.
+ * - Resuelve subcategory_id automáticamente desde la nueva familia o categoría.
+ */
+export async function updateManualSimpleItem(formData: FormData) {
+  const auth = await getAuth();
+  if ('error' in auth) return auth;
+  const { supabase, orgId } = auth;
+
+  const id = (formData.get('id') as string)?.trim();
+  if (!id) return { error: 'Falta id del ítem' };
+
+  const designation = (formData.get('designation') as string)?.trim();
+  if (!designation) return { error: 'La designación es obligatoria' };
+
+  const category_id = (formData.get('category_id') as string)?.trim();
+  if (!category_id) return { error: 'La categoría es obligatoria' };
+
+  const family_id_raw = (formData.get('family_id') as string)?.trim();
+  const family_id: string | null = family_id_raw || null;
+  const unit_id   = (formData.get('unit_id') as string)?.trim() || null;
+
+  const { data: existing } = await supabase
+    .from('catalog_items')
+    .select('id, kind')
+    .eq('id', id)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (!existing) return { error: 'Ítem no encontrado' };
+  if (existing.kind !== 'simple') {
+    return { error: 'Sólo se pueden editar ítems simples desde este editor' };
+  }
+
+  // Resolver subcategory_id desde family_id (o desde category_id si no hay familia).
+  let subcategory_id: string | null = null;
+  if (family_id) {
+    const { data: sf } = await supabase
+      .from('catalog_subcategory_families')
+      .select('subcategory_id')
+      .eq('family_id', family_id)
+      .limit(1)
+      .maybeSingle();
+    subcategory_id = sf?.subcategory_id ?? null;
+  }
+  if (!subcategory_id) {
+    const { data: anySub } = await supabase
+      .from('catalog_subcategories')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('category_id', category_id)
+      .limit(1)
+      .maybeSingle();
+    subcategory_id = anySub?.id ?? null;
+  }
+  if (!subcategory_id) return { error: 'No se pudo resolver la subcategoría' };
+
+  const { error } = await supabase
+    .from('catalog_items')
+    .update({
+      designation,
+      category_id,
+      subcategory_id,
+      family_id,
+      unit_id,
+    })
+    .eq('id', id)
+    .eq('organization_id', orgId);
+
+  if (error) return { error: error.message };
+  revalidatePath(REVALIDATE_ROOT);
+  return { success: true };
+}
+
 // ── Helpers de lectura (RPC compute_recipe_unit_price) ─────────────────────
 
 export async function computeRecipePrice(recipeId: string) {
