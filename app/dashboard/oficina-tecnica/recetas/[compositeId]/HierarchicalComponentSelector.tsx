@@ -79,9 +79,6 @@ export default function HierarchicalComponentSelector({
 
   const isManual = !!itemText.trim() && !matchedItem;
 
-  // Unidad efectiva: existente → fija del ítem; manual → la elegida (obligatoria).
-  const effectiveUnitId = matchedItem ? (matchedItem.unit_id ?? '') : unitId;
-
   const canAdd = !!itemText.trim()
     && !!familyId
     && (matchedItem ? true : !!unitId);

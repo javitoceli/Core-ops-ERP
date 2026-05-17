@@ -34,7 +34,6 @@ export default async function CompositeEditorPage({
     { data: units },
     { data: allItemsSlim },
     { data: supplierPrices },
-    { data: suppliers },
   ] = await Promise.all([
     supabase
       .from('catalog_item_recipes')
@@ -85,10 +84,6 @@ export default async function CompositeEditorPage({
         .eq('source', 'oficial')
         .eq('active', true),
     ),
-    supabase
-      .from('suppliers')
-      .select('id, name')
-      .eq('organization_id', orgId),
   ]);
 
   // Componentes filtrados por las recipe_ids del compuesto actual.
@@ -161,7 +156,6 @@ export default async function CompositeEditorPage({
         units={(units ?? []) as { id: string; symbol: string; name: string }[]}
         allItems={allItemsSlim ?? []}
         supplierPrices={supplierPrices ?? []}
-        suppliers={(suppliers ?? []) as { id: string; name: string }[]}
       />
     </>
   );

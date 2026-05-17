@@ -75,8 +75,6 @@ type SupplierPrice = {
   pack_quantity: number | null;
 };
 
-type Supplier = { id: string; name: string };
-
 // ── Pill helpers ───────────────────────────────────────────────────────────
 
 const STATE_LABEL: Record<RecipeState, string> = {
@@ -149,7 +147,6 @@ export default function CompositeEditorClient({
   units,
   allItems,
   supplierPrices,
-  suppliers,
 }: {
   composite: Composite;
   recipes: Recipe[];
@@ -160,7 +157,6 @@ export default function CompositeEditorClient({
   units: Unit[];
   allItems: ItemSlim[];
   supplierPrices: SupplierPrice[];
-  suppliers: Supplier[];
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -192,13 +188,8 @@ export default function CompositeEditorClient({
     for (const u of units) m[u.id] = u.symbol;
     return m;
   }, [units]);
-  const supplierName = useMemo(() => {
-    const m: Record<string, string> = {};
-    for (const s of suppliers) m[s.id] = s.name;
-    return m;
-  }, [suppliers]);
 
-  // Marcas y proveedores disponibles por catalog_item_id (vista del componente).
+  // Marcas conocidas por catalog_item_id (para sugerir en el control de marca).
   const brandsByItem = useMemo(() => {
     const m: Record<string, string[]> = {};
     for (const p of supplierPrices) {
@@ -207,17 +198,6 @@ export default function CompositeEditorClient({
       if (!m[p.catalog_item_id].includes(p.brand)) {
         m[p.catalog_item_id].push(p.brand.trim());
       }
-    }
-    return m;
-  }, [supplierPrices]);
-
-  const suppliersByItemAndBrand = useMemo(() => {
-    // (catalog_item_id, brand_lower) → Set<supplier_id>
-    const m: Record<string, Set<string>> = {};
-    for (const p of supplierPrices) {
-      if (!p.brand || !p.supplier_id) continue;
-      const key = `${p.catalog_item_id}|${p.brand.trim().toLowerCase()}`;
-      (m[key] ??= new Set()).add(p.supplier_id);
     }
     return m;
   }, [supplierPrices]);
@@ -544,7 +524,6 @@ export default function CompositeEditorClient({
                       <th className="py-1.5 pl-2 pr-2">Componente</th>
                       <th className="py-1.5 px-2 text-right w-20">Cant.</th>
                       <th className="py-1.5 px-2 w-44">Marca</th>
-                      <th className="py-1.5 px-2 w-44">Prov.</th>
                       <th className="py-1.5 px-2 text-right w-28">Precio u.</th>
                       <th className="py-1.5 px-2 w-8" />
                     </tr>
@@ -562,17 +541,6 @@ export default function CompositeEditorClient({
                           resolvedPrice={resolved?.unit_price_ars ?? null}
                           missing={resolved?.missing ?? true}
                           brands={item ? (brandsByItem[item.id] ?? []) : []}
-                          suppliersForBrand={(brand: string | null) => {
-                            if (!item || !brand) return [];
-                            const set = suppliersByItemAndBrand[
-                              `${item.id}|${brand.trim().toLowerCase()}`
-                            ];
-                            if (!set) return [];
-                            return Array.from(set).map((id) => ({
-                              id,
-                              name: supplierName[id] ?? '—',
-                            }));
-                          }}
                           unitSym={unitSym}
                           catName={catName}
                           disabled={pending}
@@ -649,7 +617,6 @@ function ComponentRow({
   resolvedPrice,
   missing,
   brands,
-  suppliersForBrand,
   unitSym,
   catName,
   disabled,
@@ -661,7 +628,6 @@ function ComponentRow({
   resolvedPrice: number | null;
   missing: boolean;
   brands: string[];
-  suppliersForBrand: (brand: string | null) => { id: string; name: string }[];
   unitSym: Record<string, string>;
   catName: Record<string, string>;
   disabled: boolean;
@@ -669,8 +635,6 @@ function ComponentRow({
     quantity?: number;
     brand_locked?: boolean;
     brand_text?: string | null;
-    supplier_locked?: boolean;
-    supplier_id?: string | null;
   }) => void;
   onRemove: () => void;
 }) {
@@ -681,7 +645,6 @@ function ComponentRow({
   useEffect(() => { setBrandText(component.brand_text ?? ''); }, [component.brand_text]);
 
   const isComposite = item?.kind === 'composite';
-  const availableSuppliers = suppliersForBrand(brandText || null);
 
   return (
     <tr className="border-b border-gray-100 last:border-0 hover:bg-white">
@@ -726,7 +689,7 @@ function ComponentRow({
         />
       </td>
 
-      {/* Marca */}
+      {/* Marca — rediseñada en P4 (commit siguiente) */}
       <td className="py-2 px-2">
         <div className="flex items-center gap-1.5">
           <input
@@ -735,9 +698,8 @@ function ComponentRow({
             onChange={(e) => {
               const checked = e.target.checked;
               if (!checked) {
-                onUpdate({ brand_locked: false, supplier_locked: false, supplier_id: null });
+                onUpdate({ brand_locked: false });
               } else {
-                // Al activar lock, requerimos brand_text. Si no hay, usar la primera marca disponible.
                 const initial = component.brand_text ?? brands[0] ?? '';
                 if (!initial) {
                   window.alert('Este ítem no tiene marcas conocidas. Cargá una marca manual en el form de Compras A primero.');
@@ -756,11 +718,7 @@ function ComponentRow({
                 value={brandText}
                 onChange={(e) => {
                   setBrandText(e.target.value);
-                  onUpdate({
-                    brand_text: e.target.value,
-                    // Si cambió la marca y había supplier locked, limpiar.
-                    supplier_locked: false, supplier_id: null,
-                  });
+                  onUpdate({ brand_text: e.target.value });
                 }}
                 disabled={disabled}
                 className="flex-1 min-w-0 rounded border border-gray-300 px-1.5 py-1 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-gray-400"
@@ -779,41 +737,6 @@ function ComponentRow({
             )
           ) : (
             <span className="text-[10px] text-gray-400">cualquier marca</span>
-          )}
-        </div>
-      </td>
-
-      {/* Proveedor */}
-      <td className="py-2 px-2">
-        <div className="flex items-center gap-1.5">
-          <input
-            type="checkbox"
-            checked={component.supplier_locked}
-            onChange={(e) => {
-              onUpdate({
-                supplier_locked: e.target.checked,
-                supplier_id: e.target.checked ? component.supplier_id : null,
-              });
-            }}
-            disabled={disabled || isComposite || !component.brand_locked}
-            className="shrink-0"
-          />
-          {component.supplier_locked ? (
-            <select
-              value={component.supplier_id ?? ''}
-              onChange={(e) => onUpdate({ supplier_id: e.target.value || null })}
-              disabled={disabled}
-              className="flex-1 min-w-0 rounded border border-gray-300 px-1.5 py-1 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-gray-400"
-            >
-              <option value="">— Elegir —</option>
-              {availableSuppliers.map((s) => (
-                <option key={s.id} value={s.id}>{s.name}</option>
-              ))}
-            </select>
-          ) : (
-            <span className="text-[10px] text-gray-400">
-              {component.brand_locked ? 'cualquiera' : '—'}
-            </span>
           )}
         </div>
       </td>
