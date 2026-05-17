@@ -597,6 +597,49 @@ create trigger trg_supplier_prices_recompute_recipes
   after insert or update or delete on supplier_prices
   for each row execute function trg_recompute_recipes_on_supplier_prices();
 
+-- --------------------------------------------------------------------------
+-- 8. RLS — políticas uniformes (patrón admin-write del catálogo)
+-- --------------------------------------------------------------------------
+-- Replica el patrón de catalog_categories/subcategories/families/units:
+--   · _member_read → todos los miembros de la org pueden SELECT.
+--   · _admin_write → solo org_role='admin' puede INSERT/UPDATE/DELETE.
+--
+-- Nota: catalog_items usa member-rw (patrón distinto del resto del catálogo
+-- estructural). Si en operación OT/Compras necesita crear recetas o
+-- componentes y resulta bloqueado, considerar relajar estas policies a
+-- member-rw siguiendo el precedente de catalog_items.
+
+alter table catalog_item_recipes      enable row level security;
+alter table catalog_item_components   enable row level security;
+alter table catalog_recipe_snapshots  enable row level security;
+
+-- catalog_item_recipes
+create policy catalog_item_recipes_member_read on catalog_item_recipes
+  for select using (is_org_member(organization_id));
+create policy catalog_item_recipes_admin_write on catalog_item_recipes
+  for all
+  using       (is_org_member(organization_id) and org_role(organization_id) = 'admin')
+  with check  (is_org_member(organization_id) and org_role(organization_id) = 'admin');
+
+-- catalog_item_components
+create policy catalog_item_components_member_read on catalog_item_components
+  for select using (is_org_member(organization_id));
+create policy catalog_item_components_admin_write on catalog_item_components
+  for all
+  using       (is_org_member(organization_id) and org_role(organization_id) = 'admin')
+  with check  (is_org_member(organization_id) and org_role(organization_id) = 'admin');
+
+-- catalog_recipe_snapshots
+-- Admin-write permite corregir snapshots erróneos si urgiera (no se bloquea
+-- con USING(false)). En operación normal solo se INSERTan desde server
+-- actions al transicionar revisión a 'enviada_cliente'.
+create policy catalog_recipe_snapshots_member_read on catalog_recipe_snapshots
+  for select using (is_org_member(organization_id));
+create policy catalog_recipe_snapshots_admin_write on catalog_recipe_snapshots
+  for all
+  using       (is_org_member(organization_id) and org_role(organization_id) = 'admin')
+  with check  (is_org_member(organization_id) and org_role(organization_id) = 'admin');
+
 -- ==========================================================================
--- FIN 032_items_compuestos.sql (se completará en commits siguientes)
+-- FIN 032_items_compuestos.sql
 -- ==========================================================================
