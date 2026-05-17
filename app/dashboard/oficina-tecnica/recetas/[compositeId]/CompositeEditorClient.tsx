@@ -523,7 +523,8 @@ export default function CompositeEditorClient({
                     <tr className="text-left text-[10px] font-medium uppercase tracking-wider text-gray-400 border-b border-gray-200">
                       <th className="py-1.5 pl-2 pr-2">Componente</th>
                       <th className="py-1.5 px-2 text-right w-20">Cant.</th>
-                      <th className="py-1.5 px-2 w-44">Marca</th>
+                      <th className="py-1.5 px-2 w-52">Marca</th>
+                      <th className="py-1.5 px-2 w-48">Observación</th>
                       <th className="py-1.5 px-2 text-right w-28">Precio u.</th>
                       <th className="py-1.5 px-2 w-8" />
                     </tr>
@@ -635,14 +636,17 @@ function ComponentRow({
     quantity?: number;
     brand_locked?: boolean;
     brand_text?: string | null;
+    notes?: string | null;
   }) => void;
   onRemove: () => void;
 }) {
   const [quantity, setQuantity] = useState(String(component.quantity));
   const [brandText, setBrandText] = useState(component.brand_text ?? '');
+  const [notes, setNotes]         = useState(component.notes ?? '');
 
   useEffect(() => { setQuantity(String(component.quantity)); }, [component.quantity]);
   useEffect(() => { setBrandText(component.brand_text ?? ''); }, [component.brand_text]);
+  useEffect(() => { setNotes(component.notes ?? ''); }, [component.notes]);
 
   const isComposite = item?.kind === 'composite';
 
@@ -738,6 +742,23 @@ function ComponentRow({
             </label>
           </div>
         )}
+      </td>
+
+      {/* Observación */}
+      <td className="py-2 px-2">
+        <input
+          type="text"
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          onBlur={() => {
+            const v = notes.trim();
+            const prev = component.notes ?? '';
+            if (v !== prev) onUpdate({ notes: v || null });
+          }}
+          placeholder="Notas para Compras (opcional)"
+          disabled={disabled}
+          className="w-full rounded border border-gray-300 px-1.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
+        />
       </td>
 
       {/* Precio */}
