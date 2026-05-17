@@ -1,6 +1,6 @@
-# IEC-ERP — Estado Actual (checkpoint 2026-05-12)
+# IEC-ERP — Estado Actual (checkpoint 2026-05-16)
 
-> Reemplaza checkpoint 2026-05-03. Cubre el bloque completo de OT⇄Compras A (V1.2.x) y Compras A V2 con variantes por proveedor (V2.0 → V2.6), más fixes de integridad y consolidación.
+> Reemplaza checkpoint 2026-05-12. Suma carga completa del catálogo del piloto IEC (7 categorías del F6 importadas), migraciones 030/031 (constraints duros + drop de `catalog_families.code`), y fix de paginación PostgREST (helper `fetchAllRows` para queries que exceden 1000 filas).
 
 ## Stack
 - Next.js 15 App Router · React 19 · TypeScript strict · Tailwind CSS
@@ -22,10 +22,29 @@
 - Optimistic mutation lifecycle completo: `__draftStatus` con retry/discard, snapshot+rollback en edit, restore en delete
 
 ### 2. Catálogo
-- Categorías → Subcategorías → Familias/Códigos → Ítems
-- Familia `Varios` por categoría (mig 019)
-- Unidades en `catalog_units` (FK obligatoria, no texto libre desde V2.1)
-- Module admin en `/dashboard/catalogo`
+- Categorías → Subcategorías → Familias → Ítems (mig 031 dropeó `catalog_families.code` por falta de uso operativo).
+- Familia `Varios` por categoría (mig 019).
+- Unidades en `catalog_units` (FK obligatoria, no texto libre desde V2.1).
+- Module admin en `/dashboard/catalogo`.
+
+**Estado del piloto IEC (cargado completo desde el Excel F6):**
+- 7 categorías, 81 familias, **1.275 `catalog_items`**, **439 `supplier_prices`**, 10 proveedores.
+- Categorías y conteos:
+
+  | Categoría     | Ítems | Precios oficiales |
+  |---------------|-------|-------------------|
+  | Canalización  | 485   | 70 |
+  | Cables        | 485   | 70 |
+  | Cajas         | 52    | 52 |
+  | Artefactos    | 26    | 17 |
+  | Gabinetes     | 117   | 119 |
+  | Protecciones  | 184   | 72 |
+  | PAT           | 69    | 41 |
+
+- Proveedores cargados: Darsie, Feyro, Genrod, LPD S.A, Metal Ce, Ormazabal, Radioelectron, Schneider, Teclastar, TuyCo.
+- Unidades cargadas: `m`, `uni`.
+- Pendientes del F6: **D-Módulos** (espera diseño de Ítems Compuestos / BOM), **A-M.O.** (modelo de mano de obra a definir).
+- Scripts de importación en `scripts/import/<categoria>/run_import.py` (idempotentes, BEGIN/COMMIT atómico, soportan `--dry-run` y `--execute`). Para las 4 últimas categorías hay un orquestador único: `scripts/import/run_all_remaining.py` que las corre en **una sola transacción atómica global**. Excel fuente queda fuera del repo (`.gitignore` excluye `scripts/import/*/source/`).
 
 ### 3. Compras A (V2 — proveedor → formatos)
 Archivos principales: `app/dashboard/compras-a/`
@@ -171,8 +190,10 @@ Flujo completo V1.1–V1.8 de cotización, estrategia, aprobación. Estados `pen
 | 027 | `supplier_prices.pack_size_label` + `pack_quantity` (V2 base) |
 | 028 | `supplier_prices.pack_unit_id` FK + `price_request_items.brand_snapshot` + RPC actualizada |
 | 029 | Trigger refinado por identidad estricta (V2.5) |
+| 030 | Unique constraints duros: `catalog_families (org, category_id, lower(trim(name)))`, `catalog_items (family_id, unit_id, lower(trim(designation)))`, `catalog_units (org, lower(trim(symbol)))` |
+| 031 | Drop `catalog_families.code` (sin uso operativo; sólo servía como slug en el Excel original). 12 archivos de UI/queries/types actualizados |
 
-Todas aditivas desde 023. RLS sin tocar. Schema sin cambios destructivos.
+Total: **31 migraciones** (001-031). Todas aditivas desde 023, salvo 031 que dropea columna sin uso. RLS sin tocar. Schema sin cambios destructivos.
 
 ---
 
@@ -205,6 +226,7 @@ Todas aditivas desde 023. RLS sin tocar. Schema sin cambios destructivos.
 6. **Trigger DB estricto (029)**: resuelve por catalog_item + unidad efectiva + marca normalizada. Snapshots vacíos se interpretan permisivamente (pedido genérico). Mantiene cascade pin desde la action sin sobre-resolver.
 7. **Revalidación**: `revalidatePath('/dashboard/oficina-tecnica', 'layout')` invalida toda la rama OT cuando Compras A toca precios → próxima visita ve los pin actualizados.
 8. **Local-first OT**: optimistic UI con `__draftStatus`, snapshot+rollback en edit, restore en delete. Server actions retornan `{ error, row }` para reconciliación.
+9. **Paginación de queries grandes (`fetchAllRows`)**: PostgREST en Supabase tiene un cap server-side de 1.000 filas que ignora `.range()` con límites mayores. Para queries que pueden exceder 1.000 (catalog_items, supplier_prices, budget_items, purchase_quote_options) se usa el helper `fetchAllRows` de `lib/supabaseHelpers.ts` que pagina con loop de `.range(offset, offset+999)` hasta agotar resultados. No se introdujo paginación real en UI (decisión consciente — el costo está en la query inicial, no en el render).
 
 ---
 
@@ -218,7 +240,7 @@ Todas aditivas desde 023. RLS sin tocar. Schema sin cambios destructivos.
 ### Media prioridad
 - [ ] **Backfill `pack_unit_id`** en `supplier_prices` con solo `pack_size_label` (V2.0 → V2.1). Aviso ámbar invita a migrar manualmente.
 - [ ] **Race en RPC dedup**: sin partial unique index `(budget_item_id, revision_id) where status='open'`, dos llamadas concurrentes pueden pasar el `exists` antes del insert. Mitigado por RPC pero no eliminado.
-- [ ] **Sin unique constraint en Varios**: `(org, family_id, unit_id, normalized(designation))` ausente. Race puede duplicar catalog_items.
+- ~~Sin unique constraint en Varios~~ → **resuelto mig 030** (unique sobre `(family_id, unit_id, lower(trim(designation)))`).
 - [ ] **Audit log inexistente** en `updateSupplierPrice` (cambios destructivos sin rastro).
 - [ ] **`refreshPriceRequestStatus` y `promoteManualItemToVarios`** acciones huérfanas exportadas sin invocaciones en cliente actual. Código muerto público.
 - [ ] **Notificaciones in-app**: cuando un caso cambia de estado (heredado).
@@ -234,6 +256,13 @@ Todas aditivas desde 023. RLS sin tocar. Schema sin cambios destructivos.
 - [ ] **Módulo Obras**: tab existe pero placeholder (heredado).
 - [ ] **Tests E2E** del flujo OT⇄Compras A end-to-end (solo hay smoke test).
 - [ ] **USD rate cache más granular** por organización (heredado).
+
+---
+
+### Resueltos en este checkpoint (2026-05-16)
+- ✅ **PostgREST default limit 1000 filas**: queries críticas migradas al helper `fetchAllRows` (`lib/supabaseHelpers.ts`) que pagina con loop de `.range()`. Sin esto, catálogos grandes (1.275 ítems) se truncaban silenciosamente y la UI mostraba sólo los primeros 1.000 por orden alfabético — diagnóstico inicial confundió "no aparece en UI" con "no está en DB". Ver decisión técnica #9.
+- ✅ **Constraints duros faltantes en catálogo**: mig 030 cubre `catalog_families`, `catalog_items` y `catalog_units` con unique sobre triple normalizada (org/category/family + unidad + designación / symbol en minúscula trimeada).
+- ✅ **`catalog_families.code` sin uso operativo**: mig 031 dropea la columna y limpia 12 archivos de UI/queries que la referenciaban. El "código de familia" en `budget_item.family_code` (texto libre snapshot) se autocompleta ahora desde `family.name`.
 
 ---
 
@@ -260,6 +289,8 @@ Todas aditivas desde 023. RLS sin tocar. Schema sin cambios destructivos.
 - No tocar Compras B / Gerencia si el pedido es OT.
 - OT es local-first; aprobaciones y estados críticos van confirmados en server.
 - Skill `erp-safe-change` disponible para checklist pre-cambio.
+- **Queries Supabase de listado que puedan exceder 1.000 filas**: usar `fetchAllRows` de `lib/supabaseHelpers.ts`. PostgREST tiene cap server-side de 1.000 que ignora `.range()` con límites mayores. Excepciones: `.single()` / `.maybeSingle()` / filtros que acoten naturalmente.
+- **Después de cambios server-side** en queries (Server Components / Server Actions): reiniciar `npm run dev`. Hard refresh del navegador no alcanza, Next.js cachea agresivamente los Server Components.
 
 ---
 
@@ -269,7 +300,10 @@ Todas aditivas desde 023. RLS sin tocar. Schema sin cambios destructivos.
 NEXT_PUBLIC_SUPABASE_URL
 NEXT_PUBLIC_SUPABASE_ANON_KEY
 SUPABASE_SERVICE_ROLE_KEY   # solo server actions
+DATABASE_URL                # connection string directa (psycopg2), usada por scripts/import/*
 ```
+
+`DATABASE_URL` se obtiene de Supabase Dashboard → Settings → Database → Connection string → URI. Si la contraseña contiene `@`, hay que URL-encodearla (`@` → `%40`). Sólo se usa desde scripts Python locales de importación (no la app web).
 
 La tasa USD se obtiene de `https://dolarapi.com/v1/dolares/oficial` (pública, sin API key). Revalidación: cada 3600 segundos.
 
@@ -277,6 +311,14 @@ La tasa USD se obtiene de `https://dolarapi.com/v1/dolares/oficial` (pública, s
 
 ## Estado al cierre
 
-Build, tsc, lint limpios. Todas las versiones V1.2.x y V2.x integradas y compatibles. Flujo end-to-end probado conceptualmente: OT carga ítem oficial → modifica manual antes o después de "+ Agregar" → deriva → pide revisión → Compras A ve grupos consolidados con diff visual correcto → carga oficial → trigger 029 resuelve solo identidad coincidente → cascade pin actualiza `budget_items` respetando unidad de cada fila (pack o base) → revisiones locked no mutan.
+Build, tsc, lint limpios. Todas las versiones V1.2.x y V2.x integradas y compatibles. Catálogo del piloto IEC cargado completo (1.275 ítems, 439 precios, 10 proveedores). Migraciones 030/031 aplicadas en remoto. Fix de paginación PostgREST integrado en las 4 páginas que cargan datasets grandes (compras-a, compras-b, gerencia, oficina-tecnica/revisiones).
 
-Próximo bloque grande pendiente: tracking post-aprobación Compras B + RBAC.
+**4 commits adicionales pusheados a `main` en este chat (2026-05-16):**
+- `f812a77` chore(gitignore): excluir Excel del piloto, backups locales y pycache
+- `5c1121d` feat(db): mig 030 — unique constraints en catálogo
+- `84d14a8` refactor(catalog): drop `catalog_families.code` + mejorar combobox OT
+- `c237229` feat(import): scripts piloto F6 — 7 categorías cargadas
+
+Previo en este chat: `b97ffbf` fix(queries): paginación real para queries que exceden 1000 filas.
+
+**Próximo bloque grande pendiente**: Ítems Compuestos / BOM (necesario para D-Módulos del F6), después tracking post-aprobación Compras B + RBAC.

@@ -31,7 +31,6 @@ export default async function CompositeEditorPage({
     { data: recipes },
     { data: categories },
     { data: families },
-    { data: subcategoryFamilies },
     { data: units },
     { data: allItemsSlim },
     { data: supplierPrices },
@@ -50,10 +49,6 @@ export default async function CompositeEditorPage({
     supabase
       .from('catalog_families')
       .select('id, name, category_id, kind')
-      .eq('organization_id', orgId),
-    supabase
-      .from('catalog_subcategory_families')
-      .select('subcategory_id, family_id')
       .eq('organization_id', orgId),
     supabase
       .from('catalog_units')
@@ -163,7 +158,6 @@ export default async function CompositeEditorPage({
         recipePrices={recipePrices}
         categories={(categories ?? []) as { id: string; name: string }[]}
         families={(families ?? []) as { id: string; name: string; category_id: string; kind: string }[]}
-        subcategoryFamilies={(subcategoryFamilies ?? []) as { subcategory_id: string; family_id: string }[]}
         units={(units ?? []) as { id: string; symbol: string; name: string }[]}
         allItems={allItemsSlim ?? []}
         supplierPrices={supplierPrices ?? []}

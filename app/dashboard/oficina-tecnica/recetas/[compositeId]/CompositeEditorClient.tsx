@@ -54,7 +54,6 @@ type ComponentRow = {
 
 type Category = { id: string; name: string };
 type Family = { id: string; name: string; category_id: string; kind: string };
-type SubcategoryFamily = { subcategory_id: string; family_id: string };
 type Unit = { id: string; symbol: string; name: string };
 
 type ItemSlim = {
@@ -147,7 +146,6 @@ export default function CompositeEditorClient({
   recipePrices,
   categories,
   families,
-  subcategoryFamilies,
   units,
   allItems,
   supplierPrices,
@@ -159,7 +157,6 @@ export default function CompositeEditorClient({
   recipePrices: Record<string, ComputeRecipePriceResult | null>;
   categories: Category[];
   families: Family[];
-  subcategoryFamilies: SubcategoryFamily[];
   units: Unit[];
   allItems: ItemSlim[];
   supplierPrices: SupplierPrice[];
