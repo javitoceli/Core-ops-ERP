@@ -30,12 +30,11 @@ Thumbs.db
 .claude/*.local.json
 .claude/*.local.json
 
-# Backups locales
+# Archivos personales que no se versionan:
+# - Excel fuente F6: archivo de trabajo local del propietario.
+# - Backups SQL: archivos personales locales.
+# - __pycache__: bytecode generado.
 backups/
-
-# Excel fuente del piloto (propiedad de IEC, no en repo)
 scripts/import/*/source/
-
-# Python bytecode
 __pycache__/
 *.pyc
