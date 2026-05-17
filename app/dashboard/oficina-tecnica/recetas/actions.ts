@@ -209,6 +209,83 @@ export async function setDefaultRecipe(recipeId: string) {
   return { success: true };
 }
 
+/**
+ * Crea una receta nueva en el mismo compuesto que la receta origen, copiando
+ * todos sus componentes (cantidad, brand_text, brand_locked, notes,
+ * display_order). La receta nueva arranca en 'borrador' y NO es default.
+ * La receta origen no se toca. Si falla la copia de componentes, se
+ * rollbackea la receta nueva.
+ */
+export async function replicateRecipe(sourceRecipeId: string, newName: string) {
+  const auth = await getAuth();
+  if ('error' in auth) return auth;
+  const { supabase, orgId } = auth;
+
+  const trimmed = newName.trim();
+  if (!trimmed) return { error: 'Nombre obligatorio' };
+
+  const { data: source } = await supabase
+    .from('catalog_item_recipes')
+    .select('id, composite_item_id')
+    .eq('id', sourceRecipeId)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (!source) return { error: 'Receta origen no encontrada' };
+
+  const { data: newRec, error: e1 } = await supabase
+    .from('catalog_item_recipes')
+    .insert({
+      organization_id: orgId,
+      composite_item_id: source.composite_item_id,
+      name: trimmed,
+      state: 'borrador',
+    })
+    .select('id')
+    .single();
+  if (e1 || !newRec) {
+    return { error: e1?.code === '23505'
+      ? 'Ya existe una receta con ese nombre'
+      : (e1?.message ?? 'No se pudo crear la receta') };
+  }
+
+  const { data: srcComps } = await supabase
+    .from('catalog_item_components')
+    .select('component_item_id, quantity, brand_text, brand_locked, notes, display_order')
+    .eq('recipe_id', sourceRecipeId)
+    .eq('organization_id', orgId)
+    .order('display_order');
+
+  if (srcComps && srcComps.length > 0) {
+    const newRows = srcComps.map((c) => ({
+      organization_id: orgId,
+      recipe_id: newRec.id,
+      component_item_id: c.component_item_id,
+      quantity: c.quantity,
+      brand_text: c.brand_text,
+      brand_locked: c.brand_locked,
+      supplier_locked: false,
+      supplier_id: null,
+      notes: c.notes,
+      display_order: c.display_order,
+    }));
+    const { error: e2 } = await supabase
+      .from('catalog_item_components')
+      .insert(newRows);
+    if (e2) {
+      // Rollback manual: borrar receta nueva.
+      await supabase
+        .from('catalog_item_recipes')
+        .delete()
+        .eq('id', newRec.id)
+        .eq('organization_id', orgId);
+      return { error: `No se pudieron copiar los componentes: ${e2.message}` };
+    }
+  }
+
+  revalidatePath(`${REVALIDATE_ROOT}/${source.composite_item_id}`);
+  return { success: true, recipeId: newRec.id };
+}
+
 export async function deleteRecipe(recipeId: string) {
   const auth = await getAuth();
   if ('error' in auth) return auth;

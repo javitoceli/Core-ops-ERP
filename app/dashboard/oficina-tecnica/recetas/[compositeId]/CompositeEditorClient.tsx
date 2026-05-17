@@ -7,6 +7,7 @@ import type { RecipeState, ComputeRecipePriceResult } from '@/types';
 import {
   updateCompositeItem,
   createRecipe,
+  replicateRecipe,
   renameRecipe,
   setDefaultRecipe,
   deleteRecipe,
@@ -725,11 +726,14 @@ export default function CompositeEditorClient({
       {/* Modales in-app (reemplazan window.prompt / window.confirm) */}
       <NewRecipeModal
         open={newRecipeOpen}
+        existingRecipes={recipes.map((r) => ({ id: r.id, name: recipeDisplayName(r) }))}
         onCancel={() => setNewRecipeOpen(false)}
-        onConfirm={(name) => {
+        onConfirm={(name, sourceRecipeId) => {
           setNewRecipeOpen(false);
           runAction(async () => {
-            const res = await createRecipe(composite.id, name);
+            const res = sourceRecipeId
+              ? await replicateRecipe(sourceRecipeId, name)
+              : await createRecipe(composite.id, name);
             if ('success' in res && res.recipeId) {
               setActiveRecipeId(res.recipeId);
             }
@@ -802,30 +806,47 @@ function ConfirmModal({
 }
 
 function NewRecipeModal({
-  open, onCancel, onConfirm,
+  open, existingRecipes, onCancel, onConfirm,
 }: {
   open: boolean;
+  /** Recetas existentes del compuesto (para opción "replicar"). */
+  existingRecipes: { id: string; name: string }[];
   onCancel: () => void;
-  onConfirm: (name: string) => void;
+  /** sourceRecipeId presente sólo si el usuario eligió "replicar". */
+  onConfirm: (name: string, sourceRecipeId?: string) => void;
 }) {
   const [name, setName] = useState('');
-  // Reset al abrir.
+  const [mode, setMode] = useState<'empty' | 'replicate'>('empty');
+  const [sourceId, setSourceId] = useState<string>('');
+
+  const canReplicate = existingRecipes.length > 0;
+
+  // Reset al abrir + autoselect modo según disponibilidad.
   useEffect(() => {
-    if (open) setName('');
-  }, [open]);
+    if (open) {
+      setName('');
+      setMode('empty');
+      setSourceId(existingRecipes[0]?.id ?? '');
+    }
+  }, [open, existingRecipes]);
 
   if (!open) return null;
-  const canSubmit = name.trim().length > 0;
+
+  const canSubmit =
+    name.trim().length > 0 &&
+    (mode === 'empty' || (mode === 'replicate' && !!sourceId));
 
   function submit() {
     if (!canSubmit) return;
-    onConfirm(name.trim());
+    if (mode === 'replicate') onConfirm(name.trim(), sourceId);
+    else onConfirm(name.trim());
   }
 
   return (
     <ModalOverlay onClickOutside={onCancel}>
-      <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-sm">
+      <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-md">
         <h3 className="text-sm font-semibold text-gray-900 mb-3">Nueva receta</h3>
+
         <label className="block text-[10px] font-medium uppercase tracking-wider text-gray-400 mb-1">
           Nombre
         </label>
@@ -834,12 +855,67 @@ function NewRecipeModal({
           value={name}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') submit();
+            if (e.key === 'Enter' && canSubmit) submit();
             else if (e.key === 'Escape') onCancel();
           }}
           placeholder="Ej: Teclastar, Vision, Cambre…"
-          className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm mb-3 focus:outline-none focus:ring-1 focus:ring-gray-400"
+          className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm mb-4 focus:outline-none focus:ring-1 focus:ring-gray-400"
         />
+
+        <div className="space-y-2 mb-4">
+          <label className="flex items-start gap-2 cursor-pointer text-xs text-gray-700">
+            <input
+              type="radio"
+              name="recipe-mode"
+              checked={mode === 'empty'}
+              onChange={() => setMode('empty')}
+              className="mt-0.5"
+            />
+            <span>
+              <span className="font-medium">Crear receta vacía</span>
+              <span className="block text-[10px] text-gray-400">
+                Sin componentes. Se agregan después manualmente.
+              </span>
+            </span>
+          </label>
+
+          <label
+            className={[
+              'flex items-start gap-2 text-xs',
+              canReplicate ? 'cursor-pointer text-gray-700' : 'cursor-not-allowed text-gray-300',
+            ].join(' ')}
+            title={canReplicate ? undefined : 'No hay recetas previas para replicar'}
+          >
+            <input
+              type="radio"
+              name="recipe-mode"
+              checked={mode === 'replicate'}
+              onChange={() => setMode('replicate')}
+              disabled={!canReplicate}
+              className="mt-0.5"
+            />
+            <span className="flex-1 min-w-0">
+              <span className="font-medium">Replicar receta existente</span>
+              <span className="block text-[10px] text-gray-400 mb-1">
+                Copia todos los componentes (cantidad, marca, observación) de la receta origen.
+              </span>
+              <select
+                value={sourceId}
+                onChange={(e) => setSourceId(e.target.value)}
+                disabled={!canReplicate || mode !== 'replicate'}
+                className="w-full rounded border border-gray-300 px-2 py-1 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-gray-400 disabled:bg-gray-50 disabled:opacity-50"
+              >
+                {existingRecipes.map((r) => (
+                  <option key={r.id} value={r.id}>{r.name}</option>
+                ))}
+                {existingRecipes.length === 0 && (
+                  <option value="">— sin recetas previas —</option>
+                )}
+              </select>
+            </span>
+          </label>
+        </div>
+
         <div className="flex justify-end gap-2">
           <button
             onClick={onCancel}
@@ -852,7 +928,7 @@ function NewRecipeModal({
             disabled={!canSubmit}
             className="rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700 disabled:opacity-40"
           >
-            Crear
+            {mode === 'replicate' ? 'Crear y replicar' : 'Crear'}
           </button>
         </div>
       </div>
