@@ -232,6 +232,17 @@ export default function CompositeEditorClient({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
 
+  // Modales in-app (reemplazo de window.prompt / window.confirm)
+  type ConfirmState = {
+    title: string;
+    message: string;
+    confirmLabel: string;
+    danger?: boolean;
+    onConfirm: () => void;
+  } | null;
+  const [confirmModal, setConfirmModal] = useState<ConfirmState>(null);
+  const [newRecipeOpen, setNewRecipeOpen] = useState(false);
+
   // Reset activo si la receta dejó de existir.
   useEffect(() => {
     if (recipes.length === 0) {
@@ -454,17 +465,7 @@ export default function CompositeEditorClient({
           <h2 className="text-sm font-semibold text-gray-900">Recetas del compuesto</h2>
           <button
             type="button"
-            onClick={() => {
-              const name = window.prompt('Nombre de la nueva receta:');
-              if (!name) return;
-              runAction(async () => {
-                const res = await createRecipe(composite.id, name);
-                if ('success' in res && res.recipeId) {
-                  setActiveRecipeId(res.recipeId);
-                }
-                return res;
-              });
-            }}
+            onClick={() => setNewRecipeOpen(true)}
             disabled={pending}
             className="text-xs font-medium text-blue-700 hover:text-blue-900 disabled:opacity-40"
           >
@@ -557,10 +558,13 @@ export default function CompositeEditorClient({
               {recipes.length > 1 && (
                 <button
                   type="button"
-                  onClick={() => {
-                    if (!window.confirm(`¿Borrar la receta "${activeRecipe.name}"?`)) return;
-                    runAction(() => deleteRecipe(activeRecipe.id));
-                  }}
+                  onClick={() => setConfirmModal({
+                    title: 'Borrar receta',
+                    message: `¿Seguro que querés borrar la receta "${recipeDisplayName(activeRecipe)}"? Esta acción no se puede deshacer.`,
+                    confirmLabel: 'Borrar',
+                    danger: true,
+                    onConfirm: () => runAction(() => deleteRecipe(activeRecipe.id)),
+                  })}
                   disabled={pending}
                   className="text-[11px] text-red-600 hover:text-red-800 disabled:opacity-40"
                 >
@@ -656,10 +660,13 @@ export default function CompositeEditorClient({
                           families={families}
                           units={units}
                           onUpdate={(patch) => patchComponentOptimistic(cmp.id, patch)}
-                          onRemove={() => {
-                            if (!window.confirm('¿Eliminar este componente de la receta?')) return;
-                            void removeComponentOptimistic(cmp.id);
-                          }}
+                          onRemove={() => setConfirmModal({
+                            title: 'Eliminar componente',
+                            message: `¿Eliminar "${item?.designation ?? 'este componente'}" de la receta?`,
+                            confirmLabel: 'Eliminar',
+                            danger: true,
+                            onConfirm: () => void removeComponentOptimistic(cmp.id),
+                          })}
                           onDismissFailure={() => dismissComponentFailure(cmp.id)}
                           onItemSaved={() => router.refresh()}
                         />
@@ -714,7 +721,142 @@ export default function CompositeEditorClient({
           </div>
         )}
       </div>
+
+      {/* Modales in-app (reemplazan window.prompt / window.confirm) */}
+      <NewRecipeModal
+        open={newRecipeOpen}
+        onCancel={() => setNewRecipeOpen(false)}
+        onConfirm={(name) => {
+          setNewRecipeOpen(false);
+          runAction(async () => {
+            const res = await createRecipe(composite.id, name);
+            if ('success' in res && res.recipeId) {
+              setActiveRecipeId(res.recipeId);
+            }
+            return res;
+          });
+        }}
+      />
+      <ConfirmModal
+        state={confirmModal}
+        onClose={() => setConfirmModal(null)}
+      />
     </div>
+  );
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// Modales reutilizables (reemplazo de window.prompt / window.confirm)
+// ──────────────────────────────────────────────────────────────────────────
+
+function ModalOverlay({
+  children, onClickOutside,
+}: { children: React.ReactNode; onClickOutside?: () => void }) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClickOutside?.();
+      }}
+    >
+      <div onClick={(e) => e.stopPropagation()}>{children}</div>
+    </div>
+  );
+}
+
+function ConfirmModal({
+  state, onClose,
+}: {
+  state: { title: string; message: string; confirmLabel: string; danger?: boolean; onConfirm: () => void } | null;
+  onClose: () => void;
+}) {
+  if (!state) return null;
+  return (
+    <ModalOverlay onClickOutside={onClose}>
+      <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-sm">
+        <h3 className="text-sm font-semibold text-gray-900 mb-2">{state.title}</h3>
+        <p className="text-xs text-gray-600 mb-4">{state.message}</p>
+        <div className="flex justify-end gap-2">
+          <button
+            onClick={onClose}
+            className="text-xs text-gray-500 hover:text-gray-900 px-2 py-1.5"
+          >
+            Cancelar
+          </button>
+          <button
+            onClick={() => { state.onConfirm(); onClose(); }}
+            autoFocus
+            className={[
+              'rounded px-3 py-1.5 text-xs font-medium text-white transition-colors',
+              state.danger
+                ? 'bg-red-600 hover:bg-red-700'
+                : 'bg-gray-900 hover:bg-gray-700',
+            ].join(' ')}
+          >
+            {state.confirmLabel}
+          </button>
+        </div>
+      </div>
+    </ModalOverlay>
+  );
+}
+
+function NewRecipeModal({
+  open, onCancel, onConfirm,
+}: {
+  open: boolean;
+  onCancel: () => void;
+  onConfirm: (name: string) => void;
+}) {
+  const [name, setName] = useState('');
+  // Reset al abrir.
+  useEffect(() => {
+    if (open) setName('');
+  }, [open]);
+
+  if (!open) return null;
+  const canSubmit = name.trim().length > 0;
+
+  function submit() {
+    if (!canSubmit) return;
+    onConfirm(name.trim());
+  }
+
+  return (
+    <ModalOverlay onClickOutside={onCancel}>
+      <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-sm">
+        <h3 className="text-sm font-semibold text-gray-900 mb-3">Nueva receta</h3>
+        <label className="block text-[10px] font-medium uppercase tracking-wider text-gray-400 mb-1">
+          Nombre
+        </label>
+        <input
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') submit();
+            else if (e.key === 'Escape') onCancel();
+          }}
+          placeholder="Ej: Teclastar, Vision, Cambre…"
+          className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm mb-3 focus:outline-none focus:ring-1 focus:ring-gray-400"
+        />
+        <div className="flex justify-end gap-2">
+          <button
+            onClick={onCancel}
+            className="text-xs text-gray-500 hover:text-gray-900 px-2 py-1.5"
+          >
+            Cancelar
+          </button>
+          <button
+            onClick={submit}
+            disabled={!canSubmit}
+            className="rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700 disabled:opacity-40"
+          >
+            Crear
+          </button>
+        </div>
+      </div>
+    </ModalOverlay>
   );
 }
 
