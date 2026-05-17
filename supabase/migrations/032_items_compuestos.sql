@@ -176,6 +176,39 @@ create index if not exists catalog_item_components_recipe_display_idx
 create index if not exists catalog_item_components_component_item_idx
   on catalog_item_components (component_item_id);
 
+-- --------------------------------------------------------------------------
+-- 4. catalog_recipe_snapshots — snapshot inmutable por revisión
+-- --------------------------------------------------------------------------
+-- Cuando una revisión pasa a estado 'enviada_cliente' (lógica que vive en
+-- el prompt de UI / server actions), se persiste un snapshot de la receta
+-- aplicada con su precio resuelto del momento. Esto garantiza que cambios
+-- posteriores en supplier_prices o en la receta no alteren históricamente
+-- lo que se envió al cliente.
+--
+-- components_json: array jsonb con la estructura de cada componente
+-- resuelto al momento del snapshot (ver components_resolved de
+-- compute_recipe_unit_price para contrato exacto).
+--
+-- Nota: la FK a budget_revisions usa el nombre real de la tabla del
+-- proyecto (mig 001). Si se renombra, ajustar acá.
+
+create table if not exists catalog_recipe_snapshots (
+  id                  uuid        primary key default gen_random_uuid(),
+  organization_id     uuid        not null references organizations(id) on delete cascade,
+  recipe_id           uuid        not null references catalog_item_recipes(id),
+  revision_id         uuid        not null references budget_revisions(id) on delete cascade,
+  components_json     jsonb       not null,
+  total_unit_price    numeric(14, 2) not null,
+  snapshotted_at      timestamptz not null default now()
+);
+
+-- Lookups frecuentes: por revisión (para reconstruir totales históricos)
+-- y por receta (para auditoría de cuándo se snapshotteó cada receta).
+create index if not exists catalog_recipe_snapshots_revision_idx
+  on catalog_recipe_snapshots (revision_id);
+create index if not exists catalog_recipe_snapshots_recipe_idx
+  on catalog_recipe_snapshots (recipe_id);
+
 -- ==========================================================================
 -- FIN 032_items_compuestos.sql (se completará en commits siguientes)
 -- ==========================================================================
