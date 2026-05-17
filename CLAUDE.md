@@ -92,3 +92,22 @@ Cuando el proyecto entre en beta y los módulos principales estén funcionando, 
 ## 12. Limitación conocida de PostgREST
 
 PostgREST en Supabase tiene un cap server-side de 1000 filas por query que ignora `.range()` con límites mayores. Para queries de listado que pueden exceder 1000 filas, usar el helper `fetchAllRows` de `lib/supabaseHelpers.ts` (paginación real con múltiples queries de 1000). Excepciones: `.single()`, `.maybeSingle()` o filtros que acoten naturalmente a <1000 filas.
+
+## 13. Atribución en commits
+
+Los mensajes de commit deben describir solo el cambio técnico, sin atribución a Claude, Anthropic o cualquier herramienta de IA.
+
+Prohibido en mensajes de commit:
+- Líneas tipo `Co-Authored-By: Claude <noreply@anthropic.com>`.
+- Frases tipo `Generated with Claude Code` o similares.
+- Referencias a que el cambio fue pedido por el usuario o sugerido por una herramienta.
+- Cualquier marca, firma o atribución a IA.
+
+Formato esperado:
+```
+fix(area): título corto del cambio
+
+Descripción opcional del cambio si aplica.
+```
+
+Sin firmas, sin footer de atribución, sin nada más. La aplicación es propiedad del usuario y los commits reflejan solo su autoría.
