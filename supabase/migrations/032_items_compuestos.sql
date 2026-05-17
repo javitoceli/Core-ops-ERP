@@ -209,6 +209,196 @@ create index if not exists catalog_recipe_snapshots_revision_idx
 create index if not exists catalog_recipe_snapshots_recipe_idx
   on catalog_recipe_snapshots (recipe_id);
 
+-- --------------------------------------------------------------------------
+-- 5. compute_recipe_unit_price — cálculo en vivo del precio del compuesto
+-- --------------------------------------------------------------------------
+-- Resolución de precio por componente (catalog_item_components):
+--   · componente simple (catalog_items.kind='simple'):
+--       — sin locks               → MIN per-base entre supplier_prices oficiales
+--                                    activos con component_item_id.
+--       — brand_locked            → MIN per-base oficiales activos con
+--                                    component_item_id + brand (case-insensitive).
+--       — brand_locked +
+--         supplier_locked         → MIN per-base oficiales activos con
+--                                    component_item_id + brand + supplier_id.
+--   · componente composite        → recursa a la receta is_default de ese
+--                                    compuesto. Sin receta default →
+--                                    sin_precio. Profundidad máxima 5 (defensa
+--                                    adicional al trigger anti-ciclos del §6).
+--
+-- Per-base ARS = (currency='USD' ? net_price * usd_rate : net_price)
+--               / NULLIF(pack_quantity, 0)  (default 1 si pack_quantity null/0).
+--
+-- components_resolved: array jsonb con un elemento por componente. Contrato
+-- consumido por la UI del prompt 2; respetar nombres de campos.
+--
+-- "Vigente": el proyecto no distingue oficial vigente vs desactualizado hoy.
+-- price_state queda como 'oficial' (precio encontrado) o 'sin_precio'.
+-- Otros valores (manual, proyectado, sugerido, oficial_desactualizado) se
+-- agregarán cuando exista lógica de vencimiento o cuando otras fuentes de
+-- precio entren al cómputo de recetas (fuera de alcance de mig 032).
+
+create or replace function _compute_recipe_impl(p_recipe_id uuid, p_depth int)
+returns table (
+  total numeric,
+  components_resolved jsonb,
+  missing_count int,
+  is_ready boolean
+)
+language plpgsql stable
+as $$
+declare
+  v_max_depth constant int := 5;
+  v_total      numeric := 0;
+  v_missing    int     := 0;
+  v_components jsonb   := '[]'::jsonb;
+  v_comp       record;
+  v_default_recipe uuid;
+  v_unit_price       numeric;
+  v_brand_resolved   text;
+  v_supplier_resolved uuid;
+  v_supplier_name    text;
+  v_source           text;
+  v_state            text;
+  v_line             numeric;
+  v_inner_total      numeric;
+  v_inner_ready      boolean;
+begin
+  -- Defensa adicional al trigger anti-ciclos (§6): si por cualquier motivo
+  -- (datos previamente inconsistentes, race) se llega a max_depth, abortar
+  -- la rama como sin_precio y loguear.
+  if p_depth > v_max_depth then
+    raise warning 'compute_recipe_unit_price: max_depth (%) excedida en recipe_id=%, rama tratada como sin_precio',
+      v_max_depth, p_recipe_id;
+    return query select 0::numeric, '[]'::jsonb, 1, false;
+    return;
+  end if;
+
+  for v_comp in
+    select c.*, ci.kind as item_kind, ci.designation as item_designation
+    from catalog_item_components c
+    join catalog_items ci on ci.id = c.component_item_id
+    where c.recipe_id = p_recipe_id
+    order by c.display_order, c.created_at
+  loop
+    -- reset por iteración
+    v_unit_price        := null;
+    v_brand_resolved    := null;
+    v_supplier_resolved := null;
+    v_supplier_name     := null;
+    v_source            := null;
+    v_state             := 'sin_precio';
+
+    if v_comp.item_kind = 'composite' then
+      -- Componente compuesto: resolver vía receta is_default del compuesto.
+      -- Los locks (brand/supplier) NO aplican a compuestos — la resolución
+      -- es recursiva por receta anidada.
+      select id into v_default_recipe
+      from catalog_item_recipes
+      where composite_item_id = v_comp.component_item_id
+        and is_default = true;
+
+      if v_default_recipe is not null then
+        select t.total, t.is_ready
+          into v_inner_total, v_inner_ready
+        from _compute_recipe_impl(v_default_recipe, p_depth + 1) t;
+        if coalesce(v_inner_ready, false) then
+          v_unit_price := v_inner_total;
+          v_source     := 'oficial';
+          v_state      := 'oficial';
+        end if;
+        -- Si la receta anidada no está lista, v_unit_price queda null → missing.
+      end if;
+      -- Sin receta default → unit_price null → missing.
+
+    else
+      -- Componente simple: buscar precio oficial activo con MIN per-base.
+      select
+        case when sp.currency = 'USD'
+             then sp.net_price * coalesce(sp.usd_rate, 1)
+             else sp.net_price
+        end / coalesce(nullif(sp.pack_quantity, 0), 1) as per_base_ars,
+        sp.brand,
+        sp.supplier_id,
+        s.name
+      into
+        v_unit_price,
+        v_brand_resolved,
+        v_supplier_resolved,
+        v_supplier_name
+      from supplier_prices sp
+      left join suppliers s on s.id = sp.supplier_id
+      where sp.catalog_item_id = v_comp.component_item_id
+        and sp.source = 'oficial'
+        and sp.active = true
+        and (
+          not v_comp.brand_locked
+          or lower(trim(coalesce(sp.brand, ''))) = lower(trim(coalesce(v_comp.brand_text, '')))
+        )
+        and (
+          not v_comp.supplier_locked
+          or sp.supplier_id = v_comp.supplier_id
+        )
+      order by
+        (case when sp.currency = 'USD'
+              then sp.net_price * coalesce(sp.usd_rate, 1)
+              else sp.net_price
+         end / coalesce(nullif(sp.pack_quantity, 0), 1)) asc,
+        sp.price_date desc
+      limit 1;
+
+      if v_unit_price is not null then
+        v_source := 'oficial';
+        v_state  := 'oficial';
+      end if;
+    end if;
+
+    if v_unit_price is null then
+      v_missing := v_missing + 1;
+      v_line := 0;
+    else
+      v_line  := v_comp.quantity * v_unit_price;
+      v_total := v_total + v_line;
+    end if;
+
+    v_components := v_components || jsonb_build_object(
+      'component_id',       v_comp.id,
+      'component_item_id',  v_comp.component_item_id,
+      'designation',        v_comp.item_designation,
+      'quantity',           v_comp.quantity,
+      'brand_locked',       v_comp.brand_locked,
+      'brand_text',         v_comp.brand_text,
+      'brand_resolved',     v_brand_resolved,
+      'supplier_locked',    v_comp.supplier_locked,
+      'supplier_id',        coalesce(v_supplier_resolved, v_comp.supplier_id),
+      'supplier_name',      v_supplier_name,
+      'unit_price_ars',     v_unit_price,
+      'line_subtotal',      v_line,
+      'price_source',       v_source,
+      'price_state',        v_state,
+      'missing',            v_unit_price is null
+    );
+  end loop;
+
+  return query select v_total, v_components, v_missing, (v_missing = 0);
+end;
+$$;
+
+-- Wrapper público: firma estable que consume la UI / RPCs futuras.
+create or replace function compute_recipe_unit_price(p_recipe_id uuid)
+returns table (
+  total numeric,
+  components_resolved jsonb,
+  missing_count int,
+  is_ready boolean
+)
+language plpgsql stable
+as $$
+begin
+  return query select * from _compute_recipe_impl(p_recipe_id, 0);
+end;
+$$;
+
 -- ==========================================================================
 -- FIN 032_items_compuestos.sql (se completará en commits siguientes)
 -- ==========================================================================
