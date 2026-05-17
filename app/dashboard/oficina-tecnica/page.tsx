@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
 import type { ProjectStatus } from '@/types';
 import NewProjectForm from './NewProjectForm';
+import OtSubNav from './_components/OtSubNav';
 
 const STATUS_LABEL: Record<ProjectStatus, string> = {
   activo: 'Activo',
@@ -31,6 +32,8 @@ export default async function OficinaTecnicaPage() {
     .order('created_at', { ascending: false });
 
   return (
+    <>
+    <OtSubNav />
     <div className="px-6 py-8">
       <div className="mx-auto max-w-4xl">
 
@@ -111,5 +114,6 @@ export default async function OficinaTecnicaPage() {
 
       </div>
     </div>
+    </>
   );
 }
