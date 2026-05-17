@@ -1,6 +1,6 @@
-# IEC-ERP — Estado Actual (checkpoint 2026-05-16)
+# IEC-ERP — Estado Actual (checkpoint 2026-05-17)
 
-> Reemplaza checkpoint 2026-05-12. Suma carga completa del catálogo del piloto IEC (7 categorías del F6 importadas), migraciones 030/031 (constraints duros + drop de `catalog_families.code`), y fix de paginación PostgREST (helper `fetchAllRows` para queries que exceden 1000 filas).
+> Reemplaza checkpoint 2026-05-16. Suma el bloque **Ítems Compuestos / Recetas / BOM** (V2.7): backend completo (migraciones 032/033 — schema, funciones, triggers, RLS) y Fase 2.A del frontend (dashboard de recetas + editor + mig 034 con override de receta por `budget_item`). Además: reescritura limpia del historial git eliminando atribuciones a herramientas de IA, y refinamiento de `CLAUDE.md` (13 reglas, incluida la regla de atribución en commits).
 
 ## Stack
 - Next.js 15 App Router · React 19 · TypeScript strict · Tailwind CSS
@@ -82,6 +82,60 @@ Flujo completo V1.1–V1.8 de cotización, estrategia, aprobación. Estados `pen
 
 ### 5. Gerencia (sin tocar — heredado)
 4 áreas (`ot_privada`, `ot_publica`, `compras_b`, `obras`). `ComprasBApprovalDashboard` con 4 tarjetas de estrategia, executive summary, aprobar/devolver/solicitar detalle. **Fuera de alcance del trabajo reciente.**
+
+### 6. Ítems Compuestos / Recetas / BOM (V2.7)
+
+Concepto: un ítem del catálogo puede ser **simple** (comercial directo) o **composite** (ensamble de otros ítems del catálogo). Vive en la misma familia natural que ítems equivalentes simples; se diferencia por la columna `catalog_items.kind`. Un compuesto puede tener N recetas alternativas (variantes por marca o fabricante). Cada receta tiene componentes con cantidades decimales y locks opcionales de marca / proveedor. Estados de receta: `borrador` → `pendiente` → `listo`.
+
+#### Backend (migraciones 032 + 033)
+
+- **Tablas nuevas:**
+  - `catalog_item_recipes` (id, organization_id, composite_item_id, name, is_default, state).
+  - `catalog_item_components` (id, organization_id, recipe_id, component_item_id, quantity, brand_text, brand_locked, supplier_id, supplier_locked, notes, display_order).
+  - `catalog_recipe_snapshots` (id, organization_id, recipe_id, revision_id, components_json, total_unit_price, snapshotted_at) — tabla creada vacía, lógica de inserción pendiente para Fase 2.D.
+- **Alter:** `catalog_items.kind text NOT NULL DEFAULT 'simple' CHECK (simple|composite)`.
+- **Funciones PL/pgSQL:**
+  - `compute_recipe_unit_price(p_recipe_id)`: cálculo en vivo. Per-componente: si simple → MIN per-base entre oficiales activos (con filtros brand/supplier según locks); si composite → recursa a la receta `is_default` (max_depth=5 como defensa adicional al trigger anti-ciclos). Devuelve `(total, components_resolved jsonb, missing_count, is_ready)`.
+  - `recompute_recipe_state(p_recipe_id)`: ajusta automáticamente `pendiente ↔ listo` según `is_ready`. `borrador` no se toca automáticamente (transición manual desde UI).
+- **Triggers:**
+  - `check_recipe_not_cyclic` (BEFORE INSERT/UPDATE en `catalog_item_components`): CTE recursivo, rechaza si el `component_item_id` contiene (directa o indirectamente) al `composite_item_id` de la receta.
+  - `validate_recipe_composite_kind` (BEFORE INSERT/UPDATE en `catalog_item_recipes`): rechaza si el `composite_item_id` no es `kind='composite'`.
+  - `auto_default_first_recipe` (BEFORE INSERT en `catalog_item_recipes`): la primera receta de cada compuesto se marca `is_default=true` automáticamente.
+  - `trg_recompute_recipe_on_components` (AFTER INSERT/UPDATE/DELETE en `catalog_item_components`): re-evalúa `state` de la receta afectada.
+  - `trg_recompute_recipes_on_supplier_prices` (AFTER INSERT/UPDATE/DELETE en `supplier_prices`): identifica recetas con componentes que usan ese `catalog_item_id` y las recompute. UPDATE filtra cambios económicos (source/active/net_price/usd_rate/pack_quantity/brand/supplier_id/catalog_item_id) para evitar trabajo innecesario.
+- **RLS uniforme** `_all` con `is_org_member(organization_id)` (member-rw, igual que `catalog_items`). Mig 033 relajó el patrón inicial admin-write a member-rw, coherente con que las recetas son contenido editable del catálogo y OT necesita armarlas como parte de su flujo.
+- **Tipos TS** en `types/index.ts`: `CompositeKind`, `RecipeState`, `CatalogItemRecipe`, `CatalogItemComponent`, `CatalogRecipeSnapshot`, `RecipeComponentResolved`, `ComputeRecipePriceResult`. `CatalogItem` extendido con `kind: CompositeKind`.
+- **Smoke test** `scripts/smoke/items_compuestos.sql` (6/6 OK): estructura del compute, recompute respeta borrador, anti-ciclos rechaza auto-referencia, CHECK rechaza brand_locked sin brand_text, partial unique de `is_default` rechaza segunda default.
+
+#### Frontend Fase 2.A + correcciones (mig 034 + 10 commits sobre `main`)
+
+- **Migración 034:** `budget_items.recipe_id uuid REFERENCES catalog_item_recipes(id) ON DELETE SET NULL`. Trigger valida: si no-null → `catalog_item_id` debe ser composite, la receta debe pertenecer al mismo compuesto, y la receta no puede estar en `borrador`. Override por budget_item de la receta efectiva (default → custom).
+- **Ruta nueva** `/dashboard/oficina-tecnica/recetas`: lista de compuestos agrupada por Categoría → Familia, tabs de filtro de estado (Todos/Borrador/Pendiente/Listo) con contadores reales, buscador full-text por designación/categoría/familia. Card con pill del peor estado entre sus recetas. Sub-nav OT (Proyectos / Recetas).
+- **Ruta nueva** `/dashboard/oficina-tecnica/recetas/[compositeId]`: editor completo del compuesto.
+  - Form de ítem (designación + unidad) con save explícito.
+  - Tabs horizontales por receta + dot de estado + flag `default`.
+  - Acciones por receta: renombrar (modal in-app), marcar como default, borrar (con confirmación + promoción automática si era default).
+  - Tabla de componentes editable inline: **Componente** (con ícono Stack2 si es composite, etiqueta `· manual` si es de familia `varios`) · **Cant.** (input decimal) · **Marca** (input editable con `<datalist>` de marcas conocidas + checkbox "Fijar" — solo habilitado si hay texto) · **Observación** (input texto, persiste en `catalog_item_components.notes`) · **Precio u.** (resuelto vía `compute_recipe_unit_price`, "Sin precio" en ámbar si falta) · acción eliminar.
+  - **Selector jerárquico** de 4 columnas para agregar componente: `Categoría → Familia → Ítem (input + datalist editable) → Unidad → Agregar`. Si el texto del Ítem no matchea un catalogado, se interpreta como creación manual y la columna Unidad se habilita. Excluye el propio compuesto del listado (anti-ciclos en UI).
+  - **Crear ítem manual** desde el selector: crea en familia `Varios` de la categoría y auto-agrega como componente.
+  - **Edición inline de ítem manual** desde el editor: ícono lápiz al lado del nombre del ítem (solo si `family.kind='varios'`) abre popover con `createPortal` para corregir designación / categoría / familia / unidad sin salir del editor.
+- **Ruta nueva** `/dashboard/oficina-tecnica/recetas/nuevo`: wizard mínimo (designación + categoría + familia + unidad) que crea compuesto + receta `Default` vacía y redirige al editor.
+- **Flujo de estados:**
+  - Único botón principal: "Enviar a Compras A" (solo en `borrador`, requiere ≥1 componente).
+  - Al enviar: receta pasa a `pendiente`, redirect a la lista con `?notice=enviada` → banner verde 4s en el dashboard.
+  - **Sin botón "Volver a Borrador"**: editar en `pendiente`/`listo` no cambia el state. El trigger backend re-evalúa `pendiente ↔ listo` automáticamente.
+- **Replicar receta existente**: el modal "Nueva receta" tiene radio "Crear vacía" vs "Replicar receta existente" (dropdown con recetas del compuesto). `replicateRecipe(sourceRecipeId, newName)` copia todos los componentes (quantity, brand_text, brand_locked, notes, display_order) a la nueva receta en `borrador`. Rollback manual si falla la copia.
+- **Optimistic UI** en cantidad, marca (texto + fijar), observación, eliminar, reordenar, renombrar receta. Patrón replicado del cómputo OT (`__draftStatus: 'saving' | 'failed'`, opacity 60% sutil, banner rojo inline + botón ✕ al fallar). Inputs siguen editables mientras guarda.
+- **Auto-refresh** del editor cada 30s (`router.refresh()`) para reflejar precios cargados desde Compras A sin pedir F5.
+- **Modales in-app** (sin `window.prompt`/`confirm`): `ConfirmModal` (genérico, variante `danger`) + `NewRecipeModal` (input + radio + dropdown) + popover de edición de ítem manual.
+- **Columna Proveedor eliminada del editor**: OT no maneja proveedores. `supplier_id` y `supplier_locked` siguen en DB sin uso desde este editor (Fase 2.C los reactivará si hace falta).
+- **Server actions** (`recetas/actions.ts`): `createCompositeItem`, `updateCompositeItem`, `createRecipe`, `replicateRecipe`, `renameRecipe`, `setDefaultRecipe`, `deleteRecipe`, `transitionRecipeState`, `addComponent`, `updateComponent`, `removeComponent`, `reorderComponents`, `createManualSimpleItem`, `updateManualSimpleItem`, `computeRecipePrice`.
+
+#### Pendiente (no implementado)
+
+- **Fase 2.B**: ajustes al cómputo de OT (ícono Stack2 en filas de compuesto, tooltip con resolución por componente, override de receta default desde la fila, cálculo en vivo con auto-refresh).
+- **Fase 2.C**: Compras A — nueva tab "Recetas pendientes" con bucket de componentes sin precio resuelto, validación de marca/proveedor lockeados.
+- **Fase 2.D**: Snapshot al pasar revisión a `enviada_cliente` (trigger sobre `budget_revisions`, llamada a `compute_recipe_unit_price` por compuesto presente en `budget_items`, persistencia en `catalog_recipe_snapshots`). Vista del snapshot en cómputo de revisiones enviadas. Opción "Recotizar" (revisión vuelve a `borrador` con motivo registrado, snapshots de la revisión se borran).
 
 ---
 
@@ -192,8 +246,11 @@ Flujo completo V1.1–V1.8 de cotización, estrategia, aprobación. Estados `pen
 | 029 | Trigger refinado por identidad estricta (V2.5) |
 | 030 | Unique constraints duros: `catalog_families (org, category_id, lower(trim(name)))`, `catalog_items (family_id, unit_id, lower(trim(designation)))`, `catalog_units (org, lower(trim(symbol)))` |
 | 031 | Drop `catalog_families.code` (sin uso operativo; sólo servía como slug en el Excel original). 12 archivos de UI/queries/types actualizados |
+| 032 | Ítems compuestos: `catalog_items.kind`, tablas `catalog_item_recipes` + `catalog_item_components` + `catalog_recipe_snapshots`, función `compute_recipe_unit_price`, trigger anti-ciclos, `recompute_recipe_state` con triggers reactivos en componentes y `supplier_prices` |
+| 033 | Relaja RLS de tablas de recetas: de `_member_read` + `_admin_write` (patrón estructural) a `_all` (member-rw, patrón de `catalog_items`) — coherente con que las recetas son contenido editable de OT, no estructura organizacional |
+| 034 | `budget_items.recipe_id` (override por budget_item de la receta efectiva del compuesto). Trigger valida que la receta pertenezca al mismo compuesto y no esté en `borrador` |
 
-Total: **31 migraciones** (001-031). Todas aditivas desde 023, salvo 031 que dropea columna sin uso. RLS sin tocar. Schema sin cambios destructivos.
+Total: **34 migraciones** (001-034). Todas aditivas desde 023, salvo 031 que dropea columna sin uso. RLS sin tocar antes de 033 (que relaja policies recién creadas en 032). Schema sin cambios destructivos.
 
 ---
 
@@ -213,6 +270,7 @@ Total: **31 migraciones** (001-031). Todas aditivas desde 023, salvo 031 que dro
 | V2.4 | Derivados resuelven categoría/familia desde origen, consolidación en RequestDetail, form "Cargar oficial" usa unidad base correcta + preselecciona pack pedido |
 | V2.5 | Precio según unidad/formato real (no siempre per-base), trigger DB estricto (mig 029) |
 | V2.6 | Derivación al CREAR (no solo al editar), Análisis respeta unit_symbol real, "Precio al pedir" + "▸ oficial" en RequestDetail |
+| V2.7 | Ítems Compuestos / Recetas / BOM. Backend (mig 032/033): kind composite, recetas con state automático, anti-ciclos, recompute reactivo. Frontend Fase 2.A (mig 034): dashboard + editor + selector jerárquico + replicar receta + ítems manuales editables inline + optimistic UI |
 
 ---
 
@@ -227,6 +285,9 @@ Total: **31 migraciones** (001-031). Todas aditivas desde 023, salvo 031 que dro
 7. **Revalidación**: `revalidatePath('/dashboard/oficina-tecnica', 'layout')` invalida toda la rama OT cuando Compras A toca precios → próxima visita ve los pin actualizados.
 8. **Local-first OT**: optimistic UI con `__draftStatus`, snapshot+rollback en edit, restore en delete. Server actions retornan `{ error, row }` para reconciliación.
 9. **Paginación de queries grandes (`fetchAllRows`)**: PostgREST en Supabase tiene un cap server-side de 1.000 filas que ignora `.range()` con límites mayores. Para queries que pueden exceder 1.000 (catalog_items, supplier_prices, budget_items, purchase_quote_options) se usa el helper `fetchAllRows` de `lib/supabaseHelpers.ts` que pagina con loop de `.range(offset, offset+999)` hasta agotar resultados. No se introdujo paginación real en UI (decisión consciente — el costo está en la query inicial, no en el render).
+10. **Ítems compuestos sin tabla aparte de "manual_ot items"**: la convención del proyecto para distinguir "ítem manual creado por OT" es `family.kind='varios'` (no un flag `is_manual_ot` en `catalog_items`). El editor de recetas la usa para mostrar el botón de edición inline solo en items manuales. Si en el futuro hace falta distinguir "manual creado por OT" de "ítem catalogado que vive en varios", se agrega flag entonces (decisión deferida a evidencia operativa).
+11. **State de receta self-governed**: el state (`borrador`/`pendiente`/`listo`) se autogestiona. `borrador → pendiente` es la única transición manual (botón "Enviar a Compras A"). `pendiente ↔ listo` lo decide el trigger backend `recompute_recipe_state` evaluando `is_ready`. Editar cantidades, marcas o componentes en `pendiente`/`listo` NO vuelve a `borrador`. Si se agrega un componente sin precio a una receta `listo`, el trigger la baja a `pendiente`; cuando Compras carga el precio, vuelve a `listo`.
+12. **Override de receta por budget_item (mig 034)**: `budget_items.recipe_id` permite que OT elija una variante específica para un ítem del cómputo distinta de la `is_default` del compuesto. Mismo patrón que `supplier_price_id` (pin de opción específica). Si `recipe_id` es null, se usa la default. La UI para setear el override es parte de Fase 2.B (pendiente).
 
 ---
 
@@ -259,38 +320,57 @@ Total: **31 migraciones** (001-031). Todas aditivas desde 023, salvo 031 que dro
 
 ---
 
-### Resueltos en este checkpoint (2026-05-16)
+### Resueltos en checkpoint 2026-05-16
 - ✅ **PostgREST default limit 1000 filas**: queries críticas migradas al helper `fetchAllRows` (`lib/supabaseHelpers.ts`) que pagina con loop de `.range()`. Sin esto, catálogos grandes (1.275 ítems) se truncaban silenciosamente y la UI mostraba sólo los primeros 1.000 por orden alfabético — diagnóstico inicial confundió "no aparece en UI" con "no está en DB". Ver decisión técnica #9.
 - ✅ **Constraints duros faltantes en catálogo**: mig 030 cubre `catalog_families`, `catalog_items` y `catalog_units` con unique sobre triple normalizada (org/category/family + unidad + designación / symbol en minúscula trimeada).
 - ✅ **`catalog_families.code` sin uso operativo**: mig 031 dropea la columna y limpia 12 archivos de UI/queries que la referenciaban. El "código de familia" en `budget_item.family_code` (texto libre snapshot) se autocompleta ahora desde `family.name`.
+
+### Resueltos en este checkpoint (2026-05-17)
+- ✅ **Backend Ítems Compuestos / Recetas / BOM**: mig 032 introduce el modelo completo (kind, recetas, componentes con locks, snapshots vacíos, función `compute_recipe_unit_price` recursiva con max_depth, recompute reactivo). Mig 033 relaja RLS a member-rw. Smoke 6/6 OK.
+- ✅ **Frontend Ítems Compuestos Fase 2.A**: dashboard + editor + selector jerárquico + replicar receta + edición inline de ítems manuales + optimistic UI + modales in-app + redirect con banner. Mig 034 agrega override de receta por `budget_item`.
+- ✅ **Historial de git limpio de atribuciones de IA**: 41 commits reescritos con `git filter-branch` eliminando líneas `Co-Authored-By: Claude`. Force-push a `origin/main` hecho. Branches locales históricas borradas. Branches remotas históricas conservadas como referencia (`feat/items-compuestos`, `feat/items-compuestos-ui-a`, `fix/items-compuestos-ui-a-correcciones`).
+- ✅ **`CLAUDE.md` refinado a 13 reglas operativas**: plan-antes-de-ejecutar, respetar patrones, componentes base reutilizables, validar antes de declarar listo, soluciones elegantes sin sobreingeniería, alcance del pedido, bucle de aprendizaje (`docs/lessons_claude_code.md`), comunicación directa, eficiencia operativa, trabajo sensible, causa raíz vs parche pragmático, limitación PostgREST, y **regla 13** que prohíbe cualquier atribución a IA en mensajes de commit.
 
 ---
 
 ## Orden de desarrollo recomendado
 
-1. **Tracking post-aprobación Compras B** — completar ciclo de vida de cada compra.
-2. **RBAC básico** — roles mínimos para operación segura.
-3. **Backfill scripts** para datos legacy de V2 (pack_unit_id, unit_price).
-4. **Notificaciones in-app** — al menos una señal cuando cambia estado.
-5. **Módulo Obras** — actualmente placeholder.
-6. **Exportaciones** — PDF de presupuesto aprobado, Excel de comparativa de cotizaciones.
-7. **Tests E2E** del flujo crítico OT⇄Compras A.
+1. **Fase 2.B — Ajustes al cómputo de OT**: ícono Stack2 en filas de compuesto, tooltip con resolución por componente, override de receta default desde la fila, cálculo en vivo.
+2. **Fase 2.C — Compras A "Recetas pendientes"**: nueva tab con bucket de componentes lockeados sin precio resuelto.
+3. **Fase 2.D — Snapshots al `enviada_cliente`**: trigger de persistencia, vista del snapshot en cómputo de revisiones enviadas, opción "Recotizar" (volver a `borrador` con motivo registrado).
+4. **Import D-Módulos** (Excel F6): primer dataset real para ejercitar Ítems Compuestos.
+5. **Import A-Mano de Obra** (Excel F6): requiere definir modelo de mano de obra previamente.
+6. **Tracking post-aprobación Compras B** — completar ciclo de vida de cada compra.
+7. **RBAC básico** — roles mínimos para operación segura.
+8. **Backfill scripts** para datos legacy de V2 (pack_unit_id, unit_price).
+9. **Notificaciones in-app** — al menos una señal cuando cambia estado.
+10. **Módulo Obras** — actualmente placeholder.
+11. **Exportaciones** — PDF de presupuesto aprobado, Excel de comparativa de cotizaciones.
+12. **Tests E2E** del flujo crítico OT⇄Compras A.
 
 ---
 
 ## Reglas del proyecto (`CLAUDE.md`)
 
-- Respuestas cortas. Sin preámbulos ni resúmenes finales innecesarios. Sin aduladura.
-- Edit sobre Write (excepto reescrituras >80%).
-- No releer archivos ya leídos en la conversación.
-- Validar antes de declarar listo (`npx tsc --noEmit` + `npm run lint` + `npm run build`).
-- Soluciones mínimas; no abstracciones prematuras.
-- No tocar schema/RLS/snapshots/dinero sin indicación explícita.
-- No tocar Compras B / Gerencia si el pedido es OT.
-- OT es local-first; aprobaciones y estados críticos van confirmados en server.
-- Skill `erp-safe-change` disponible para checklist pre-cambio.
-- **Queries Supabase de listado que puedan exceder 1.000 filas**: usar `fetchAllRows` de `lib/supabaseHelpers.ts`. PostgREST tiene cap server-side de 1.000 que ignora `.range()` con límites mayores. Excepciones: `.single()` / `.maybeSingle()` / filtros que acoten naturalmente.
-- **Después de cambios server-side** en queries (Server Components / Server Actions): reiniciar `npm run dev`. Hard refresh del navegador no alcanza, Next.js cachea agresivamente los Server Components.
+`CLAUDE.md` es la fuente de verdad. Refinado a **13 reglas** en este checkpoint (2026-05-17). Resumen operativo:
+
+1. **Planificar antes de ejecutar** para tareas no triviales (>3 pasos o decisiones arquitectónicas). Aprobación del usuario antes de tocar archivos.
+2. **Respetar patrones existentes**: mirar cómo se hizo algo equivalente antes de inventar.
+3. **Componentes base reutilizables** (`<Button>`, `<Modal>`, `<Tooltip>`, `<Combobox>`) en vez de inline styles repetidos.
+4. **Validar antes de declarar listo**: `npm run build` + `npm run lint` + `tsc --noEmit` + evidencia funcional. Si algo no se puede verificar automáticamente, decirlo explícito.
+5. **Soluciones elegantes, sin sobreingeniería**: usar componentes y patrones existentes; menos partes móviles cuando hay dos caminos.
+6. **Mantener el alcance del pedido**: si es OT, no tocar Compras A/B/Gerencia salvo necesidad clara.
+7. **Bucle de aprendizaje** en `docs/lessons_claude_code.md`: cada corrección del usuario se registra para no repetir errores.
+8. **Comunicación directa**: sin halagos, sin preámbulos, sin relleno.
+9. **Eficiencia operativa**: no releer archivos ya leídos, paralelizar tool calls, Edit > Write salvo cambios mayoritarios.
+10. **Trabajo sensible**: no tocar schema/migraciones aplicadas/RLS/snapshots/lógica de dinero sin pedido explícito.
+11. **Causa raíz vs parche pragmático**: en esta fase de construcción inicial, parches válidos cuando la causa raíz toca módulos no construidos. En beta, cambia el criterio.
+12. **Limitación PostgREST 1000 filas**: usar `fetchAllRows` de `lib/supabaseHelpers.ts` para listados que puedan excederlo.
+13. **Atribución en commits**: sin `Co-Authored-By: Claude`, sin "Generated with…", sin firmas ni footers de atribución a IA. Solo descripción técnica del cambio.
+
+Skills auxiliares disponibles: `erp-safe-change` (checklist pre-cambio para áreas sensibles).
+
+**Patrón operativo adicional**: después de cambios server-side (Server Components / Server Actions), reiniciar `npm run dev`. Hard refresh del navegador no alcanza, Next.js cachea agresivamente los Server Components.
 
 ---
 
@@ -311,14 +391,14 @@ La tasa USD se obtiene de `https://dolarapi.com/v1/dolares/oficial` (pública, s
 
 ## Estado al cierre
 
-Build, tsc, lint limpios. Todas las versiones V1.2.x y V2.x integradas y compatibles. Catálogo del piloto IEC cargado completo (1.275 ítems, 439 precios, 10 proveedores). Migraciones 030/031 aplicadas en remoto. Fix de paginación PostgREST integrado en las 4 páginas que cargan datasets grandes (compras-a, compras-b, gerencia, oficina-tecnica/revisiones).
+Build, tsc, lint limpios. Todas las versiones V1.2.x, V2.x y V2.7 integradas y compatibles. Catálogo del piloto IEC cargado completo (1.275 ítems, 439 precios, 10 proveedores). Migraciones 030/031/032/033/034 aplicadas en remoto. Backend de Ítems Compuestos operativo (smoke 6/6 OK) y Frontend Fase 2.A mergeado a `main` con correcciones aplicadas tras validación visual.
 
-**4 commits adicionales pusheados a `main` en este chat (2026-05-16):**
-- `f812a77` chore(gitignore): excluir Excel del piloto, backups locales y pycache
-- `5c1121d` feat(db): mig 030 — unique constraints en catálogo
-- `84d14a8` refactor(catalog): drop `catalog_families.code` + mejorar combobox OT
-- `c237229` feat(import): scripts piloto F6 — 7 categorías cargadas
+**Bloques cerrados en este chat (2026-05-17):**
+- Prompt 1 (backend Ítems Compuestos): mig 032 (schema + funciones + triggers + RLS) + mig 033 (relajación a member-rw) + tipos TS + smoke SQL.
+- Prompt 2.A (frontend Fase 2.A): mig 034 + dashboard de recetas + editor + selector jerárquico + creación manual + auto-refresh.
+- Prompt 2.A.1 (8 correcciones post-validación): selector jerárquico de 4 columnas, optimistic UI, eliminación de columna proveedor, rediseño de marca con "Fijar marca", columna observación, flujo de estados sin "Volver a Borrador", redirect post-envío con banner, edición de ítems manuales inline.
+- 2 correcciones post-merge: modales in-app (sin `window.prompt`/`confirm`) + replicar receta existente al crear nueva.
+- Refinamiento `CLAUDE.md` a 13 reglas con regla 13 de atribución en commits.
+- Limpieza de historial git eliminando 41 firmas `Co-Authored-By: Claude`, force-push a `origin/main`, branches locales históricas borradas.
 
-Previo en este chat: `b97ffbf` fix(queries): paginación real para queries que exceden 1000 filas.
-
-**Próximo bloque grande pendiente**: Ítems Compuestos / BOM (necesario para D-Módulos del F6), después tracking post-aprobación Compras B + RBAC.
+**Próximo bloque grande pendiente**: Fase 2.B (cómputo de OT con compuestos: ícono, tooltip, override de receta, cálculo en vivo). Luego 2.C (bucket Compras A), 2.D (snapshots al `enviada_cliente`), import D-Módulos y A-Mano de Obra del F6.
