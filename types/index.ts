@@ -5,6 +5,10 @@ export type ProjectStatus = 'activo' | 'pausado' | 'finalizado' | 'cancelado';
 export type OperatingArea = 'oficina_tecnica_privada' | 'oficina_tecnica_publica';
 export type CostType = 'material' | 'labor' | 'service' | 'equipment' | 'subcontract';
 export type CatalogItemStatus = 'activo' | 'inactivo' | 'sin_precio' | 'varios';
+// Mig 032: ítem simple (comercial directo) vs composite (ensamble armado por recetas).
+export type CompositeKind = 'simple' | 'composite';
+// Mig 032: estado de madurez de una receta de compuesto.
+export type RecipeState = 'borrador' | 'pendiente' | 'listo';
 export type RevisionStatus =
   // Flujo nuevo (migración 015)
   | 'borrador'
@@ -120,9 +124,89 @@ export interface CatalogItem {
   unit_id: string | null;
   cost_type: CostType;
   status: CatalogItemStatus;
+  // Mig 032: 'simple' (default) | 'composite' (ensamble vía catalog_item_recipes).
+  kind: CompositeKind;
   notes: string | null;
   created_at: string;
   updated_at: string;
+}
+
+// ── Ítems compuestos / recetas / BOM (migración 032) ────────────────────────
+
+export interface CatalogItemRecipe {
+  id: string;
+  organization_id: string;
+  composite_item_id: string;
+  name: string;
+  is_default: boolean;
+  state: RecipeState;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CatalogItemComponent {
+  id: string;
+  organization_id: string;
+  recipe_id: string;
+  component_item_id: string;
+  quantity: number;
+  brand_locked: boolean;
+  brand_text: string | null;
+  supplier_locked: boolean;
+  supplier_id: string | null;
+  notes: string | null;
+  display_order: number;
+  created_at: string;
+}
+
+export interface CatalogRecipeSnapshot {
+  id: string;
+  organization_id: string;
+  recipe_id: string;
+  revision_id: string;
+  components_json: RecipeComponentResolved[];
+  total_unit_price: number;
+  snapshotted_at: string;
+}
+
+/**
+ * Forma de cada elemento en `components_resolved` (jsonb) que devuelve
+ * `compute_recipe_unit_price()` y que se persiste en
+ * `catalog_recipe_snapshots.components_json`. Contrato estable consumido
+ * por UI del prompt 2 y por reconstrucción de snapshots históricos.
+ */
+export interface RecipeComponentResolved {
+  component_id: string;
+  component_item_id: string;
+  designation: string;
+  quantity: number;
+  brand_locked: boolean;
+  brand_text: string | null;
+  /** Marca resuelta del precio elegido (puede diferir de brand_text si no estaba lockeada). */
+  brand_resolved: string | null;
+  supplier_locked: boolean;
+  /** supplier_id resuelto (si hay lock, coincide con el lockeado). */
+  supplier_id: string | null;
+  supplier_name: string | null;
+  /** Precio unitario per-base en ARS, o null si no se encontró precio. */
+  unit_price_ars: number | null;
+  /** quantity * unit_price_ars (0 si missing). */
+  line_subtotal: number;
+  /** Origen del precio encontrado. Hoy 'oficial' o null. */
+  price_source: 'oficial' | null;
+  /** Estado del precio: 'oficial' (resuelto) | 'sin_precio'. Reservado para futuras
+   *  fuentes (oficial_desactualizado, manual, proyectado, sugerido). */
+  price_state: 'oficial' | 'sin_precio';
+  /** true si no se encontró precio para este componente. */
+  missing: boolean;
+}
+
+/** Resultado de `compute_recipe_unit_price(p_recipe_id uuid)`. */
+export interface ComputeRecipePriceResult {
+  total: number;
+  components_resolved: RecipeComponentResolved[];
+  missing_count: number;
+  is_ready: boolean;
 }
 
 // ── Solicitudes de revisión de precios OT → Compras A (migración 023) ────
