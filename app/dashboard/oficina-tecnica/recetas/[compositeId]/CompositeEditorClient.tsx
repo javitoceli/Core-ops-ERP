@@ -14,7 +14,7 @@ import {
   updateComponent,
   removeComponent,
 } from '../actions';
-import ComponentSearchCombobox from './ComponentSearchCombobox';
+import HierarchicalComponentSelector from './HierarchicalComponentSelector';
 
 // ── Types (espejo de page.tsx) ─────────────────────────────────────────────
 
@@ -589,18 +589,16 @@ export default function CompositeEditorClient({
               </div>
             )}
 
-            {/* Combobox para agregar */}
+            {/* Selector jerárquico para agregar */}
             <div className="mt-3 pt-3 border-t border-gray-200">
-              <ComponentSearchCombobox
+              <HierarchicalComponentSelector
                 recipeId={activeRecipe.id}
                 composite={composite}
                 allItems={allItems}
                 categories={categories}
                 families={families}
                 units={units}
-                supplierPrices={supplierPrices}
                 onAdded={() => router.refresh()}
-                disabled={pending}
               />
             </div>
           </div>
