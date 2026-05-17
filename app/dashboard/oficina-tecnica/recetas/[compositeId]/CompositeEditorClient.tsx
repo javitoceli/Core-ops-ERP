@@ -681,21 +681,9 @@ export default function CompositeEditorClient({
                 Enviar a Compras A
               </button>
             )}
-            {(activeRecipe.state === 'pendiente' || activeRecipe.state === 'listo') && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (!window.confirm(
-                    '¿Estás seguro? La receta quedará oculta para Compras A hasta que la vuelvas a enviar.',
-                  )) return;
-                  runAction(() => transitionRecipeState(activeRecipe.id, 'borrador'));
-                }}
-                disabled={pending}
-                className="rounded border border-red-300 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-40 transition-colors"
-              >
-                Volver a borrador
-              </button>
-            )}
+            {/* Sin botón "Volver a borrador": las ediciones en pendiente/listo
+                no cambian el state. El trigger DB ya re-evalúa pendiente↔listo
+                automáticamente al cambiar componentes/precios. */}
           </div>
         )}
       </div>
