@@ -362,9 +362,11 @@ export async function createBudgetItem(
     unit_price_raw == null || unit_price_raw === '' ? null : parseFloat(unit_price_raw);
 
   // ── Fase 2.B: recipe_id como pin explícito (mig 035) ──────────────────
-  // Si el catalog_item es composite, resolver la receta is_default usable
-  // (state IN ('pendiente','listo')) y pinearla. Si no hay ninguna receta
-  // publicada todavía, rechazar el insert con mensaje accionable.
+  // Si el catalog_item es composite:
+  //   · si el cliente envió recipe_id en el form, validar que pertenezca al
+  //     mismo compuesto y esté en state usable; usarlo.
+  //   · si no envió, resolver la receta is_default usable y pinearla.
+  //   · si no hay ninguna receta usable, rechazar con mensaje accionable.
   let resolved_recipe_id: string | null = null;
   if (catalog_item_id) {
     const { data: ci } = await supabase
@@ -374,20 +376,37 @@ export async function createBudgetItem(
       .eq('organization_id', orgId)
       .maybeSingle();
     if (ci?.kind === 'composite') {
-      const { data: defaultRecipe } = await supabase
-        .from('catalog_item_recipes')
-        .select('id')
-        .eq('composite_item_id', catalog_item_id)
-        .eq('is_default', true)
-        .in('state', ['pendiente', 'listo'])
-        .maybeSingle();
-      if (!defaultRecipe) {
-        return {
-          error:
-            "Este ítem compuesto todavía no tiene recetas publicadas. Terminá de armar al menos una receta en el módulo de Recetas y publicala con 'Crear y solicitar precios'.",
-        };
+      const client_recipe_id = (formData.get('recipe_id') as string)?.trim() || null;
+      if (client_recipe_id) {
+        const { data: pick } = await supabase
+          .from('catalog_item_recipes')
+          .select('id, composite_item_id, state')
+          .eq('id', client_recipe_id)
+          .eq('organization_id', orgId)
+          .maybeSingle();
+        if (!pick || pick.composite_item_id !== catalog_item_id) {
+          return { error: 'La receta indicada no pertenece a este compuesto.' };
+        }
+        if (!['pendiente', 'listo'].includes(pick.state)) {
+          return { error: 'La receta indicada está en borrador y no se puede usar en cómputo.' };
+        }
+        resolved_recipe_id = pick.id;
+      } else {
+        const { data: defaultRecipe } = await supabase
+          .from('catalog_item_recipes')
+          .select('id')
+          .eq('composite_item_id', catalog_item_id)
+          .eq('is_default', true)
+          .in('state', ['pendiente', 'listo'])
+          .maybeSingle();
+        if (!defaultRecipe) {
+          return {
+            error:
+              "Este ítem compuesto todavía no tiene recetas publicadas. Terminá de armar al menos una receta en el módulo de Recetas y publicala con 'Crear y solicitar precios'.",
+          };
+        }
+        resolved_recipe_id = defaultRecipe.id;
       }
-      resolved_recipe_id = defaultRecipe.id;
     }
   }
 

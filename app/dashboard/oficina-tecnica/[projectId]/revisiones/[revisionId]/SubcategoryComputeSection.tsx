@@ -5,6 +5,19 @@ import { createPortal } from 'react-dom';
 import { updateSectionVariosPct } from './actions';
 import { matchesQuery } from '@/lib/textSearch';
 
+// Fase 2.B — SVG inline para marcar ítems compuestos (combobox + fila +
+// fila tooltip). Mantiene el patrón "sin lib de íconos" del proyecto.
+function Stack2Icon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+         strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <path d="M12 4l-8 4l8 4l8 -4l-8 -4" />
+      <path d="M4 12l8 4l8 -4" />
+      <path d="M4 16l8 4l8 -4" />
+    </svg>
+  );
+}
+
 // ── Types exported for parent components ─────────────────────────────────────
 
 export type BestPriceEntry = {
@@ -22,7 +35,7 @@ export type CatalogData = {
   //   - Familia Varios: incluye su category_id directo (catalog_families.category_id)
   // Reemplaza la inferencia previa basada en items, que ocultaba familias sin items.
   families:   { id: string; name: string; categoryIds: string[]; kind?: 'normal' | 'varios' }[];
-  items:      { id: string; designation: string; family_id: string | null; unit_id: string | null; category_id: string | null }[];
+  items:      { id: string; designation: string; family_id: string | null; unit_id: string | null; category_id: string | null; kind?: 'simple' | 'composite' }[];
   unitMap:    Record<string, string>;          // unit_id → symbol
   bestPrices: Record<string, BestPriceEntry>;  // catalog_item_id → best price
   // V1.2.3 — supplier_price_id → source. Permite al Panel resolver la
@@ -33,6 +46,19 @@ export type CatalogData = {
   // Permite que OT elija entre varias marcas/proveedores/precios oficiales del
   // mismo catalog_item sin disparar derivación falsa.
   officialOptionsByCatalogId?: Record<string, OfficialOption[]>;
+  // Fase 2.B — recetas publicadas (state IN ('pendiente','listo')) por
+  // catalog_item composite. Vacío o ausente → el compuesto no se ofrece en
+  // el combobox. Si tiene >1 entry no-borrador y >1 default, eso es un bug
+  // de DB (la mig 032 garantiza unicidad de default por compuesto).
+  recipesByComposite?: Record<string, RecipeLite[]>;
+};
+
+// Fase 2.B — receta publicada (no-borrador) referenciable desde el cómputo.
+export type RecipeLite = {
+  id: string;
+  name: string;
+  is_default: boolean;
+  state: 'pendiente' | 'listo';
 };
 
 // V1.2.4 — una opción oficial concreta de un catalog_item.
@@ -152,6 +178,10 @@ export type NewItemFields = {
   //   · derived_from_supplier_price_id = la opción oficial elegida antes del manual edit.
   derived_from_catalog_item_id?: string | null;
   derived_from_supplier_price_id?: string | null;
+  // Fase 2.B — pin de receta para ítems compuestos. Si el catalog_item es
+  // composite, el cliente resuelve la default y la envía acá; el server
+  // confirma con su propia query antes de insertar (defensa).
+  recipe_id?: string | null;
 };
 
 // Patch de edición — sólo los campos editables inline.
@@ -651,6 +681,10 @@ export default function SubcategoryComputeSection({
   // NO se limpia al tipear manual (sí rowSupplierPriceId). Sirve para que el
   // submit detecte "el usuario partió de un oficial y se desvió" → derivar.
   const [rowLastOfficialPickId, setRowLastOfficialPickId] = useState<string | null>(null);
+  // Fase 2.B — pin de receta para fila de carga de compuesto. Null si el ítem
+  // de la fila no es compuesto. Se setea en handleItemChange con la receta
+  // default usable; el server action lo respeta tal cual.
+  const [rowRecipeId, setRowRecipeId] = useState<string | null>(null);
   // Búsqueda textual tolerante dentro de la familia activa (Varios u otra).
   // Se limpia al cambiar de familia. Vacío = mostrar todo (orden natural).
   const [rowItemFilter, setRowItemFilter] = useState('');
@@ -743,6 +777,23 @@ export default function SubcategoryComputeSection({
     setRowDesc(item.designation);
     setRowUnit(item.unit_id ? (catalogData?.unitMap[item.unit_id] ?? '') : '');
 
+    // Fase 2.B — composite path: setear pin de receta default, qty 1, sin
+    // brand ni supplier_price_id. El precio es calculado, no editable.
+    if (item.kind === 'composite') {
+      const recipes = catalogData?.recipesByComposite?.[item.id] ?? [];
+      const defaultRecipe = recipes.find((r) => r.is_default) ?? recipes[0] ?? null;
+      setRowBrand('');
+      setRowPrice('');             // precio se renderiza desde compute, input deshabilitado
+      setRowQty('1');
+      setRowSupplierPriceId(null);
+      setRowLastOfficialPickId(null);
+      setRowRecipeId(defaultRecipe?.id ?? null);
+      return;
+    }
+
+    // Simple path (legacy). Asegurar que rowRecipeId queda limpio.
+    setRowRecipeId(null);
+
     // V1.2.4 — preferir opciones oficiales explícitas: default cheapest absoluto.
     // V2.5 — el precio guardado depende de la unidad de la fila: si la fila
     // está en unidad base, per_base_ars; si está en pack, net_price_ars.
@@ -787,6 +838,7 @@ export default function SubcategoryComputeSection({
     setRowItemFilter(''); setRowComboOpen(false);
     setRowSupplierPriceId(null);
     setRowLastOfficialPickId(null);
+    setRowRecipeId(null);
   }
 
   // ── handleUnifiedAdd: 100% local-first ─────────────────────────────────
@@ -826,6 +878,8 @@ export default function SubcategoryComputeSection({
         supplier_price_id:                isDerived ? null         : rowSupplierPriceId,
         derived_from_catalog_item_id:     isDerived ? item.id      : null,
         derived_from_supplier_price_id:   isDerived ? rowLastOfficialPickId : null,
+        // Fase 2.B — pin de receta para composites. Para simples queda null.
+        recipe_id:                         item.kind === 'composite' ? rowRecipeId : null,
       };
     } else {
       // Modo manual
@@ -861,11 +915,18 @@ export default function SubcategoryComputeSection({
 
   // Items filtered by selected family (or all items in category when no family).
   // Si hay rowItemFilter, aplicamos búsqueda textual tolerante (matchesQuery).
-  const baseItems = rowFamId
+  // Fase 2.B: excluir compuestos sin recetas publicadas (no son seleccionables).
+  const recipesByComposite = catalogData?.recipesByComposite ?? {};
+  function isCompositeSelectable(i: { id: string; kind?: 'simple' | 'composite' }): boolean {
+    if (i.kind !== 'composite') return true;
+    return (recipesByComposite[i.id]?.length ?? 0) > 0;
+  }
+  const baseItems = (rowFamId
     ? (catalogData?.items.filter((i) => i.family_id === rowFamId) ?? [])
     : catalogCategoryId
       ? (catalogData?.items.filter((i) => i.category_id === catalogCategoryId) ?? [])
-      : (catalogData?.items ?? []);
+      : (catalogData?.items ?? []))
+    .filter(isCompositeSelectable);
   const rowFilteredItems = rowItemFilter.trim()
     ? baseItems.filter((i) => matchesQuery(i.designation, rowItemFilter))
     : baseItems;
@@ -1392,21 +1453,35 @@ export default function SubcategoryComputeSection({
                               {rowFilteredItems.length === 0 ? (
                                 <div className="px-3 py-2 text-[11px] text-gray-400 italic">Sin coincidencias</div>
                               ) : (
-                                rowFilteredItems.map((i) => (
-                                  <button
-                                    key={i.id}
-                                    type="button"
-                                    title={i.designation}
-                                    onMouseDown={(e) => {
-                                      e.preventDefault();
-                                      handleItemChange(i.id);
-                                      setRowComboOpen(false);
-                                    }}
-                                    className="w-full text-left px-3 py-2.5 text-xs hover:bg-zinc-50 text-gray-800 border-b border-zinc-200 last:border-0 truncate"
-                                  >
-                                    {i.designation}
-                                  </button>
-                                ))
+                                rowFilteredItems.map((i) => {
+                                  const isComposite = i.kind === 'composite';
+                                  const recipes = isComposite ? (recipesByComposite[i.id] ?? []) : [];
+                                  const defaultRecipe = recipes.find((r) => r.is_default) ?? recipes[0];
+                                  const showRecipeName = recipes.length > 1 && !!defaultRecipe;
+                                  return (
+                                    <button
+                                      key={i.id}
+                                      type="button"
+                                      title={i.designation}
+                                      onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        handleItemChange(i.id);
+                                        setRowComboOpen(false);
+                                      }}
+                                      className="w-full text-left px-3 py-2.5 text-xs hover:bg-zinc-50 text-gray-800 border-b border-zinc-200 last:border-0 truncate flex items-center gap-2"
+                                    >
+                                      {isComposite && (
+                                        <Stack2Icon className="w-3.5 h-3.5 shrink-0 text-blue-600" />
+                                      )}
+                                      <span className="truncate">
+                                        {i.designation}
+                                        {showRecipeName && (
+                                          <span className="text-gray-500"> ({defaultRecipe!.name})</span>
+                                        )}
+                                      </span>
+                                    </button>
+                                  );
+                                })
                               )}
                             </div>,
                             document.body

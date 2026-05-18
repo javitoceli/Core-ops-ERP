@@ -59,6 +59,7 @@ export default async function RevisionComputePage({
     { data: suppliersRaw },
     { data: subFamiliesRaw },
     { data: subcatsRaw },
+    { data: recipesRaw },
   ] = await Promise.all([
     supabase
       .from('budget_revisions')
@@ -99,7 +100,7 @@ export default async function RevisionComputePage({
     fetchAllRows(() =>
       supabase
         .from('catalog_items')
-        .select('id, designation, family_id, unit_id, category_id')
+        .select('id, designation, family_id, unit_id, category_id, kind')
         .eq('organization_id', orgId)
         .order('designation', { ascending: true }),
     ),
@@ -135,6 +136,22 @@ export default async function RevisionComputePage({
       .from('catalog_subcategories')
       .select('id, category_id')
       .eq('organization_id', orgId),
+    // Fase 2.B: recetas de compuestos. Filtramos a no-borrador para que el
+    // combobox del cómputo sólo muestre compuestos con receta publicada,
+    // y para que RecipeSelectorInline liste opciones válidas.
+    fetchAllRows<{
+      id: string;
+      composite_item_id: string;
+      name: string;
+      is_default: boolean;
+      state: 'borrador' | 'pendiente' | 'listo';
+    }>(() =>
+      supabase
+        .from('catalog_item_recipes')
+        .select('id, composite_item_id, name, is_default, state')
+        .eq('organization_id', orgId)
+        .in('state', ['pendiente', 'listo']),
+    ),
   ]);
   t.lap('parallel-queries(9)');
 
@@ -411,6 +428,27 @@ export default async function RevisionComputePage({
     }
   }
 
+  // Fase 2.B — recetas publicadas (state IN ('pendiente','listo')) por compuesto.
+  // El combobox del cómputo usa este lookup para filtrar compuestos sin
+  // recetas publicadas y para mostrar el nombre de la default entre paréntesis
+  // cuando hay >1. RecipeSelectorInline también lo consume.
+  type RecipeLite = {
+    id: string;
+    composite_item_id: string;
+    name: string;
+    is_default: boolean;
+    state: 'pendiente' | 'listo';
+  };
+  const recipesByComposite: CatalogData['recipesByComposite'] = {};
+  for (const r of (recipesRaw as RecipeLite[] | null) ?? []) {
+    (recipesByComposite[r.composite_item_id] ??= []).push({
+      id: r.id,
+      name: r.name,
+      is_default: r.is_default,
+      state: r.state,
+    });
+  }
+
   const catalogData: CatalogData = {
     categories: (categoriesRaw as CatalogData['categories'] | null) ?? [],
     families,
@@ -419,6 +457,7 @@ export default async function RevisionComputePage({
     bestPrices,
     supplierPriceSourceById: pinnedSourceById,
     officialOptionsByCatalogId,
+    recipesByComposite,
   };
 
   t.end(`levels=${levels.length} typs=${typologyIds.length} items=${items.length}`);

@@ -168,6 +168,11 @@ export default function RevisionWorkspace({
     if (fields.derived_from_supplier_price_id) {
       fd.set('derived_from_supplier_price_id', fields.derived_from_supplier_price_id);
     }
+    // Fase 2.B — pin de receta para composites. Si null/undefined, el
+    // server resuelve la default usable como defensa en profundidad.
+    if (fields.recipe_id) {
+      fd.set('recipe_id', fields.recipe_id);
+    }
     return fd;
   };
 
