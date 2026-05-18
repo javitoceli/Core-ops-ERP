@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { supabase as supabaseBrowser } from '@/lib/supabase/client';
 import type { RevisionStatus } from '@/types';
 import { REVISION_LOCKED_STATUSES, REV_STATUS_LABEL, REV_STATUS_STYLE, type ComputeSection } from '@/lib/constants';
 import NewLevelForm from './NewLevelForm';
@@ -58,6 +60,9 @@ type Props = {
   sectionsOrigin: 'owned' | 'legacy_fallback' | 'empty';
   existingRequests: { id: string; status: string }[];
   existingRequestItems: { id: string; request_id: string; budget_item_id: string | null; status: string }[];
+  /** Fase 2.B — IDs relevantes para suscripción Realtime acotada. */
+  realtimeCatalogItemIds?: string[];
+  realtimeRecipeIds?: string[];
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -93,6 +98,8 @@ export default function RevisionWorkspace({
   sectionsOrigin,
   existingRequests,
   existingRequestItems,
+  realtimeCatalogItemIds = [],
+  realtimeRecipeIds = [],
 }: Props) {
   // null = sin selección explícita; la derivación usa el primer elemento disponible
   const [selectedLevelId, setSelectedLevelId] = useState<string | null>(null);
@@ -113,6 +120,78 @@ export default function RevisionWorkspace({
   const [sectionsState, setSectionsState] = useState<ComputeSection[]>(computeSections);
   useEffect(() => { setItemsState(items); }, [items, revisionId]);
   useEffect(() => { setSectionsState(computeSections); }, [computeSections, revisionId]);
+
+  // ── Fase 2.B — Realtime acotado ────────────────────────────────────────
+  // Suscribe a 3 tablas (supplier_prices, catalog_item_components,
+  // catalog_item_recipes) y dispara router.refresh() SOLO si el evento
+  // toca un id relevante para esta revisión. Si la suscripción falla o
+  // se cae, activa setInterval de 30s como fallback; cancela el interval
+  // si la suscripción se restablece.
+  const router = useRouter();
+  const itemIdsKey = realtimeCatalogItemIds.join(',');
+  const recipeIdsKey = realtimeRecipeIds.join(',');
+  const itemIdsSet = useMemo(() => new Set(realtimeCatalogItemIds), [itemIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const recipeIdsSet = useMemo(() => new Set(realtimeRecipeIds), [recipeIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    let fallbackInterval: ReturnType<typeof setInterval> | null = null;
+    const startFallback = () => {
+      if (fallbackInterval) return;
+      fallbackInterval = setInterval(() => router.refresh(), 30_000);
+    };
+    const stopFallback = () => {
+      if (fallbackInterval) {
+        clearInterval(fallbackInterval);
+        fallbackInterval = null;
+      }
+    };
+
+    type RtRow = Record<string, unknown>;
+    const pickStr = (row: RtRow | null | undefined, key: string): string | undefined => {
+      if (!row) return undefined;
+      const v = row[key];
+      return typeof v === 'string' ? v : undefined;
+    };
+
+    const channel = supabaseBrowser
+      .channel(`revision-realtime-${revisionId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'supplier_prices' }, (payload) => {
+        const ciId =
+          pickStr(payload.new as RtRow | null, 'catalog_item_id') ??
+          pickStr(payload.old as RtRow | null, 'catalog_item_id');
+        if (ciId && itemIdsSet.has(ciId)) router.refresh();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_components' }, (payload) => {
+        const recId =
+          pickStr(payload.new as RtRow | null, 'recipe_id') ??
+          pickStr(payload.old as RtRow | null, 'recipe_id');
+        const compId =
+          pickStr(payload.new as RtRow | null, 'component_item_id') ??
+          pickStr(payload.old as RtRow | null, 'component_item_id');
+        if ((recId && recipeIdsSet.has(recId)) || (compId && itemIdsSet.has(compId))) {
+          router.refresh();
+        }
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_recipes' }, (payload) => {
+        const recId =
+          pickStr(payload.new as RtRow | null, 'id') ??
+          pickStr(payload.old as RtRow | null, 'id');
+        if (recId && recipeIdsSet.has(recId)) router.refresh();
+      });
+
+    channel.subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        stopFallback();
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        startFallback();
+      }
+    });
+
+    return () => {
+      stopFallback();
+      void supabaseBrowser.removeChannel(channel);
+    };
+  }, [revisionId, itemIdsSet, recipeIdsSet, router]);
 
   // ── catalog_items creados en sesión vía promoción a Varios family ──────────
   // Al cargar un ítem manual, createBudgetItem puede devolver un catalog_item

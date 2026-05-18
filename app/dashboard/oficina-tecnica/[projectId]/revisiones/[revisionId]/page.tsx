@@ -489,6 +489,26 @@ export default async function RevisionComputePage({
     }
   }
 
+  // Fase 2.B — IDs relevantes para Realtime. El cliente suscribe a 3 tablas
+  // y filtra eventos: refresh solo si tocan un id relevante para esta
+  // revisión. Sin esto, cualquier cambio en supplier_prices/catalog_item_*
+  // dispararía router.refresh() (ruidoso).
+  const realtimeRecipeIds = Array.from(pinnedRecipeIds);
+  const realtimeItemIdsSet = new Set<string>();
+  for (const it of items) {
+    if (it.catalog_item_id) realtimeItemIdsSet.add(it.catalog_item_id);
+  }
+  if (realtimeRecipeIds.length > 0) {
+    const { data: compRows } = await supabase
+      .from('catalog_item_components')
+      .select('component_item_id, recipe_id')
+      .in('recipe_id', realtimeRecipeIds);
+    for (const c of (compRows ?? []) as { component_item_id: string }[]) {
+      realtimeItemIdsSet.add(c.component_item_id);
+    }
+  }
+  const realtimeCatalogItemIds = Array.from(realtimeItemIdsSet);
+
   const catalogData: CatalogData = {
     categories: (categoriesRaw as CatalogData['categories'] | null) ?? [],
     families,
@@ -522,6 +542,8 @@ export default async function RevisionComputePage({
       sectionsOrigin={sectionsOrigin}
       existingRequests={existingRequests}
       existingRequestItems={existingRequestItems}
+      realtimeCatalogItemIds={realtimeCatalogItemIds}
+      realtimeRecipeIds={realtimeRecipeIds}
     />
   );
 }
