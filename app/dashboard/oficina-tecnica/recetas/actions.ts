@@ -286,6 +286,111 @@ export async function replicateRecipe(sourceRecipeId: string, newName: string) {
   return { success: true, recipeId: newRec.id };
 }
 
+/**
+ * Fase 2.B — devuelve el uso actual de una receta en revisiones existentes.
+ * Cada entry: { projectId, projectName, revisionId, revisionLabel,
+ * revisionStatus, itemCount }. Vacío = receta segura de borrar.
+ *
+ * TODO Fase 2.D: cuando exista catalog_recipe_snapshots, excluir las
+ * revisiones cuyo estado sea 'enviada_cliente' / 'aceptada_cliente'
+ * (tienen snapshot propio y no dependen de la receta viva).
+ */
+export async function getRecipeUsage(recipeId: string) {
+  const auth = await getAuth();
+  if ('error' in auth) return auth;
+  const { supabase, orgId } = auth;
+
+  type ItemRow = {
+    id: string;
+    typology_id: string;
+    budget_typologies: {
+      level_id: string;
+      budget_levels: {
+        revision_id: string;
+        budget_revisions: {
+          id: string;
+          revision_number: number;
+          name: string | null;
+          status: string;
+          project_id: string;
+          projects: { id: string; name: string } | { id: string; name: string }[] | null;
+        } | { /* ... */ }[] | null;
+      } | unknown[] | null;
+    } | unknown[] | null;
+  };
+
+  // Anidamiento: budget_items → typology → level → revision → project.
+  const { data, error } = await supabase
+    .from('budget_items')
+    .select(`
+      id,
+      typology_id,
+      budget_typologies!inner(
+        level_id,
+        budget_levels!inner(
+          revision_id,
+          budget_revisions!inner(
+            id, revision_number, name, status, project_id,
+            projects!inner(id, name)
+          )
+        )
+      )
+    `)
+    .eq('organization_id', orgId)
+    .eq('recipe_id', recipeId);
+
+  if (error) return { error: error.message };
+
+  // Agrupar por revisión y contar items.
+  type UsageEntry = {
+    projectId: string;
+    projectName: string;
+    revisionId: string;
+    revisionLabel: string;
+    revisionStatus: string;
+    itemCount: number;
+  };
+  const byRevision = new Map<string, UsageEntry>();
+
+  for (const r of (data ?? []) as unknown as ItemRow[]) {
+    const t = Array.isArray(r.budget_typologies)
+      ? (r.budget_typologies[0] as ItemRow['budget_typologies'])
+      : r.budget_typologies;
+    if (!t || Array.isArray(t)) continue;
+    const lvl = Array.isArray(t.budget_levels)
+      ? (t.budget_levels[0] as typeof t.budget_levels)
+      : t.budget_levels;
+    if (!lvl || Array.isArray(lvl)) continue;
+    const lvlObj = lvl as { revision_id: string; budget_revisions: unknown };
+    const rev = Array.isArray(lvlObj.budget_revisions)
+      ? lvlObj.budget_revisions[0]
+      : lvlObj.budget_revisions;
+    if (!rev) continue;
+    const r2 = rev as {
+      id: string; revision_number: number; name: string | null; status: string; project_id: string;
+      projects: { id: string; name: string } | { id: string; name: string }[] | null;
+    };
+    const proj = Array.isArray(r2.projects) ? r2.projects[0] : r2.projects;
+    if (!proj) continue;
+
+    const existing = byRevision.get(r2.id);
+    if (existing) {
+      existing.itemCount += 1;
+    } else {
+      byRevision.set(r2.id, {
+        projectId: proj.id,
+        projectName: proj.name,
+        revisionId: r2.id,
+        revisionLabel: r2.name ?? `Rev ${String(r2.revision_number).padStart(2, '0')}`,
+        revisionStatus: r2.status,
+        itemCount: 1,
+      });
+    }
+  }
+
+  return { success: true, usage: Array.from(byRevision.values()) };
+}
+
 export async function deleteRecipe(recipeId: string) {
   const auth = await getAuth();
   if ('error' in auth) return auth;

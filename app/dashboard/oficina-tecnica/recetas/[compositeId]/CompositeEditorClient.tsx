@@ -11,6 +11,7 @@ import {
   renameRecipe,
   setDefaultRecipe,
   deleteRecipe,
+  getRecipeUsage,
   transitionRecipeState,
   updateComponent,
   removeComponent,
@@ -243,6 +244,21 @@ export default function CompositeEditorClient({
   } | null;
   const [confirmModal, setConfirmModal] = useState<ConfirmState>(null);
   const [newRecipeOpen, setNewRecipeOpen] = useState(false);
+
+  // Fase 2.B — modal de bloqueo al borrar receta en uso.
+  type RecipeUsageEntry = {
+    projectId: string;
+    projectName: string;
+    revisionId: string;
+    revisionLabel: string;
+    revisionStatus: string;
+    itemCount: number;
+  };
+  type UsageBlockedState = {
+    recipeName: string;
+    usage: RecipeUsageEntry[];
+  } | null;
+  const [usageBlockedModal, setUsageBlockedModal] = useState<UsageBlockedState>(null);
 
   // Reset activo si la receta dejó de existir.
   useEffect(() => {
@@ -559,13 +575,31 @@ export default function CompositeEditorClient({
               {recipes.length > 1 && (
                 <button
                   type="button"
-                  onClick={() => setConfirmModal({
-                    title: 'Borrar receta',
-                    message: `¿Seguro que querés borrar la receta "${recipeDisplayName(activeRecipe)}"? Esta acción no se puede deshacer.`,
-                    confirmLabel: 'Borrar',
-                    danger: true,
-                    onConfirm: () => runAction(() => deleteRecipe(activeRecipe.id)),
-                  })}
+                  onClick={() => {
+                    // Fase 2.B — chequeo previo de uso. Si la receta está
+                    // pinneada en algún budget_item, bloquear con modal
+                    // de error. Si no, mostrar el confirm de siempre.
+                    runAction(async () => {
+                      const res = await getRecipeUsage(activeRecipe.id);
+                      if ('error' in res && res.error) return res;
+                      const usage = ('usage' in res ? res.usage : []) ?? [];
+                      if (usage.length > 0) {
+                        setUsageBlockedModal({
+                          recipeName: recipeDisplayName(activeRecipe),
+                          usage,
+                        });
+                        return { success: true } as const;
+                      }
+                      setConfirmModal({
+                        title: 'Borrar receta',
+                        message: `¿Seguro que querés borrar la receta "${recipeDisplayName(activeRecipe)}"? Esta acción no se puede deshacer.`,
+                        confirmLabel: 'Borrar',
+                        danger: true,
+                        onConfirm: () => runAction(() => deleteRecipe(activeRecipe.id)),
+                      });
+                      return { success: true } as const;
+                    });
+                  }}
                   disabled={pending}
                   className="text-[11px] text-red-600 hover:text-red-800 disabled:opacity-40"
                 >
@@ -744,6 +778,10 @@ export default function CompositeEditorClient({
       <ConfirmModal
         state={confirmModal}
         onClose={() => setConfirmModal(null)}
+      />
+      <RecipeUsageBlockedModal
+        state={usageBlockedModal}
+        onClose={() => setUsageBlockedModal(null)}
       />
     </div>
   );
@@ -929,6 +967,88 @@ function NewRecipeModal({
             className="rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700 disabled:opacity-40"
           >
             {mode === 'replicate' ? 'Crear y replicar' : 'Crear'}
+          </button>
+        </div>
+      </div>
+    </ModalOverlay>
+  );
+}
+
+// Fase 2.B — modal de bloqueo al intentar borrar una receta en uso.
+// Sin opción de "borrar igual" (bloqueo duro). Cada fila de uso abre la
+// revisión en tab nueva para que el usuario desvincule los items
+// manualmente desde el cómputo.
+//
+// TODO Fase 2.D: cuando se persistan snapshots de receta en
+// catalog_recipe_snapshots, las revisiones enviada_cliente / aceptada_cliente
+// quedan blindadas (snapshot propio) y deberían excluirse de este uso.
+function RecipeUsageBlockedModal({
+  state, onClose,
+}: {
+  state: {
+    recipeName: string;
+    usage: Array<{
+      projectId: string;
+      projectName: string;
+      revisionId: string;
+      revisionLabel: string;
+      revisionStatus: string;
+      itemCount: number;
+    }>;
+  } | null;
+  onClose: () => void;
+}) {
+  if (!state) return null;
+  const totalItems = state.usage.reduce((acc, u) => acc + u.itemCount, 0);
+  const revCount = state.usage.length;
+  return (
+    <ModalOverlay onClickOutside={onClose}>
+      <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-lg">
+        <h3 className="text-sm font-semibold text-gray-900 mb-2">
+          No se puede borrar esta receta
+        </h3>
+        <p className="text-xs text-gray-600 mb-3">
+          La receta <strong>{state.recipeName}</strong> está siendo usada en{' '}
+          <strong>{totalItems}</strong> ítem{totalItems === 1 ? '' : 's'} de{' '}
+          <strong>{revCount}</strong> revisión{revCount === 1 ? '' : 'es'}. Para
+          borrarla, primero hay que desvincular esos ítems (cambiándolos a otra
+          receta) o esperar a que las revisiones cierren.
+        </p>
+        <div className="mb-3">
+          <p className="text-[10px] font-medium uppercase tracking-wider text-gray-400 mb-1.5">
+            ¿Dónde se usa?
+          </p>
+          <div className="max-h-56 overflow-y-auto border border-gray-200 rounded">
+            {state.usage.map((u) => (
+              <a
+                key={u.revisionId}
+                href={`/dashboard/oficina-tecnica/${u.projectId}/revisiones/${u.revisionId}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-between gap-2 px-3 py-2 border-b border-gray-100 last:border-0 hover:bg-gray-50 text-xs"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-gray-900 truncate">{u.projectName}</div>
+                  <div className="text-[10px] text-gray-500 truncate">
+                    {u.revisionLabel}
+                    <span className="ml-1 text-gray-400">· {u.revisionStatus}</span>
+                  </div>
+                </div>
+                <span className="shrink-0 text-[10px] text-gray-500">
+                  {u.itemCount} ítem{u.itemCount === 1 ? '' : 's'}
+                </span>
+                <span className="shrink-0 text-[10px] text-gray-400">↗</span>
+              </a>
+            ))}
+          </div>
+        </div>
+        <div className="flex justify-end">
+          <button
+            onClick={onClose}
+            autoFocus
+            className="rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700"
+          >
+            Cerrar
           </button>
         </div>
       </div>
