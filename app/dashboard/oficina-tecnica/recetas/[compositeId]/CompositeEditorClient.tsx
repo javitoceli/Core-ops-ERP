@@ -747,7 +747,7 @@ export default function CompositeEditorClient({
                 disabled={pending || activeComponents.length === 0}
                 className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-40 transition-colors"
               >
-                Enviar a Compras A
+                Crear y solicitar precios
               </button>
             )}
             {/* Sin botón "Volver a borrador": las ediciones en pendiente/listo

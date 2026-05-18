@@ -110,7 +110,7 @@ export default function RecipesDashboardClient({
 
   useEffect(() => {
     if (noticeRaw === 'enviada') {
-      setNotice('Receta enviada a Compras A.');
+      setNotice('Receta creada y enviada a Compras para cotización de precios.');
       const url = new URL(window.location.href);
       url.searchParams.delete('notice');
       window.history.replaceState({}, '', url.toString());

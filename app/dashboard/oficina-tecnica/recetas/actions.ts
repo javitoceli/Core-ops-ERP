@@ -307,14 +307,7 @@ export async function getRecipeUsage(recipeId: string) {
       level_id: string;
       budget_levels: {
         revision_id: string;
-        budget_revisions: {
-          id: string;
-          revision_number: number;
-          name: string | null;
-          status: string;
-          project_id: string;
-          projects: { id: string; name: string } | { id: string; name: string }[] | null;
-        } | { /* ... */ }[] | null;
+        budget_revisions: unknown;
       } | unknown[] | null;
     } | unknown[] | null;
   };
