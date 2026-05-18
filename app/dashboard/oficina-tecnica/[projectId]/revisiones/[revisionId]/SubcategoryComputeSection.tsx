@@ -117,6 +117,9 @@ export type ManualItemRow = {
   derived_from_catalog_item_id?: string | null;
   derived_from_supplier_price_id?: string | null;
   supplier_price_id?: string | null;
+  // Fase 2.B (mig 034 + 035) — pin de receta para budget_items que apuntan
+  // a un compuesto. Solo aplica si catalog_item es kind='composite'.
+  recipe_id?: string | null;
   // ── Estado optimista (cliente only) ─────────────────────────────────────
   // Server nunca devuelve estos campos; existen sólo para reflejar
   // mutaciones en vuelo en la UI sin bloquearla.

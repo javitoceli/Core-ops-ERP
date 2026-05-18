@@ -361,6 +361,36 @@ export async function createBudgetItem(
   const unit_price =
     unit_price_raw == null || unit_price_raw === '' ? null : parseFloat(unit_price_raw);
 
+  // ── Fase 2.B: recipe_id como pin explícito (mig 035) ──────────────────
+  // Si el catalog_item es composite, resolver la receta is_default usable
+  // (state IN ('pendiente','listo')) y pinearla. Si no hay ninguna receta
+  // publicada todavía, rechazar el insert con mensaje accionable.
+  let resolved_recipe_id: string | null = null;
+  if (catalog_item_id) {
+    const { data: ci } = await supabase
+      .from('catalog_items')
+      .select('kind')
+      .eq('id', catalog_item_id)
+      .eq('organization_id', orgId)
+      .maybeSingle();
+    if (ci?.kind === 'composite') {
+      const { data: defaultRecipe } = await supabase
+        .from('catalog_item_recipes')
+        .select('id')
+        .eq('composite_item_id', catalog_item_id)
+        .eq('is_default', true)
+        .in('state', ['pendiente', 'listo'])
+        .maybeSingle();
+      if (!defaultRecipe) {
+        return {
+          error:
+            "Este ítem compuesto todavía no tiene recetas publicadas. Terminá de armar al menos una receta en el módulo de Recetas y publicala con 'Crear y solicitar precios'.",
+        };
+      }
+      resolved_recipe_id = defaultRecipe.id;
+    }
+  }
+
   const { data: last } = await supabase
     .from('budget_items')
     .select('display_order')
@@ -389,9 +419,10 @@ export async function createBudgetItem(
       supplier_price_id,
       derived_from_catalog_item_id,
       derived_from_supplier_price_id,
+      recipe_id: resolved_recipe_id,
       display_order: last !== null ? last.display_order + 1 : 0,
     })
-    .select('id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, display_order, catalog_item_id, derived_from_catalog_item_id, derived_from_supplier_price_id, supplier_price_id')
+    .select('id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, display_order, catalog_item_id, derived_from_catalog_item_id, derived_from_supplier_price_id, supplier_price_id, recipe_id')
     .single();
   t.lap('insert');
 
