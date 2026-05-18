@@ -51,6 +51,10 @@ export type CatalogData = {
   // el combobox. Si tiene >1 entry no-borrador y >1 default, eso es un bug
   // de DB (la mig 032 garantiza unicidad de default por compuesto).
   recipesByComposite?: Record<string, RecipeLite[]>;
+  // Fase 2.B — precompute de precios por recipe (compute_recipe_unit_price
+  // ejecutado server-side). Alimenta el tooltip y el badge de precio de la
+  // fila de compuesto. Solo recetas referenciadas en esta revisión.
+  recipePricesById?: Record<string, RecipePriceData>;
 };
 
 // Fase 2.B — receta publicada (no-borrador) referenciable desde el cómputo.
@@ -59,6 +63,28 @@ export type RecipeLite = {
   name: string;
   is_default: boolean;
   state: 'pendiente' | 'listo';
+};
+
+// Fase 2.B — resultado pre-computado de compute_recipe_unit_price.
+export type RecipePriceData = {
+  total: number;
+  components_resolved: ComponentResolved[];
+  missing_count: number;
+  is_ready: boolean;
+};
+
+// Fase 2.B — un componente resuelto (entrada del jsonb components_resolved).
+export type ComponentResolved = {
+  component_id: string;
+  component_item_id: string;
+  designation: string;
+  quantity: number;
+  brand_resolved: string | null;
+  brand_text: string | null;
+  unit_price_ars: number | null;
+  line_subtotal: number;
+  price_state: 'oficial' | 'manual' | 'proyectado' | 'sugerido' | 'sin_precio';
+  missing: boolean;
 };
 
 // V1.2.4 — una opción oficial concreta de un catalog_item.
@@ -570,6 +596,297 @@ function BrandSelectorInline({
   );
 }
 
+// ──────────────────────────────────────────────────────────────────────────
+// Fase 2.B — RecipeSelectorInline
+// ──────────────────────────────────────────────────────────────────────────
+// Análogo a BrandSelectorInline pero para recetas de un compuesto.
+// Si hay 1 sola receta no-borrador, render como texto plano sin chevron.
+// Si hay >1, chevron + dropdown con cada receta: dot de estado +
+// "default" si aplica. Click → onPickRecipe (optimistic en el caller).
+function RecipeSelectorInline({
+  currentRecipeId,
+  recipes,
+  onPickRecipe,
+}: {
+  currentRecipeId: string | null;
+  recipes: RecipeLite[];
+  onPickRecipe: (recipeId: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  type Pos = { top: number; left: number; width: number; maxHeight: number };
+  const [pos, setPos] = useState<Pos | null>(null);
+  const anchorRef = useRef<HTMLDivElement>(null);
+
+  const computePos = useCallback((): Pos | null => {
+    const el = anchorRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.bottom < 0 || rect.top > window.innerHeight) return null;
+    const desired = 220;
+    const safeMargin = 8;
+    const spaceBelow = window.innerHeight - rect.bottom - safeMargin;
+    const spaceAbove = rect.top - safeMargin;
+    const minWidth = Math.max(180, rect.width);
+    if (spaceBelow >= desired || spaceBelow >= spaceAbove) {
+      return { top: rect.bottom + 2, left: rect.left, width: minWidth, maxHeight: Math.max(80, Math.min(desired, spaceBelow)) };
+    }
+    const maxHeight = Math.max(80, Math.min(desired, spaceAbove));
+    return { top: rect.top - maxHeight - 2, left: rect.left, width: minWidth, maxHeight };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    function update() {
+      const p = computePos();
+      if (!p) { setOpen(false); return; }
+      setPos(p);
+    }
+    window.addEventListener('scroll', update, { capture: true, passive: true });
+    window.addEventListener('resize', update, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', update, { capture: true });
+      window.removeEventListener('resize', update);
+    };
+  }, [open, computePos]);
+
+  const current = recipes.find((r) => r.id === currentRecipeId) ?? null;
+  const label = current?.name ?? '— sin receta —';
+
+  // 1 sola receta → texto plano, no interactivo.
+  if (recipes.length <= 1) {
+    return <span className="text-xs text-gray-700">{label}</span>;
+  }
+
+  return (
+    <div className="relative inline-block" ref={anchorRef}>
+      <button
+        type="button"
+        onClick={() => {
+          if (open) { setOpen(false); return; }
+          const p = computePos();
+          if (p) setPos(p);
+          setOpen(true);
+        }}
+        className="text-xs text-gray-700 hover:text-gray-900 inline-flex items-center gap-1"
+        title={`${recipes.length} recetas disponibles`}
+      >
+        <span className="truncate max-w-[14rem]">{label}</span>
+        <span className="text-gray-400">▾</span>
+      </button>
+      {open && pos && createPortal(
+        <div
+          className="fixed z-[9999] overflow-y-auto rounded border border-gray-200 bg-white shadow-lg"
+          style={{ top: pos.top, left: pos.left, width: pos.width, maxHeight: pos.maxHeight }}
+        >
+          <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-gray-400 border-b border-gray-100 bg-gray-50">
+            Receta · {recipes.length} disponibles
+          </div>
+          {recipes.map((r) => {
+            const isActive = r.id === currentRecipeId;
+            return (
+              <button
+                key={r.id}
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  if (!isActive) onPickRecipe(r.id);
+                  setOpen(false);
+                }}
+                className={[
+                  'w-full text-left px-3 py-1.5 text-xs hover:bg-blue-50 border-b border-gray-50 last:border-0 flex items-center gap-2',
+                  isActive ? 'bg-blue-50' : '',
+                ].join(' ')}
+              >
+                <span
+                  className={[
+                    'w-1.5 h-1.5 rounded-full shrink-0',
+                    r.state === 'listo' ? 'bg-emerald-500' : 'bg-amber-500',
+                  ].join(' ')}
+                />
+                <span className="flex-1 text-gray-800 truncate">{r.name}</span>
+                {r.is_default && (
+                  <span className="text-[9px] uppercase tracking-wider text-gray-400">default</span>
+                )}
+              </button>
+            );
+          })}
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// Fase 2.B — CompositeTooltip
+// ──────────────────────────────────────────────────────────────────────────
+// Tooltip que aparece al hover sobre el ícono Stack2 de una fila composite.
+// Background oscuro, texto claro, header con nombre de receta y tabla con:
+// {cantidad}× {nombre} ({marca}) | precio ARS | pill price_state.
+// Posicionamiento portal-based con flip vertical. Delay de 100ms al abrir.
+const STATE_LABEL: Record<ComponentResolved['price_state'], string> = {
+  oficial:    'Oficial',
+  manual:     'Manual',
+  proyectado: 'Proyectado',
+  sugerido:   'Sugerido',
+  sin_precio: 'Sin precio',
+};
+const STATE_PILL_CLASS: Record<ComponentResolved['price_state'], string> = {
+  oficial:    'bg-emerald-500/20 text-emerald-200',
+  manual:     'bg-amber-500/20 text-amber-200',
+  proyectado: 'bg-blue-500/20 text-blue-200',
+  sugerido:   'bg-violet-500/20 text-violet-200',
+  sin_precio: 'bg-red-500/20 text-red-200',
+};
+
+function fmtArs(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(Number(n))) return '—';
+  return new Intl.NumberFormat('es-AR', {
+    style: 'currency', currency: 'ARS', maximumFractionDigits: 0,
+  }).format(Number(n));
+}
+
+// CompositeDesignationCell: celda de la fila de cómputo que muestra el ícono
+// Stack2 + designación + etiqueta "· compuesto", y dispara el tooltip al
+// hover sobre el ícono. Delay de 100ms para evitar abrir al pasar de paso.
+function CompositeDesignationCell({
+  designation,
+  recipeName,
+  components,
+}: {
+  designation: string;
+  recipeName: string;
+  components: ComponentResolved[];
+}) {
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const [open, setOpen] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  function scheduleOpen() {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setOpen(true), 100);
+  }
+  function cancelClose() {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    setOpen(false);
+  }
+
+  return (
+    <div className="flex items-center gap-1.5 min-w-0">
+      <span
+        ref={anchorRef}
+        onMouseEnter={scheduleOpen}
+        onMouseLeave={cancelClose}
+        className="shrink-0 cursor-help"
+      >
+        <Stack2Icon className="w-4 h-4 text-blue-600" />
+      </span>
+      <span className="truncate">{designation}</span>
+      <span className="shrink-0 text-[11px] font-medium text-blue-600">· compuesto</span>
+      <CompositeTooltip
+        recipeName={recipeName}
+        components={components}
+        anchorRef={anchorRef}
+        open={open}
+      />
+    </div>
+  );
+}
+
+function CompositeTooltip({
+  recipeName,
+  components,
+  anchorRef,
+  open,
+}: {
+  recipeName: string;
+  components: ComponentResolved[];
+  anchorRef: React.RefObject<HTMLElement | null>;
+  open: boolean;
+}) {
+  type Pos = { top: number; left: number; flipUp: boolean };
+  const [pos, setPos] = useState<Pos | null>(null);
+
+  const computePos = useCallback((): Pos | null => {
+    const el = anchorRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.bottom < 0 || rect.top > window.innerHeight) return null;
+    const desiredH = Math.min(360, 80 + components.length * 22);
+    const safe = 8;
+    const spaceBelow = window.innerHeight - rect.bottom - safe;
+    const spaceAbove = rect.top - safe;
+    const flipUp = spaceBelow < desiredH && spaceAbove > spaceBelow;
+    const top = flipUp ? Math.max(safe, rect.top - desiredH - 6) : rect.bottom + 6;
+    // Centrar horizontalmente sobre el anchor, capeado al viewport.
+    const desiredW = 380;
+    const center = rect.left + rect.width / 2;
+    let left = Math.max(safe, center - desiredW / 2);
+    if (left + desiredW > window.innerWidth - safe) {
+      left = Math.max(safe, window.innerWidth - desiredW - safe);
+    }
+    return { top, left, flipUp };
+  }, [anchorRef, components.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    function update() {
+      const p = computePos();
+      if (p) setPos(p);
+    }
+    update();
+    window.addEventListener('scroll', update, { capture: true, passive: true });
+    window.addEventListener('resize', update, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', update, { capture: true });
+      window.removeEventListener('resize', update);
+    };
+  }, [open, computePos]);
+
+  if (!open || !pos || typeof document === 'undefined') return null;
+
+  return createPortal(
+    <div
+      className="fixed z-[9999] w-[380px] rounded-md bg-gray-900 text-gray-100 shadow-lg border border-gray-800"
+      style={{ top: pos.top, left: pos.left }}
+    >
+      <div className="px-3 py-1.5 border-b border-gray-800 text-[10px] uppercase tracking-wider text-gray-400">
+        Compuesto · receta {recipeName}
+      </div>
+      <div className="max-h-[300px] overflow-y-auto py-1">
+        {components.length === 0 ? (
+          <div className="px-3 py-2 text-[11px] text-gray-500 italic">Sin componentes.</div>
+        ) : (
+          components.map((c) => {
+            const qty = Number.isInteger(c.quantity)
+              ? String(c.quantity)
+              : String(c.quantity).replace(/0+$/, '').replace(/\.$/, '');
+            const brand = c.brand_resolved ?? c.brand_text;
+            return (
+              <div key={c.component_id} className="px-3 py-1 flex items-center gap-2 text-[11px]">
+                <span className="flex-1 truncate text-gray-100">
+                  {qty}× {c.designation}
+                  {brand && <span className="text-gray-400"> ({brand})</span>}
+                </span>
+                <span className="text-gray-100 tabular-nums shrink-0">
+                  {c.unit_price_ars != null ? fmtArs(c.unit_price_ars) : <span className="text-gray-500">—</span>}
+                </span>
+                <span className={[
+                  'text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded shrink-0',
+                  STATE_PILL_CLASS[c.price_state],
+                ].join(' ')}>
+                  {STATE_LABEL[c.price_state]}
+                </span>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 const TABLE_HEADERS = [
   'Código / Familia',
   'Designación',
@@ -615,6 +932,7 @@ export default function SubcategoryComputeSection({
   onItemRetryCreate,
   onItemDiscardDraft,
   onItemDismissError,
+  onItemRecipeChange,
   onVariosChanged,
   allRevisionItems,
 }: {
@@ -644,6 +962,8 @@ export default function SubcategoryComputeSection({
   onItemRetryCreate: (tempId: string) => void;
   onItemDiscardDraft: (tempId: string) => void;
   onItemDismissError: (itemId: string) => void;
+  /** Fase 2.B — cambio de receta pinneada en un budget_item composite. */
+  onItemRecipeChange?: (itemId: string, recipeId: string) => void;
   onVariosChanged: (sectionId: string, pct: number) => void;
   /** Todos los ítems de la revisión (cross-typology) para lookup de marca/precio provisional. */
   allRevisionItems?: ManualItemRow[];
@@ -1236,13 +1556,36 @@ export default function SubcategoryComputeSection({
                       : isDraftSaving
                       ? 'border-t border-gray-100 opacity-60'
                       : 'border-t border-gray-100';
+
+                    // Fase 2.B — detección de composite y datos derivados.
+                    const catalogItemForRow = item.catalog_item_id
+                      ? catalogData?.items.find((ci) => ci.id === item.catalog_item_id)
+                      : null;
+                    const isComposite = catalogItemForRow?.kind === 'composite';
+                    const compositeRecipes = isComposite && item.catalog_item_id
+                      ? (catalogData?.recipesByComposite?.[item.catalog_item_id] ?? [])
+                      : [];
+                    const pinnedRecipe = item.recipe_id
+                      ? compositeRecipes.find((r) => r.id === item.recipe_id) ?? null
+                      : null;
+                    const recipePrice = item.recipe_id
+                      ? catalogData?.recipePricesById?.[item.recipe_id] ?? null
+                      : null;
                     return (
                       <tr key={item.id} className={rowCls}>
                         <td className="px-3 py-2 text-gray-700 whitespace-nowrap">
                           {item.family_code || '—'}
                         </td>
                         <td className="px-3 py-2 text-gray-900">
-                          {item.free_description || '—'}
+                          {isComposite ? (
+                            <CompositeDesignationCell
+                              designation={item.free_description ?? '—'}
+                              recipeName={pinnedRecipe?.name ?? '—'}
+                              components={recipePrice?.components_resolved ?? []}
+                            />
+                          ) : (
+                            item.free_description || '—'
+                          )}
                           {isDraftFailed && item.__draftError && (
                             <div className="text-[10px] text-red-600 mt-0.5">
                               ✕ {item.__draftError}
@@ -1254,7 +1597,17 @@ export default function SubcategoryComputeSection({
                           <div className="text-[10px] text-gray-400">Total: {fmtNum(qtyTotal)}</div>
                         </td>
                         <td className="px-3 py-2 text-gray-700">{item.unit_symbol || '—'}</td>
-                        <td className="px-3 py-2 text-gray-700">{item.brand || '—'}</td>
+                        <td className="px-3 py-2 text-gray-700">
+                          {isComposite ? (
+                            <RecipeSelectorInline
+                              currentRecipeId={item.recipe_id ?? null}
+                              recipes={compositeRecipes}
+                              onPickRecipe={(rid) => onItemRecipeChange?.(item.id, rid)}
+                            />
+                          ) : (
+                            item.brand || '—'
+                          )}
+                        </td>
                         <td className="px-3 py-2 text-right whitespace-nowrap">
                           {(() => {
                             // Sutilizar precio si no es oficial: gris suave + punto ámbar.

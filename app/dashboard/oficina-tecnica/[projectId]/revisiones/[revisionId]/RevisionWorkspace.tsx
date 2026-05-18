@@ -17,7 +17,7 @@ import type {
   NewItemFields,
   EditItemPatch,
 } from './SubcategoryComputeSection';
-import { createBudgetItem, updateBudgetItem, deleteBudgetItem } from './actions';
+import { createBudgetItem, updateBudgetItem, deleteBudgetItem, updateBudgetItemRecipe } from './actions';
 
 // ── Tipos ─────────────────────────────────────────────────────────────────────
 
@@ -412,6 +412,37 @@ export default function RevisionWorkspace({
       prev.map((s) => (s.sectionId === sectionId ? { ...s, variosPct: pct } : s)),
     );
   }, []);
+
+  // Fase 2.B — cambio optimista de recipe_id pinneado en un budget_item
+  // composite. También actualiza unit_price local con el precio precomputado
+  // de la receta nueva (si está disponible). Server rollbackea ambos si falla.
+  const onItemRecipeChange = useCallback(
+    (itemId: string, newRecipeId: string) => {
+      const snapshot = itemsState.find((i) => i.id === itemId);
+      if (!snapshot) return;
+      const newPrice = catalogData?.recipePricesById?.[newRecipeId]?.total ?? null;
+      setItemsState((prev) =>
+        prev.map((it) =>
+          it.id === itemId
+            ? { ...it, recipe_id: newRecipeId, unit_price: newPrice }
+            : it,
+        ),
+      );
+      (async () => {
+        const result = await updateBudgetItemRecipe(projectId, revisionId, itemId, newRecipeId);
+        if (result.error) {
+          setItemsState((prev) =>
+            prev.map((it) =>
+              it.id === itemId
+                ? { ...snapshot, __draftStatus: 'failed', __draftError: result.error || 'Error desconocido' }
+                : it,
+            ),
+          );
+        }
+      })();
+    },
+    [itemsState, catalogData?.recipePricesById, projectId, revisionId],
+  );
 
   // ── Selecciones derivadas (auto-selecciona el primero si no hay selección) ──
   const displayLevelId = selectedLevelId ?? levels[0]?.id ?? null;
@@ -892,6 +923,7 @@ export default function RevisionWorkspace({
                 onItemRetryCreate={onItemRetryCreate}
                 onItemDiscardDraft={onItemDiscardDraft}
                 onItemDismissError={onItemDismissError}
+                onItemRecipeChange={onItemRecipeChange}
                 onVariosChanged={onVariosChanged}
                 allRevisionItems={itemsState}
               />

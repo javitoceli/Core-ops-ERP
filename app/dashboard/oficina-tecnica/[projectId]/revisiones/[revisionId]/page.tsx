@@ -432,7 +432,7 @@ export default async function RevisionComputePage({
   // El combobox del cómputo usa este lookup para filtrar compuestos sin
   // recetas publicadas y para mostrar el nombre de la default entre paréntesis
   // cuando hay >1. RecipeSelectorInline también lo consume.
-  type RecipeLite = {
+  type RecipeLiteRaw = {
     id: string;
     composite_item_id: string;
     name: string;
@@ -440,13 +440,53 @@ export default async function RevisionComputePage({
     state: 'pendiente' | 'listo';
   };
   const recipesByComposite: CatalogData['recipesByComposite'] = {};
-  for (const r of (recipesRaw as RecipeLite[] | null) ?? []) {
+  for (const r of (recipesRaw as RecipeLiteRaw[] | null) ?? []) {
     (recipesByComposite[r.composite_item_id] ??= []).push({
       id: r.id,
       name: r.name,
       is_default: r.is_default,
       state: r.state,
     });
+  }
+
+  // Fase 2.B — precompute precios de receta en el server para alimentar el
+  // tooltip y el badge de precio del cómputo. Solo recetas referenciadas:
+  //   · todas las pinneadas en budget_items de esta revisión.
+  //   · todas las publicadas de compuestos referenciados (para que el cambio
+  //     de receta desde RecipeSelectorInline tenga el precio nuevo a mano).
+  const pinnedRecipeIds = new Set<string>();
+  const referencedComposites = new Set<string>();
+  for (const it of items) {
+    if (it.recipe_id) pinnedRecipeIds.add(it.recipe_id);
+    if (it.catalog_item_id) referencedComposites.add(it.catalog_item_id);
+  }
+  for (const r of (recipesRaw as RecipeLiteRaw[] | null) ?? []) {
+    if (referencedComposites.has(r.composite_item_id)) {
+      pinnedRecipeIds.add(r.id);
+    }
+  }
+  type RecipePriceRow = {
+    total: number | string;
+    components_resolved: unknown;
+    missing_count: number;
+    is_ready: boolean;
+  };
+  const recipePricesById: CatalogData['recipePricesById'] = {};
+  for (const recipeId of pinnedRecipeIds) {
+    const { data: pr } = await supabase.rpc('compute_recipe_unit_price', {
+      p_recipe_id: recipeId,
+    });
+    const row = (Array.isArray(pr) ? pr[0] : pr) as RecipePriceRow | null;
+    if (row) {
+      recipePricesById[recipeId] = {
+        total: Number(row.total ?? 0),
+        components_resolved: Array.isArray(row.components_resolved)
+          ? row.components_resolved
+          : [],
+        missing_count: Number(row.missing_count ?? 0),
+        is_ready: !!row.is_ready,
+      };
+    }
   }
 
   const catalogData: CatalogData = {
@@ -458,6 +498,7 @@ export default async function RevisionComputePage({
     supplierPriceSourceById: pinnedSourceById,
     officialOptionsByCatalogId,
     recipesByComposite,
+    recipePricesById,
   };
 
   t.end(`levels=${levels.length} typs=${typologyIds.length} items=${items.length}`);

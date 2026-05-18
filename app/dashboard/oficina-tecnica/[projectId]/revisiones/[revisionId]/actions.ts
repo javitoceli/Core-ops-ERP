@@ -236,6 +236,80 @@ export async function updateSectionVariosPct(
   return { success: true };
 }
 
+// ── updateBudgetItemRecipe (Fase 2.B) ────────────────────────────────────────
+// Cambia el pin de receta de un budget_item compuesto. Validaciones:
+//   · el budget_item debe pertenecer a la org y a la revisión.
+//   · el catalog_item del budget_item debe ser kind='composite'.
+//   · la receta nueva debe pertenecer al mismo compuesto.
+//   · la receta nueva debe estar en state IN ('pendiente','listo').
+// El trigger DB de mig 034 hace estas mismas validaciones como segunda
+// línea de defensa; las repetimos acá para devolver mensaje accionable
+// en vez de error opaco de constraint.
+export async function updateBudgetItemRecipe(
+  projectId: string,
+  revisionId: string,
+  budgetItemId: string,
+  newRecipeId: string,
+) {
+  const supabase = await createServerSupabaseClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: 'No autenticado' };
+  const orgId = await getOrgId(supabase, user.id);
+  if (!orgId) return { error: 'Sin organización' };
+
+  // Cargar budget_item + catalog_item.
+  const { data: bi } = await supabase
+    .from('budget_items')
+    .select('id, catalog_item_id, recipe_id, typology_id')
+    .eq('id', budgetItemId)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (!bi) return { error: 'Ítem no encontrado' };
+  if (!bi.catalog_item_id) {
+    return { error: 'El ítem no apunta al catálogo y no tiene receta para pinear.' };
+  }
+
+  const { data: ci } = await supabase
+    .from('catalog_items')
+    .select('kind')
+    .eq('id', bi.catalog_item_id)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (ci?.kind !== 'composite') {
+    return { error: 'El ítem no es compuesto: no aplica cambio de receta.' };
+  }
+
+  const { data: rec } = await supabase
+    .from('catalog_item_recipes')
+    .select('id, composite_item_id, state')
+    .eq('id', newRecipeId)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (!rec || rec.composite_item_id !== bi.catalog_item_id) {
+    return { error: 'La receta indicada no pertenece a este compuesto.' };
+  }
+  if (!['pendiente', 'listo'].includes(rec.state)) {
+    return { error: 'La receta indicada está en borrador y no se puede usar en cómputo.' };
+  }
+
+  // Fase 2.B — recomputar unit_price con la receta nueva.
+  const { data: pr } = await supabase.rpc('compute_recipe_unit_price', {
+    p_recipe_id: newRecipeId,
+  });
+  const row = (Array.isArray(pr) ? pr[0] : pr) as { total?: number | string } | null;
+  const newUnitPrice = row?.total != null ? Number(row.total) : null;
+
+  const { error } = await supabase
+    .from('budget_items')
+    .update({ recipe_id: newRecipeId, unit_price: newUnitPrice })
+    .eq('id', budgetItemId)
+    .eq('organization_id', orgId);
+  if (error) return { error: error.message };
+
+  revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
+  return { success: true };
+}
+
 // ── removeRevisionComputeSection ─────────────────────────────────────────────
 // Quita una sección de la revisión. Los items con subcategory_key igual a la
 // categoría quedan huérfanos (visibles en _unclassified).
@@ -358,7 +432,7 @@ export async function createBudgetItem(
 
   const quantity_base = parseFloat(formData.get('quantity_base') as string) || 0;
   const unit_price_raw = formData.get('unit_price') as string | null;
-  const unit_price =
+  let unit_price: number | null =
     unit_price_raw == null || unit_price_raw === '' ? null : parseFloat(unit_price_raw);
 
   // ── Fase 2.B: recipe_id como pin explícito (mig 035) ──────────────────
@@ -408,6 +482,17 @@ export async function createBudgetItem(
         resolved_recipe_id = defaultRecipe.id;
       }
     }
+  }
+
+  // Fase 2.B — para composites, unit_price se calcula server-side desde
+  // compute_recipe_unit_price(recipe_id). Cualquier valor manual del form
+  // se ignora: el precio del compuesto NO es editable por OT.
+  if (resolved_recipe_id) {
+    const { data: pr } = await supabase.rpc('compute_recipe_unit_price', {
+      p_recipe_id: resolved_recipe_id,
+    });
+    const row = (Array.isArray(pr) ? pr[0] : pr) as { total?: number | string } | null;
+    unit_price = row?.total != null ? Number(row.total) : null;
   }
 
   const { data: last } = await supabase

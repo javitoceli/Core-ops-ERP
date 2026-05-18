@@ -27,6 +27,8 @@ type Props = {
   onItemRetryCreate: (tempId: string) => void;
   onItemDiscardDraft: (tempId: string) => void;
   onItemDismissError: (itemId: string) => void;
+  /** Fase 2.B — cambio de receta pinneada en un budget_item composite. */
+  onItemRecipeChange?: (itemId: string, recipeId: string) => void;
   onVariosChanged: (sectionId: string, pct: number) => void;
   allRevisionItems?: ManualItemRow[];
 };
@@ -48,6 +50,7 @@ export default function TypologyComputeBlock({
   onItemRetryCreate,
   onItemDiscardDraft,
   onItemDismissError,
+  onItemRecipeChange,
   onVariosChanged,
   allRevisionItems,
 }: Props) {
@@ -152,6 +155,7 @@ export default function TypologyComputeBlock({
                     onItemRetryCreate={onItemRetryCreate}
                     onItemDiscardDraft={onItemDiscardDraft}
                     onItemDismissError={onItemDismissError}
+                    onItemRecipeChange={onItemRecipeChange}
                     onVariosChanged={onVariosChanged}
                     allRevisionItems={allRevisionItems}
                   />
