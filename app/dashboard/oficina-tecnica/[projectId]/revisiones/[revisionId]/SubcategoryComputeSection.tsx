@@ -654,7 +654,7 @@ function RecipeSelectorInline({
 
   // 1 sola receta → texto plano, no interactivo.
   if (recipes.length <= 1) {
-    return <span className="text-xs text-gray-700">{label}</span>;
+    return <span className="text-xs text-gray-700" data-testid="recipe-selector-trigger">{label}</span>;
   }
 
   return (
@@ -669,6 +669,7 @@ function RecipeSelectorInline({
         }}
         className="text-xs text-gray-700 hover:text-gray-900 inline-flex items-center gap-1"
         title={`${recipes.length} composiciones disponibles`}
+        data-testid="recipe-selector-trigger"
       >
         <span className="truncate max-w-[14rem]">{label}</span>
         <span className="text-gray-400">▾</span>
@@ -779,6 +780,7 @@ function CompositeDesignationCell({
         onMouseEnter={scheduleOpen}
         onMouseLeave={cancelClose}
         className="shrink-0 cursor-help"
+        data-testid="composite-icon"
       >
         <Stack2Icon className="w-4 h-4 text-blue-600" />
       </span>
@@ -849,6 +851,7 @@ function CompositeTooltip({
     <div
       className="fixed z-[9999] w-[380px] rounded-md bg-gray-900 text-gray-100 shadow-lg border border-gray-800"
       style={{ top: pos.top, left: pos.left }}
+      data-testid="composite-tooltip"
     >
       <div className="px-3 py-1.5 border-b border-gray-800 text-[10px] uppercase tracking-wider text-gray-400">
         Compuesto · composición {recipeName}
@@ -863,7 +866,7 @@ function CompositeTooltip({
               : String(c.quantity).replace(/0+$/, '').replace(/\.$/, '');
             const brand = c.brand_resolved ?? c.brand_text;
             return (
-              <div key={c.component_id} className="px-3 py-1 flex items-center gap-2 text-[11px]">
+              <div key={c.component_id} className="px-3 py-1 flex items-center gap-2 text-[11px]" data-testid="composite-component-row">
                 <span className="flex-1 truncate text-gray-100">
                   {qty}× {c.designation}
                   {brand && <span className="text-gray-400"> ({brand})</span>}

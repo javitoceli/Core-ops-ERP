@@ -1,11 +1,36 @@
 import { defineConfig, devices } from '@playwright/test';
 import { loadEnvConfig } from '@next/env';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 
 // Cargar .env.local antes de definir la config para que los tests vean
 // TEST_USER_EMAIL / TEST_USER_PASSWORD y otras vars de runtime. Usamos el
 // loader oficial de Next para mantener exactamente la misma precedencia
 // (.env < .env.local < .env.<NODE_ENV>) que el resto de la app.
 loadEnvConfig(process.cwd());
+
+// Capa adicional para credenciales E2E: .env.test.local. Convención
+// "Next/Vite-friendly" para separar credenciales de test de las de dev.
+// Si no existe, se asume que TEST_USER_EMAIL / TEST_USER_PASSWORD ya están
+// en .env.local (los tests que necesitan login se skipean si no hay).
+const testEnvPath = path.resolve(process.cwd(), '.env.test.local');
+if (fs.existsSync(testEnvPath)) {
+  const raw = fs.readFileSync(testEnvPath, 'utf8');
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq < 1) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let value = trimmed.slice(eq + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    // .env.test.local SOBREESCRIBE .env.local para variables TEST_*.
+    process.env[key] = value;
+  }
+}
 
 /**
  * Configuración mínima para smoke tests de performance.
