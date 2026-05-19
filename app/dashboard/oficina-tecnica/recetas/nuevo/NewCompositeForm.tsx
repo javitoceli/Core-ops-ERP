@@ -61,7 +61,7 @@ export default function NewCompositeForm({
           href="/dashboard/oficina-tecnica/recetas"
           className="inline-flex items-center gap-1 text-xs text-gray-400 hover:text-gray-700 mb-4"
         >
-          ← Composiciones y compuestos
+          ← Ítems compuestos
         </Link>
 
         <h1 className="text-lg font-semibold text-gray-900 mb-1">Nuevo compuesto</h1>

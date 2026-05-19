@@ -397,7 +397,7 @@ export default function CompositeEditorClient({
           href="/dashboard/oficina-tecnica/recetas"
           className="inline-flex items-center gap-1 text-xs text-gray-400 hover:text-gray-700 mb-4"
         >
-          ← Composiciones y compuestos
+          ← Ítems compuestos
         </Link>
 
         {/* Header */}
