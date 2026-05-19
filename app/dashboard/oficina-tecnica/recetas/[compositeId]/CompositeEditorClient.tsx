@@ -666,7 +666,7 @@ export default function CompositeEditorClient({
                       <th className="py-1.5 px-2 text-right w-20">Cant.</th>
                       <th className="py-1.5 px-2 w-52">Marca</th>
                       <th className="py-1.5 px-2 w-48">Observación</th>
-                      <th className="py-1.5 px-2 text-right w-28">Precio u.</th>
+                      <th className="py-1.5 px-2 text-right w-28">Subtotal</th>
                       <th className="py-1.5 px-2 w-8" />
                     </tr>
                   </thead>
@@ -686,7 +686,7 @@ export default function CompositeEditorClient({
                             && !!item.family_id
                             && famKind[item.family_id] === 'varios'
                           }
-                          resolvedPrice={resolved?.unit_price_ars ?? null}
+                          resolvedUnitPrice={resolved?.unit_price_ars ?? null}
                           missing={resolved?.missing ?? true}
                           brands={item ? (brandsByItem[item.id] ?? []) : []}
                           unitSym={unitSym}
@@ -1064,7 +1064,7 @@ function ComponentRow({
   component,
   item,
   isManualItem,
-  resolvedPrice,
+  resolvedUnitPrice,
   missing,
   brands,
   unitSym,
@@ -1080,7 +1080,11 @@ function ComponentRow({
   component: ComponentRow & { __draftStatus?: 'saving' | 'failed'; __draftError?: string };
   item: ItemSlim | undefined;
   isManualItem: boolean;
-  resolvedPrice: number | null;
+  /** unit_price del componente resuelto server-side (ARS). El subtotal se
+   * calcula en render = cantidad_local × resolvedUnitPrice, para que la
+   * columna Subtotal escale instantáneamente al cambiar la cantidad sin
+   * esperar el round-trip al server. */
+  resolvedUnitPrice: number | null;
   missing: boolean;
   brands: string[];
   unitSym: Record<string, string>;
@@ -1246,13 +1250,22 @@ function ComponentRow({
         />
       </td>
 
-      {/* Precio */}
+      {/* Subtotal = cantidad_local × unit_price. Vivo: refleja la cantidad
+          que el usuario está tipeando antes de que blur dispare onUpdate. */}
       <td className="py-2 px-2 text-right">
-        {missing ? (
+        {missing || resolvedUnitPrice == null ? (
           <span className="text-amber-700 text-[11px]">Sin precio</span>
-        ) : (
-          <span className="text-gray-900 font-mono text-xs">{fmtArs(resolvedPrice)}</span>
-        )}
+        ) : (() => {
+            const parsed = parseFloat(quantity.replace(',', '.'));
+            const liveQty = Number.isFinite(parsed) && parsed > 0
+              ? parsed
+              : component.quantity;
+            return (
+              <span className="text-gray-900 font-mono text-xs">
+                {fmtArs(resolvedUnitPrice * liveQty)}
+              </span>
+            );
+          })()}
       </td>
 
       {/* Acciones */}
