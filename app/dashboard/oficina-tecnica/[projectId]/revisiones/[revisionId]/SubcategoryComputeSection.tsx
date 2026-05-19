@@ -747,8 +747,9 @@ function fmtArs(n: number | null | undefined): string {
 }
 
 // CompositeDesignationCell: celda de la fila de cómputo que muestra el ícono
-// Stack2 + designación + etiqueta "· compuesto", y dispara el tooltip al
-// hover sobre el ícono. Delay de 100ms para evitar abrir al pasar de paso.
+// Stack2 + designación, y dispara el tooltip al hover sobre el ícono.
+// Delay de 100ms para evitar abrir al pasar de paso. El ícono ya comunica
+// el tipo "compuesto"; no hace falta texto adicional al lado.
 function CompositeDesignationCell({
   designation,
   recipeName,
@@ -782,7 +783,6 @@ function CompositeDesignationCell({
         <Stack2Icon className="w-4 h-4 text-blue-600" />
       </span>
       <span className="truncate">{designation}</span>
-      <span className="shrink-0 text-[11px] font-medium text-blue-600">· compuesto</span>
       <CompositeTooltip
         recipeName={recipeName}
         components={components}
