@@ -650,7 +650,7 @@ function RecipeSelectorInline({
   }, [open, computePos]);
 
   const current = recipes.find((r) => r.id === currentRecipeId) ?? null;
-  const label = current?.name ?? '— sin receta —';
+  const label = current?.name ?? '— sin composición —';
 
   // 1 sola receta → texto plano, no interactivo.
   if (recipes.length <= 1) {
@@ -668,7 +668,7 @@ function RecipeSelectorInline({
           setOpen(true);
         }}
         className="text-xs text-gray-700 hover:text-gray-900 inline-flex items-center gap-1"
-        title={`${recipes.length} recetas disponibles`}
+        title={`${recipes.length} composiciones disponibles`}
       >
         <span className="truncate max-w-[14rem]">{label}</span>
         <span className="text-gray-400">▾</span>
@@ -679,7 +679,7 @@ function RecipeSelectorInline({
           style={{ top: pos.top, left: pos.left, width: pos.width, maxHeight: pos.maxHeight }}
         >
           <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-gray-400 border-b border-gray-100 bg-gray-50">
-            Receta · {recipes.length} disponibles
+            Composición · {recipes.length} disponibles
           </div>
           {recipes.map((r) => {
             const isActive = r.id === currentRecipeId;
@@ -851,7 +851,7 @@ function CompositeTooltip({
       style={{ top: pos.top, left: pos.left }}
     >
       <div className="px-3 py-1.5 border-b border-gray-800 text-[10px] uppercase tracking-wider text-gray-400">
-        Compuesto · receta {recipeName}
+        Compuesto · composición {recipeName}
       </div>
       <div className="max-h-[300px] overflow-y-auto py-1">
         {components.length === 0 ? (

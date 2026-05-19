@@ -110,7 +110,7 @@ export default function RecipesDashboardClient({
 
   useEffect(() => {
     if (noticeRaw === 'enviada') {
-      setNotice('Receta creada y enviada a Compras para cotización de precios.');
+      setNotice('Composición creada y enviada a Compras para cotización de precios.');
       const url = new URL(window.location.href);
       url.searchParams.delete('notice');
       window.history.replaceState({}, '', url.toString());
@@ -254,7 +254,7 @@ export default function RecipesDashboardClient({
         <div className="flex items-start justify-between gap-4 mb-5">
           <div className="flex items-center gap-2">
             <StackIcon className="w-5 h-5 text-blue-600" />
-            <h1 className="text-lg font-semibold text-gray-900">Recetas y Compuestos</h1>
+            <h1 className="text-lg font-semibold text-gray-900">Composiciones y Compuestos</h1>
           </div>
           <Link
             href="/dashboard/oficina-tecnica/recetas/nuevo"
@@ -343,8 +343,8 @@ export default function RecipesDashboardClient({
                           </p>
                           <p className="mt-0.5 text-[11px] text-gray-500 truncate">
                             {c.recipes.length === 1
-                              ? `1 receta · ${c.recipes[0].name} · ${componentsByRecipe[c.recipes[0].id] ?? 0} componentes`
-                              : `${c.recipes.length} recetas · ${c.recipes.map((r) => r.name).join(', ')}`}
+                              ? `1 composición · ${c.recipes[0].name} · ${componentsByRecipe[c.recipes[0].id] ?? 0} componentes`
+                              : `${c.recipes.length} composiciones · ${c.recipes.map((r) => r.name).join(', ')}`}
                           </p>
                         </div>
                         <span

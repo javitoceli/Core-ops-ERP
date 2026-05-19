@@ -61,13 +61,13 @@ export default function NewCompositeForm({
           href="/dashboard/oficina-tecnica/recetas"
           className="inline-flex items-center gap-1 text-xs text-gray-400 hover:text-gray-700 mb-4"
         >
-          ← Recetas y compuestos
+          ← Composiciones y compuestos
         </Link>
 
         <h1 className="text-lg font-semibold text-gray-900 mb-1">Nuevo compuesto</h1>
         <p className="text-xs text-gray-500 mb-6">
           Se crea el ítem como <code className="text-[10px] bg-gray-100 px-1 rounded">kind=composite</code>
-          {' '}con una receta &quot;Default&quot; vacía en estado borrador. Después agregás componentes desde
+          {' '}con una composición &quot;Default&quot; vacía en estado borrador. Después agregás componentes desde
           el editor.
         </p>
 

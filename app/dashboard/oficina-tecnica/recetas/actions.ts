@@ -148,7 +148,7 @@ export async function createRecipe(compositeId: string, name: string) {
     })
     .select('id')
     .single();
-  if (error) return { error: error.code === '23505' ? 'Ya existe una receta con ese nombre' : error.message };
+  if (error) return { error: error.code === '23505' ? 'Ya existe una composición con ese nombre' : error.message };
 
   revalidatePath(`${REVALIDATE_ROOT}/${compositeId}`);
   return { success: true, recipeId: data!.id };
@@ -169,7 +169,7 @@ export async function renameRecipe(recipeId: string, name: string) {
     .eq('organization_id', orgId)
     .select('composite_item_id')
     .single();
-  if (error) return { error: error.code === '23505' ? 'Ya existe una receta con ese nombre' : error.message };
+  if (error) return { error: error.code === '23505' ? 'Ya existe una composición con ese nombre' : error.message };
 
   revalidatePath(`${REVALIDATE_ROOT}/${data!.composite_item_id}`);
   return { success: true };
@@ -187,7 +187,7 @@ export async function setDefaultRecipe(recipeId: string) {
     .eq('id', recipeId)
     .eq('organization_id', orgId)
     .maybeSingle();
-  if (!rec) return { error: 'Receta no encontrada' };
+  if (!rec) return { error: 'Composición no encontrada' };
 
   // Quitar default actual + setear nueva. Dos UPDATEs porque el partial unique
   // se evalúa al final de cada statement (no del trasaction).
@@ -230,7 +230,7 @@ export async function replicateRecipe(sourceRecipeId: string, newName: string) {
     .eq('id', sourceRecipeId)
     .eq('organization_id', orgId)
     .maybeSingle();
-  if (!source) return { error: 'Receta origen no encontrada' };
+  if (!source) return { error: 'Composición origen no encontrada' };
 
   const { data: newRec, error: e1 } = await supabase
     .from('catalog_item_recipes')
@@ -245,7 +245,7 @@ export async function replicateRecipe(sourceRecipeId: string, newName: string) {
   if (e1 || !newRec) {
     return { error: e1?.code === '23505'
       ? 'Ya existe una receta con ese nombre'
-      : (e1?.message ?? 'No se pudo crear la receta') };
+      : (e1?.message ?? 'No se pudo crear la composición') };
   }
 
   const { data: srcComps } = await supabase
@@ -395,7 +395,7 @@ export async function deleteRecipe(recipeId: string) {
     .eq('id', recipeId)
     .eq('organization_id', orgId)
     .maybeSingle();
-  if (!rec) return { error: 'Receta no encontrada' };
+  if (!rec) return { error: 'Composición no encontrada' };
 
   if (rec.is_default) {
     // Verificar que hay otra receta para promover.
@@ -407,7 +407,7 @@ export async function deleteRecipe(recipeId: string) {
       .neq('id', recipeId)
       .limit(1);
     if (!others || others.length === 0) {
-      return { error: 'No se puede borrar la única receta del compuesto. Borrá el compuesto entero o creá otra receta primero.' };
+      return { error: 'No se puede borrar la única composición del compuesto. Borrá el compuesto entero o creá otra composición primero.' };
     }
     // Promover la primera.
     await supabase
@@ -446,7 +446,7 @@ export async function transitionRecipeState(recipeId: string, toState: RecipeSta
     .eq('id', recipeId)
     .eq('organization_id', orgId)
     .maybeSingle();
-  if (!rec) return { error: 'Receta no encontrada' };
+  if (!rec) return { error: 'Composición no encontrada' };
 
   if (toState === 'pendiente') {
     // Requiere al menos un componente.
@@ -455,7 +455,7 @@ export async function transitionRecipeState(recipeId: string, toState: RecipeSta
       .select('id', { count: 'exact', head: true })
       .eq('recipe_id', recipeId);
     if (!count || count === 0) {
-      return { error: 'La receta no tiene componentes; agregá al menos uno antes de enviarla.' };
+      return { error: 'La composición no tiene componentes; agregá al menos uno antes de enviarla.' };
     }
   }
 

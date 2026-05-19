@@ -14,7 +14,7 @@ export default function OtSubNav() {
 
   const tabs = [
     { href: '/dashboard/oficina-tecnica',         label: 'Proyectos' },
-    { href: '/dashboard/oficina-tecnica/recetas', label: 'Recetas' },
+    { href: '/dashboard/oficina-tecnica/recetas', label: 'Composiciones' },
   ];
 
   function isActive(href: string) {

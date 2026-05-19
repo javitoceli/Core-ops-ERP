@@ -266,7 +266,7 @@ export async function updateBudgetItemRecipe(
     .maybeSingle();
   if (!bi) return { error: 'Ítem no encontrado' };
   if (!bi.catalog_item_id) {
-    return { error: 'El ítem no apunta al catálogo y no tiene receta para pinear.' };
+    return { error: 'El ítem no apunta al catálogo y no tiene composición para pinear.' };
   }
 
   const { data: ci } = await supabase
@@ -276,7 +276,7 @@ export async function updateBudgetItemRecipe(
     .eq('organization_id', orgId)
     .maybeSingle();
   if (ci?.kind !== 'composite') {
-    return { error: 'El ítem no es compuesto: no aplica cambio de receta.' };
+    return { error: 'El ítem no es compuesto: no aplica cambio de composición.' };
   }
 
   const { data: rec } = await supabase
@@ -286,10 +286,10 @@ export async function updateBudgetItemRecipe(
     .eq('organization_id', orgId)
     .maybeSingle();
   if (!rec || rec.composite_item_id !== bi.catalog_item_id) {
-    return { error: 'La receta indicada no pertenece a este compuesto.' };
+    return { error: 'La composición indicada no pertenece a este compuesto.' };
   }
   if (!['pendiente', 'listo'].includes(rec.state)) {
-    return { error: 'La receta indicada está en borrador y no se puede usar en cómputo.' };
+    return { error: 'La composición indicada está en borrador y no se puede usar en cómputo.' };
   }
 
   // Fase 2.B — recomputar unit_price con la receta nueva.
@@ -459,10 +459,10 @@ export async function createBudgetItem(
           .eq('organization_id', orgId)
           .maybeSingle();
         if (!pick || pick.composite_item_id !== catalog_item_id) {
-          return { error: 'La receta indicada no pertenece a este compuesto.' };
+          return { error: 'La composición indicada no pertenece a este compuesto.' };
         }
         if (!['pendiente', 'listo'].includes(pick.state)) {
-          return { error: 'La receta indicada está en borrador y no se puede usar en cómputo.' };
+          return { error: 'La composición indicada está en borrador y no se puede usar en cómputo.' };
         }
         resolved_recipe_id = pick.id;
       } else {
@@ -476,7 +476,7 @@ export async function createBudgetItem(
         if (!defaultRecipe) {
           return {
             error:
-              "Este ítem compuesto todavía no tiene recetas publicadas. Terminá de armar al menos una receta en el módulo de Recetas y publicala con 'Crear y solicitar precios'.",
+              "Este ítem compuesto todavía no tiene composiciones publicadas. Terminá de armar al menos una composición en el módulo de Composiciones y publicala con 'Crear y solicitar precios'.",
           };
         }
         resolved_recipe_id = defaultRecipe.id;

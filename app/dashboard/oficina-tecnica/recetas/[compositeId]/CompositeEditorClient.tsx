@@ -399,7 +399,7 @@ export default function CompositeEditorClient({
           href="/dashboard/oficina-tecnica/recetas"
           className="inline-flex items-center gap-1 text-xs text-gray-400 hover:text-gray-700 mb-4"
         >
-          ← Recetas y compuestos
+          ← Composiciones y compuestos
         </Link>
 
         {/* Header */}
@@ -479,21 +479,21 @@ export default function CompositeEditorClient({
 
         {/* Sección recetas */}
         <div className="flex items-center justify-between mb-2">
-          <h2 className="text-sm font-semibold text-gray-900">Recetas del compuesto</h2>
+          <h2 className="text-sm font-semibold text-gray-900">Composiciones del compuesto</h2>
           <button
             type="button"
             onClick={() => setNewRecipeOpen(true)}
             disabled={pending}
             className="text-xs font-medium text-blue-700 hover:text-blue-900 disabled:opacity-40"
           >
-            + Nueva receta
+            + Nueva composición
           </button>
         </div>
 
         {/* Tabs de recetas */}
         {recipes.length === 0 ? (
           <div className="rounded-lg border border-dashed border-gray-200 bg-white py-8 text-center mb-4">
-            <p className="text-xs text-gray-500">Sin recetas. Creá la primera con &quot;+ Nueva receta&quot;.</p>
+            <p className="text-xs text-gray-500">Sin composiciones. Creá la primera con &quot;+ Nueva composición&quot;.</p>
           </div>
         ) : (
           <div className="flex gap-1 mb-3 border-b border-gray-200 overflow-x-auto">
@@ -533,7 +533,7 @@ export default function CompositeEditorClient({
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-3 text-xs text-gray-500">
               <span>
-                Receta <strong className="text-gray-700">{recipeDisplayName(activeRecipe)}</strong>
+                Composición <strong className="text-gray-700">{recipeDisplayName(activeRecipe)}</strong>
                 {' · '}
                 <span className={['inline-block text-[10px] font-medium border rounded px-1.5 py-0.5',
                   STATE_CLASS[activeRecipe.state]].join(' ')}>
@@ -591,8 +591,8 @@ export default function CompositeEditorClient({
                         return { success: true } as const;
                       }
                       setConfirmModal({
-                        title: 'Borrar receta',
-                        message: `¿Seguro que querés borrar la receta "${recipeDisplayName(activeRecipe)}"? Esta acción no se puede deshacer.`,
+                        title: 'Borrar composición',
+                        message: `¿Seguro que querés borrar la composición "${recipeDisplayName(activeRecipe)}"? Esta acción no se puede deshacer.`,
                         confirmLabel: 'Borrar',
                         danger: true,
                         onConfirm: () => runAction(() => deleteRecipe(activeRecipe.id)),
@@ -603,7 +603,7 @@ export default function CompositeEditorClient({
                   disabled={pending}
                   className="text-[11px] text-red-600 hover:text-red-800 disabled:opacity-40"
                 >
-                  Borrar receta
+                  Borrar composición
                 </button>
               )}
             </div>
@@ -614,7 +614,7 @@ export default function CompositeEditorClient({
         {renamingId && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
             <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-sm">
-              <h3 className="text-sm font-semibold text-gray-900 mb-3">Renombrar receta</h3>
+              <h3 className="text-sm font-semibold text-gray-900 mb-3">Renombrar composición</h3>
               <input
                 autoFocus
                 value={renameValue}
@@ -697,7 +697,7 @@ export default function CompositeEditorClient({
                           onUpdate={(patch) => patchComponentOptimistic(cmp.id, patch)}
                           onRemove={() => setConfirmModal({
                             title: 'Eliminar componente',
-                            message: `¿Eliminar "${item?.designation ?? 'este componente'}" de la receta?`,
+                            message: `¿Eliminar "${item?.designation ?? 'este componente'}" de la composición?`,
                             confirmLabel: 'Eliminar',
                             danger: true,
                             onConfirm: () => void removeComponentOptimistic(cmp.id),
@@ -883,7 +883,7 @@ function NewRecipeModal({
   return (
     <ModalOverlay onClickOutside={onCancel}>
       <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-md">
-        <h3 className="text-sm font-semibold text-gray-900 mb-3">Nueva receta</h3>
+        <h3 className="text-sm font-semibold text-gray-900 mb-3">Nueva composición</h3>
 
         <label className="block text-[10px] font-medium uppercase tracking-wider text-gray-400 mb-1">
           Nombre
@@ -910,7 +910,7 @@ function NewRecipeModal({
               className="mt-0.5"
             />
             <span>
-              <span className="font-medium">Crear receta vacía</span>
+              <span className="font-medium">Crear composición vacía</span>
               <span className="block text-[10px] text-gray-400">
                 Sin componentes. Se agregan después manualmente.
               </span>
@@ -922,7 +922,7 @@ function NewRecipeModal({
               'flex items-start gap-2 text-xs',
               canReplicate ? 'cursor-pointer text-gray-700' : 'cursor-not-allowed text-gray-300',
             ].join(' ')}
-            title={canReplicate ? undefined : 'No hay recetas previas para replicar'}
+            title={canReplicate ? undefined : 'No hay composiciones previas para replicar'}
           >
             <input
               type="radio"
@@ -933,9 +933,9 @@ function NewRecipeModal({
               className="mt-0.5"
             />
             <span className="flex-1 min-w-0">
-              <span className="font-medium">Replicar receta existente</span>
+              <span className="font-medium">Replicar composición existente</span>
               <span className="block text-[10px] text-gray-400 mb-1">
-                Copia todos los componentes (cantidad, marca, observación) de la receta origen.
+                Copia todos los componentes (cantidad, marca, observación) de la composición origen.
               </span>
               <select
                 value={sourceId}
@@ -947,7 +947,7 @@ function NewRecipeModal({
                   <option key={r.id} value={r.id}>{r.name}</option>
                 ))}
                 {existingRecipes.length === 0 && (
-                  <option value="">— sin recetas previas —</option>
+                  <option value="">— sin composiciones previas —</option>
                 )}
               </select>
             </span>
@@ -1005,14 +1005,14 @@ function RecipeUsageBlockedModal({
     <ModalOverlay onClickOutside={onClose}>
       <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-lg">
         <h3 className="text-sm font-semibold text-gray-900 mb-2">
-          No se puede borrar esta receta
+          No se puede borrar esta composición
         </h3>
         <p className="text-xs text-gray-600 mb-3">
-          La receta <strong>{state.recipeName}</strong> está siendo usada en{' '}
+          La composición <strong>{state.recipeName}</strong> está siendo usada en{' '}
           <strong>{totalItems}</strong> ítem{totalItems === 1 ? '' : 's'} de{' '}
           <strong>{revCount}</strong> revisión{revCount === 1 ? '' : 'es'}. Para
           borrarla, primero hay que desvincular esos ítems (cambiándolos a otra
-          receta) o esperar a que las revisiones cierren.
+          composición) o esperar a que las revisiones cierren.
         </p>
         <div className="mb-3">
           <p className="text-[10px] font-medium uppercase tracking-wider text-gray-400 mb-1.5">
