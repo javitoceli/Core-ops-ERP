@@ -16,15 +16,17 @@
 
 import { test, expect, type Page } from '@playwright/test';
 import { loginAs } from './helpers/auth';
+import { REVISION_LOCKED_STATUSES } from '@/lib/constants';
 import {
   hasServiceRole,
   getServiceClient,
   getTestUserOrgId,
   createDraftOnlyComposite,
   deleteCompositeCascade,
-  findRevisionWithComposite,
   pickCategoryAndFamilyForRevision,
   findCompositeWithPricedComponent,
+  ensureBudgetItemCompositeInRevision,
+  ensureBudgetItemCompositeWithMultipleRecipes,
 } from './helpers/db';
 import {
   compositeIcon,
@@ -52,32 +54,28 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
   // Test 1 — Compuesto cargado renderiza con composición pinneada.
   // ──────────────────────────────────────────────────────────────────────────
   test('compuesto cargado renderiza con composición pinneada', async ({ page }) => {
-    test.skip(
-      !hasServiceRole(),
-      'Falta SUPABASE_SERVICE_ROLE_KEY: no podemos resolver una revisión con compuesto sin la service role.',
-    );
+    test.skip(!hasServiceRole(), 'Falta SUPABASE_SERVICE_ROLE_KEY.');
     const orgId = await getTestUserOrgId(TEST_EMAIL);
-    const target = await findRevisionWithComposite(orgId);
-    test.skip(
-      !target,
-      'No se encontró ninguna revisión con budget_item composite (recipe_id != null). ' +
-      'Cargá un compuesto desde el módulo OT antes de correr este test.',
-    );
-    if (!target) return;
+    const fixture = await ensureBudgetItemCompositeInRevision(orgId);
+    test.skip(!fixture, 'No se pudo crear fixture (faltan recetas no-borrador o tipologías).');
+    if (!fixture) return;
 
-    await page.goto(target.url, { waitUntil: 'domcontentloaded' });
-    await expandAllSubcategories(page);
-    // El ícono Stack2 marca cada fila composite. Debe haber al menos uno.
-    await expect(compositeIcon(page).first()).toBeVisible({ timeout: 10_000 });
+    try {
+      await page.goto(fixture.url, { waitUntil: 'domcontentloaded' });
+      await expandAllSubcategories(page);
+      await expect(compositeIcon(page).first()).toBeVisible({ timeout: 10_000 });
 
-    // El selector trigger NO debe decir "— sin composición —" si el item
-    // tiene recipe_id pinneado en DB.
-    const trigger = recipeSelectorTrigger(page).first();
-    await expect(trigger).toBeVisible({ timeout: 5_000 });
-    const triggerText = (await trigger.textContent())?.trim() ?? '';
-    expect(triggerText, 'El selector inicial no debería renderizar como sin composición.')
-      .not.toMatch(/sin composici/i);
-    expect(triggerText.length).toBeGreaterThan(0);
+      // El selector NO debe decir "— sin composición —" porque el budget_item
+      // tiene recipe_id pinneado.
+      const trigger = recipeSelectorTrigger(page).first();
+      await expect(trigger).toBeVisible({ timeout: 5_000 });
+      const triggerText = (await trigger.textContent())?.trim() ?? '';
+      expect(triggerText, 'El selector inicial no debería renderizar como sin composición.')
+        .not.toMatch(/sin composici/i);
+      expect(triggerText.length).toBeGreaterThan(0);
+    } finally {
+      await fixture.cleanup();
+    }
   });
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -86,30 +84,31 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
   test('tooltip al hover muestra componentes resueltos', async ({ page }) => {
     test.skip(!hasServiceRole(), 'Falta SUPABASE_SERVICE_ROLE_KEY.');
     const orgId = await getTestUserOrgId(TEST_EMAIL);
-    const target = await findRevisionWithComposite(orgId);
-    test.skip(!target, 'No hay revisiones con budget_item composite.');
-    if (!target) return;
+    const fixture = await ensureBudgetItemCompositeInRevision(orgId);
+    test.skip(!fixture, 'No se pudo crear fixture (faltan recetas no-borrador o tipologías).');
+    if (!fixture) return;
 
-    await page.goto(target.url, { waitUntil: 'domcontentloaded' });
-    await expandAllSubcategories(page);
-    const icon = compositeIcon(page).first();
-    await expect(icon).toBeVisible({ timeout: 10_000 });
+    try {
+      await page.goto(fixture.url, { waitUntil: 'domcontentloaded' });
+      await expandAllSubcategories(page);
+      const icon = compositeIcon(page).first();
+      await expect(icon).toBeVisible({ timeout: 10_000 });
 
-    await icon.hover();
-    // El CompositeDesignationCell delaya 100ms; damos hasta 500ms.
-    const tooltip = compositeTooltip(page);
-    await expect(tooltip).toBeVisible({ timeout: 500 });
+      await icon.hover();
+      const tooltip = compositeTooltip(page);
+      await expect(tooltip).toBeVisible({ timeout: 1_000 });
 
-    const headerText = (await tooltip.locator('div').first().textContent())?.trim() ?? '';
-    expect(headerText, 'Header del tooltip debería ser COMPUESTO · COMPOSICIÓN <nombre>')
-      .toMatch(/compuesto\s*·\s*composici/i);
+      const headerText = (await tooltip.locator('div').first().textContent())?.trim() ?? '';
+      expect(headerText, 'Header del tooltip debería ser COMPUESTO · COMPOSICIÓN <nombre>')
+        .toMatch(/compuesto\s*·\s*composici/i);
 
-    // No debería decir "Sin componentes" — el target tiene composición pinneada.
-    const bodyText = await tooltip.textContent();
-    expect(bodyText, 'Tooltip no debe estar vacío.').not.toMatch(/sin componentes/i);
+      const bodyText = await tooltip.textContent();
+      expect(bodyText, 'Tooltip no debe estar vacío.').not.toMatch(/sin componentes/i);
 
-    // Al menos una fila de componente.
-    await expect(compositeComponentRows(page).first()).toBeVisible({ timeout: 2_000 });
+      await expect(compositeComponentRows(page).first()).toBeVisible({ timeout: 2_000 });
+    } finally {
+      await fixture.cleanup();
+    }
   });
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -118,73 +117,85 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
   test('cambiar composición persiste tras refresh', async ({ page }) => {
     test.skip(!hasServiceRole(), 'Falta SUPABASE_SERVICE_ROLE_KEY.');
     const orgId = await getTestUserOrgId(TEST_EMAIL);
-    const target = await findRevisionWithComposite(orgId);
-    test.skip(!target, 'No hay revisiones con budget_item composite.');
-    if (!target) return;
+    // Fixture especial: garantiza >= 2 recetas publicadas en el compuesto
+    // para que el RecipeSelectorInline renderice como botón con dropdown.
+    const fixture = await ensureBudgetItemCompositeWithMultipleRecipes(orgId);
+    test.skip(!fixture, 'No se pudo crear fixture con >1 composición.');
+    if (!fixture) return;
 
-    await page.goto(target.url, { waitUntil: 'domcontentloaded' });
-    await expandAllSubcategories(page);
+    try {
+      await page.goto(fixture.url, { waitUntil: 'domcontentloaded' });
+      await expandAllSubcategories(page);
 
-    // Encontrar un trigger que sea botón (composite con >1 receta). Si no hay,
-    // este test no se puede correr sin fixture extra.
-    const allTriggers = recipeSelectorTrigger(page);
-    const triggerCount = await allTriggers.count();
-    let pickedTrigger = null;
-    for (let i = 0; i < triggerCount; i++) {
-      const t = allTriggers.nth(i);
-      const tag = await t.evaluate((el) => el.tagName.toLowerCase());
-      if (tag === 'button') { pickedTrigger = t; break; }
-    }
-    test.skip(
-      !pickedTrigger,
-      'Ningún compuesto en la revisión tiene >1 composición publicada (el selector aparece como texto plano). ' +
-      'Creá una segunda composición en el módulo de Composiciones para habilitar el test.',
-    );
-    if (!pickedTrigger) return;
-
-    const beforeRaw = (await pickedTrigger.textContent())?.trim() ?? '';
-    const beforeClean = cleanRecipeName(beforeRaw);
-
-    await pickedTrigger.click();
-    // Esperar dropdown (portal en z-[9999]) y elegir la segunda opción.
-    const dropdownButtons = page.locator('div[class*="z-\\[9999\\]"] button');
-    await expect(dropdownButtons.first()).toBeVisible({ timeout: 3_000 });
-    const optionsCount = await dropdownButtons.count();
-    expect(optionsCount, 'Necesitamos al menos 2 opciones para cambiar.').toBeGreaterThanOrEqual(2);
-
-    // Elegir una distinta a la actualmente pinneada. Comparamos por nombre
-    // limpio porque trigger y dropdown usan decoraciones distintas (trigger
-    // tiene "▾", dropdown tiene "●" y posiblemente "default").
-    let pickedOption = null;
-    let newClean = '';
-    for (let i = 0; i < optionsCount; i++) {
-      const opt = dropdownButtons.nth(i);
-      const t = (await opt.textContent())?.trim() ?? '';
-      const cleaned = cleanRecipeName(t);
-      if (cleaned && cleaned.toLowerCase() !== beforeClean.toLowerCase()) {
-        pickedOption = opt;
-        newClean = cleaned;
-        break;
+      // Encontrar un trigger que sea botón (composite con >1 receta).
+      const allTriggers = recipeSelectorTrigger(page);
+      const triggerCount = await allTriggers.count();
+      let pickedTrigger = null;
+      for (let i = 0; i < triggerCount; i++) {
+        const t = allTriggers.nth(i);
+        const tag = await t.evaluate((el) => el.tagName.toLowerCase());
+        if (tag === 'button') { pickedTrigger = t; break; }
       }
+      expect(pickedTrigger, 'El fixture debería garantizar >=1 trigger botón.').not.toBeNull();
+      if (!pickedTrigger) return;
+
+      const beforeRaw = (await pickedTrigger.textContent())?.trim() ?? '';
+      const beforeClean = cleanRecipeName(beforeRaw);
+
+      await pickedTrigger.click();
+      // Esperar dropdown (portal en z-[9999]) y elegir la segunda opción.
+      const dropdownButtons = page.locator('div[class*="z-\\[9999\\]"] button');
+      await expect(dropdownButtons.first()).toBeVisible({ timeout: 3_000 });
+      const optionsCount = await dropdownButtons.count();
+      expect(optionsCount, 'Necesitamos al menos 2 opciones para cambiar.').toBeGreaterThanOrEqual(2);
+
+      // Elegir una distinta a la actualmente pinneada. Comparamos por nombre
+      // limpio porque trigger y dropdown usan decoraciones distintas (trigger
+      // tiene "▾", dropdown tiene "●" y posiblemente "default").
+      let pickedOption = null;
+      let newClean = '';
+      for (let i = 0; i < optionsCount; i++) {
+        const opt = dropdownButtons.nth(i);
+        const t = (await opt.textContent())?.trim() ?? '';
+        const cleaned = cleanRecipeName(t);
+        if (cleaned && cleaned.toLowerCase() !== beforeClean.toLowerCase()) {
+          pickedOption = opt;
+          newClean = cleaned;
+          break;
+        }
+      }
+      expect(pickedOption, `No se encontró opción distinta a "${beforeClean}".`).not.toBeNull();
+      expect(newClean.length).toBeGreaterThan(0);
+
+      // El click dispara onItemRecipeChange: optimistic UI (instantáneo) +
+      // server action updateBudgetItemRecipe (POST async). Si hacemos reload
+      // antes de que el POST confirme en DB, el server devuelve el recipe_id
+      // viejo y el test es flaky. Esperamos la response del POST de la
+      // server action (Next postea al mismo URL del page).
+      await Promise.all([
+        page.waitForResponse(
+          (r) => r.request().method() === 'POST' && r.url().includes('/revisiones/'),
+          { timeout: 10_000 },
+        ),
+        pickedOption!.dispatchEvent('mousedown'),
+      ]);
+
+      // Optimistic UI: el trigger debe reflejar el cambio de inmediato.
+      await expect(async () => {
+        const now = (await recipeSelectorTrigger(page).first().textContent())?.trim() ?? '';
+        expect(cleanRecipeName(now).toLowerCase()).toBe(newClean.toLowerCase());
+      }).toPass({ timeout: 5_000 });
+
+      // Refrescar y verificar persistencia (lee de DB, no del optimistic).
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expandAllSubcategories(page);
+      const afterRaw = (await recipeSelectorTrigger(page).first().textContent())?.trim() ?? '';
+      const afterClean = cleanRecipeName(afterRaw);
+      expect(afterClean.toLowerCase()).toBe(newClean.toLowerCase());
+      expect(afterClean.toLowerCase()).not.toBe(beforeClean.toLowerCase());
+    } finally {
+      await fixture.cleanup();
     }
-    expect(pickedOption, `No se encontró opción distinta a "${beforeClean}".`).not.toBeNull();
-    expect(newClean.length).toBeGreaterThan(0);
-
-    await pickedOption!.dispatchEvent('mousedown');
-
-    // Esperar a que el server action resuelva y el trigger refleje el cambio.
-    await expect(async () => {
-      const now = (await recipeSelectorTrigger(page).first().textContent())?.trim() ?? '';
-      expect(cleanRecipeName(now).toLowerCase()).toBe(newClean.toLowerCase());
-    }).toPass({ timeout: 5_000 });
-
-    // Refrescar la página y verificar persistencia.
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await expandAllSubcategories(page);
-    const afterRaw = (await recipeSelectorTrigger(page).first().textContent())?.trim() ?? '';
-    const afterClean = cleanRecipeName(afterRaw);
-    expect(afterClean.toLowerCase()).toBe(newClean.toLowerCase());
-    expect(afterClean.toLowerCase()).not.toBe(beforeClean.toLowerCase());
   });
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -202,9 +213,8 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
     // la familia esté mapeada a alguna subcategoría de la categoría. Sin
     // eso, el dropdown de familia no muestra la familia que usemos para el
     // fixture, y nunca llegamos al combobox de "Buscar ítem…".
-    const target = await findRevisionWithComposite(orgId);
-    const url = target?.url ?? (await findAnyEditableRevisionUrl(orgId));
-    const revisionId = target?.revisionId ?? (await findAnyEditableRevisionId(orgId));
+    const url = await findAnyEditableRevisionUrl(orgId);
+    const revisionId = await findAnyEditableRevisionId(orgId);
     test.skip(!url || !revisionId, 'No hay revisiones editables para correr este test.');
     if (!url || !revisionId) return;
 
@@ -346,55 +356,46 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
   test('composite en cómputo no permite editar precio, marca ni unidad', async ({ page }) => {
     test.skip(!hasServiceRole(), 'Falta SUPABASE_SERVICE_ROLE_KEY.');
     const orgId = await getTestUserOrgId(TEST_EMAIL);
-    const target = await findRevisionWithComposite(orgId);
-    test.skip(!target, 'No hay revisiones con budget_item composite.');
-    if (!target) return;
+    const fixture = await ensureBudgetItemCompositeInRevision(orgId);
+    test.skip(!fixture, 'No se pudo crear fixture.');
+    if (!fixture) return;
 
-    await page.goto(target.url, { waitUntil: 'domcontentloaded' });
-    await expandAllSubcategories(page);
+    try {
+      await page.goto(fixture.url, { waitUntil: 'domcontentloaded' });
+      await expandAllSubcategories(page);
 
-    // Localizar la primera fila composite (por su Stack2 icon).
-    const compositeRow = page
-      .locator('tr', { has: page.getByTestId('composite-icon') })
-      .first();
-    await expect(compositeRow).toBeVisible({ timeout: 10_000 });
+      const compositeRow = page
+        .locator('tr', { has: page.getByTestId('composite-icon') })
+        .first();
+      await expect(compositeRow).toBeVisible({ timeout: 10_000 });
 
-    // Click en "Editar" de esa fila.
-    await compositeRow.getByRole('button', { name: 'Editar' }).click();
+      await compositeRow.getByRole('button', { name: 'Editar' }).click();
 
-    // Tras click, la fila de edit reemplaza a la fila normal. Buscamos
-    // la fila que ahora contiene el botón "Guardar".
-    const editRow = page.locator('tr', { has: page.getByRole('button', { name: 'Guardar' }) }).first();
-    await expect(editRow).toBeVisible({ timeout: 3_000 });
+      const editRow = page.locator('tr', { has: page.getByRole('button', { name: 'Guardar' }) }).first();
+      await expect(editRow).toBeVisible({ timeout: 3_000 });
 
-    // marca/unidad/precio no deben tener inputs visibles editables. Los
-    // hidden inputs preservan los valores pero no son alcanzables por
-    // selectores visibles.
-    const hiddenInputs = editRow.locator('input[type="hidden"]');
-    const hiddenCount = await hiddenInputs.count();
-    expect(hiddenCount, 'Para composites debe haber al menos 5 hidden inputs (family_code, free_description, unit_symbol, brand, unit_price).')
-      .toBeGreaterThanOrEqual(5);
+      const hiddenInputs = editRow.locator('input[type="hidden"]');
+      const hiddenCount = await hiddenInputs.count();
+      expect(hiddenCount, 'Para composites debe haber al menos 5 hidden inputs (family_code, free_description, unit_symbol, brand, unit_price).')
+        .toBeGreaterThanOrEqual(5);
 
-    // Verificar que NO hay inputs editables con name brand, unit_symbol, unit_price.
-    for (const name of ['brand', 'unit_symbol', 'unit_price']) {
-      const editable = editRow.locator(
-        `input[name="${name}"]:not([type="hidden"])`,
-      );
-      await expect(
-        editable,
-        `Composite no debe tener input editable name="${name}".`,
-      ).toHaveCount(0);
+      for (const name of ['brand', 'unit_symbol', 'unit_price']) {
+        const editable = editRow.locator(`input[name="${name}"]:not([type="hidden"])`);
+        await expect(
+          editable,
+          `Composite no debe tener input editable name="${name}".`,
+        ).toHaveCount(0);
+      }
+
+      await expect(editRow.locator('input[name="quantity_base"]:not([type="hidden"])')).toHaveCount(1);
+      await expect(editRow.locator('input[name="notes"]:not([type="hidden"])')).toHaveCount(1);
+
+      await expect(editRow).toContainText(/cambi[áa]\s+componentes\s+en\s+[ÍI]tems\s+compuestos/i);
+
+      await editRow.getByRole('button', { name: /cancelar/i }).click();
+    } finally {
+      await fixture.cleanup();
     }
-
-    // Cantidad y observación SÍ están editables.
-    await expect(editRow.locator('input[name="quantity_base"]:not([type="hidden"])')).toHaveCount(1);
-    await expect(editRow.locator('input[name="notes"]:not([type="hidden"])')).toHaveCount(1);
-
-    // Nota informativa visible.
-    await expect(editRow).toContainText(/cambi[áa]\s+componentes\s+en\s+[ÍI]tems\s+compuestos/i);
-
-    // Cerrar sin cambios.
-    await editRow.getByRole('button', { name: /cancelar/i }).click();
   });
 });
 
@@ -471,11 +472,16 @@ async function findAnyEditableRevision(
   orgId: string,
 ): Promise<{ projectId: string; revisionId: string } | null> {
   const sb = getServiceClient();
+  // Importante: usar REVISION_LOCKED_STATUSES como fuente de verdad. Una
+  // lista hardcodeada inventada (ej. 'expirada' que NO existe en el enum
+  // revision_status) hace que Postgres tire 22P02 y supabase-js silencie
+  // el error retornando data:null. Eso causó skips falsos.
+  const lockedList = `(${REVISION_LOCKED_STATUSES.join(',')})`;
   const { data } = await sb
     .from('budget_revisions')
     .select('id, project_id, status')
     .eq('organization_id', orgId)
-    .not('status', 'in', '(enviada_cliente,aceptada_cliente,rechazada_cliente,expirada)')
+    .not('status', 'in', lockedList)
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();

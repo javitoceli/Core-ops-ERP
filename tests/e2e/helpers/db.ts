@@ -6,6 +6,7 @@
 // error explícito y el spec que las invoca puede skipearse.
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { REVISION_LOCKED_STATUSES } from '@/lib/constants';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? '';
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY ?? '';
@@ -213,9 +214,10 @@ export async function findRevisionWithComposite(orgId: string): Promise<{
     const proj = pickFirst(rev?.projects) as { id?: string; name?: string } | undefined;
 
     if (!rev?.id || !rev?.project_id) continue;
-    // Excluir revisiones bloqueadas (status que no permite editar).
-    const lockedStatuses = ['enviada_cliente', 'aceptada_cliente', 'rechazada_cliente', 'expirada'];
-    if (rev.status && lockedStatuses.includes(rev.status)) continue;
+    // Excluir revisiones bloqueadas. La constante REVISION_LOCKED_STATUSES
+    // es la fuente de verdad (mig 015 + legacy). Antes había una lista
+    // hardcodeada con 'expirada' que no existe en el enum.
+    if (rev.status && (REVISION_LOCKED_STATUSES as readonly string[]).includes(rev.status)) continue;
     // Verificar que el catalog_item efectivamente sea composite.
     if (!raw.catalog_item_id) continue;
     const { data: ci } = await sb
@@ -239,6 +241,202 @@ export async function findRevisionWithComposite(orgId: string): Promise<{
 function pickFirst<T>(v: T | T[] | null | undefined): T | undefined {
   if (Array.isArray(v)) return v[0];
   return v ?? undefined;
+}
+
+// Crea un budget_item composite EN una revisión editable y devuelve el
+// contexto + un cleanup. Robustece los tests que necesitan "un composite
+// pinneado en una revisión" sin depender de que el usuario haya cargado
+// uno manualmente desde la UI.
+//
+// Estrategia:
+//   1. Encontrar una receta no-borrador (cualquier composite usable).
+//   2. Encontrar una revisión editable (status no en REVISION_LOCKED_STATUSES).
+//   3. Encontrar una tipología en esa revisión.
+//   4. Insertar budget_item con catalog_item_id + recipe_id + subcategory_id.
+//   5. Retornar context + cleanup que borra solo el budget_item creado.
+export async function ensureBudgetItemCompositeInRevision(orgId: string): Promise<{
+  budgetItemId: string;
+  projectId: string;
+  revisionId: string;
+  url: string;
+  designation: string;
+  cleanup: () => Promise<void>;
+} | null> {
+  const sb = getServiceClient();
+
+  // 1. Receta no-borrador.
+  const { data: recipes } = await sb
+    .from('catalog_item_recipes')
+    .select('id, composite_item_id, state')
+    .eq('organization_id', orgId)
+    .in('state', ['pendiente', 'listo'])
+    .limit(1);
+  const recipe = (recipes ?? [])[0] as
+    | { id: string; composite_item_id: string }
+    | undefined;
+  if (!recipe) return null;
+
+  // 2. Composite metadata para el budget_item.
+  const { data: ci } = await sb
+    .from('catalog_items')
+    .select('id, designation, subcategory_id, category_id, unit_id')
+    .eq('id', recipe.composite_item_id)
+    .maybeSingle();
+  if (!ci) return null;
+
+  let unitSymbol = 'uni';
+  if (ci.unit_id) {
+    const { data: u } = await sb
+      .from('catalog_units')
+      .select('symbol')
+      .eq('id', ci.unit_id)
+      .maybeSingle();
+    if (u?.symbol) unitSymbol = u.symbol as string;
+  }
+
+  // 3. Precio resuelto de la receta (para que budget_items.unit_price quede
+  //    coherente con la composición).
+  const { data: pr } = await sb.rpc('compute_recipe_unit_price', { p_recipe_id: recipe.id });
+  const prRow = (Array.isArray(pr) ? pr[0] : pr) as { total?: number | string } | null;
+  const unitPrice = Number(prRow?.total ?? 0);
+
+  // 4. Revisión editable que tenga una compute_section para la CATEGORÍA del
+  //    composite. Esto es clave: el cómputo agrupa items por
+  //    `budget_items.subcategory_key`, que post ADR-016 vale el
+  //    `catalog_category_id` de la sección. Si la revisión no tiene sección
+  //    para la categoría del composite, el item no se renderiza.
+  const lockedList = `(${REVISION_LOCKED_STATUSES.join(',')})`;
+  const { data: revs } = await sb
+    .from('budget_revisions')
+    .select('id, project_id, status')
+    .eq('organization_id', orgId)
+    .not('status', 'in', lockedList)
+    .order('created_at', { ascending: false })
+    .limit(20);
+  if (!revs || revs.length === 0) return null;
+
+  let chosen: { id: string; project_id: string } | null = null;
+  for (const r of revs as Array<{ id: string; project_id: string }>) {
+    const { data: sect } = await sb
+      .from('budget_revision_compute_sections')
+      .select('id')
+      .eq('revision_id', r.id)
+      .eq('catalog_category_id', ci.category_id)
+      .limit(1)
+      .maybeSingle();
+    if (sect) { chosen = r; break; }
+  }
+  if (!chosen) return null;
+
+  const { data: lvl } = await sb
+    .from('budget_levels')
+    .select('id')
+    .eq('revision_id', chosen.id)
+    .limit(1)
+    .maybeSingle();
+  if (!lvl) return null;
+
+  const { data: typ } = await sb
+    .from('budget_typologies')
+    .select('id')
+    .eq('level_id', lvl.id)
+    .limit(1)
+    .maybeSingle();
+  if (!typ) return null;
+
+  // 5. Insert budget_item.
+  //    - subcategory_id satisface el constraint budget_items_subcat_classification.
+  //    - subcategory_key = category_id del composite: es la KEY por la que
+  //      el cómputo agrupa items a su sección (ADR-016).
+  const { data: bi, error } = await sb
+    .from('budget_items')
+    .insert({
+      organization_id: orgId,
+      typology_id: typ.id,
+      subcategory_id: ci.subcategory_id,
+      subcategory_key: ci.category_id,
+      catalog_item_id: ci.id,
+      recipe_id: recipe.id,
+      free_description: ci.designation,
+      unit_symbol: unitSymbol,
+      quantity_base: 1,
+      unit_price: unitPrice,
+      display_order: 9999,
+    })
+    .select('id')
+    .single();
+  if (error || !bi) {
+    throw error ?? new Error('No se pudo insertar budget_item de fixture');
+  }
+
+  return {
+    budgetItemId: bi.id as string,
+    projectId: chosen.project_id as string,
+    revisionId: chosen.id as string,
+    url: `/dashboard/oficina-tecnica/${chosen.project_id}/revisiones/${chosen.id}`,
+    designation: ci.designation as string,
+    cleanup: async () => {
+      await sb.from('budget_items').delete().eq('id', bi.id);
+    },
+  };
+}
+
+// Crea un budget_item composite + asegura que el compuesto tenga >= 2
+// recetas no-borrador (necesario para Test 3 — selector con >1 opción).
+// Si solo hay 1 receta, crea una segunda en pendiente. Devuelve cleanup
+// que borra el budget_item y la receta extra creada (preserva las que
+// ya existían).
+export async function ensureBudgetItemCompositeWithMultipleRecipes(
+  orgId: string,
+): Promise<(Awaited<ReturnType<typeof ensureBudgetItemCompositeInRevision>> & {
+  extraRecipeId: string | null;
+}) | null> {
+  const base = await ensureBudgetItemCompositeInRevision(orgId);
+  if (!base) return null;
+
+  const sb = getServiceClient();
+  // ¿Cuántas recetas no-borrador tiene el composite del base?
+  const { data: bi } = await sb
+    .from('budget_items')
+    .select('catalog_item_id')
+    .eq('id', base.budgetItemId)
+    .maybeSingle();
+  const compositeId = bi?.catalog_item_id as string | undefined;
+  if (!compositeId) return null;
+
+  const { data: existing } = await sb
+    .from('catalog_item_recipes')
+    .select('id, state, name')
+    .eq('composite_item_id', compositeId)
+    .in('state', ['pendiente', 'listo']);
+
+  let extraRecipeId: string | null = null;
+  if ((existing?.length ?? 0) < 2) {
+    const { data: newRec, error } = await sb
+      .from('catalog_item_recipes')
+      .insert({
+        organization_id: orgId,
+        composite_item_id: compositeId,
+        name: `E2E extra ${Date.now()}`,
+        state: 'pendiente',
+      })
+      .select('id')
+      .single();
+    if (error || !newRec) throw error ?? new Error('No se pudo crear receta extra');
+    extraRecipeId = newRec.id as string;
+  }
+
+  const originalCleanup = base.cleanup;
+  return {
+    ...base,
+    extraRecipeId,
+    cleanup: async () => {
+      await originalCleanup();
+      if (extraRecipeId) {
+        await sb.from('catalog_item_recipes').delete().eq('id', extraRecipeId);
+      }
+    },
+  };
 }
 
 // Busca un compuesto que tenga al menos una receta no-borrador y al menos un
