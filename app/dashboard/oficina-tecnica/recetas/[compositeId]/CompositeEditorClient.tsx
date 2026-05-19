@@ -12,7 +12,7 @@ import {
   setDefaultRecipe,
   deleteRecipe,
   getRecipeUsage,
-  transitionRecipeState,
+  publishCompositionForPricing,
   updateComponent,
   removeComponent,
 } from '../actions';
@@ -733,13 +733,17 @@ export default function CompositeEditorClient({
                 type="button"
                 onClick={() => {
                   startTransition(async () => {
-                    const res = await transitionRecipeState(activeRecipe.id, 'pendiente');
+                    const res = await publishCompositionForPricing(activeRecipe.id);
                     if ('error' in res && res.error) {
                       setHeaderError(res.error);
                       return;
                     }
                     setHeaderError(null);
-                    router.push('/dashboard/oficina-tecnica/recetas?notice=enviada');
+                    // Banner distinto según haya o no solicitud creada.
+                    const notice = ('requested' in res && res.requested)
+                      ? 'enviada'        // creó solicitud de precios a Compras
+                      : 'publicada';     // todo oficial → publicada sin solicitud
+                    router.push(`/dashboard/oficina-tecnica/recetas?notice=${notice}`);
                   });
                 }}
                 disabled={pending || activeComponents.length === 0}

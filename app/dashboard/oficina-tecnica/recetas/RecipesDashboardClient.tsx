@@ -109,8 +109,13 @@ export default function RecipesDashboardClient({
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    if (noticeRaw === 'enviada') {
-      setNotice('Composición creada y enviada a Compras para cotización de precios.');
+    const msg = noticeRaw === 'enviada'
+      ? 'Composición creada y enviada a Compras para cotización de precios.'
+      : noticeRaw === 'publicada'
+        ? 'Composición publicada: todos los componentes ya tienen precio oficial.'
+        : null;
+    if (msg) {
+      setNotice(msg);
       const url = new URL(window.location.href);
       url.searchParams.delete('notice');
       window.history.replaceState({}, '', url.toString());

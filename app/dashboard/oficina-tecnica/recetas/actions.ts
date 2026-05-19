@@ -477,6 +477,225 @@ export async function transitionRecipeState(recipeId: string, toState: RecipeSta
   return { success: true };
 }
 
+// ── publishCompositionForPricing (Fase 2.C) ─────────────────────────────────
+// Reemplaza al simple transitionRecipeState('pendiente') detrás del botón
+// "Crear y solicitar precios" del editor de composiciones.
+//
+// Flujo:
+//   1. Valida que la composición tenga componentes y la pasa a 'pendiente'.
+//   2. recompute_recipe_state (puede subirla a 'listo' si ya hay precios).
+//   3. compute_recipe_unit_price para saber qué componentes NO tienen oficial.
+//   4. Si is_ready (todos oficial) → publicada, NO se crea solicitud.
+//   5. Idempotencia: si ya hay una solicitud de composición abierta para esta
+//      receta, no se crea otra.
+//   6. Crea price_review_request (request_type='composition') + un
+//      price_request_item por cada componente con price_state != 'oficial'.
+//
+// Devuelve un resultado discriminado para que la UI muestre el mensaje justo:
+//   { success, published, requested, message }
+type ComponentResolvedJson = {
+  component_item_id: string;
+  designation: string;
+  brand_locked: boolean;
+  brand_text: string | null;
+  supplier_locked: boolean;
+  supplier_id: string | null;
+  unit_price_ars: number | null;
+  price_state: 'oficial' | 'manual' | 'proyectado' | 'sugerido' | 'sin_precio';
+};
+
+export async function publishCompositionForPricing(recipeId: string, note?: string) {
+  const auth = await getAuth();
+  if ('error' in auth) return auth;
+  const { supabase, user, orgId } = auth;
+
+  // 1. Cargar receta + validar componentes.
+  const { data: rec } = await supabase
+    .from('catalog_item_recipes')
+    .select('id, composite_item_id, state')
+    .eq('id', recipeId)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (!rec) return { error: 'Composición no encontrada' };
+
+  const { count: compCount } = await supabase
+    .from('catalog_item_components')
+    .select('id', { count: 'exact', head: true })
+    .eq('recipe_id', recipeId);
+  if (!compCount || compCount === 0) {
+    return { error: 'La composición no tiene componentes; agregá al menos uno antes de publicarla.' };
+  }
+
+  // 2. Pasar a pendiente + recompute (puede subir a listo si ya hay precios).
+  if (rec.state === 'borrador') {
+    const { error: stErr } = await supabase
+      .from('catalog_item_recipes')
+      .update({ state: 'pendiente' })
+      .eq('id', recipeId)
+      .eq('organization_id', orgId);
+    if (stErr) return { error: stErr.message };
+  }
+  await supabase.rpc('recompute_recipe_state', { p_recipe_id: recipeId });
+
+  // 3. Resolver precios de los componentes.
+  const { data: pr } = await supabase.rpc('compute_recipe_unit_price', {
+    p_recipe_id: recipeId,
+  });
+  const row = (Array.isArray(pr) ? pr[0] : pr) as
+    | { components_resolved?: unknown; is_ready?: boolean }
+    | null;
+  const resolved = (Array.isArray(row?.components_resolved)
+    ? row!.components_resolved
+    : []) as ComponentResolvedJson[];
+  const isReady = !!row?.is_ready;
+
+  // 4. Todo oficial → publicada, sin solicitud.
+  if (isReady) {
+    revalidatePath(`${REVALIDATE_ROOT}/${rec.composite_item_id}`);
+    revalidatePath('/dashboard/compras-a');
+    return {
+      success: true as const,
+      published: true as const,
+      requested: false as const,
+      message: 'Composición publicada, no requiere precios pendientes.',
+    };
+  }
+
+  // 5. Idempotencia: solicitud de composición ya abierta para esta receta.
+  const { data: existing } = await supabase
+    .from('price_review_requests')
+    .select('id')
+    .eq('organization_id', orgId)
+    .eq('recipe_id', recipeId)
+    .eq('request_type', 'composition')
+    .in('status', ['open', 'in_progress'])
+    .limit(1)
+    .maybeSingle();
+  if (existing) {
+    revalidatePath(`${REVALIDATE_ROOT}/${rec.composite_item_id}`);
+    return {
+      success: true as const,
+      published: true as const,
+      requested: false as const,
+      message: 'Ya hay una solicitud de precios abierta para esta composición.',
+    };
+  }
+
+  // 6. Componentes a solicitar: los que no están en oficial.
+  const pending = resolved.filter((c) => c.price_state !== 'oficial');
+  if (pending.length === 0) {
+    // Defensa: is_ready=false pero ningún componente pendiente (no debería
+    // pasar). Tratamos como publicada sin solicitud.
+    revalidatePath(`${REVALIDATE_ROOT}/${rec.composite_item_id}`);
+    return {
+      success: true as const,
+      published: true as const,
+      requested: false as const,
+      message: 'Composición publicada, no requiere precios pendientes.',
+    };
+  }
+
+  // Metadata de catálogo de los componentes pendientes (categoría / familia /
+  // unidad) para los snapshots del request_item.
+  const itemIds = Array.from(new Set(pending.map((c) => c.component_item_id)));
+  const { data: itemsMeta } = await supabase
+    .from('catalog_items')
+    .select('id, category_id, family_id, unit_id')
+    .eq('organization_id', orgId)
+    .in('id', itemIds);
+  const metaById = new Map(
+    (itemsMeta ?? []).map((m) => [m.id as string, m]),
+  );
+
+  const catIds = Array.from(new Set((itemsMeta ?? []).map((m) => m.category_id).filter(Boolean))) as string[];
+  const famIds = Array.from(new Set((itemsMeta ?? []).map((m) => m.family_id).filter(Boolean))) as string[];
+  const unitIds = Array.from(new Set((itemsMeta ?? []).map((m) => m.unit_id).filter(Boolean))) as string[];
+
+  const [{ data: cats }, { data: fams }, { data: unitsRows }] = await Promise.all([
+    catIds.length
+      ? supabase.from('catalog_categories').select('id, name').in('id', catIds)
+      : Promise.resolve({ data: [] as { id: string; name: string }[] }),
+    famIds.length
+      ? supabase.from('catalog_families').select('id, name').in('id', famIds)
+      : Promise.resolve({ data: [] as { id: string; name: string }[] }),
+    unitIds.length
+      ? supabase.from('catalog_units').select('id, symbol').in('id', unitIds)
+      : Promise.resolve({ data: [] as { id: string; symbol: string }[] }),
+  ]);
+  const catName = new Map((cats ?? []).map((c) => [c.id as string, c.name as string]));
+  const famName = new Map((fams ?? []).map((f) => [f.id as string, f.name as string]));
+  const unitSym = new Map((unitsRows ?? []).map((u) => [u.id as string, u.symbol as string]));
+
+  // 7. Crear cabecera de solicitud de composición.
+  const { data: reqRow, error: reqErr } = await supabase
+    .from('price_review_requests')
+    .insert({
+      organization_id: orgId,
+      request_type: 'composition',
+      recipe_id: recipeId,
+      revision_id: null,
+      project_id: null,
+      requested_by: user.id,
+      status: 'open',
+      note: note?.trim() || null,
+      target_date: null,
+    })
+    .select('id')
+    .single();
+  if (reqErr || !reqRow) {
+    return { error: reqErr?.message ?? 'No se pudo crear la solicitud de composición' };
+  }
+
+  // 8. Crear los items pendientes.
+  // brand_snapshot: solo si la marca está lockeada (así el trigger 029 exige
+  // match exacto). Si no está lockeada, vacío → cualquier oficial cierra.
+  const itemsToInsert = pending.map((c) => {
+    const meta = metaById.get(c.component_item_id);
+    const stateToSource: Record<ComponentResolvedJson['price_state'], string> = {
+      oficial: 'oficial',
+      manual: 'manual_ot',
+      proyectado: 'proyectado',
+      sugerido: 'sugerido',
+      sin_precio: 'sin_precio',
+    };
+    return {
+      organization_id: orgId,
+      request_id: reqRow.id,
+      catalog_item_id: c.component_item_id,
+      budget_item_id: null,
+      designation_snapshot: c.designation,
+      category_name_snapshot: meta?.category_id ? (catName.get(meta.category_id) ?? null) : null,
+      family_code_snapshot: meta?.family_id ? (famName.get(meta.family_id) ?? null) : null,
+      unit_symbol_snapshot: meta?.unit_id ? (unitSym.get(meta.unit_id) ?? null) : null,
+      brand_snapshot: c.brand_locked ? (c.brand_text ?? null) : null,
+      brand_locked_snapshot: c.brand_locked,
+      supplier_locked_snapshot: c.supplier_locked,
+      current_source: stateToSource[c.price_state],
+      current_price_ars: c.unit_price_ars,
+      status: 'open',
+    };
+  });
+  const { error: itemsErr } = await supabase
+    .from('price_request_items')
+    .insert(itemsToInsert);
+  if (itemsErr) {
+    // Rollback de la cabecera para no dejar una solicitud vacía.
+    await supabase.from('price_review_requests').delete().eq('id', reqRow.id);
+    return { error: `No se pudieron crear los items de la solicitud: ${itemsErr.message}` };
+  }
+
+  revalidatePath(`${REVALIDATE_ROOT}/${rec.composite_item_id}`);
+  revalidatePath('/dashboard/compras-a');
+  return {
+    success: true as const,
+    published: true as const,
+    requested: true as const,
+    requestId: reqRow.id as string,
+    pendingCount: pending.length,
+    message: `Composición enviada a Compras: ${pending.length} componente${pending.length === 1 ? '' : 's'} sin precio.`,
+  };
+}
+
 // ── Componentes (catalog_item_components) ──────────────────────────────────
 
 export async function addComponent(
