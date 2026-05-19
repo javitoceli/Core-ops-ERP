@@ -1,6 +1,6 @@
 # IEC-ERP — Estado Actual (checkpoint 2026-05-19)
 
-> Reemplaza checkpoint 2026-05-18. Cierra **Fase 2.B.1** (post-merge): subtotal escala con cantidad en el editor de composiciones, performance del editor optimizada (queries en paralelo en lugar de serie), bloqueo de campos no permitidos al editar composites desde el cómputo, copy "Ítems compuestos" en el dashboard, y 2 tests E2E nuevos (5 y 6). Base estable: Ítems Compuestos / Recetas / BOM completo (migraciones 032-036), Fase 2.A frontend, Fase 2.B con suite E2E. Sigue Fase 2.C — Compras A "Composiciones pendientes".
+> Reemplaza checkpoint 2026-05-18. **Fase 2.B y 2.B.1 cerradas.** Fase 2.B: ítems compuestos en el cómputo de OT (fila composite con ícono + tooltip + `RecipeSelectorInline`, Realtime acotado, bloqueo al borrar composición en uso, migraciones 035/036). Fase 2.B.1 (post-merge): subtotal escala con cantidad en el editor, performance del editor optimizada (queries en paralelo), bloqueo de edición de campos no permitidos en composites desde el cómputo, copy "Ítems compuestos", y suite E2E de compuestos **6/6 verde**. Base estable: Ítems Compuestos / Recetas / BOM completo (migraciones 032-036), Fase 2.A frontend. **Próximo paso: Fase 2.C — Compras A "Composiciones pendientes"** (bucket de componentes sin precio resuelto).
 
 ## Stack
 - Next.js 15 App Router · React 19 · TypeScript strict · Tailwind CSS
@@ -131,10 +131,14 @@ Concepto: un ítem del catálogo puede ser **simple** (comercial directo) o **co
 - **Columna Proveedor eliminada del editor**: OT no maneja proveedores. `supplier_id` y `supplier_locked` siguen en DB sin uso desde este editor (Fase 2.C los reactivará si hace falta).
 - **Server actions** (`recetas/actions.ts`): `createCompositeItem`, `updateCompositeItem`, `createRecipe`, `replicateRecipe`, `renameRecipe`, `setDefaultRecipe`, `deleteRecipe`, `transitionRecipeState`, `addComponent`, `updateComponent`, `removeComponent`, `reorderComponents`, `createManualSimpleItem`, `updateManualSimpleItem`, `computeRecipePrice`.
 
+#### Cerrado
+
+- **Fase 2.B** (✅ checkpoint 2026-05-18): ítems compuestos en el cómputo de OT — ícono Stack2 en filas de compuesto, tooltip oscuro con resolución por componente, `RecipeSelectorInline` para cambiar la composición pinneada desde la fila, Realtime acotado con auto-refresh, bloqueo al borrar composición en uso, copy "Crear y solicitar precios". Migraciones 035 (pin explícito + `price_state` granular) y 036 (Realtime publish).
+- **Fase 2.B.1** (✅ checkpoint 2026-05-19): subtotal escala con cantidad en el editor, performance del editor (queries paralelas), bloqueo de edición de campos no permitidos en composites desde el cómputo, copy "Ítems compuestos", suite E2E de compuestos 6/6 verde.
+
 #### Pendiente (no implementado)
 
-- **Fase 2.B**: ajustes al cómputo de OT (ícono Stack2 en filas de compuesto, tooltip con resolución por componente, override de receta default desde la fila, cálculo en vivo con auto-refresh).
-- **Fase 2.C**: Compras A — nueva tab "Recetas pendientes" con bucket de componentes sin precio resuelto, validación de marca/proveedor lockeados.
+- **Fase 2.C**: Compras A — nueva tab "Recetas pendientes" con bucket de componentes sin precio resuelto, validación de marca/proveedor lockeados. **Próximo paso.**
 - **Fase 2.D**: Snapshot al pasar revisión a `enviada_cliente` (trigger sobre `budget_revisions`, llamada a `compute_recipe_unit_price` por compuesto presente en `budget_items`, persistencia en `catalog_recipe_snapshots`). Vista del snapshot en cómputo de revisiones enviadas. Opción "Recotizar" (revisión vuelve a `borrador` con motivo registrado, snapshots de la revisión se borran).
 
 ---
@@ -256,6 +260,24 @@ Total: **36 migraciones** (001-036). Todas aditivas desde 023, salvo 031 que dro
 
 ---
 
+## Tests E2E (Playwright)
+
+- **`tests/e2e/compuestos.spec.ts` — 6/6 verde** (Fase 2.B + 2.B.1). Estable en corridas consecutivas (~55s). Cada test crea su propio fixture vía service role y lo limpia en `finally` (data-independiente):
+  1. Compuesto cargado renderiza con composición pinneada (no "— sin composición —").
+  2. Tooltip al hover muestra componentes resueltos con pills de `price_state`.
+  3. Cambiar composición persiste tras refresh (espera la response del POST de la server action antes de recargar).
+  4. Compuesto sin composiciones publicadas no aparece en el combobox de carga.
+  5. Subtotal del componente escala con cantidad en el editor.
+  6. Composite en cómputo no permite editar precio/marca/unidad (sí cantidad/observación).
+- **`tests/e2e/smoke.spec.ts`** — navegación + perf + login + carga de ítem manual.
+- **Helpers** reutilizables: `auth.ts` (`loginAs`, robusto para inputs controlados por React: native setter + dispatch de `input`/`change`), `db.ts` (fixtures con service role + `REVISION_LOCKED_STATUSES` como fuente de verdad), `selectors.ts` (`data-testid` constants).
+- **Setup**: `.env.test.local` (no committeado) con `TEST_USER_EMAIL`, `TEST_USER_PASSWORD` y `SUPABASE_SERVICE_ROLE_KEY`. Usuario temporal: `iec.cao2026@gmail.com`. Scripts: `npm run test:e2e` (headless) y `npm run test:e2e:ui` (interactivo). Tests que requieren service role se skipean con mensaje claro si falta.
+- **Pendiente**: cobertura E2E del flujo completo OT⇄Compras A (Compras A resuelve pedido → OT ve el precio).
+
+> ⚠️ No correr `npm run build` mientras `npm run dev` está activo: corrompe `.next` (chunks de cliente 404) y los tests E2E fallan en login porque React no hidrata. Ver `docs/lessons_claude_code.md`.
+
+---
+
 ## Versiones cerradas (cronología)
 
 | Versión | Foco |
@@ -319,7 +341,7 @@ Total: **36 migraciones** (001-036). Todas aditivas desde 023, salvo 031 que dro
 - [ ] **Distinguir "manual_ot puro" vs "derivado sin pin"** en Panel: ambos resuelven como `manual_ot` en el bucket de fuente. Cosmético.
 - [ ] **Paginación/virtualización** de listas largas (heredado).
 - [ ] **Módulo Obras**: tab existe pero placeholder (heredado).
-- [ ] **Tests E2E** del flujo OT⇄Compras A end-to-end *(en progreso: ya hay `tests/e2e/compuestos.spec.ts` cubriendo Fase 2.B; falta cubrir el flujo "Compras A resuelve pedido → OT ve el precio")*.
+- [ ] **Tests E2E del flujo OT⇄Compras A end-to-end**: falta cubrir "Compras A resuelve pedido → OT ve el precio". *(Compuestos ya cubierto: `tests/e2e/compuestos.spec.ts` 6/6 verde — ver "Tests E2E" abajo.)*
 - [ ] **USD rate cache más granular** por organización (heredado).
 
 ---
@@ -408,7 +430,11 @@ La tasa USD se obtiene de `https://dolarapi.com/v1/dolares/oficial` (pública, s
 
 ## Estado al cierre
 
-Build, tsc, lint limpios. Todas las versiones V1.2.x, V2.x y V2.7 integradas y compatibles. Catálogo del piloto IEC cargado completo (1.275 ítems, 439 precios, 10 proveedores). Migraciones 030/031/032/033/034 aplicadas en remoto. Backend de Ítems Compuestos operativo (smoke 6/6 OK) y Frontend Fase 2.A mergeado a `main` con correcciones aplicadas tras validación visual.
+Build, tsc, lint limpios. Todas las versiones V1.2.x, V2.x y V2.7 integradas y compatibles. Catálogo del piloto IEC cargado completo (1.275 ítems, 439 precios, 10 proveedores). Migraciones 030-036 aplicadas en remoto. Backend de Ítems Compuestos operativo (smoke 6/6 OK) y Fases 2.A + 2.B + 2.B.1 mergeadas a `main`. Suite E2E de compuestos 6/6 verde.
+
+**Bloques cerrados (2026-05-18 / 2026-05-19):**
+- Fase 2.B (frontend ítems compuestos en cómputo): migraciones 035/036, fila composite con ícono + tooltip + `RecipeSelectorInline`, Realtime acotado, bloqueo al borrar composición en uso, copy "Crear y solicitar precios". + fixes post-validación (render inicial `recipe_id`, rename UI "receta"→"composición", remover label "· compuesto") + suite E2E inicial (4 tests).
+- Fase 2.B.1 (post-merge): subtotal escala con cantidad, performance del editor (queries paralelas), bloqueo de edición de campos no permitidos en composites desde el cómputo, copy "Ítems compuestos", tests E2E 5 y 6. Suite E2E robustecida a 6/6 con fixtures auto-setup.
 
 **Bloques cerrados en este chat (2026-05-17):**
 - Prompt 1 (backend Ítems Compuestos): mig 032 (schema + funciones + triggers + RLS) + mig 033 (relajación a member-rw) + tipos TS + smoke SQL.
