@@ -186,7 +186,7 @@ export default async function RevisionComputePage({
       supabase
         .from('budget_items')
         .select(
-          'id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, display_order, catalog_item_id, derived_from_catalog_item_id, derived_from_supplier_price_id, supplier_price_id'
+          'id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, display_order, catalog_item_id, derived_from_catalog_item_id, derived_from_supplier_price_id, supplier_price_id, recipe_id'
         )
         .in('typology_id', typologyIds)
         .order('display_order', { ascending: true }),

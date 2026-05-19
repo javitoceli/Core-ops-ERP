@@ -495,10 +495,20 @@ export default function RevisionWorkspace({
   // Fase 2.B — cambio optimista de recipe_id pinneado en un budget_item
   // composite. También actualiza unit_price local con el precio precomputado
   // de la receta nueva (si está disponible). Server rollbackea ambos si falla.
+  //
+  // Single source of truth: el render lee siempre `item.recipe_id` desde
+  // `itemsState`. La optimistic update muta itemsState; cuando el server
+  // confirma + revalidatePath dispara el resync de props.items, el useEffect
+  // [items] reemplaza itemsState con el snapshot del server (que ya incluye
+  // recipe_id gracias al SELECT actualizado en page.tsx). Si el SELECT
+  // omite recipe_id, el resync sobreescribe la optimistic con undefined
+  // y la fila vuelve a "— sin receta —". Mantener ambos en sync es crítico.
   const onItemRecipeChange = useCallback(
     (itemId: string, newRecipeId: string) => {
       const snapshot = itemsState.find((i) => i.id === itemId);
       if (!snapshot) return;
+      // Guard: si el usuario eligió la misma receta ya pinneada, no-op.
+      if (snapshot.recipe_id === newRecipeId) return;
       const newPrice = catalogData?.recipePricesById?.[newRecipeId]?.total ?? null;
       setItemsState((prev) =>
         prev.map((it) =>
