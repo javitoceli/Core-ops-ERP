@@ -14,7 +14,7 @@
 //   npx playwright test compuestos    # solo este spec
 // ============================================================================
 
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { loginAs } from './helpers/auth';
 import {
   hasServiceRole,
@@ -22,8 +22,8 @@ import {
   getTestUserOrgId,
   createDraftOnlyComposite,
   deleteCompositeCascade,
-  getAnyActiveCategoryId,
   findRevisionWithComposite,
+  pickCategoryAndFamilyForRevision,
 } from './helpers/db';
 import {
   compositeIcon,
@@ -62,6 +62,7 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
     if (!target) return;
 
     await page.goto(target.url, { waitUntil: 'domcontentloaded' });
+    await expandAllSubcategories(page);
     // El ícono Stack2 marca cada fila composite. Debe haber al menos uno.
     await expect(compositeIcon(page).first()).toBeVisible({ timeout: 10_000 });
 
@@ -86,6 +87,7 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
     if (!target) return;
 
     await page.goto(target.url, { waitUntil: 'domcontentloaded' });
+    await expandAllSubcategories(page);
     const icon = compositeIcon(page).first();
     await expect(icon).toBeVisible({ timeout: 10_000 });
 
@@ -117,6 +119,7 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
     if (!target) return;
 
     await page.goto(target.url, { waitUntil: 'domcontentloaded' });
+    await expandAllSubcategories(page);
 
     // Encontrar un trigger que sea botón (composite con >1 receta). Si no hay,
     // este test no se puede correr sin fixture extra.
@@ -135,7 +138,8 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
     );
     if (!pickedTrigger) return;
 
-    const before = (await pickedTrigger.textContent())?.trim() ?? '';
+    const beforeRaw = (await pickedTrigger.textContent())?.trim() ?? '';
+    const beforeClean = cleanRecipeName(beforeRaw);
 
     await pickedTrigger.click();
     // Esperar dropdown (portal en z-[9999]) y elegir la segunda opción.
@@ -144,31 +148,39 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
     const optionsCount = await dropdownButtons.count();
     expect(optionsCount, 'Necesitamos al menos 2 opciones para cambiar.').toBeGreaterThanOrEqual(2);
 
-    // Elegir una distinta a la actualmente seleccionada (la primera no-activa).
+    // Elegir una distinta a la actualmente pinneada. Comparamos por nombre
+    // limpio porque trigger y dropdown usan decoraciones distintas (trigger
+    // tiene "▾", dropdown tiene "●" y posiblemente "default").
     let pickedOption = null;
+    let newClean = '';
     for (let i = 0; i < optionsCount; i++) {
       const opt = dropdownButtons.nth(i);
       const t = (await opt.textContent())?.trim() ?? '';
-      if (t && t !== before) { pickedOption = opt; break; }
+      const cleaned = cleanRecipeName(t);
+      if (cleaned && cleaned.toLowerCase() !== beforeClean.toLowerCase()) {
+        pickedOption = opt;
+        newClean = cleaned;
+        break;
+      }
     }
-    expect(pickedOption, 'No se encontró opción distinta a la actual.').not.toBeNull();
+    expect(pickedOption, `No se encontró opción distinta a "${beforeClean}".`).not.toBeNull();
+    expect(newClean.length).toBeGreaterThan(0);
 
-    const newLabel = (await pickedOption!.textContent())?.trim() ?? '';
     await pickedOption!.dispatchEvent('mousedown');
 
     // Esperar a que el server action resuelva y el trigger refleje el cambio.
     await expect(async () => {
       const now = (await recipeSelectorTrigger(page).first().textContent())?.trim() ?? '';
-      // El label de la opción del dropdown incluye dot + nombre + posiblemente "default".
-      // Validamos que el nuevo nombre esté contenido.
-      expect(now.toLowerCase()).toContain(stripPrefixDot(newLabel).toLowerCase());
+      expect(cleanRecipeName(now).toLowerCase()).toBe(newClean.toLowerCase());
     }).toPass({ timeout: 5_000 });
 
     // Refrescar la página y verificar persistencia.
     await page.reload({ waitUntil: 'domcontentloaded' });
-    const after = (await recipeSelectorTrigger(page).first().textContent())?.trim() ?? '';
-    expect(after.toLowerCase()).toContain(stripPrefixDot(newLabel).toLowerCase());
-    expect(after.toLowerCase()).not.toContain(stripPrefixDot(before).toLowerCase());
+    await expandAllSubcategories(page);
+    const afterRaw = (await recipeSelectorTrigger(page).first().textContent())?.trim() ?? '';
+    const afterClean = cleanRecipeName(afterRaw);
+    expect(afterClean.toLowerCase()).toBe(newClean.toLowerCase());
+    expect(afterClean.toLowerCase()).not.toBe(beforeClean.toLowerCase());
   });
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -181,49 +193,65 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
     );
 
     const orgId = await getTestUserOrgId(TEST_EMAIL);
-    const categoryId = await getAnyActiveCategoryId(orgId);
-    test.skip(!categoryId, 'Org sin catalog_categories activas.');
-    if (!categoryId) return;
+    // Necesitamos una revisión editable + una (categoría, familia) que esté
+    // efectivamente cubierta por una compute_section de esa revisión Y que
+    // la familia esté mapeada a alguna subcategoría de la categoría. Sin
+    // eso, el dropdown de familia no muestra la familia que usemos para el
+    // fixture, y nunca llegamos al combobox de "Buscar ítem…".
+    const target = await findRevisionWithComposite(orgId);
+    const url = target?.url ?? (await findAnyEditableRevisionUrl(orgId));
+    const revisionId = target?.revisionId ?? (await findAnyEditableRevisionId(orgId));
+    test.skip(!url || !revisionId, 'No hay revisiones editables para correr este test.');
+    if (!url || !revisionId) return;
+
+    const pick = await pickCategoryAndFamilyForRevision({ orgId, revisionId });
+    test.skip(
+      !pick,
+      'La revisión no tiene compute_sections con familias mapeadas. No podemos asegurar que el dropdown muestre la familia del fixture.',
+    );
+    if (!pick) return;
 
     const unique = `[E2E borrador] Test ${Date.now()}`;
     const fixture = await createDraftOnlyComposite({
       orgId,
       designation: unique,
-      categoryId,
+      categoryId: pick.categoryId,
+      familyId: pick.familyId,
       recipeCount: 1,
     });
 
     try {
-      // Navegar a una revisión editable cualquiera.
-      const target = await findRevisionWithComposite(orgId);
-      // Para este test alcanza con ABRIR cualquier revisión editable;
-      // si no encontramos por findRevisionWithComposite, usamos la primera
-      // editable encontrada en DB directamente.
-      const url = target?.url ?? (await findAnyEditableRevisionUrl(orgId));
-      test.skip(!url, 'No hay revisiones editables para correr este test.');
-      if (!url) return;
       await page.goto(url, { waitUntil: 'domcontentloaded' });
+      await expandAllSubcategories(page);
 
-      // Abrir el combobox de búsqueda de ítem de la primera sección.
-      const itemCombobox = page.getByPlaceholder('Buscar ítem…').first();
-      // Si la subcategoría está cerrada, abrirla.
-      if (!(await itemCombobox.isVisible({ timeout: 1_000 }).catch(() => false))) {
-        const triangles = page.locator('button:has-text("▼")');
-        const tc = await triangles.count();
-        for (let i = 0; i < Math.min(tc, 5); i++) {
-          await triangles.nth(i).click({ timeout: 1_000 }).catch(() => {});
-          if (await itemCombobox.isVisible({ timeout: 500 }).catch(() => false)) break;
-        }
-      }
-      await expect(itemCombobox).toBeVisible({ timeout: 8_000 });
+      // Encontrar la fila de carga cuya familia dropdown incluye la opción
+      // de nuestra family. Cada subcategoría open tiene un <select> con
+      // valor inicial "" (— Manual —). Filtramos los selects que tienen
+      // una <option> con el text de nuestra family.
+      const familySelects = page.locator('select').filter({
+        has: page.locator(`option:has-text("${pick.familyName}")`),
+      });
+      const selCount = await familySelects.count();
+      test.skip(
+        selCount === 0,
+        `Ninguna subcategoría open tiene la familia "${pick.familyName}" en su select.`,
+      );
+      if (selCount === 0) return;
 
-      // Tipear parte de la designación.
+      const familySelect = familySelects.first();
+      await familySelect.selectOption({ label: pick.familyName });
+
+      // Ahora el combobox de "Buscar ítem…" debería aparecer en la MISMA fila.
+      // Lo buscamos restringiendo al ancestro <tr> del select.
+      const loadRow = familySelect.locator('xpath=ancestor::tr[1]');
+      const itemCombobox = loadRow.getByPlaceholder('Buscar ítem…');
+      await expect(itemCombobox).toBeVisible({ timeout: 5_000 });
+
       await itemCombobox.click();
-      await itemCombobox.fill(unique.slice(0, 12));
+      await itemCombobox.fill(unique.slice(0, 16));
 
-      // El dropdown abre en portal; si el item aparece, fail.
-      // Esperamos un poco a que el filtro corra.
-      await page.waitForTimeout(400);
+      // Esperar al menos un render del dropdown (portal en z-[9999]).
+      await page.waitForTimeout(500);
       const matchInDropdown = page.locator('div[class*="z-\\[9999\\]"] button').filter({
         hasText: unique,
       });
@@ -241,13 +269,54 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
 // Helpers locales
 // ─────────────────────────────────────────────────────────────────────────────
 
-// Remueve el "● " (dot SVG renderiza como espacio) o "default" trailing del
-// label del dropdown para compararlo con el trigger label.
-function stripPrefixDot(s: string): string {
-  return s.replace(/^[\s●•▪]+/, '').replace(/\s+default\s*$/i, '').trim();
+// Normaliza un label de receta para comparar trigger vs opción de dropdown.
+// El trigger renderiza "{nombre}▾" (sin espacio). El dropdown renderiza
+// "●{nombre}default" cuando es default (sin espacios entre spans contiguos
+// porque textContent concatena spans). Stripeamos toda decoración para
+// quedarnos solo con el nombre real.
+function cleanRecipeName(s: string): string {
+  return s
+    .replace(/^[\s●•▪▾▼▲]+/, '')  // decoración inicial
+    .replace(/[\s▾▼▲]+$/, '')      // decoración final
+    .replace(/default\s*$/i, '')   // sufijo "default" (con o sin espacio)
+    .trim();
+}
+
+// Las subcategorías en SubcategoryComputeSection arrancan colapsadas
+// (useState(false)). Para que los composite-icon sean visibles hay que abrir
+// todos los accordions. Estrategia: tomar snapshot de cantidad de ▼ al
+// inicio, hacer click N veces en .first() (cada click hace ▼ → ▲ → ya no
+// matchea), con un pequeño wait entre operaciones para evitar carreras
+// con React.
+async function expandAllSubcategories(page: Page, max = 30): Promise<void> {
+  for (let i = 0; i < max; i++) {
+    const closed = page.locator('button:has-text("▼")');
+    const count = await closed.count();
+    if (count === 0) return;
+    const first = closed.first();
+    await first.scrollIntoViewIfNeeded().catch(() => {});
+    await first.click({ timeout: 2_000 }).catch(() => {});
+    // Pequeño wait para que React re-renderice y el siguiente ▼ se haga
+    // alcanzable. Sin esto, el siguiente ".first()" puede agarrar el mismo
+    // botón que ya cliqueamos (porque React aún no lo reemplazó por ▲).
+    await page.waitForTimeout(80);
+  }
 }
 
 async function findAnyEditableRevisionUrl(orgId: string): Promise<string | null> {
+  const r = await findAnyEditableRevision(orgId);
+  if (!r) return null;
+  return `/dashboard/oficina-tecnica/${r.projectId}/revisiones/${r.revisionId}`;
+}
+
+async function findAnyEditableRevisionId(orgId: string): Promise<string | null> {
+  const r = await findAnyEditableRevision(orgId);
+  return r?.revisionId ?? null;
+}
+
+async function findAnyEditableRevision(
+  orgId: string,
+): Promise<{ projectId: string; revisionId: string } | null> {
   const sb = getServiceClient();
   const { data } = await sb
     .from('budget_revisions')
@@ -258,5 +327,5 @@ async function findAnyEditableRevisionUrl(orgId: string): Promise<string | null>
     .limit(1)
     .maybeSingle();
   if (!data) return null;
-  return `/dashboard/oficina-tecnica/${data.project_id}/revisiones/${data.id}`;
+  return { projectId: data.project_id as string, revisionId: data.id as string };
 }

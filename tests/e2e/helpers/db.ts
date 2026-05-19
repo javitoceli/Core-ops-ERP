@@ -71,6 +71,23 @@ export async function createDraftOnlyComposite(opts: {
   const sb = getServiceClient();
   const count = Math.max(1, opts.recipeCount ?? 1);
 
+  // catalog_items.subcategory_id es NOT NULL. Resolver la primera subcat
+  // de la category igual que hace createCompositeItem en actions.ts.
+  const { data: anySub } = await sb
+    .from('catalog_subcategories')
+    .select('id')
+    .eq('organization_id', opts.orgId)
+    .eq('category_id', opts.categoryId)
+    .limit(1)
+    .maybeSingle();
+  const subcategoryId = (anySub?.id as string) ?? null;
+  if (!subcategoryId) {
+    throw new Error(
+      `createDraftOnlyComposite: la categoría ${opts.categoryId} no tiene subcategorías. ` +
+      'Crear al menos una para que el fixture pueda insertar.',
+    );
+  }
+
   // 1) Insert catalog_item kind=composite. Trigger auto_default_first_recipe
   //    crea la primera receta default automáticamente.
   const { data: ci, error: ce } = await sb
@@ -79,8 +96,11 @@ export async function createDraftOnlyComposite(opts: {
       organization_id: opts.orgId,
       designation: opts.designation,
       category_id: opts.categoryId,
+      subcategory_id: subcategoryId,
       family_id: opts.familyId ?? null,
       unit_id: opts.unitId ?? null,
+      cost_type: 'material',
+      status: 'sin_precio',
       kind: 'composite',
     })
     .select('id')
@@ -219,4 +239,63 @@ export async function findRevisionWithComposite(orgId: string): Promise<{
 function pickFirst<T>(v: T | T[] | null | undefined): T | undefined {
   if (Array.isArray(v)) return v[0];
   return v ?? undefined;
+}
+
+// Devuelve un (categoryId, familyId, familyName) que pertenece a alguna
+// compute_section de la revisión y la familia tiene un mapping de subcategoría
+// en esa categoría. Garantiza que al elegir esa familia en el dropdown de
+// carga, el combobox de ítems se desbloquee.
+export async function pickCategoryAndFamilyForRevision(opts: {
+  orgId: string;
+  revisionId: string;
+}): Promise<{ categoryId: string; familyId: string; familyName: string } | null> {
+  const sb = getServiceClient();
+
+  // 1) Categorías cubiertas por compute_sections de la revisión.
+  const { data: sects } = await sb
+    .from('budget_revision_compute_sections')
+    .select('catalog_category_id')
+    .eq('revision_id', opts.revisionId);
+  const catIds = Array.from(
+    new Set(((sects ?? []) as { catalog_category_id: string }[]).map((s) => s.catalog_category_id)),
+  );
+  if (catIds.length === 0) return null;
+
+  // 2) Subcategorías de esas categorías.
+  const { data: subs } = await sb
+    .from('catalog_subcategories')
+    .select('id, category_id')
+    .eq('organization_id', opts.orgId)
+    .in('category_id', catIds);
+  if (!subs || subs.length === 0) return null;
+  const subIds = subs.map((s) => s.id as string);
+
+  // 3) Familias mapeadas a esas subcategorías (junction).
+  const { data: junction } = await sb
+    .from('catalog_subcategory_families')
+    .select('subcategory_id, family_id')
+    .eq('organization_id', opts.orgId)
+    .in('subcategory_id', subIds);
+  if (!junction || junction.length === 0) return null;
+
+  const subToCat = new Map(subs.map((s) => [s.id as string, s.category_id as string]));
+  for (const j of junction as { subcategory_id: string; family_id: string }[]) {
+    const catId = subToCat.get(j.subcategory_id);
+    if (!catId) continue;
+    const { data: fam } = await sb
+      .from('catalog_families')
+      .select('id, name')
+      .eq('id', j.family_id)
+      .eq('organization_id', opts.orgId)
+      .eq('active', true)
+      .maybeSingle();
+    if (fam?.id) {
+      return {
+        categoryId: catId,
+        familyId: fam.id as string,
+        familyName: fam.name as string,
+      };
+    }
+  }
+  return null;
 }

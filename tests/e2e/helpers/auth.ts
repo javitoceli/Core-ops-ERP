@@ -1,15 +1,4 @@
 // Helper de login para tests E2E.
-//
-// Uso típico:
-//   import { loginAs } from './helpers/auth';
-//   test.beforeEach(async ({ page }) => {
-//     await loginAs(page, process.env.TEST_USER_EMAIL!, process.env.TEST_USER_PASSWORD!);
-//   });
-//
-// El helper navega a /login, completa el form y espera el redirect a
-// /dashboard. Si el redirect manda a /setup, falla con un mensaje claro
-// (significa que el usuario no tiene organization asignada).
-
 import type { Page } from '@playwright/test';
 
 export async function loginAs(page: Page, email: string, password: string): Promise<void> {
@@ -21,15 +10,25 @@ export async function loginAs(page: Page, email: string, password: string): Prom
 
   await page.goto('/login', { waitUntil: 'domcontentloaded' });
 
-  // Selectores robustos: usamos type=email/password en vez de IDs específicos,
-  // que es lo que el form actual expone.
-  await page.locator('input[type="email"]').fill(email);
-  await page.locator('input[type="password"]').fill(password);
-  await page.getByRole('button', { name: /ingresar|iniciar sesi|login/i }).click();
+  // pressSequentially en lugar de fill: simula tipeo real y dispara eventos
+  // de React (onChange) que el fill() directo a veces omite.
+  await page.locator('input[type="email"]').click();
+  await page.locator('input[type="email"]').pressSequentially(email, { delay: 20 });
+
+  await page.locator('input[type="password"]').click();
+  await page.locator('input[type="password"]').pressSequentially(password, { delay: 20 });
+
+  // Submit explícito: el form usa supabase.auth.signInWithPassword en client.
+  // Click en el botón es más confiable que Enter (algunos browsers/test
+  // runners no triggean submit con Enter en input[type=password] cuando
+  // hay form sin <button type=submit> de fallback).
+  await page.getByRole('button', { name: /ingresar/i }).click();
 
   // Esperar a que la URL deje /login (puede ir a /dashboard o /setup).
+  // Timeout generoso: en dev mode el primer render de /dashboard compila
+  // on-demand y puede tomar 20-40s en cold start.
   await page.waitForURL((url) => !url.pathname.startsWith('/login'), {
-    timeout: 15_000,
+    timeout: 60_000,
   });
 
   if (page.url().includes('/setup')) {
