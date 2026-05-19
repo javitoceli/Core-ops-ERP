@@ -68,14 +68,12 @@ type ItemSlim = {
   kind: 'simple' | 'composite';
 };
 
+// Solo se usa para extraer marcas distintas por catalog_item_id
+// (sugerencias del input de marca). El SELECT del server trae exactamente
+// estas 2 columnas para minimizar bytes al wire.
 type SupplierPrice = {
   catalog_item_id: string;
-  supplier_id: string | null;
   brand: string | null;
-  net_price: number;
-  currency: string;
-  usd_rate: number | null;
-  pack_quantity: number | null;
 };
 
 // ── Pill helpers ───────────────────────────────────────────────────────────

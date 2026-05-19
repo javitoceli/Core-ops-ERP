@@ -1,6 +1,7 @@
 import { notFound, redirect } from 'next/navigation';
 import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
+import { perfStart } from '@/lib/perf';
 import type { RecipeState, RecipeComponentResolved, ComputeRecipePriceResult } from '@/types';
 import OtSubNav from '../../_components/OtSubNav';
 import CompositeEditorClient from './CompositeEditorClient';
@@ -11,23 +12,20 @@ export default async function CompositeEditorPage({
   params: Promise<{ compositeId: string }>;
 }) {
   const { compositeId } = await params;
+  const t = perfStart(`composite-editor:${compositeId.slice(0, 8)}`);
   const { user, orgId } = await getCurrentUserOrg();
   if (!user) redirect('/login');
   if (!orgId) redirect('/setup');
+  t.lap('auth+org');
 
   const supabase = await createServerSupabaseClient();
 
-  const { data: composite } = await supabase
-    .from('catalog_items')
-    .select('id, designation, category_id, subcategory_id, family_id, unit_id, kind, notes')
-    .eq('id', compositeId)
-    .eq('organization_id', orgId)
-    .eq('kind', 'composite')
-    .maybeSingle();
-
-  if (!composite) notFound();
-
+  // Round 1 (paralelo): metadata + recetas + catálogo. Sin dependencias
+  // entre sí. supplier_prices solo se usa para extraer brands distintas
+  // por catalog_item_id (sugerencias en el input de marca), así que el
+  // SELECT se reduce a las 2 columnas necesarias (antes traíamos 7).
   const [
+    { data: composite },
     { data: recipes },
     { data: categories },
     { data: families },
@@ -35,6 +33,13 @@ export default async function CompositeEditorPage({
     { data: allItemsSlim },
     { data: supplierPrices },
   ] = await Promise.all([
+    supabase
+      .from('catalog_items')
+      .select('id, designation, category_id, subcategory_id, family_id, unit_id, kind, notes')
+      .eq('id', compositeId)
+      .eq('organization_id', orgId)
+      .eq('kind', 'composite')
+      .maybeSingle(),
     supabase
       .from('catalog_item_recipes')
       .select('id, name, is_default, state, created_at, updated_at')
@@ -68,26 +73,24 @@ export default async function CompositeEditorPage({
         .eq('organization_id', orgId)
         .order('designation'),
     ),
-    fetchAllRows<{
-      catalog_item_id: string;
-      supplier_id: string | null;
-      brand: string | null;
-      net_price: number;
-      currency: string;
-      usd_rate: number | null;
-      pack_quantity: number | null;
-    }>(() =>
+    fetchAllRows<{ catalog_item_id: string; brand: string | null }>(() =>
       supabase
         .from('supplier_prices')
-        .select('catalog_item_id, supplier_id, brand, net_price, currency, usd_rate, pack_quantity')
+        .select('catalog_item_id, brand')
         .eq('organization_id', orgId)
         .eq('source', 'oficial')
         .eq('active', true),
     ),
   ]);
+  t.lap('round1-parallel(7)');
 
-  // Componentes filtrados por las recipe_ids del compuesto actual.
-  const recipeIds = (recipes ?? []).map((r) => r.id);
+  if (!composite) notFound();
+
+  // Round 2 (paralelo): components + un RPC `compute_recipe_unit_price`
+  // por receta. Antes el loop estaba en serie: cada round-trip esperaba
+  // al anterior (N × ~150ms). Paralelizado, los N+1 round-trips colapsan
+  // al tiempo del más lento. Para 1-5 recetas es el ahorro más grande
+  // del cold path (medido ~6s → ~1s en revisiones reales del piloto IEC).
   type ComponentRow = {
     id: string;
     recipe_id: string;
@@ -101,31 +104,44 @@ export default async function CompositeEditorPage({
     display_order: number;
     created_at: string;
   };
-  let components: ComponentRow[] = [];
-  if (recipeIds.length > 0) {
-    const { data: realComps } = await supabase
-      .from('catalog_item_components')
-      .select('id, recipe_id, component_item_id, quantity, brand_locked, brand_text, supplier_locked, supplier_id, notes, display_order, created_at')
-      .eq('organization_id', orgId)
-      .in('recipe_id', recipeIds)
-      .order('display_order', { ascending: true });
-    components = (realComps ?? []) as ComponentRow[];
-  }
+  const recipeIds = (recipes ?? []).map((r) => r.id);
 
-  // Calcular precio resuelto por receta (en serie; N es muy chico, max ~5 recetas).
+  const [componentsRes, ...rpcResults] = await Promise.all([
+    recipeIds.length === 0
+      ? Promise.resolve({ data: [] as ComponentRow[] })
+      : supabase
+          .from('catalog_item_components')
+          .select('id, recipe_id, component_item_id, quantity, brand_locked, brand_text, supplier_locked, supplier_id, notes, display_order, created_at')
+          .eq('organization_id', orgId)
+          .in('recipe_id', recipeIds)
+          .order('display_order', { ascending: true }),
+    ...((recipes ?? []).map((r) =>
+      supabase
+        .rpc('compute_recipe_unit_price', { p_recipe_id: r.id })
+        .then((res) => ({ recipeId: r.id, data: res.data })),
+    )),
+  ]);
+  const components = ((componentsRes as { data: ComponentRow[] | null }).data ?? []) as ComponentRow[];
+
   const recipePrices: Record<string, ComputeRecipePriceResult | null> = {};
-  for (const r of recipes ?? []) {
-    const { data } = await supabase.rpc('compute_recipe_unit_price', { p_recipe_id: r.id });
-    const row = Array.isArray(data) ? data[0] : data;
-    recipePrices[r.id] = row
+  for (const r of rpcResults as Array<{ recipeId: string; data: unknown }>) {
+    const row = Array.isArray(r.data) ? (r.data as unknown[])[0] : r.data;
+    const typed = row as {
+      total?: number | string;
+      components_resolved?: unknown;
+      missing_count?: number | string;
+      is_ready?: boolean;
+    } | null | undefined;
+    recipePrices[r.recipeId] = typed
       ? {
-          total: Number(row.total ?? 0),
-          components_resolved: (row.components_resolved ?? []) as RecipeComponentResolved[],
-          missing_count: Number(row.missing_count ?? 0),
-          is_ready: Boolean(row.is_ready),
+          total: Number(typed.total ?? 0),
+          components_resolved: (typed.components_resolved ?? []) as RecipeComponentResolved[],
+          missing_count: Number(typed.missing_count ?? 0),
+          is_ready: Boolean(typed.is_ready),
         }
       : null;
   }
+  t.end(`recipes=${recipeIds.length} comps=${components.length} items=${(allItemsSlim ?? []).length}`);
 
   return (
     <>
