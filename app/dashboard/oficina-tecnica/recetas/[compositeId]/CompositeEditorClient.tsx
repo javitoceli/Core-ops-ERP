@@ -1179,6 +1179,7 @@ function ComponentRow({
             }
             if (n !== component.quantity) onUpdate({ quantity: n });
           }}
+          data-testid="component-quantity-input"
           className="w-16 rounded border border-gray-300 px-1.5 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400"
         />
       </td>
@@ -1250,7 +1251,7 @@ function ComponentRow({
 
       {/* Subtotal = cantidad_local × unit_price. Vivo: refleja la cantidad
           que el usuario está tipeando antes de que blur dispare onUpdate. */}
-      <td className="py-2 px-2 text-right">
+      <td className="py-2 px-2 text-right" data-testid="component-subtotal">
         {missing || resolvedUnitPrice == null ? (
           <span className="text-amber-700 text-[11px]">Sin precio</span>
         ) : (() => {

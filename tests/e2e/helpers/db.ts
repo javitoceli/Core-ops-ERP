@@ -241,6 +241,44 @@ function pickFirst<T>(v: T | T[] | null | undefined): T | undefined {
   return v ?? undefined;
 }
 
+// Busca un compuesto que tenga al menos una receta no-borrador y al menos un
+// componente cuyo precio esté resuelto (compute_recipe_unit_price devuelve
+// components_resolved con unit_price_ars != null). Necesario para el test
+// de "subtotal escala con cantidad": queremos un componente con precio
+// numérico estable.
+export async function findCompositeWithPricedComponent(orgId: string): Promise<{
+  compositeId: string;
+  recipeId: string;
+} | null> {
+  const sb = getServiceClient();
+  const { data: recipes } = await sb
+    .from('catalog_item_recipes')
+    .select('id, composite_item_id, state')
+    .eq('organization_id', orgId)
+    .in('state', ['pendiente', 'listo'])
+    .limit(50);
+  if (!recipes || recipes.length === 0) return null;
+
+  for (const r of recipes as Array<{ id: string; composite_item_id: string }>) {
+    const { data: pr } = await sb.rpc('compute_recipe_unit_price', { p_recipe_id: r.id });
+    const row = (Array.isArray(pr) ? pr[0] : pr) as
+      | { components_resolved?: unknown }
+      | null
+      | undefined;
+    const comps = (row?.components_resolved ?? []) as Array<{
+      unit_price_ars?: number | null;
+      missing?: boolean;
+    }>;
+    const hasPriced = comps.some(
+      (c) => !c.missing && c.unit_price_ars != null && Number(c.unit_price_ars) > 0,
+    );
+    if (hasPriced) {
+      return { compositeId: r.composite_item_id, recipeId: r.id };
+    }
+  }
+  return null;
+}
+
 // Devuelve un (categoryId, familyId, familyName) que pertenece a alguna
 // compute_section de la revisión y la familia tiene un mapping de subcategoría
 // en esa categoría. Garantiza que al elegir esa familia en el dropdown de

@@ -24,6 +24,7 @@ import {
   deleteCompositeCascade,
   findRevisionWithComposite,
   pickCategoryAndFamilyForRevision,
+  findCompositeWithPricedComponent,
 } from './helpers/db';
 import {
   compositeIcon,
@@ -38,7 +39,10 @@ const HAS_CREDS = !!(TEST_EMAIL && TEST_PASSWORD);
 
 test.describe('Fase 2.B — Compuestos en cómputo', () => {
   test.skip(!HAS_CREDS, 'Faltan TEST_USER_EMAIL / TEST_USER_PASSWORD en .env.test.local.');
-  test.setTimeout(60_000);
+  // Suite con varias rutas distintas. En cold start del dev server, cada
+  // ruta nueva compila on-demand (puede sumar 30-60s la primera vez).
+  // Production build: estos tests corren en <10s cada uno.
+  test.setTimeout(180_000);
 
   test.beforeEach(async ({ page }) => {
     await loginAs(page, TEST_EMAIL, TEST_PASSWORD);
@@ -263,11 +267,160 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
       await deleteCompositeCascade(fixture.compositeId);
     }
   });
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // Test 5 (2.B.1) — Subtotal de componente escala con cantidad.
+  // ──────────────────────────────────────────────────────────────────────────
+  test('precio del componente escala con cantidad', async ({ page }) => {
+    test.skip(!hasServiceRole(), 'Falta SUPABASE_SERVICE_ROLE_KEY.');
+    const orgId = await getTestUserOrgId(TEST_EMAIL);
+    const found = await findCompositeWithPricedComponent(orgId);
+    test.skip(
+      !found,
+      'No hay compuestos con receta no-borrador y al menos un componente con precio. Cargá uno desde el editor para habilitar este test.',
+    );
+    if (!found) return;
+
+    await page.goto(`/dashboard/oficina-tecnica/recetas/${found.compositeId}`, {
+      waitUntil: 'domcontentloaded',
+    });
+
+    // Esperar a que la tabla de componentes renderice.
+    const subtotalCells = page.getByTestId('component-subtotal');
+    await expect(subtotalCells.first()).toBeVisible({ timeout: 10_000 });
+
+    // Buscar el primer subtotal numérico (no 'Sin precio') y la fila que lo contiene.
+    const rows = page.locator('tr', { has: page.getByTestId('component-subtotal') });
+    const rowCount = await rows.count();
+    let targetRow = null;
+    let baselineNumber = 0;
+    let baselineQty = 0;
+    for (let i = 0; i < rowCount; i++) {
+      const row = rows.nth(i);
+      const subtotalText = (await row.getByTestId('component-subtotal').textContent())?.trim() ?? '';
+      const n = parseArs(subtotalText);
+      if (n == null || n <= 0) continue;
+      const qtyInput = row.getByTestId('component-quantity-input');
+      const qtyVal = await qtyInput.inputValue();
+      const qtyN = parseFloat(qtyVal.replace(',', '.'));
+      if (!Number.isFinite(qtyN) || qtyN <= 0) continue;
+      targetRow = row;
+      baselineNumber = n;
+      baselineQty = qtyN;
+      break;
+    }
+    test.skip(
+      !targetRow,
+      'Ningún componente del compuesto tiene subtotal numérico válido para escalar.',
+    );
+    if (!targetRow) return;
+
+    // unit_price implícito = baselineNumber / baselineQty.
+    const unitPrice = baselineNumber / baselineQty;
+
+    // Cambiar la cantidad a baselineQty * 5 (estable y dispara onUpdate al blur).
+    const newQty = baselineQty * 5;
+    const qtyInput = targetRow.getByTestId('component-quantity-input');
+    await qtyInput.fill(String(newQty));
+
+    // El subtotal debe escalar en vivo (sin esperar blur) porque el render
+    // calcula cantidad_local × unit_price. Damos un tick a React.
+    await page.waitForTimeout(100);
+    const updatedText = (await targetRow.getByTestId('component-subtotal').textContent())?.trim() ?? '';
+    const updatedNumber = parseArs(updatedText);
+    expect(updatedNumber, 'El subtotal debería ser numérico después del cambio.').not.toBeNull();
+
+    // Tolerancia ±1 ARS por redondeo de fmtArs.
+    const expected = unitPrice * newQty;
+    expect(Math.abs((updatedNumber ?? 0) - expected)).toBeLessThan(1.5);
+
+    // Restaurar el valor original para no dejar el fixture dirty.
+    await qtyInput.fill(String(baselineQty));
+    await qtyInput.blur();
+    await page.waitForTimeout(300);
+  });
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // Test 6 (2.B.1) — Composite en cómputo bloquea editar precio/marca/unidad.
+  // ──────────────────────────────────────────────────────────────────────────
+  test('composite en cómputo no permite editar precio, marca ni unidad', async ({ page }) => {
+    test.skip(!hasServiceRole(), 'Falta SUPABASE_SERVICE_ROLE_KEY.');
+    const orgId = await getTestUserOrgId(TEST_EMAIL);
+    const target = await findRevisionWithComposite(orgId);
+    test.skip(!target, 'No hay revisiones con budget_item composite.');
+    if (!target) return;
+
+    await page.goto(target.url, { waitUntil: 'domcontentloaded' });
+    await expandAllSubcategories(page);
+
+    // Localizar la primera fila composite (por su Stack2 icon).
+    const compositeRow = page
+      .locator('tr', { has: page.getByTestId('composite-icon') })
+      .first();
+    await expect(compositeRow).toBeVisible({ timeout: 10_000 });
+
+    // Click en "Editar" de esa fila.
+    await compositeRow.getByRole('button', { name: 'Editar' }).click();
+
+    // Tras click, la fila de edit reemplaza a la fila normal. Buscamos
+    // la fila que ahora contiene el botón "Guardar".
+    const editRow = page.locator('tr', { has: page.getByRole('button', { name: 'Guardar' }) }).first();
+    await expect(editRow).toBeVisible({ timeout: 3_000 });
+
+    // marca/unidad/precio no deben tener inputs visibles editables. Los
+    // hidden inputs preservan los valores pero no son alcanzables por
+    // selectores visibles.
+    const hiddenInputs = editRow.locator('input[type="hidden"]');
+    const hiddenCount = await hiddenInputs.count();
+    expect(hiddenCount, 'Para composites debe haber al menos 5 hidden inputs (family_code, free_description, unit_symbol, brand, unit_price).')
+      .toBeGreaterThanOrEqual(5);
+
+    // Verificar que NO hay inputs editables con name brand, unit_symbol, unit_price.
+    for (const name of ['brand', 'unit_symbol', 'unit_price']) {
+      const editable = editRow.locator(
+        `input[name="${name}"]:not([type="hidden"])`,
+      );
+      await expect(
+        editable,
+        `Composite no debe tener input editable name="${name}".`,
+      ).toHaveCount(0);
+    }
+
+    // Cantidad y observación SÍ están editables.
+    await expect(editRow.locator('input[name="quantity_base"]:not([type="hidden"])')).toHaveCount(1);
+    await expect(editRow.locator('input[name="notes"]:not([type="hidden"])')).toHaveCount(1);
+
+    // Nota informativa visible.
+    await expect(editRow).toContainText(/cambi[áa]\s+componentes\s+en\s+[ÍI]tems\s+compuestos/i);
+
+    // Cerrar sin cambios.
+    await editRow.getByRole('button', { name: /cancelar/i }).click();
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers locales
 // ─────────────────────────────────────────────────────────────────────────────
+
+// Parsea un string formateado como ARS (`$ 1.234` o `$1.234,56`) a number.
+// fmtArs en el cliente usa Intl.NumberFormat es-AR con currency: 'ARS' y
+// maximumFractionDigits: 0; el resultado tiene "$" + espacios + dígitos
+// con separador miles "." (decimal "," si aparece). Devuelve null si no
+// matchea.
+function parseArs(s: string): number | null {
+  if (!s) return null;
+  // Quitar todo lo que no sea dígito, '.' o ',' o '-'.
+  const clean = s.replace(/[^\d.,-]/g, '');
+  if (!clean) return null;
+  // En es-AR el separador de miles es "." y decimal ",". Normalizar:
+  //   - Si hay coma, asumimos formato es-AR: eliminar puntos, coma → punto.
+  //   - Si no hay coma, puntos son miles: eliminarlos.
+  const normalized = clean.includes(',')
+    ? clean.replace(/\./g, '').replace(',', '.')
+    : clean.replace(/\./g, '');
+  const n = Number(normalized);
+  return Number.isFinite(n) ? n : null;
+}
 
 // Normaliza un label de receta para comparar trigger vs opción de dropdown.
 // El trigger renderiza "{nombre}▾" (sin espacio). El dropdown renderiza
