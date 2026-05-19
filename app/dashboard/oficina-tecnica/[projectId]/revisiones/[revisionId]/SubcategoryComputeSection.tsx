@@ -1424,6 +1424,78 @@ export default function SubcategoryComputeSection({
 
                     // ── Modo edición ──────────────────────────────────────────
                     if (editingId === item.id) {
+                      // Para items composite, los campos designación, marca,
+                      // unidad y precio NO son editables desde el cómputo (la
+                      // composición es la fuente de verdad). Renderizamos una
+                      // variante de la fila de edit con inputs hidden para
+                      // preservar los valores actuales y texto plano para
+                      // comunicar al usuario que esos campos vienen de la
+                      // receta. Mantenemos editables: cantidad y observación.
+                      // Para cambiar de composición, el RecipeSelectorInline
+                      // en la celda Marca de la fila normal es el único
+                      // punto válido.
+                      const editCatalogItemRow = item.catalog_item_id
+                        ? catalogData?.items.find((ci) => ci.id === item.catalog_item_id)
+                        : null;
+                      const editIsComposite = editCatalogItemRow?.kind === 'composite';
+
+                      if (editIsComposite) {
+                        return (
+                          <tr key={item.id} className="border-t border-gray-100 bg-amber-50/40">
+                            {/* family_code: read-only + hidden input para preservar el valor */}
+                            <td className="px-3 py-2 text-gray-700 whitespace-nowrap">
+                              {item.family_code || '—'}
+                              <input form={editFormId} name="family_code" type="hidden" value={item.family_code ?? ''} />
+                            </td>
+                            {/* Designación: read-only + hidden + nota */}
+                            <td className="px-3 py-2 text-gray-900">
+                              <div className="truncate">{item.free_description || '—'}</div>
+                              <div className="text-[10px] text-blue-700 mt-0.5">
+                                Composición · cambiá componentes en Ítems compuestos
+                              </div>
+                              <input form={editFormId} name="free_description" type="hidden" value={item.free_description ?? ''} />
+                            </td>
+                            {/* Cantidad: editable */}
+                            <td className="px-2 py-1.5 text-right">
+                              <input form={editFormId} name="quantity_base" type="text" inputMode="decimal"
+                                defaultValue={String(item.quantity_base)}
+                                className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400" />
+                            </td>
+                            {/* Unidad: read-only + hidden */}
+                            <td className="px-3 py-2 text-gray-700">
+                              {item.unit_symbol || '—'}
+                              <input form={editFormId} name="unit_symbol" type="hidden" value={item.unit_symbol ?? ''} />
+                            </td>
+                            {/* Marca: read-only + hidden (la composición resuelve la marca por componente) */}
+                            <td className="px-3 py-2 text-gray-400 italic text-[11px]">
+                              —
+                              <input form={editFormId} name="brand" type="hidden" value={item.brand ?? ''} />
+                            </td>
+                            {/* Precio: read-only + hidden (lo recalcula compute_recipe_unit_price) */}
+                            <td className="px-3 py-2 text-right text-gray-700 whitespace-nowrap">
+                              {fmtPesos(item.unit_price)}
+                              <input form={editFormId} name="unit_price" type="hidden" value={item.unit_price ?? ''} />
+                            </td>
+                            <td className="px-3 py-2 text-right text-gray-300 text-xs">—</td>
+                            {/* Observación: editable */}
+                            <td className="px-2 py-1.5">
+                              <input form={editFormId} name="notes" type="text" maxLength={300}
+                                defaultValue={item.notes ?? ''}
+                                className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400" />
+                            </td>
+                            <td className="px-2 py-1.5 whitespace-nowrap">
+                              <button form={editFormId} type="submit"
+                                className="rounded bg-gray-900 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-gray-700 transition-colors mr-1">
+                                Guardar
+                              </button>
+                              <button type="button" onClick={() => { setEditingId(null); setEditError(null); }}
+                                className="text-[10px] text-gray-500 hover:text-gray-900 transition-colors">
+                                Cancelar
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      }
                       return (
                         <tr key={item.id} className="border-t border-gray-100 bg-amber-50/40">
                           <td className="px-2 py-1.5">
