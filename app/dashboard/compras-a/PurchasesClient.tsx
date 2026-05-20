@@ -73,6 +73,7 @@ type RequestItemRow = {
   ot_note: string | null;
   status: PriceRequestItemStatus;
   resolved_supplier_price_id: string | null;
+  resolved_at: string | null;
   derived_from_catalog_item_id: string | null;
   derived_from_supplier_price_id: string | null;
 };
@@ -1813,8 +1814,19 @@ function CompositionCard({
 }) {
   const [open, setOpen] = useState(true);
   const [formItemId, setFormItemId] = useState<string | null>(null);
+  const [editItemId, setEditItemId] = useState<string | null>(null);
 
+  // Pendientes (sin precio / sin oficial) arriba, en orden original.
   const openItems = allItems.filter((it) => it.status === 'open');
+  // Resueltos (oficial cargado) abajo, siempre visibles, por orden de resolución.
+  const resolvedItems = allItems
+    .filter((it) => it.status === 'resolved')
+    .sort((a, b) => {
+      const at = a.resolved_at ? new Date(a.resolved_at).getTime() : 0;
+      const bt = b.resolved_at ? new Date(b.resolved_at).getTime() : 0;
+      return at - bt;
+    });
+  const priceById = new Map(prices.map((p) => [p.id, p]));
   const compositeName = recipe ? (designById.get(recipe.composite_item_id) ?? 'Compuesto') : 'Compuesto';
 
   // ¿Hay oficial activo de OTRA marca para un item con marca lockeada?
@@ -1864,11 +1876,8 @@ function CompositionCard({
           {req.note && (
             <p className="px-4 pt-2 text-[11px] text-gray-500 italic">Nota OT: {req.note}</p>
           )}
-          {openItems.length === 0 ? (
-            <p className="px-4 py-3 text-xs text-gray-400 italic">
-              Todos los componentes resueltos. La solicitud se cerrará automáticamente.
-            </p>
-          ) : (
+          {/* ── Pendientes ── */}
+          {openItems.length > 0 && (
             <ul className="divide-y divide-gray-50">
               {openItems.map((it) => {
                 const src = it.current_source ?? 'sin_precio';
@@ -1934,6 +1943,77 @@ function CompositionCard({
                 );
               })}
             </ul>
+          )}
+
+          {/* ── Resueltos (siempre visibles) ── */}
+          {resolvedItems.length > 0 && (
+            <div className="border-t border-gray-100 bg-emerald-50/20">
+              <p className="px-4 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-700/70">
+                Cargados ({resolvedItems.length})
+              </p>
+              <ul className="divide-y divide-emerald-100/40">
+                {resolvedItems.map((it) => {
+                  const price = it.resolved_supplier_price_id
+                    ? priceById.get(it.resolved_supplier_price_id) ?? null
+                    : null;
+                  const isEditing = editItemId === it.id;
+                  const unitSym = it.catalog_item_id
+                    ? (() => {
+                        const uid = unitById.get(it.catalog_item_id);
+                        return uid ? (units.find((u) => u.id === uid)?.symbol ?? it.unit_symbol_snapshot) : it.unit_symbol_snapshot;
+                      })()
+                    : it.unit_symbol_snapshot;
+                  // Precio en ARS del oficial cargado.
+                  const arsValue = price
+                    ? (price.currency === 'USD' && price.usd_rate
+                        ? (price.net_price ?? price.unit_price) * price.usd_rate
+                        : (price.net_price ?? price.unit_price))
+                    : null;
+                  return (
+                    <li key={it.id} className="px-4 py-2.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs text-gray-700 flex-1 min-w-0 truncate">
+                          {it.designation_snapshot}
+                          {it.unit_symbol_snapshot && (
+                            <span className="ml-1.5 text-[10px] text-gray-400">· {it.unit_symbol_snapshot}</span>
+                          )}
+                        </span>
+                        {arsValue != null && (
+                          <span className="text-xs font-mono text-gray-700">{fmtPrice(arsValue, 'ARS')}</span>
+                        )}
+                        {price?.brand && (
+                          <span className="text-[10px] text-gray-400">{price.brand}</span>
+                        )}
+                        <span className="text-[10px] border rounded px-1.5 py-0.5 font-medium text-emerald-700 bg-emerald-50 border-emerald-200">
+                          Cargado
+                        </span>
+                        {price && (
+                          <button
+                            type="button"
+                            onClick={() => setEditItemId(isEditing ? null : it.id)}
+                            className="text-[10px] rounded border border-gray-300 px-2 py-0.5 text-gray-600 hover:bg-gray-50 transition-colors"
+                          >
+                            {isEditing ? 'Cerrar' : 'Editar'}
+                          </button>
+                        )}
+                      </div>
+                      {isEditing && price && (
+                        <div className="mt-2 rounded border border-gray-100 bg-white px-3 py-2">
+                          <PriceEditForm
+                            price={price}
+                            suppliers={suppliers}
+                            usdRateInfo={usdRateInfo}
+                            itemUnitSymbol={unitSym}
+                            units={units}
+                            onDone={() => setEditItemId(null)}
+                          />
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           )}
         </div>
       )}
