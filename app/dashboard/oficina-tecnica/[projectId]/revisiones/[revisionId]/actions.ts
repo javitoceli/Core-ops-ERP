@@ -856,7 +856,7 @@ export async function updateBudgetItem(
     .from('budget_items')
     .update(updatePayload)
     .eq('id', itemId)
-    .select('id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, display_order, catalog_item_id, derived_from_catalog_item_id, derived_from_supplier_price_id, supplier_price_id')
+    .select('id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, display_order, catalog_item_id, derived_from_catalog_item_id, derived_from_supplier_price_id, supplier_price_id, recipe_id')
     .single();
 
   if (error) return { error: error.message };
