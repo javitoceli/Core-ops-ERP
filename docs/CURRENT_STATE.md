@@ -1,6 +1,6 @@
-# IEC-ERP — Estado Actual (checkpoint 2026-05-19)
+# IEC-ERP — Estado Actual (checkpoint 2026-05-20)
 
-> Reemplaza checkpoint 2026-05-18. **Fase 2.B y 2.B.1 cerradas.** Fase 2.B: ítems compuestos en el cómputo de OT (fila composite con ícono + tooltip + `RecipeSelectorInline`, Realtime acotado, bloqueo al borrar composición en uso, migraciones 035/036). Fase 2.B.1 (post-merge): subtotal escala con cantidad en el editor, performance del editor optimizada (queries en paralelo), bloqueo de edición de campos no permitidos en composites desde el cómputo, copy "Ítems compuestos", y suite E2E de compuestos **6/6 verde**. Base estable: Ítems Compuestos / Recetas / BOM completo (migraciones 032-036), Fase 2.A frontend. **Próximo paso: Fase 2.C — Compras A "Composiciones pendientes"** (bucket de componentes sin precio resuelto).
+> Reemplaza checkpoint 2026-05-19. **PASO 5 — Ítems Compuestos: CERRADO COMPLETO.** Todas las fases done: **2.A** (dashboard + editor + BOM, mig 034), **2.B** (compuestos en el cómputo de OT, mig 035/036), **2.B.1** (subtotal optimista, perf del editor, bloqueo de edición en cómputo, copy), **2.C** (tab Composiciones en Compras A + solicitudes de composición, mig 037), **2.C.1** (componentes resueltos visibles con edición, regla 2.1 optimistic UI), **2.D** (snapshots de composición al enviar a cliente, Recotizar, revisiones sobre pedido enviado con cascada de supersede, mig 038). Backend completo migraciones 032-038. Suite E2E: **18 passed, 1 skipped** (compuestos 6/6 + flujo completo 2.D 4/4 + smoke). **Próximo paso: Paso 6 — Infraestructura IA** (MCPs, Claude in Chrome, Skills, subagentes y conectores).
 
 ## Stack
 - Next.js 15 App Router · React 19 · TypeScript strict · Tailwind CSS
@@ -128,18 +128,24 @@ Concepto: un ítem del catálogo puede ser **simple** (comercial directo) o **co
 - **Optimistic UI** en cantidad, marca (texto + fijar), observación, eliminar, reordenar, renombrar receta. Patrón replicado del cómputo OT (`__draftStatus: 'saving' | 'failed'`, opacity 60% sutil, banner rojo inline + botón ✕ al fallar). Inputs siguen editables mientras guarda.
 - **Auto-refresh** del editor cada 30s (`router.refresh()`) para reflejar precios cargados desde Compras A sin pedir F5.
 - **Modales in-app** (sin `window.prompt`/`confirm`): `ConfirmModal` (genérico, variante `danger`) + `NewRecipeModal` (input + radio + dropdown) + popover de edición de ítem manual.
-- **Columna Proveedor eliminada del editor**: OT no maneja proveedores. `supplier_id` y `supplier_locked` siguen en DB sin uso desde este editor (Fase 2.C los reactivará si hace falta).
+- **Columna Proveedor eliminada del editor**: OT no maneja proveedores. `supplier_id` y `supplier_locked` siguen en DB sin uso desde este editor (los snapshots de lock de Fase 2.C/2.D los exponen a Compras vía `price_request_items`).
 - **Server actions** (`recetas/actions.ts`): `createCompositeItem`, `updateCompositeItem`, `createRecipe`, `replicateRecipe`, `renameRecipe`, `setDefaultRecipe`, `deleteRecipe`, `transitionRecipeState`, `addComponent`, `updateComponent`, `removeComponent`, `reorderComponents`, `createManualSimpleItem`, `updateManualSimpleItem`, `computeRecipePrice`.
 
-#### Cerrado
+#### Cerrado — Paso 5 completo (✅ 2026-05-20)
 
-- **Fase 2.B** (✅ checkpoint 2026-05-18): ítems compuestos en el cómputo de OT — ícono Stack2 en filas de compuesto, tooltip oscuro con resolución por componente, `RecipeSelectorInline` para cambiar la composición pinneada desde la fila, Realtime acotado con auto-refresh, bloqueo al borrar composición en uso, copy "Crear y solicitar precios". Migraciones 035 (pin explícito + `price_state` granular) y 036 (Realtime publish).
-- **Fase 2.B.1** (✅ checkpoint 2026-05-19): subtotal escala con cantidad en el editor, performance del editor (queries paralelas), bloqueo de edición de campos no permitidos en composites desde el cómputo, copy "Ítems compuestos", suite E2E de compuestos 6/6 verde.
+- **Fase 2.A**: dashboard de composiciones + editor + selector jerárquico + replicar receta + ítems manuales inline + optimistic UI + modales in-app. Mig 034 (`budget_items.recipe_id`).
+- **Fase 2.B**: ítems compuestos en el cómputo de OT — ícono Stack2 en filas de compuesto, tooltip oscuro con resolución por componente, `RecipeSelectorInline` para cambiar la composición pinneada desde la fila, Realtime acotado con auto-refresh, bloqueo al borrar composición en uso, copy "Crear y solicitar precios". Migraciones 035 (pin explícito + `price_state` granular) y 036 (Realtime publish).
+- **Fase 2.B.1**: subtotal escala con cantidad en el editor, performance del editor (queries paralelas), bloqueo de edición de campos no permitidos en composites desde el cómputo, copy "Ítems compuestos", confirmar cantidad con Enter, suite E2E de compuestos 6/6 verde.
+- **Fase 2.C**: tab "Composiciones" en Compras A con tarjetas colapsables, carga inline reusando `PriceAddForm`, Realtime + polling. Al publicar una composición se crea un `price_review_request` de tipo `composition` con los componentes sin oficial. Mig 037 (`request_type`, `recipe_id`, `project_id` nullable en `price_review_requests`; `brand_locked_snapshot`/`supplier_locked_snapshot` en `price_request_items`).
+- **Fase 2.C.1**: componentes resueltos quedan visibles abajo con precio + "Editar" inline; subtotal de composición con optimistic UI; regla **2.1 de CLAUDE.md** (optimistic UI obligatorio).
+- **Fase 2.D**: **snapshots** de composición al pasar la revisión a `enviada_cliente` (hook en `markRevisionSentToClient` → `catalog_recipe_snapshots`, reusando la tabla de mig 032 + `taken_by`/unique de mig 038); el cómputo de revisiones enviadas/aceptadas lee del snapshot congelado (badge "Snapshot"). **Recotizar** (enviada→borrador con motivo ≥20 chars en `revision_status_events`; snapshots se conservan). **Revisiones sobre pedido enviado**: `notifyCompositionUpdate` supersedea/cancela `price_request_items`; `removeComponent` soft-delete (`pending_delete`); trigger de tracking `has_unsent_changes`; banner "Avisar actualización" en el editor; cascada inline en Compras A ("Versión anterior" → item nuevo, "Cancelado por OT", badge "Revisión recibida"). `getRecipeUsage` excluye revisiones enviada/aceptada. Mig 038.
 
-#### Pendiente (no implementado)
+#### Decisiones de diseño (Paso 5 cierre)
 
-- **Fase 2.C**: Compras A — nueva tab "Recetas pendientes" con bucket de componentes sin precio resuelto, validación de marca/proveedor lockeados. **Próximo paso.**
-- **Fase 2.D**: Snapshot al pasar revisión a `enviada_cliente` (trigger sobre `budget_revisions`, llamada a `compute_recipe_unit_price` por compuesto presente en `budget_items`, persistencia en `catalog_recipe_snapshots`). Vista del snapshot en cómputo de revisiones enviadas. Opción "Recotizar" (revisión vuelve a `borrador` con motivo registrado, snapshots de la revisión se borran).
+- Snapshot vía **server action** (no trigger PL/pgSQL) — consistente con `approveRevisionForClient`.
+- **Soft-delete** de componentes (`pending_delete`) para no perder el vínculo con su `price_request_item` antes de avisar a Compras.
+- `compute_recipe_unit_price` sin cambios (lee componentes vivos del catálogo).
+- Resolución de solicitudes de composición reusa el trigger 029 + `rollupPriceRequest` (este último ahora ignora items superseded/cancelled).
 
 ---
 
@@ -255,8 +261,10 @@ Concepto: un ítem del catálogo puede ser **simple** (comercial directo) o **co
 | 034 | `budget_items.recipe_id` (override por budget_item de la receta efectiva del compuesto). Trigger valida que la receta pertenezca al mismo compuesto y no esté en `borrador` |
 | 035 | `recipe_id` reinterpretado como **pin explícito** (mismo patrón que `supplier_price_id`): backfill de budget_items composite con la receta default usable. `_compute_recipe_impl` amplía matching a todos los `source` de `supplier_prices` con prioridad oficial > manual_ot > proyectado > sugerido, y reporta `price_state` granular (`oficial`/`manual`/`proyectado`/`sugerido`/`sin_precio`) en el jsonb de salida |
 | 036 | Habilita Realtime (ALTER PUBLICATION) para `supplier_prices`, `catalog_item_components`, `catalog_item_recipes`. Idempotente |
+| 037 | Solicitudes de precio tipo `composition`: `price_review_requests.request_type` + `recipe_id` + `project_id` nullable + constraint de forma por tipo + index parcial. `price_request_items.brand_locked_snapshot` + `supplier_locked_snapshot` (Fase 2.C) |
+| 038 | Snapshots + supersede (Fase 2.D): `catalog_recipe_snapshots` (+ `taken_by`, unique `(revision_id, recipe_id)`, RLS member-all). `price_request_items.superseded_at/by` + `cancelled_at` + `change_reason`. `catalog_item_components.has_unsent_changes` + `pending_delete` + trigger de tracking |
 
-Total: **36 migraciones** (001-036). Todas aditivas desde 023, salvo 031 que dropea columna sin uso. RLS sin tocar antes de 033 (que relaja policies recién creadas en 032). Schema sin cambios destructivos.
+Total: **38 migraciones** (001-038). Todas aditivas desde 023, salvo 031 que dropea columna sin uso. RLS sin tocar antes de 033 (que relaja policies recién creadas en 032; 038 relaja la de snapshots a member-all). Schema sin cambios destructivos.
 
 ---
 
@@ -269,10 +277,16 @@ Total: **36 migraciones** (001-036). Todas aditivas desde 023, salvo 031 que dro
   4. Compuesto sin composiciones publicadas no aparece en el combobox de carga.
   5. Subtotal del componente escala con cantidad en el editor.
   6. Composite en cómputo no permite editar precio/marca/unidad (sí cantidad/observación).
-- **`tests/e2e/smoke.spec.ts`** — navegación + perf + login + carga de ítem manual.
+- **`tests/e2e/composiciones-flujo-completo.spec.ts` — 4/4 verde** (Fase 2.D). Setup/teardown vía service role; acciones de usuario por UI:
+  1. Happy path: publicar composición → cargar oficiales → items resueltos por trigger 029 → receta a `listo`.
+  2. Revisión sobre pedido enviado: OT cambia marca + avisa → item viejo `superseded` apuntando al nuevo (DB) + badge "Revisión recibida" y cascada en Compras A (UI).
+  3. Snapshot al enviar a cliente: snapshot creado (DB) + el cómputo de la revisión enviada muestra el precio congelado (badge "Snapshot") aunque cambie el catálogo.
+  4. Recotizar: revisión vuelve a `borrador` (DB) y el snapshot se conserva.
+- **`tests/e2e/smoke.spec.ts`** — navegación + perf + login (vía `loginAs`) + carga de ítem manual (skip graceful si la revisión no tiene fila de carga).
+- **Total suite: 18 passed, 1 skipped, 0 failed.**
 - **Helpers** reutilizables: `auth.ts` (`loginAs`, robusto para inputs controlados por React: native setter + dispatch de `input`/`change`), `db.ts` (fixtures con service role + `REVISION_LOCKED_STATUSES` como fuente de verdad), `selectors.ts` (`data-testid` constants).
 - **Setup**: `.env.test.local` (no committeado) con `TEST_USER_EMAIL`, `TEST_USER_PASSWORD` y `SUPABASE_SERVICE_ROLE_KEY`. Usuario temporal: `iec.cao2026@gmail.com`. Scripts: `npm run test:e2e` (headless) y `npm run test:e2e:ui` (interactivo). Tests que requieren service role se skipean con mensaje claro si falta.
-- **Pendiente**: cobertura E2E del flujo completo OT⇄Compras A (Compras A resuelve pedido → OT ve el precio).
+- **Pendiente**: cobertura E2E del flujo OT⇄Compras A para ítems simples (revisión).
 
 > ⚠️ No correr `npm run build` mientras `npm run dev` está activo: corrompe `.next` (chunks de cliente 404) y los tests E2E fallan en login porque React no hidrata. Ver `docs/lessons_claude_code.md`.
 
@@ -341,7 +355,7 @@ Total: **36 migraciones** (001-036). Todas aditivas desde 023, salvo 031 que dro
 - [ ] **Distinguir "manual_ot puro" vs "derivado sin pin"** en Panel: ambos resuelven como `manual_ot` en el bucket de fuente. Cosmético.
 - [ ] **Paginación/virtualización** de listas largas (heredado).
 - [ ] **Módulo Obras**: tab existe pero placeholder (heredado).
-- [ ] **Tests E2E del flujo OT⇄Compras A end-to-end**: falta cubrir "Compras A resuelve pedido → OT ve el precio". *(Compuestos ya cubierto: `tests/e2e/compuestos.spec.ts` 6/6 verde — ver "Tests E2E" abajo.)*
+- [ ] **Tests E2E del flujo OT⇄Compras A end-to-end (ítems simples)**: falta cubrir "Compras A resuelve pedido de revisión → OT ve el precio". *(El flujo de composiciones — publicar, resolver, revisar, snapshot, recotizar — ya está cubierto por `composiciones-flujo-completo.spec.ts` 4/4 + `compuestos.spec.ts` 6/6 verde.)*
 - [ ] **USD rate cache más granular** por organización (heredado).
 
 ---
@@ -351,7 +365,14 @@ Total: **36 migraciones** (001-036). Todas aditivas desde 023, salvo 031 que dro
 - ✅ **Constraints duros faltantes en catálogo**: mig 030 cubre `catalog_families`, `catalog_items` y `catalog_units` con unique sobre triple normalizada (org/category/family + unidad + designación / symbol en minúscula trimeada).
 - ✅ **`catalog_families.code` sin uso operativo**: mig 031 dropea la columna y limpia 12 archivos de UI/queries que la referenciaban. El "código de familia" en `budget_item.family_code` (texto libre snapshot) se autocompleta ahora desde `family.name`.
 
-### Resueltos en este checkpoint (2026-05-19)
+### Resueltos en este checkpoint (2026-05-20) — Paso 5 cerrado completo
+- ✅ **Fase 2.C — tab Composiciones en Compras A**: bucket de composiciones pendientes (request_type `composition`, mig 037). Al publicar una composición se crea el request con los componentes sin oficial. Carga inline reusando `PriceAddForm`; resolución reusa trigger 029 + `rollupPriceRequest`.
+- ✅ **Fase 2.C.1**: componentes resueltos visibles con edición inline, subtotal de composición optimista, confirmar cantidad con Enter, regla 2.1 de CLAUDE.md (optimistic UI obligatorio).
+- ✅ **Fase 2.D — snapshots + revisiones sobre pedido enviado** (mig 038): snapshot de composición al enviar a cliente (hook en `markRevisionSentToClient`); cómputo de revisiones enviadas lee del congelado (badge "Snapshot"); **Recotizar** (enviada→borrador, motivo registrado, snapshots conservados); **avisar actualización** (`notifyCompositionUpdate` supersedea/cancela items; soft-delete de componentes con `pending_delete`; banner en editor); cascada inline en Compras A. `getRecipeUsage` excluye enviada/aceptada.
+- ✅ **Suite E2E del flujo de composiciones**: `composiciones-flujo-completo.spec.ts` 4/4 + `compuestos.spec.ts` 6/6. Total suite 18 passed / 1 skipped.
+- ✅ **Merge a `main` con merge-commit** preservando los 13 commits encadenados de 2.C + 2.C.1 + 2.D. Branches `feat/composiciones-pendientes-2c` y `feat/snapshots-y-revisiones-2d` borradas (local + remota).
+
+### Resueltos en checkpoint 2026-05-19
 - ✅ **Subtotal de componente escala con cantidad en el editor de composiciones**: la columna `Precio u.` mostraba el `unit_price` fijo del componente, dando la impresión de no responder al cambio de cantidad. Renombrada a `Subtotal`; el render calcula `cantidad_local × resolvedUnitPrice` en vivo (la cantidad refleja lo que el usuario tipea antes del blur).
 - ✅ **Performance del editor de composiciones (~8-10s → ~1-2s)**: causa raíz era el loop en serie de `compute_recipe_unit_price` (N round-trips secuenciales, uno por receta del compuesto). Reorganizado en 2 round-trips paralelos: round 1 = metadata + recipes + catálogo (7-way `Promise.all`); round 2 = `components` + N RPCs en `Promise.all`. SELECT de `supplier_prices` reducido a las 2 columnas que se usan en el cliente. Instrumentado con `perfStart`.
 - ✅ **Edición bloqueada de campos no permitidos en composites desde cómputo**: al editar un budget_item composite, los inputs de designación, marca, unidad y precio se renderizan como texto read-only + inputs hidden que preservan el valor para que el server action no nullee nada. Editables: cantidad y observación. Nota informativa visible: "Composición · cambiá componentes en Ítems compuestos". Sin esto, cambiar el precio o marca desde el cómputo desincronizaba el budget_item de la composición pinneada.
@@ -375,17 +396,18 @@ Total: **36 migraciones** (001-036). Todas aditivas desde 023, salvo 031 que dro
 
 ## Orden de desarrollo recomendado
 
-1. **Fase 2.C — Compras A "Recetas pendientes"**: nueva tab con bucket de componentes lockeados sin precio resuelto.
-2. **Fase 2.D — Snapshots al `enviada_cliente`**: trigger de persistencia en `catalog_recipe_snapshots`, vista del snapshot en cómputo de revisiones enviadas, opción "Recotizar" (volver a `borrador` con motivo registrado). Al implementarla, ajustar `getRecipeUsage` (TODO en `actions.ts`) para excluir revisiones `enviada_cliente`/`aceptada_cliente`.
-3. **Import D-Módulos** (Excel F6): primer dataset real para ejercitar Ítems Compuestos.
-4. **Import A-Mano de Obra** (Excel F6): requiere definir modelo de mano de obra previamente.
-5. **Tracking post-aprobación Compras B** — completar ciclo de vida de cada compra.
-6. **RBAC básico** — roles mínimos para operación segura.
-7. **Backfill scripts** para datos legacy de V2 (pack_unit_id, unit_price).
-8. **Notificaciones in-app** — al menos una señal cuando cambia estado.
-9. **Módulo Obras** — actualmente placeholder.
-10. **Exportaciones** — PDF de presupuesto aprobado, Excel de comparativa de cotizaciones.
-11. **Tests E2E** del flujo crítico OT⇄Compras A.
+1. **Paso 6 — Infraestructura IA (próximo paso)**: MCPs, Claude in Chrome, Skills, subagentes y conectores. Tooling para acelerar el desarrollo y la operación del ERP.
+2. **Import D-Módulos** (Excel F6): primer dataset real para ejercitar Ítems Compuestos (ya cerrado en Paso 5).
+3. **Import A-Mano de Obra** (Excel F6): requiere definir modelo de mano de obra previamente.
+4. **Tracking post-aprobación Compras B** — completar ciclo de vida de cada compra.
+5. **RBAC básico** — roles mínimos para operación segura (Recotizar y acciones Gerencia hoy abiertas a cualquier member).
+6. **Backfill scripts** para datos legacy de V2 (pack_unit_id, unit_price).
+7. **Notificaciones in-app** — al menos una señal cuando cambia estado.
+8. **Módulo Obras** — actualmente placeholder.
+9. **Exportaciones** — PDF de presupuesto aprobado, Excel de comparativa de cotizaciones.
+10. **Tests E2E** del flujo OT⇄Compras A para ítems simples (composiciones ya cubierto).
+
+> **Paso 5 — Ítems Compuestos: CERRADO COMPLETO (2.A → 2.D).** Backend mig 032-038, frontend OT + Compras A, snapshots y revisiones, suite E2E verde.
 
 ---
 
@@ -430,7 +452,14 @@ La tasa USD se obtiene de `https://dolarapi.com/v1/dolares/oficial` (pública, s
 
 ## Estado al cierre
 
-Build, tsc, lint limpios. Todas las versiones V1.2.x, V2.x y V2.7 integradas y compatibles. Catálogo del piloto IEC cargado completo (1.275 ítems, 439 precios, 10 proveedores). Migraciones 030-036 aplicadas en remoto. Backend de Ítems Compuestos operativo (smoke 6/6 OK) y Fases 2.A + 2.B + 2.B.1 mergeadas a `main`. Suite E2E de compuestos 6/6 verde.
+Build, tsc, lint limpios. Todas las versiones V1.2.x, V2.x y V2.7 integradas y compatibles. Catálogo del piloto IEC cargado completo (1.275 ítems, 439 precios, 10 proveedores). Migraciones 030-038 aplicadas en remoto. **Paso 5 (Ítems Compuestos) cerrado completo: Fases 2.A → 2.D mergeadas a `main`** (merge-commit preservando historia). Suite E2E 18 passed / 1 skipped.
+
+**Bloques cerrados (2026-05-20) — Paso 5 completo:**
+- Fase 2.C (tab Composiciones en Compras A + solicitudes de composición, mig 037) + 2.C.1 (resueltos visibles con edición, optimistic UI, regla 2.1).
+- Fase 2.D (snapshots al enviar a cliente, Recotizar, revisiones sobre pedido enviado con cascada de supersede, mig 038) + suite E2E `composiciones-flujo-completo.spec.ts` 4/4.
+- Merge `feat/snapshots-y-revisiones-2d` → `main` con `--no-ff` (13 commits encadenados). Branches 2.C y 2.D borradas.
+
+**Próximo: Paso 6 — Infraestructura IA** (MCPs, Claude in Chrome, Skills, subagentes, conectores).
 
 **Bloques cerrados (2026-05-18 / 2026-05-19):**
 - Fase 2.B (frontend ítems compuestos en cómputo): migraciones 035/036, fila composite con ícono + tooltip + `RecipeSelectorInline`, Realtime acotado, bloqueo al borrar composición en uso, copy "Crear y solicitar precios". + fixes post-validación (render inicial `recipe_id`, rename UI "receta"→"composición", remover label "· compuesto") + suite E2E inicial (4 tests).
@@ -444,4 +473,4 @@ Build, tsc, lint limpios. Todas las versiones V1.2.x, V2.x y V2.7 integradas y c
 - Refinamiento `CLAUDE.md` a 13 reglas con regla 13 de atribución en commits.
 - Limpieza de historial git eliminando 41 firmas `Co-Authored-By: Claude`, force-push a `origin/main`, branches locales históricas borradas.
 
-**Próximo bloque grande pendiente**: Fase 2.C (bucket Compras A "Recetas pendientes"). Luego 2.D (snapshots al `enviada_cliente`), import D-Módulos y A-Mano de Obra del F6.
+**Próximo bloque grande**: Paso 6 — Infraestructura IA (MCPs, Claude in Chrome, Skills, subagentes, conectores). Luego import D-Módulos y A-Mano de Obra del F6. *(El bloque histórico de arriba corresponde al cierre 2026-05-17; el Paso 5 quedó completo el 2026-05-20.)*
