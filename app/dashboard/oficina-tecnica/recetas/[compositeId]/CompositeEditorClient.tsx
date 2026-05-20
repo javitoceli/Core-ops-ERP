@@ -1224,6 +1224,13 @@ function ComponentRow({
           inputMode="decimal"
           value={quantity}
           onChange={(e) => setQuantity(e.target.value)}
+          onKeyDown={(e) => {
+            // Enter confirma igual que el blur (dispara el mismo commit).
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              e.currentTarget.blur();
+            }
+          }}
           onBlur={() => {
             const n = parseFloat(quantity.replace(',', '.'));
             if (!Number.isFinite(n) || n <= 0) {
