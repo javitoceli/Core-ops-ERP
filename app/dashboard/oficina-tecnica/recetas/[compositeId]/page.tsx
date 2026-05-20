@@ -103,6 +103,9 @@ export default async function CompositeEditorPage({
     notes: string | null;
     display_order: number;
     created_at: string;
+    // Fase 2.D — tracking de cambios sin avisar + soft-delete.
+    has_unsent_changes: boolean;
+    pending_delete: boolean;
   };
   const recipeIds = (recipes ?? []).map((r) => r.id);
 
@@ -111,7 +114,7 @@ export default async function CompositeEditorPage({
       ? Promise.resolve({ data: [] as ComponentRow[] })
       : supabase
           .from('catalog_item_components')
-          .select('id, recipe_id, component_item_id, quantity, brand_locked, brand_text, supplier_locked, supplier_id, notes, display_order, created_at')
+          .select('id, recipe_id, component_item_id, quantity, brand_locked, brand_text, supplier_locked, supplier_id, notes, display_order, created_at, has_unsent_changes, pending_delete')
           .eq('organization_id', orgId)
           .in('recipe_id', recipeIds)
           .order('display_order', { ascending: true }),

@@ -542,6 +542,15 @@ export async function publishCompositionForPricing(recipeId: string, note?: stri
   }
   await supabase.rpc('recompute_recipe_state', { p_recipe_id: recipeId });
 
+  // Fase 2.D — al publicar, los cambios quedan "avisados": apagamos el flag
+  // de tracking en todos los componentes para que el banner no aparezca
+  // inmediatamente después de publicar.
+  await supabase
+    .from('catalog_item_components')
+    .update({ has_unsent_changes: false })
+    .eq('recipe_id', recipeId)
+    .eq('organization_id', orgId);
+
   // 3. Resolver precios de los componentes.
   const { data: pr } = await supabase.rpc('compute_recipe_unit_price', {
     p_recipe_id: recipeId,
@@ -701,6 +710,166 @@ export async function publishCompositionForPricing(recipeId: string, note?: stri
   };
 }
 
+// ── notifyCompositionUpdate (Fase 2.D) ──────────────────────────────────────
+// "Avisar actualización": OT revisó una composición ya enviada a Compras y
+// quiere comunicar los cambios estructurales (marca/lock/alta/baja de
+// componentes). Supersede/cancela los price_request_items afectados y crea
+// los nuevos.
+//
+// Reglas:
+//  · Sin request activo → delega en publishCompositionForPricing (crea uno
+//    nuevo si hay componentes sin oficial; si no, mensaje neutral).
+//  · Con request activo, por cada componente con has_unsent_changes:
+//     - pending_delete → cancela el item del request (cancelled_at) y borra
+//       la fila del componente.
+//     - tenía item activo → supersede el viejo (superseded_at + superseded_by)
+//       y crea uno nuevo con los datos actuales.
+//     - sin item (componente nuevo) → crea item nuevo.
+//  · Apaga has_unsent_changes en todos los componentes.
+//  · Idempotente: sin cambios → mensaje neutral, no toca nada.
+export async function notifyCompositionUpdate(recipeId: string, motivo?: string) {
+  const auth = await getAuth();
+  if ('error' in auth) return auth;
+  const { supabase, orgId } = auth;
+
+  const { data: rec } = await supabase
+    .from('catalog_item_recipes')
+    .select('id, composite_item_id, state')
+    .eq('id', recipeId)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (!rec) return { error: 'Composición no encontrada' };
+
+  // ¿Solicitud de composición activa?
+  const { data: req } = await supabase
+    .from('price_review_requests')
+    .select('id')
+    .eq('organization_id', orgId)
+    .eq('recipe_id', recipeId)
+    .eq('request_type', 'composition')
+    .in('status', ['open', 'in_progress'])
+    .limit(1)
+    .maybeSingle();
+
+  // Sin request activo → comportarse como publish (crea uno nuevo si hace falta).
+  if (!req) {
+    return await publishCompositionForPricing(recipeId, motivo);
+  }
+
+  // Componentes con cambios sin avisar.
+  const { data: comps } = await supabase
+    .from('catalog_item_components')
+    .select('id, component_item_id, brand_locked, brand_text, supplier_locked, supplier_id, pending_delete, has_unsent_changes')
+    .eq('recipe_id', recipeId)
+    .eq('organization_id', orgId);
+  const changed = (comps ?? []).filter((c) => c.has_unsent_changes);
+  if (changed.length === 0) {
+    return { success: true as const, message: 'Sin cambios pendientes para avisar.' };
+  }
+
+  // Items vivos del request por catalog_item_id (no superseded ni cancelled).
+  const { data: reqItems } = await supabase
+    .from('price_request_items')
+    .select('id, catalog_item_id, superseded_at, cancelled_at')
+    .eq('request_id', req.id)
+    .eq('organization_id', orgId);
+  const activeItemByCatalog = new Map<string, string>();
+  for (const it of reqItems ?? []) {
+    if (it.superseded_at || it.cancelled_at || !it.catalog_item_id) continue;
+    activeItemByCatalog.set(it.catalog_item_id as string, it.id as string);
+  }
+
+  // Metadata de catálogo de los componentes que crean item (no los borrados).
+  const addIds = Array.from(new Set(changed.filter((c) => !c.pending_delete).map((c) => c.component_item_id)));
+  const { data: itemsMeta } = addIds.length
+    ? await supabase.from('catalog_items').select('id, designation, category_id, family_id, unit_id').in('id', addIds)
+    : { data: [] as Array<{ id: string; designation: string; category_id: string; family_id: string | null; unit_id: string | null }> };
+  const metaById = new Map((itemsMeta ?? []).map((m) => [m.id as string, m]));
+  const catIds = Array.from(new Set((itemsMeta ?? []).map((m) => m.category_id).filter(Boolean))) as string[];
+  const famIds = Array.from(new Set((itemsMeta ?? []).map((m) => m.family_id).filter(Boolean))) as string[];
+  const unitIds = Array.from(new Set((itemsMeta ?? []).map((m) => m.unit_id).filter(Boolean))) as string[];
+  const [{ data: cats }, { data: fams }, { data: unitsRows }] = await Promise.all([
+    catIds.length ? supabase.from('catalog_categories').select('id, name').in('id', catIds) : Promise.resolve({ data: [] as { id: string; name: string }[] }),
+    famIds.length ? supabase.from('catalog_families').select('id, name').in('id', famIds) : Promise.resolve({ data: [] as { id: string; name: string }[] }),
+    unitIds.length ? supabase.from('catalog_units').select('id, symbol').in('id', unitIds) : Promise.resolve({ data: [] as { id: string; symbol: string }[] }),
+  ]);
+  const catName = new Map((cats ?? []).map((c) => [c.id as string, c.name as string]));
+  const famName = new Map((fams ?? []).map((f) => [f.id as string, f.name as string]));
+  const unitSym = new Map((unitsRows ?? []).map((u) => [u.id as string, u.symbol as string]));
+
+  const now = new Date().toISOString();
+  const reason = motivo?.trim() || null;
+
+  for (const c of changed) {
+    const existingItemId = activeItemByCatalog.get(c.component_item_id);
+
+    // Baja de componente: cancelar item del request (si había) + borrar fila.
+    if (c.pending_delete) {
+      if (existingItemId) {
+        await supabase
+          .from('price_request_items')
+          .update({ cancelled_at: now, change_reason: reason, status: 'cancelled' })
+          .eq('id', existingItemId)
+          .eq('organization_id', orgId);
+      }
+      await supabase
+        .from('catalog_item_components')
+        .delete()
+        .eq('id', c.id)
+        .eq('organization_id', orgId);
+      continue;
+    }
+
+    // Alta o cambio estructural: crear item nuevo con datos actuales.
+    const meta = metaById.get(c.component_item_id);
+    const { data: newItem, error: insErr } = await supabase
+      .from('price_request_items')
+      .insert({
+        organization_id: orgId,
+        request_id: req.id,
+        catalog_item_id: c.component_item_id,
+        budget_item_id: null,
+        designation_snapshot: meta?.designation ?? '—',
+        category_name_snapshot: meta?.category_id ? (catName.get(meta.category_id) ?? null) : null,
+        family_code_snapshot: meta?.family_id ? (famName.get(meta.family_id) ?? null) : null,
+        unit_symbol_snapshot: meta?.unit_id ? (unitSym.get(meta.unit_id) ?? null) : null,
+        brand_snapshot: c.brand_locked ? (c.brand_text ?? null) : null,
+        brand_locked_snapshot: c.brand_locked,
+        supplier_locked_snapshot: c.supplier_locked,
+        current_source: 'sin_precio',
+        change_reason: reason,
+        status: 'open',
+      })
+      .select('id')
+      .single();
+    if (insErr || !newItem) {
+      return { error: `No se pudo crear el item de revisión: ${insErr?.message ?? 'desconocido'}` };
+    }
+    // Supersede el viejo (si había), apuntando al nuevo.
+    if (existingItemId) {
+      await supabase
+        .from('price_request_items')
+        .update({ superseded_at: now, superseded_by: newItem.id })
+        .eq('id', existingItemId)
+        .eq('organization_id', orgId);
+    }
+  }
+
+  // Apagar el flag en todos los componentes de la receta.
+  await supabase
+    .from('catalog_item_components')
+    .update({ has_unsent_changes: false })
+    .eq('recipe_id', recipeId)
+    .eq('organization_id', orgId);
+
+  // Re-evaluar estado de la receta (los cambios pueden haberla bajado a pendiente).
+  await supabase.rpc('recompute_recipe_state', { p_recipe_id: recipeId });
+
+  revalidatePath(`${REVALIDATE_ROOT}/${rec.composite_item_id}`);
+  revalidatePath('/dashboard/compras-a');
+  return { success: true as const, message: 'Cambios avisados a Compras.' };
+}
+
 // ── Componentes (catalog_item_components) ──────────────────────────────────
 
 export async function addComponent(
@@ -804,12 +973,35 @@ export async function removeComponent(componentId: string) {
     .maybeSingle();
   if (!cmp) return { error: 'Componente no encontrado' };
 
-  const { error } = await supabase
-    .from('catalog_item_components')
-    .delete()
-    .eq('id', componentId)
-    .eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  // Fase 2.D — soft-delete si hay una solicitud de composición activa: no se
+  // borra la fila todavía, se marca pending_delete (el trigger prende
+  // has_unsent_changes). notifyCompositionUpdate cancela el price_request_item
+  // y recién ahí borra la fila. Sin request activo → hard-delete (como antes).
+  const { data: req } = await supabase
+    .from('price_review_requests')
+    .select('id')
+    .eq('organization_id', orgId)
+    .eq('recipe_id', cmp.recipe_id)
+    .eq('request_type', 'composition')
+    .in('status', ['open', 'in_progress'])
+    .limit(1)
+    .maybeSingle();
+
+  if (req) {
+    const { error } = await supabase
+      .from('catalog_item_components')
+      .update({ pending_delete: true })
+      .eq('id', componentId)
+      .eq('organization_id', orgId);
+    if (error) return { error: error.message };
+  } else {
+    const { error } = await supabase
+      .from('catalog_item_components')
+      .delete()
+      .eq('id', componentId)
+      .eq('organization_id', orgId);
+    if (error) return { error: error.message };
+  }
 
   const { data: rec } = await supabase
     .from('catalog_item_recipes')
@@ -818,7 +1010,7 @@ export async function removeComponent(componentId: string) {
     .maybeSingle();
   if (rec) revalidatePath(`${REVALIDATE_ROOT}/${rec.composite_item_id}`);
 
-  return { success: true };
+  return { success: true, softDeleted: !!req };
 }
 
 export async function reorderComponents(recipeId: string, orderedIds: string[]) {

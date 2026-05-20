@@ -14,6 +14,7 @@ import {
   deleteRecipe,
   getRecipeUsage,
   publishCompositionForPricing,
+  notifyCompositionUpdate,
   updateComponent,
   removeComponent,
 } from '../actions';
@@ -54,6 +55,9 @@ type ComponentRow = {
   notes: string | null;
   display_order: number;
   created_at: string;
+  // Fase 2.D — tracking de cambios sin avisar + soft-delete.
+  has_unsent_changes?: boolean;
+  pending_delete?: boolean;
 };
 
 type Category = { id: string; name: string };
@@ -320,6 +324,18 @@ export default function CompositeEditorClient({
     return n;
   }, [activeComponents, unitPriceByComp]);
 
+  // ── Fase 2.D — cambios sin avisar a Compras ─────────────────────────────────
+  // La composición tuvo que haberse publicado al menos una vez (state != borrador)
+  // para que tenga sentido "avisar". El flag has_unsent_changes lo prende el
+  // trigger DB ante cambios estructurales (marca/lock/alta/baja).
+  const hasUnsentChanges = useMemo(
+    () => activeRecipe?.state !== 'borrador' && activeComponents.some((c) => c.has_unsent_changes),
+    [activeRecipe, activeComponents],
+  );
+  const [notifyModalOpen, setNotifyModalOpen] = useState(false);
+  const [notifyReason, setNotifyReason] = useState('');
+  const [toast, setToast] = useState<string | null>(null);
+
   // ── Acciones (no-optimistic, para flujos no críticos) ───────────────────
 
   const [headerError, setHeaderError] = useState<string | null>(null);
@@ -523,6 +539,28 @@ export default function CompositeEditorClient({
             <span>kind = composite (no editable)</span>
           </div>
         </div>
+
+        {/* Fase 2.D — banner de cambios sin avisar a Compras */}
+        {hasUnsentChanges && (
+          <div className="mb-4 flex items-center gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
+            <span className="text-xs text-amber-800 flex-1">
+              Tenés cambios sin avisar a Compras en esta composición.
+            </span>
+            <button
+              type="button"
+              onClick={() => { setNotifyReason(''); setNotifyModalOpen(true); }}
+              disabled={pending}
+              className="shrink-0 rounded bg-amber-600 px-3 py-1 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-40 transition-colors"
+            >
+              Avisar actualización
+            </button>
+          </div>
+        )}
+        {toast && (
+          <div className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+            {toast}
+          </div>
+        )}
 
         {/* Sección recetas */}
         <div className="flex items-center justify-between mb-2">
@@ -834,6 +872,57 @@ export default function CompositeEditorClient({
         state={usageBlockedModal}
         onClose={() => setUsageBlockedModal(null)}
       />
+      {/* Fase 2.D — modal "Avisar actualización" */}
+      {notifyModalOpen && activeRecipe && (
+        <ModalOverlay onClickOutside={() => setNotifyModalOpen(false)}>
+          <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-md">
+            <h3 className="text-sm font-semibold text-gray-900 mb-1">Avisar actualización a Compras</h3>
+            <p className="text-xs text-gray-500 mb-3">
+              Se notifican los cambios estructurales (marca, alta/baja de componentes) de esta composición. Compras verá los componentes afectados para recargar precios.
+            </p>
+            <label className="block text-[10px] font-medium uppercase tracking-wider text-gray-400 mb-1">
+              Motivo del cambio (opcional)
+            </label>
+            <textarea
+              autoFocus
+              value={notifyReason}
+              onChange={(e) => setNotifyReason(e.target.value)}
+              rows={3}
+              placeholder="Ej: el pliego pide una marca específica…"
+              className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm mb-3 focus:outline-none focus:ring-1 focus:ring-gray-400"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setNotifyModalOpen(false)}
+                className="text-xs text-gray-500 hover:text-gray-900 px-2 py-1.5"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={() => {
+                  const reason = notifyReason;
+                  setNotifyModalOpen(false);
+                  startTransition(async () => {
+                    const res = await notifyCompositionUpdate(activeRecipe.id, reason || undefined);
+                    if ('error' in res && res.error) {
+                      setHeaderError(res.error);
+                      return;
+                    }
+                    setHeaderError(null);
+                    setToast(('message' in res && res.message) ? res.message : 'Cambios avisados a Compras.');
+                    setTimeout(() => setToast(null), 4000);
+                    router.refresh();
+                  });
+                }}
+                disabled={pending}
+                className="rounded bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-40"
+              >
+                Avisar
+              </button>
+            </div>
+          </div>
+        </ModalOverlay>
+      )}
     </div>
   );
 }
