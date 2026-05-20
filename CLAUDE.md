@@ -27,6 +27,12 @@ Antes de implementar algo nuevo, mirá cómo se hizo algo equivalente en otra pa
 
 Si encontrás dos patrones distintos para lo mismo, frená y preguntá cuál seguir.
 
+### 2.1 Optimistic UI obligatorio (inserts, updates y cálculos derivados)
+
+Toda mutación del usuario (insert, update, cálculo derivado) debe usar Optimistic UI: la UI refleja el cambio al instante en estado local y propaga al servidor en background. Nunca renderizar valores stale mientras se espera confirmación del server. Aplica a: subtotales, totales, contadores de tab, badges de estado, listas.
+
+El server sigue siendo source of truth (para persistir y para resolver estados derivados como `price_state`): el estado local se reconcilia cuando llega la confirmación o el resync de props. Si el server falla, revertir al snapshot previo y mostrar el error inline (patrón `__draftStatus: 'saving' | 'failed'` ya usado en OT). Lo prohibido es mostrar un número o estado viejo bloqueando la UI a la espera del round-trip.
+
 ## 3. Componentes base reutilizables
 
 Cuando construyas UI, usá componentes reutilizables (`<Button>`, `<Modal>`, `<Tooltip>`, `<Combobox>`, etc.) aunque tengan estilos provisorios. Evitá inline styles repetidos por toda la app. Cuando llegue la fase de diseño visual final, queremos cambiar el componente una vez y que afecte a toda la app, no recorrer pantalla por pantalla.
