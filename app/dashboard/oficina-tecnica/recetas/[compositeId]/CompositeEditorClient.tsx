@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { supabase as supabaseBrowser } from '@/lib/supabase/client';
 import type { RecipeState, ComputeRecipePriceResult } from '@/types';
 import {
   updateCompositeItem,
@@ -12,7 +13,8 @@ import {
   setDefaultRecipe,
   deleteRecipe,
   getRecipeUsage,
-  transitionRecipeState,
+  publishCompositionForPricing,
+  notifyCompositionUpdate,
   updateComponent,
   removeComponent,
 } from '../actions';
@@ -53,6 +55,9 @@ type ComponentRow = {
   notes: string | null;
   display_order: number;
   created_at: string;
+  // Fase 2.D — tracking de cambios sin avisar + soft-delete.
+  has_unsent_changes?: boolean;
+  pending_delete?: boolean;
 };
 
 type Category = { id: string; name: string };
@@ -177,10 +182,25 @@ export default function CompositeEditorClient({
   // Estado local optimista de nombre de recetas (rename inmediato).
   const [recipeNameOverrides, setRecipeNameOverrides] = useState<Record<string, string>>({});
 
-  // Auto-refresh cada 30s para reflejar cambios de precios desde Compras A.
+  // Realtime sobre supplier_prices + tablas de recetas para reflejar cambios
+  // de precios desde Compras A casi en vivo. Fallback de polling 30s si la
+  // suscripción cae. Trae precios nuevos del server (source of truth); el
+  // total que ve el usuario se computa localmente (ver localTotal) para no
+  // mostrar un número stale mientras llega el refresh.
   useEffect(() => {
-    const id = setInterval(() => router.refresh(), 30_000);
-    return () => clearInterval(id);
+    let fallback: ReturnType<typeof setInterval> | null = null;
+    const startFallback = () => { if (!fallback) fallback = setInterval(() => router.refresh(), 30_000); };
+    const stopFallback = () => { if (fallback) { clearInterval(fallback); fallback = null; } };
+    const channel = supabaseBrowser
+      .channel('composite-editor-prices')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'supplier_prices' }, () => router.refresh())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_components' }, () => router.refresh())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_recipes' }, () => router.refresh())
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') stopFallback();
+        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') startFallback();
+      });
+    return () => { stopFallback(); void supabaseBrowser.removeChannel(channel); };
   }, [router]);
 
   const itemsById = useMemo(() => {
@@ -270,6 +290,51 @@ export default function CompositeEditorClient({
   const activeRecipe = recipes.find((r) => r.id === activeRecipeId);
   const activeComponents = localComponents.filter((c) => c.recipe_id === activeRecipeId);
   const activePrice = activeRecipeId ? recipePrices[activeRecipeId] : null;
+
+  // ── Total OPTIMISTA de la composición ──────────────────────────────────────
+  // El total = Σ (cantidad_local × unit_price). Las cantidades vienen del
+  // array de componentes en memoria (localComponents, optimistic: cambian al
+  // instante sin esperar al server). Los unit_price vienen del último compute
+  // del server (components_resolved), keyed por component_id. Cuando llega un
+  // precio nuevo (Realtime / carga desde Compras A → router.refresh), activePrice
+  // se actualiza y el total se recalcula. Nunca mostramos el total stale del
+  // server mientras el usuario edita cantidades o llega un precio.
+  const unitPriceByComp = useMemo(() => {
+    const m = new Map<string, number | null>();
+    for (const c of activePrice?.components_resolved ?? []) {
+      m.set(c.component_id, c.unit_price_ars);
+    }
+    return m;
+  }, [activePrice]);
+
+  const localTotal = useMemo(() => {
+    let total = 0;
+    for (const c of activeComponents) {
+      const up = unitPriceByComp.get(c.id);
+      if (up != null) total += c.quantity * up;
+    }
+    return total;
+  }, [activeComponents, unitPriceByComp]);
+
+  const localMissingCount = useMemo(() => {
+    let n = 0;
+    for (const c of activeComponents) {
+      if (unitPriceByComp.get(c.id) == null) n++;
+    }
+    return n;
+  }, [activeComponents, unitPriceByComp]);
+
+  // ── Fase 2.D — cambios sin avisar a Compras ─────────────────────────────────
+  // La composición tuvo que haberse publicado al menos una vez (state != borrador)
+  // para que tenga sentido "avisar". El flag has_unsent_changes lo prende el
+  // trigger DB ante cambios estructurales (marca/lock/alta/baja).
+  const hasUnsentChanges = useMemo(
+    () => activeRecipe?.state !== 'borrador' && activeComponents.some((c) => c.has_unsent_changes),
+    [activeRecipe, activeComponents],
+  );
+  const [notifyModalOpen, setNotifyModalOpen] = useState(false);
+  const [notifyReason, setNotifyReason] = useState('');
+  const [toast, setToast] = useState<string | null>(null);
 
   // ── Acciones (no-optimistic, para flujos no críticos) ───────────────────
 
@@ -475,6 +540,28 @@ export default function CompositeEditorClient({
           </div>
         </div>
 
+        {/* Fase 2.D — banner de cambios sin avisar a Compras */}
+        {hasUnsentChanges && (
+          <div className="mb-4 flex items-center gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
+            <span className="text-xs text-amber-800 flex-1">
+              Tenés cambios sin avisar a Compras en esta composición.
+            </span>
+            <button
+              type="button"
+              onClick={() => { setNotifyReason(''); setNotifyModalOpen(true); }}
+              disabled={pending}
+              className="shrink-0 rounded bg-amber-600 px-3 py-1 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-40 transition-colors"
+            >
+              Avisar actualización
+            </button>
+          </div>
+        )}
+        {toast && (
+          <div className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+            {toast}
+          </div>
+        )}
+
         {/* Sección recetas */}
         <div className="flex items-center justify-between mb-2">
           <h2 className="text-sm font-semibold text-gray-900">Composiciones del compuesto</h2>
@@ -538,12 +625,12 @@ export default function CompositeEditorClient({
                   {STATE_LABEL[activeRecipe.state]}
                 </span>
               </span>
-              {activePrice && (
+              {activeComponents.length > 0 && (
                 <span>
-                  Total: <strong className="text-gray-900">{fmtArs(activePrice.total)}</strong>
-                  {activePrice.missing_count > 0 && (
+                  Total: <strong className="text-gray-900">{fmtArs(localTotal)}</strong>
+                  {localMissingCount > 0 && (
                     <span className="ml-1 text-amber-700">
-                      · {activePrice.missing_count} sin precio
+                      · {localMissingCount} sin precio
                     </span>
                   )}
                 </span>
@@ -733,13 +820,17 @@ export default function CompositeEditorClient({
                 type="button"
                 onClick={() => {
                   startTransition(async () => {
-                    const res = await transitionRecipeState(activeRecipe.id, 'pendiente');
+                    const res = await publishCompositionForPricing(activeRecipe.id);
                     if ('error' in res && res.error) {
                       setHeaderError(res.error);
                       return;
                     }
                     setHeaderError(null);
-                    router.push('/dashboard/oficina-tecnica/recetas?notice=enviada');
+                    // Banner distinto según haya o no solicitud creada.
+                    const notice = ('requested' in res && res.requested)
+                      ? 'enviada'        // creó solicitud de precios a Compras
+                      : 'publicada';     // todo oficial → publicada sin solicitud
+                    router.push(`/dashboard/oficina-tecnica/recetas?notice=${notice}`);
                   });
                 }}
                 disabled={pending || activeComponents.length === 0}
@@ -781,6 +872,57 @@ export default function CompositeEditorClient({
         state={usageBlockedModal}
         onClose={() => setUsageBlockedModal(null)}
       />
+      {/* Fase 2.D — modal "Avisar actualización" */}
+      {notifyModalOpen && activeRecipe && (
+        <ModalOverlay onClickOutside={() => setNotifyModalOpen(false)}>
+          <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-md">
+            <h3 className="text-sm font-semibold text-gray-900 mb-1">Avisar actualización a Compras</h3>
+            <p className="text-xs text-gray-500 mb-3">
+              Se notifican los cambios estructurales (marca, alta/baja de componentes) de esta composición. Compras verá los componentes afectados para recargar precios.
+            </p>
+            <label className="block text-[10px] font-medium uppercase tracking-wider text-gray-400 mb-1">
+              Motivo del cambio (opcional)
+            </label>
+            <textarea
+              autoFocus
+              value={notifyReason}
+              onChange={(e) => setNotifyReason(e.target.value)}
+              rows={3}
+              placeholder="Ej: el pliego pide una marca específica…"
+              className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm mb-3 focus:outline-none focus:ring-1 focus:ring-gray-400"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setNotifyModalOpen(false)}
+                className="text-xs text-gray-500 hover:text-gray-900 px-2 py-1.5"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={() => {
+                  const reason = notifyReason;
+                  setNotifyModalOpen(false);
+                  startTransition(async () => {
+                    const res = await notifyCompositionUpdate(activeRecipe.id, reason || undefined);
+                    if ('error' in res && res.error) {
+                      setHeaderError(res.error);
+                      return;
+                    }
+                    setHeaderError(null);
+                    setToast(('message' in res && res.message) ? res.message : 'Cambios avisados a Compras.');
+                    setTimeout(() => setToast(null), 4000);
+                    router.refresh();
+                  });
+                }}
+                disabled={pending}
+                className="rounded bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-40"
+              >
+                Avisar
+              </button>
+            </div>
+          </div>
+        </ModalOverlay>
+      )}
     </div>
   );
 }
@@ -1171,6 +1313,13 @@ function ComponentRow({
           inputMode="decimal"
           value={quantity}
           onChange={(e) => setQuantity(e.target.value)}
+          onKeyDown={(e) => {
+            // Enter confirma igual que el blur (dispara el mismo commit).
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              e.currentTarget.blur();
+            }
+          }}
           onBlur={() => {
             const n = parseFloat(quantity.replace(',', '.'));
             if (!Number.isFinite(n) || n <= 0) {

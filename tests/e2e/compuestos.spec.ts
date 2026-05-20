@@ -172,13 +172,20 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
       // antes de que el POST confirme en DB, el server devuelve el recipe_id
       // viejo y el test es flaky. Esperamos la response del POST de la
       // server action (Next postea al mismo URL del page).
-      await Promise.all([
-        page.waitForResponse(
+      // Esperamos la response del POST de la server action, pero de forma
+      // tolerante: si no se detecta (timing/no-op), caemos a un wait fijo. El
+      // optimistic toPass de abajo + el reload + assert de persistencia son
+      // la verificación real; este wait solo evita que el reload corra antes
+      // de que el POST commitee.
+      const waitPost = page
+        .waitForResponse(
           (r) => r.request().method() === 'POST' && r.url().includes('/revisiones/'),
-          { timeout: 10_000 },
-        ),
-        pickedOption!.dispatchEvent('mousedown'),
-      ]);
+          { timeout: 15_000 },
+        )
+        .catch(() => null);
+      await pickedOption!.dispatchEvent('mousedown');
+      await waitPost;
+      await page.waitForTimeout(800);
 
       // Optimistic UI: el trigger debe reflejar el cambio de inmediato.
       await expect(async () => {
@@ -429,11 +436,16 @@ function parseArs(s: string): number | null {
 // porque textContent concatena spans). Stripeamos toda decoración para
 // quedarnos solo con el nombre real.
 function cleanRecipeName(s: string): string {
-  return s
+  const base = s
     .replace(/^[\s●•▪▾▼▲]+/, '')  // decoración inicial
     .replace(/[\s▾▼▲]+$/, '')      // decoración final
-    .replace(/default\s*$/i, '')   // sufijo "default" (con o sin espacio)
     .trim();
+  // Strip del badge "default" del dropdown, PERO no reducir a vacío: una receta
+  // puede llamarse literalmente "Default" (sin badge en el trigger). Si quitar
+  // "default" deja vacío, conservamos el nombre real → comparación consistente
+  // entre trigger ("Default") y dropdown ("Defaultdefault").
+  const withoutBadge = base.replace(/\s*default\s*$/i, '').trim();
+  return withoutBadge.length > 0 ? withoutBadge : base;
 }
 
 // Las subcategorías en SubcategoryComputeSection arrancan colapsadas

@@ -55,6 +55,11 @@ export type CatalogData = {
   // ejecutado server-side). Alimenta el tooltip y el badge de precio de la
   // fila de compuesto. Solo recetas referenciadas en esta revisión.
   recipePricesById?: Record<string, RecipePriceData>;
+  // Fase 2.D — cuando la revisión está enviada/aceptada, las composiciones se
+  // leen del snapshot congelado. snapshotMetaByRecipe tiene la fecha por receta
+  // para el badge "Snapshot"; isSnapshotView marca el modo a nivel revisión.
+  snapshotMetaByRecipe?: Record<string, { snapshotted_at: string }>;
+  isSnapshotView?: boolean;
 };
 
 // Fase 2.B — receta publicada (no-borrador) referenciable desde el cómputo.
@@ -755,10 +760,13 @@ function CompositeDesignationCell({
   designation,
   recipeName,
   components,
+  snapshotAt,
 }: {
   designation: string;
   recipeName: string;
   components: ComponentResolved[];
+  /** Fase 2.D — si está set, la composición se lee de un snapshot congelado. */
+  snapshotAt?: string | null;
 }) {
   const anchorRef = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
@@ -773,6 +781,10 @@ function CompositeDesignationCell({
     setOpen(false);
   }
 
+  const snapDate = snapshotAt
+    ? new Date(snapshotAt).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' })
+    : null;
+
   return (
     <div className="flex items-center gap-1.5 min-w-0">
       <span
@@ -785,6 +797,15 @@ function CompositeDesignationCell({
         <Stack2Icon className="w-4 h-4 text-blue-600" />
       </span>
       <span className="truncate">{designation}</span>
+      {snapDate && (
+        <span
+          data-testid="composite-snapshot-badge"
+          title={`Composición congelada al enviar a cliente · ${snapDate}`}
+          className="shrink-0 text-[9px] uppercase tracking-wider border rounded px-1 py-0.5 text-violet-700 bg-violet-50 border-violet-200"
+        >
+          Snapshot {snapDate}
+        </span>
+      )}
       <CompositeTooltip
         recipeName={recipeName}
         components={components}
@@ -1646,6 +1667,10 @@ export default function SubcategoryComputeSection({
                     const recipePrice = item.recipe_id
                       ? catalogData?.recipePricesById?.[item.recipe_id] ?? null
                       : null;
+                    // Fase 2.D — fecha del snapshot si la revisión está congelada.
+                    const snapshotAt = item.recipe_id
+                      ? catalogData?.snapshotMetaByRecipe?.[item.recipe_id]?.snapshotted_at ?? null
+                      : null;
                     return (
                       <tr key={item.id} className={rowCls}>
                         <td className="px-3 py-2 text-gray-700 whitespace-nowrap">
@@ -1657,6 +1682,7 @@ export default function SubcategoryComputeSection({
                               designation={item.free_description ?? '—'}
                               recipeName={pinnedRecipe?.name ?? '—'}
                               components={recipePrice?.components_resolved ?? []}
+                              snapshotAt={snapshotAt}
                             />
                           ) : (
                             item.free_description || '—'

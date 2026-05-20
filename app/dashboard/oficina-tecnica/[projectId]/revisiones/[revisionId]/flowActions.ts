@@ -71,6 +71,65 @@ function revalidateRevision(projectId: string, revisionId: string) {
   revalidatePath('/dashboard/compras-b');
 }
 
+// ── Fase 2.D — Snapshots de composición al enviar a cliente ──────────────────
+// Congela el árbol de cada composición usada por la revisión (precios +
+// componentes) al momento de enviar a cliente. La vista de cómputo de
+// revisiones enviadas/aceptadas lee de acá, no del catálogo vivo. Idempotente
+// vía unique(revision_id, recipe_id): si se reenvía, no duplica.
+async function takeRecipeSnapshots(ctx: Ctx, revisionId: string) {
+  // Recetas usadas por la revisión: budget_items.recipe_id (no null) de las
+  // tipologías → niveles de esta revisión.
+  const { data: levels } = await ctx.supabase
+    .from('budget_levels')
+    .select('id')
+    .eq('revision_id', revisionId);
+  const levelIds = (levels ?? []).map((l) => l.id as string);
+  if (levelIds.length === 0) return;
+
+  const { data: typs } = await ctx.supabase
+    .from('budget_typologies')
+    .select('id')
+    .in('level_id', levelIds);
+  const typIds = (typs ?? []).map((t) => t.id as string);
+  if (typIds.length === 0) return;
+
+  const { data: items } = await ctx.supabase
+    .from('budget_items')
+    .select('recipe_id')
+    .in('typology_id', typIds)
+    .not('recipe_id', 'is', null);
+  const recipeIds = Array.from(
+    new Set((items ?? []).map((i) => i.recipe_id as string).filter(Boolean)),
+  );
+  if (recipeIds.length === 0) return;
+
+  for (const recipeId of recipeIds) {
+    const { data: pr } = await ctx.supabase.rpc('compute_recipe_unit_price', {
+      p_recipe_id: recipeId,
+    });
+    const row = (Array.isArray(pr) ? pr[0] : pr) as
+      | { total?: number | string; components_resolved?: unknown }
+      | null;
+    const components = Array.isArray(row?.components_resolved) ? row!.components_resolved : [];
+    const total = Number(row?.total ?? 0);
+
+    // Upsert idempotente: si ya hay snapshot para (revision, recipe), no pisa.
+    await ctx.supabase
+      .from('catalog_recipe_snapshots')
+      .upsert(
+        {
+          organization_id: ctx.orgId,
+          revision_id: revisionId,
+          recipe_id: recipeId,
+          components_json: components,
+          total_unit_price: total,
+          taken_by: ctx.userId,
+        },
+        { onConflict: 'revision_id,recipe_id', ignoreDuplicates: true },
+      );
+  }
+}
+
 // ── Reglas de transición ────────────────────────────────────────────────────
 
 const SEND_TO_MGMT_FROM: RevisionStatus[] = [
@@ -293,6 +352,15 @@ export async function markRevisionSentToClient(
     .eq('id', revisionId);
   if (error) return { error: error.message };
 
+  // Fase 2.D — congelar snapshots de las composiciones de la revisión.
+  // No bloquea el envío si falla un snapshot puntual (best-effort): el estado
+  // ya cambió y la revisión está enviada. Errores quedan en consola del server.
+  try {
+    await takeRecipeSnapshots(ctx, revisionId);
+  } catch (e) {
+    console.error('takeRecipeSnapshots falló (revisión enviada igual):', e);
+  }
+
   await logEvent(ctx, revisionId, rev.status as RevisionStatus, 'enviada_cliente',
     'sent_to_client', comment);
   revalidateRevision(rev.project_id, revisionId);
@@ -343,6 +411,38 @@ export async function rejectOrCancelRevision(
 
   await logEvent(ctx, revisionId, rev.status as RevisionStatus, targetStatus,
     targetStatus === 'rechazada_cliente' ? 'rejected_by_client' : 'cancelled', comment);
+  revalidateRevision(rev.project_id, revisionId);
+  return { success: true };
+}
+
+// ── Fase 2.D — Recotizar: enviada_cliente → borrador ────────────────────────
+// Vuelve una revisión enviada a borrador para re-trabajarla (cliente pidió
+// ajuste, cambió un plazo, etc.). Los snapshots NO se borran (quedan como
+// histórico). El cómputo vuelve a leer del catálogo vivo automáticamente
+// (page.tsx sólo lee del snapshot cuando el status es enviada/aceptada).
+const RECOTIZAR_FROM: RevisionStatus[] = ['enviada_cliente'];
+
+export async function recotizarRevision(revisionId: string, motivo: string) {
+  const reason = motivo?.trim() ?? '';
+  if (reason.length < 20) {
+    return { error: 'El motivo es obligatorio (mínimo 20 caracteres).' };
+  }
+  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const rev = await loadRevision(ctx, revisionId);
+  if (!rev) return { error: 'Revisión no encontrada' };
+  if (!RECOTIZAR_FROM.includes(rev.status as RevisionStatus)) {
+    return { error: `Sólo se puede recotizar desde enviada_cliente (estado actual: ${rev.status})` };
+  }
+
+  const { error } = await ctx.supabase
+    .from('budget_revisions')
+    .update({ status: 'borrador' })
+    .eq('id', revisionId)
+    .eq('organization_id', ctx.orgId);
+  if (error) return { error: error.message };
+
+  await logEvent(ctx, revisionId, rev.status as RevisionStatus, 'borrador',
+    'recotizar', reason);
   revalidateRevision(rev.project_id, revisionId);
   return { success: true };
 }

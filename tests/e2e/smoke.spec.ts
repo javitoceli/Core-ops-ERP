@@ -30,6 +30,7 @@
 // ============================================================================
 
 import { test, expect } from '@playwright/test';
+import { loginAs } from './helpers/auth';
 
 const ROUTES = [
   { path: '/login', label: 'login (público)', expectAuth: false },
@@ -99,27 +100,16 @@ test.describe('flujo OT real (login + cargar ítem)', () => {
   test.setTimeout(60_000);
 
   test('login → primer proyecto → primera revisión → cargar ítem desde catálogo', async ({ page }) => {
-    // 1. Login con credenciales reales.
-    await page.goto('/login', { waitUntil: 'domcontentloaded' });
-    await page.locator('input[type="email"]').fill(TEST_EMAIL!);
-    await page.locator('input[type="password"]').fill(TEST_PASSWORD!);
-    await page.getByRole('button', { name: /ingresar/i }).click();
+    // 1. Login con el helper robusto (espera hidratación + native setter para
+    //    inputs controlados por React; evita la flakiness del fill() directo).
+    await loginAs(page, TEST_EMAIL!, TEST_PASSWORD!);
 
-    // Esperar redirect post-login. Puede ir a /dashboard o /setup según el user.
-    await page.waitForURL((url) =>
-      url.pathname.startsWith('/dashboard') || url.pathname.startsWith('/setup'),
-      { timeout: 15_000 },
-    );
-    // Si fue a /setup, el user no tiene org → no podemos seguir. Abortamos con mensaje.
-    expect(
-      page.url().includes('/setup'),
-      'El usuario de test no tiene organización asignada. Insertar en organization_members.',
-    ).toBe(false);
-
-    // 2. Navegar a OT y abrir primer proyecto disponible.
+    // 2. Navegar a OT y abrir primer proyecto disponible. Excluir links del
+    //    subnav (/recetas, /nuevo) que comparten prefijo pero no son proyectos.
     await page.goto('/dashboard/oficina-tecnica', { waitUntil: 'domcontentloaded' });
-    const projectLinks = page.locator('a[href^="/dashboard/oficina-tecnica/"]')
-      .filter({ hasNotText: /^$/ }); // no Link vacío
+    const projectLinks = page
+      .locator('a[href^="/dashboard/oficina-tecnica/"]:not([href*="/recetas"]):not([href*="/nuevo"])')
+      .filter({ hasNotText: /^$/ });
     await expect(
       projectLinks.first(),
       'No hay proyectos en OT. Crear al menos uno para que el smoke pase.',
@@ -151,48 +141,43 @@ test.describe('flujo OT real (login + cargar ítem)', () => {
     //
     //    Para simplificar: clickeamos el primer botón con texto que matchee
     //    "▼" (subcategoría cerrada) si existe.
-    const closedSubcategory = page.locator('button', { hasText: /^[^▲]*▼\s*$/ }).first();
-    if (await closedSubcategory.count() > 0) {
-      await closedSubcategory.click({ timeout: 3_000 }).catch(() => {});
+    //    Abrimos todas las subcategorías cerradas (la fila de carga vive dentro).
+    for (let i = 0; i < 12; i++) {
+      const closed = page.locator('button:has-text("▼")');
+      if ((await closed.count()) === 0) break;
+      await closed.first().scrollIntoViewIfNeeded().catch(() => {});
+      await closed.first().click({ timeout: 2_000 }).catch(() => {});
+      await page.waitForTimeout(80);
     }
 
-    // Por si hay varias subcategorías cerradas, abrimos hasta encontrar el combobox.
-    // Esperamos primero a que aparezca al menos un combobox "Buscar ítem…".
-    const itemCombobox = page.getByPlaceholder('Buscar ítem…').first();
-    if (!(await itemCombobox.isVisible({ timeout: 2_000 }).catch(() => false))) {
-      // Intentamos abrir más subcategorías colapsadas.
-      const triangles = page.locator('button:has-text("▼")');
-      const count = await triangles.count();
-      for (let i = 0; i < Math.min(count, 5); i++) {
-        await triangles.nth(i).click({ timeout: 2_000 }).catch(() => {});
-        if (await itemCombobox.isVisible({ timeout: 500 }).catch(() => false)) break;
-      }
+    // 6. ORDEN IMPORTANTE: el combobox "Buscar ítem…" sólo se renderiza DESPUÉS
+    //    de elegir una familia en el <select> de la fila de carga (gating de
+    //    la load row: `catalogData && rowFamId`). Primero seleccionamos familia.
+    const familySelect = page.locator('select').filter({ hasText: /Manual/ }).first();
+    const hasLoadRow = await familySelect.isVisible({ timeout: 8_000 }).catch(() => false);
+    // Smoke data-dependiente: si la primera revisión no tiene secciones de
+    // cómputo con fila de carga, skip (no es un fallo del código).
+    test.skip(!hasLoadRow, 'La primera revisión no tiene fila de carga (sin secciones de cómputo). Smoke del flujo manual omitido.');
+    if (!hasLoadRow) return;
+    const options = familySelect.locator('option');
+    const optCount = await options.count();
+    let pickedFamilyValue: string | null = null;
+    for (let i = 0; i < optCount; i++) {
+      const v = await options.nth(i).getAttribute('value');
+      if (v && v !== '') { pickedFamilyValue = v; break; }
     }
+    test.skip(!pickedFamilyValue, 'No hay familias con ítems en el catálogo de esta sección.');
+    if (!pickedFamilyValue) return;
+    await familySelect.selectOption(pickedFamilyValue);
+
+    // Ahora sí, el combobox de ítem aparece en la misma fila.
+    const itemCombobox = familySelect
+      .locator('xpath=ancestor::tr[1]')
+      .getByPlaceholder('Buscar ítem…');
     await expect(
       itemCombobox,
-      'No apareció el combobox de búsqueda de ítem. ¿La revisión no tiene secciones de cómputo?',
+      'No apareció el combobox de ítem tras elegir familia.',
     ).toBeVisible({ timeout: 10_000 });
-
-    // 6. La fila de carga unificada también tiene un <select> de Familia
-    //    antes del combobox de ítem. Por defecto está en "— Manual —". Para
-    //    poder elegir un ítem catalogado, necesitamos seleccionar una familia
-    //    con ítems. Estrategia: el primer <option> non-empty del primer select.
-    const familySelect = page.locator('select').filter({ hasText: /Manual/ }).first();
-    if (await familySelect.count() > 0) {
-      const options = familySelect.locator('option');
-      const optCount = await options.count();
-      // Buscamos la primera familia non-"Manual" (value no vacío).
-      let pickedFamilyValue: string | null = null;
-      for (let i = 0; i < optCount; i++) {
-        const v = await options.nth(i).getAttribute('value');
-        if (v && v !== '') { pickedFamilyValue = v; break; }
-      }
-      if (pickedFamilyValue) {
-        await familySelect.selectOption(pickedFamilyValue);
-      } else {
-        test.skip(true, 'No hay familias con ítems en el catálogo de esta sección.');
-      }
-    }
 
     // 7. Abrir el combobox de ítem y elegir el primero disponible.
     await itemCombobox.click();

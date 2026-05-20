@@ -25,6 +25,7 @@ export default async function ComprasAPage() {
     { data: projectsRaw },
     { data: revisionsRaw },
     usdRateInfo,
+    { data: recipesRaw },
   ] = await Promise.all([
     supabase
       .from('catalog_categories')
@@ -73,13 +74,13 @@ export default async function ComprasAPage() {
 
     supabase
       .from('price_review_requests')
-      .select('id, project_id, revision_id, requested_by, status, note, created_at, resolved_at, target_date')
+      .select('id, project_id, revision_id, recipe_id, request_type, requested_by, status, note, created_at, resolved_at, target_date')
       .eq('organization_id', orgId)
       .in('status', ['open', 'in_progress', 'resolved'])
       .order('created_at', { ascending: false }),
     supabase
       .from('price_request_items')
-      .select('id, request_id, catalog_item_id, budget_item_id, designation_snapshot, category_name_snapshot, family_code_snapshot, unit_symbol_snapshot, brand_snapshot, current_source, current_price_ars, estimated_impact_ars, ot_note, status, resolved_supplier_price_id, resolved_at, derived_from_catalog_item_id, derived_from_supplier_price_id')
+      .select('id, request_id, catalog_item_id, budget_item_id, designation_snapshot, category_name_snapshot, family_code_snapshot, unit_symbol_snapshot, brand_snapshot, brand_locked_snapshot, supplier_locked_snapshot, current_source, current_price_ars, estimated_impact_ars, ot_note, status, resolved_supplier_price_id, resolved_at, superseded_at, superseded_by, cancelled_at, change_reason, derived_from_catalog_item_id, derived_from_supplier_price_id')
       .eq('organization_id', orgId),
 
     supabase
@@ -91,6 +92,12 @@ export default async function ComprasAPage() {
       .select('id, revision_number, name')
       .eq('organization_id', orgId),
     fetchOfficialUsdRate(),
+    // Fase 2.C — recetas (para resolver nombre + compuesto de las solicitudes
+    // de composición). Tabla chica; sin paginar.
+    supabase
+      .from('catalog_item_recipes')
+      .select('id, name, composite_item_id')
+      .eq('organization_id', orgId),
   ]);
 
   return (
@@ -119,6 +126,8 @@ export default async function ComprasAPage() {
       projects={     (projectsRaw     ?? []) as any}
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       revisions={    (revisionsRaw    ?? []) as any}
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      recipes={      (recipesRaw      ?? []) as any}
       usdRateInfo={  usdRateInfo}
     />
   );

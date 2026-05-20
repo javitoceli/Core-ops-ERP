@@ -515,12 +515,17 @@ async function rollupPriceRequest(
 ) {
   const { data: items } = await supabase
     .from('price_request_items')
-    .select('status')
+    .select('status, superseded_at, cancelled_at')
     .eq('request_id', requestId)
     .eq('organization_id', orgId);
-  const open      = items?.filter((i) => i.status === 'open').length      ?? 0;
-  const resolved  = items?.filter((i) => i.status === 'resolved').length  ?? 0;
-  const cancelled = items?.filter((i) => i.status === 'cancelled').length ?? 0;
+  // Fase 2.D — los items superseded o cancelled NO cuentan como pendientes:
+  // son historia de una revisión. Solo los "vivos" definen el estado de la
+  // cabecera. Un request con todos los vivos resueltos pasa a 'resolved'
+  // aunque haya items viejos archivados.
+  const live = (items ?? []).filter((i) => !i.superseded_at && !i.cancelled_at);
+  const open      = live.filter((i) => i.status === 'open').length      ?? 0;
+  const resolved  = live.filter((i) => i.status === 'resolved').length  ?? 0;
+  const cancelled = (items ?? []).filter((i) => i.status === 'cancelled' || i.cancelled_at).length ?? 0;
   let nextStatus: 'open' | 'in_progress' | 'resolved' | 'cancelled' = 'open';
   if (open === 0 && resolved > 0) nextStatus = 'resolved';
   else if (open === 0 && cancelled > 0 && resolved === 0) nextStatus = 'cancelled';

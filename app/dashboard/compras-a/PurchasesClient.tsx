@@ -1,7 +1,8 @@
 ﻿'use client';
 
-import { useState, useTransition, Fragment } from 'react';
+import { useState, useEffect, useTransition, Fragment } from 'react';
 import { useRouter } from 'next/navigation';
+import { supabase as supabaseBrowser } from '@/lib/supabase/client';
 import type {
   CostType, PriceSource, PriceRequestStatus, PriceRequestItemStatus, PriceRequestItemSource,
 } from '@/types';
@@ -43,8 +44,13 @@ type Price    = {
 };
 type ProjectRow  = { id: string; name: string; client: string | null };
 type RevisionRow = { id: string; revision_number: number; name: string | null };
+// Fase 2.C — receta para resolver nombre + compuesto de solicitudes composition.
+type RecipeRow   = { id: string; name: string; composite_item_id: string };
 type RequestRow  = {
-  id: string; project_id: string; revision_id: string | null;
+  id: string; project_id: string | null; revision_id: string | null;
+  // Fase 2.C — tipo de solicitud + receta (sólo para 'composition').
+  request_type?: 'revision' | 'composition';
+  recipe_id?: string | null;
   requested_by: string | null; status: PriceRequestStatus;
   note: string | null; created_at: string; resolved_at: string | null;
   target_date: string | null;
@@ -58,12 +64,21 @@ type RequestItemRow = {
   unit_symbol_snapshot: string | null;
   // V2.1 (mig 028) — marca pedida por OT, para diff visual en derivadas.
   brand_snapshot: string | null;
+  // Fase 2.C (mig 037) — locks del componente para badges en la tarjeta.
+  brand_locked_snapshot?: boolean | null;
+  supplier_locked_snapshot?: boolean | null;
   current_source: PriceRequestItemSource;
   current_price_ars: number | null;
   estimated_impact_ars: number | null;
   ot_note: string | null;
   status: PriceRequestItemStatus;
   resolved_supplier_price_id: string | null;
+  resolved_at: string | null;
+  // Fase 2.D — supersede / cancelación cuando OT revisa un pedido enviado.
+  superseded_at?: string | null;
+  superseded_by?: string | null;
+  cancelled_at?: string | null;
+  change_reason?: string | null;
   derived_from_catalog_item_id: string | null;
   derived_from_supplier_price_id: string | null;
 };
@@ -179,7 +194,7 @@ const BTN_S = 'rounded border border-gray-200 px-2 py-0.5 text-[10px] text-gray-
 export default function PurchasesClient({
   categories, subcategories, subfamilies, families,
   units, items, suppliers, prices,
-  requests, requestItems, projects, revisions,
+  requests, requestItems, projects, revisions, recipes,
   usdRateInfo,
 }: {
   categories: Cat[];
@@ -194,6 +209,7 @@ export default function PurchasesClient({
   requestItems: RequestItemRow[];
   projects: ProjectRow[];
   revisions: RevisionRow[];
+  recipes: RecipeRow[];
   usdRateInfo: UsdRateInfo;
 }) {
   const [selectedCatId, setSelectedCatId] = useState('');
@@ -201,14 +217,51 @@ export default function PurchasesClient({
   const [searchQuery,   setSearchQuery]   = useState('');
   const [showSuppliers, setShowSuppliers] = useState(false);
   const [showRequests,  setShowRequests]  = useState(false);
+  const [showCompositions, setShowCompositions] = useState(false);
   const [priceViewId,   setPriceViewId]   = useState<string | null>(null);
   const [priceFormId,   setPriceFormId]   = useState<string | null>(null);
   const [showQuickAdd,  setShowQuickAdd]  = useState(false);
 
-  // Solicitudes abiertas / en progreso = lo que requiere atención de Compras.
-  const openRequestCount = requests.filter(
+  // Fase 2.C — separar solicitudes por tipo. La tab "Solicitudes" sigue
+  // mostrando SOLO las de revisión (sin cambios); las de composición van a
+  // su propia tab.
+  const revisionRequests = requests.filter(
+    (r) => (r.request_type ?? 'revision') === 'revision',
+  );
+  const compositionRequests = requests.filter(
+    (r) => r.request_type === 'composition',
+  );
+
+  // Solicitudes de revisión abiertas / en progreso = atención de Compras.
+  const openRequestCount = revisionRequests.filter(
     (r) => r.status === 'open' || r.status === 'in_progress',
   ).length;
+  // Composiciones pendientes (open / in_progress).
+  const openCompositionCount = compositionRequests.filter(
+    (r) => r.status === 'open' || r.status === 'in_progress',
+  ).length;
+
+  // Fase 2.C — auto-refresh de la lista cuando la tab Composiciones está
+  // activa. Realtime sobre supplier_prices (la carga de un oficial cierra
+  // items vía trigger 029 → hay que repintar) + fallback de polling 30s.
+  // Acotado a showCompositions para no refrescar mientras se gestionan
+  // precios en otras tabs.
+  const compRouter = useRouter();
+  useEffect(() => {
+    if (!showCompositions) return;
+    const interval = setInterval(() => compRouter.refresh(), 30_000);
+    const channel = supabaseBrowser
+      .channel('compras-a-compositions')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'supplier_prices' },
+        () => compRouter.refresh())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'price_request_items' },
+        () => compRouter.refresh())
+      .subscribe();
+    return () => {
+      clearInterval(interval);
+      void supabaseBrowser.removeChannel(channel);
+    };
+  }, [showCompositions, compRouter]);
 
   // Lookups
   const catMap  = Object.fromEntries(categories.map((c) => [c.id, c.name]));
@@ -367,6 +420,7 @@ export default function PurchasesClient({
             onClick={() => {
               setShowRequests((p) => !p);
               setShowSuppliers(false);
+              setShowCompositions(false);
             }}
             className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-colors ${
               showRequests
@@ -380,8 +434,26 @@ export default function PurchasesClient({
           </button>
           <button
             onClick={() => {
+              setShowCompositions((p) => !p);
+              setShowRequests(false);
+              setShowSuppliers(false);
+            }}
+            className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${
+              showCompositions
+                ? 'bg-blue-600 text-white border-blue-600'
+                : openCompositionCount > 0
+                  ? 'border-blue-300 text-blue-700 bg-blue-50 hover:bg-blue-100'
+                  : 'border-gray-300 text-gray-600 hover:bg-gray-50'
+            }`}
+          >
+            <Stack2Icon className="w-3.5 h-3.5" />
+            Composiciones{openCompositionCount > 0 ? ` (${openCompositionCount})` : ''}
+          </button>
+          <button
+            onClick={() => {
               setShowSuppliers((p) => !p);
               setShowRequests(false);
+              setShowCompositions(false);
             }}
             className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-colors ${
               showSuppliers
@@ -395,9 +467,20 @@ export default function PurchasesClient({
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto bg-gray-50">
-          {showRequests ? (
+          {showCompositions ? (
+            <CompositionsSection
+              requests={compositionRequests}
+              requestItems={requestItems}
+              recipes={recipes}
+              items={items}
+              suppliers={suppliers}
+              usdRateInfo={usdRateInfo}
+              units={units}
+              prices={prices}
+            />
+          ) : showRequests ? (
             <RequestsSection
-              requests={requests}
+              requests={revisionRequests}
               requestItems={requestItems}
               projects={projects}
               revisions={revisions}
@@ -1641,6 +1724,384 @@ const SOURCE_REQ_STYLE: Record<PriceRequestItemSource, string> = {
   sin_precio: 'text-red-600    bg-red-50    border-red-200',
 };
 
+// ── Fase 2.C — Composiciones ────────────────────────────────────────────────
+// SVG inline (tabler ti-stack-2), mismo patrón "sin lib de íconos".
+function Stack2Icon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+         strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <path d="M12 4l-8 4l8 4l8 -4l-8 -4" />
+      <path d="M4 12l8 4l8 -4" />
+      <path d="M4 16l8 4l8 -4" />
+    </svg>
+  );
+}
+
+function daysAgoLabel(iso: string): string {
+  const d = Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
+  if (d <= 0) return 'Hoy';
+  if (d === 1) return 'Hace 1 día';
+  return `Hace ${d} días`;
+}
+
+// Tab "Composiciones": una tarjeta por price_review_request de tipo
+// 'composition' abierto. Cada tarjeta lista los componentes sin oficial y
+// permite cargar el precio inline con el PriceAddForm existente (mismo flujo
+// que Solicitudes: addSupplierPrice resuelve el item vía trigger 029 + rollup).
+function CompositionsSection({
+  requests, requestItems, recipes, items, suppliers, usdRateInfo, units, prices,
+}: {
+  requests: RequestRow[];
+  requestItems: RequestItemRow[];
+  recipes: RecipeRow[];
+  items: Item[];
+  suppliers: Supplier[];
+  usdRateInfo: UsdRateInfo;
+  units: Unit[];
+  prices: Price[];
+}) {
+  const itemsByReq: Record<string, RequestItemRow[]> = {};
+  for (const it of requestItems) (itemsByReq[it.request_id] ??= []).push(it);
+
+  const recipeById = new Map(recipes.map((r) => [r.id, r]));
+  const designById = new Map(items.map((i) => [i.id, i.designation]));
+  const unitById = new Map(items.map((i) => [i.id, i.unit_id]));
+
+  // Sólo open / in_progress, más viejas arriba.
+  const cards = requests
+    .filter((r) => r.status === 'open' || r.status === 'in_progress')
+    .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+
+  if (cards.length === 0) {
+    return (
+      <div className="p-8 text-center">
+        <Stack2Icon className="w-8 h-8 text-gray-300 mx-auto mb-2" />
+        <p className="text-sm font-medium text-gray-700">Sin composiciones pendientes</p>
+        <p className="mt-1 text-xs text-gray-500">
+          Cuando OT publique una composición con componentes sin precio oficial, aparecerá acá.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-4 space-y-3">
+      {cards.map((req) => (
+        <CompositionCard
+          key={req.id}
+          req={req}
+          allItems={itemsByReq[req.id] ?? []}
+          recipe={req.recipe_id ? recipeById.get(req.recipe_id) ?? null : null}
+          designById={designById}
+          unitById={unitById}
+          suppliers={suppliers}
+          usdRateInfo={usdRateInfo}
+          units={units}
+          prices={prices}
+        />
+      ))}
+    </div>
+  );
+}
+
+function CompositionCard({
+  req, allItems, recipe, designById, unitById, suppliers, usdRateInfo, units, prices,
+}: {
+  req: RequestRow;
+  allItems: RequestItemRow[];
+  recipe: RecipeRow | null;
+  designById: Map<string, string>;
+  unitById: Map<string, string | null>;
+  suppliers: Supplier[];
+  usdRateInfo: UsdRateInfo;
+  units: Unit[];
+  prices: Price[];
+}) {
+  const [open, setOpen] = useState(true);
+  const [formItemId, setFormItemId] = useState<string | null>(null);
+  const [editItemId, setEditItemId] = useState<string | null>(null);
+
+  // Fase 2.D — clasificación con supersede/cancelación:
+  //  · live = no superseded ni cancelled (definen el estado real).
+  //  · superseded (viejos reemplazados) → se muestran como "Versión anterior"
+  //    sobre el item nuevo que los reemplaza (bySupersededByNew).
+  //  · cancelled → "Cancelado por OT".
+  const isLive = (it: RequestItemRow) => !it.superseded_at && !it.cancelled_at;
+  const openItems = allItems.filter((it) => isLive(it) && it.status === 'open');
+  const resolvedItems = allItems
+    .filter((it) => isLive(it) && it.status === 'resolved')
+    .sort((a, b) => {
+      const at = a.resolved_at ? new Date(a.resolved_at).getTime() : 0;
+      const bt = b.resolved_at ? new Date(b.resolved_at).getTime() : 0;
+      return at - bt;
+    });
+  const cancelledItems = allItems.filter((it) => !!it.cancelled_at);
+  // Map newItemId → item viejo superseded (para renderizar la cascada).
+  const oldBySupersededBy = new Map<string, RequestItemRow>();
+  for (const it of allItems) {
+    if (it.superseded_at && it.superseded_by) oldBySupersededBy.set(it.superseded_by, it);
+  }
+  // ¿Esta tarjeta recibió una revisión de OT? (hay supersede o cancelación)
+  const hasRevision = allItems.some((it) => it.superseded_at || it.cancelled_at);
+  const lastRevisionAt = allItems
+    .map((it) => it.superseded_at || it.cancelled_at)
+    .filter(Boolean)
+    .sort()
+    .pop() as string | undefined;
+
+  const priceById = new Map(prices.map((p) => [p.id, p]));
+  const compositeName = recipe ? (designById.get(recipe.composite_item_id) ?? 'Compuesto') : 'Compuesto';
+
+  // ¿Hay oficial activo de OTRA marca para un item con marca lockeada?
+  function hasOfficialWrongBrand(it: RequestItemRow): boolean {
+    if (!it.brand_locked_snapshot || !it.catalog_item_id) return false;
+    const wanted = (it.brand_snapshot ?? '').trim().toLowerCase();
+    if (!wanted) return false;
+    return prices.some(
+      (p) =>
+        p.catalog_item_id === it.catalog_item_id &&
+        (p.source ?? 'oficial') === 'oficial' &&
+        (p.brand ?? '').trim().toLowerCase() !== wanted,
+    );
+  }
+
+  return (
+    <div className="rounded-lg border border-gray-200 bg-white">
+      {/* Cabecera */}
+      <button
+        type="button"
+        onClick={() => setOpen((p) => !p)}
+        className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-gray-50 transition-colors"
+      >
+        <Stack2Icon className="w-[18px] h-[18px] text-blue-600 shrink-0" />
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium text-gray-900 truncate flex items-center gap-1.5">
+            <span className="truncate">{compositeName}</span>
+            {recipe && (
+              <span className="text-xs font-normal text-gray-500">({recipe.name})</span>
+            )}
+            {hasRevision && (
+              <span
+                data-testid="composition-revision-badge"
+                title={lastRevisionAt ? `Revisión de OT recibida · ${new Date(lastRevisionAt).toLocaleString('es-AR')}` : 'Revisión de OT recibida'}
+                className="shrink-0 text-[9px] uppercase tracking-wider border rounded px-1 py-0.5 text-amber-700 bg-amber-50 border-amber-200"
+              >
+                Revisión recibida
+              </span>
+            )}
+          </p>
+          <p className="mt-0.5 text-[11px] text-gray-500">
+            {openItems.length} componente{openItems.length === 1 ? '' : 's'} pendiente{openItems.length === 1 ? '' : 's'}
+            <span className="mx-1.5 text-gray-300">·</span>
+            {daysAgoLabel(req.created_at)}
+            {req.status === 'in_progress' && (
+              <span className="ml-1.5 text-amber-700">· en progreso</span>
+            )}
+          </p>
+        </div>
+        <span className="text-[10px] text-gray-400 shrink-0">{open ? '▲' : '▼'}</span>
+      </button>
+
+      {/* Cuerpo */}
+      {open && (
+        <div className="border-t border-gray-100">
+          {req.note && (
+            <p className="px-4 pt-2 text-[11px] text-gray-500 italic">Nota OT: {req.note}</p>
+          )}
+          {/* ── Pendientes ── */}
+          {openItems.length > 0 && (
+            <ul className="divide-y divide-gray-50">
+              {openItems.map((it) => {
+                const src = it.current_source ?? 'sin_precio';
+                const showForm = formItemId === it.id;
+                const wrongBrand = hasOfficialWrongBrand(it);
+                const unitSym = it.catalog_item_id
+                  ? (() => {
+                      const uid = unitById.get(it.catalog_item_id);
+                      return uid ? (units.find((u) => u.id === uid)?.symbol ?? it.unit_symbol_snapshot) : it.unit_symbol_snapshot;
+                    })()
+                  : it.unit_symbol_snapshot;
+                // Fase 2.D — item viejo reemplazado por este (cascada).
+                const supersededOld = oldBySupersededBy.get(it.id);
+                return (
+                  <li key={it.id} className="px-4 py-2.5" data-testid="composition-pending-item">
+                    {supersededOld && (() => {
+                      const oldPrice = supersededOld.resolved_supplier_price_id
+                        ? priceById.get(supersededOld.resolved_supplier_price_id) ?? null
+                        : null;
+                      const oldArs = oldPrice
+                        ? (oldPrice.currency === 'USD' && oldPrice.usd_rate
+                            ? (oldPrice.net_price ?? oldPrice.unit_price) * oldPrice.usd_rate
+                            : (oldPrice.net_price ?? oldPrice.unit_price))
+                        : null;
+                      return (
+                        <div className="mb-1.5" data-testid="composition-superseded-item">
+                          <div className="flex items-center gap-2 flex-wrap rounded bg-gray-50 border border-gray-100 px-2 py-1 opacity-60">
+                            <span className="text-[11px] text-gray-600 flex-1 min-w-0 truncate line-through">
+                              {supersededOld.designation_snapshot}
+                            </span>
+                            {oldArs != null && (
+                              <span className="text-[11px] font-mono text-gray-500 line-through">{fmtPrice(oldArs, 'ARS')}</span>
+                            )}
+                            <span className="text-[9px] uppercase tracking-wider border rounded px-1 py-0.5 text-gray-500 bg-gray-100 border-gray-200">
+                              Versión anterior · archivado
+                            </span>
+                          </div>
+                          <div className="text-center text-gray-300 text-xs leading-none">↓</div>
+                        </div>
+                      );
+                    })()}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs text-gray-900 flex-1 min-w-0 truncate">
+                        {it.designation_snapshot}
+                        {it.unit_symbol_snapshot && (
+                          <span className="ml-1.5 text-[10px] text-gray-400">· {it.unit_symbol_snapshot}</span>
+                        )}
+                      </span>
+                      {it.brand_locked_snapshot && it.brand_snapshot && (
+                        <span className="text-[10px] border rounded px-1.5 py-0.5 text-indigo-700 bg-indigo-50 border-indigo-200">
+                          Solo marca: {it.brand_snapshot}
+                        </span>
+                      )}
+                      {it.supplier_locked_snapshot && (
+                        <span className="text-[10px] border rounded px-1.5 py-0.5 text-gray-600 bg-gray-50 border-gray-200">
+                          Proveedor lockeado
+                        </span>
+                      )}
+                      <span className={`text-[10px] border rounded px-1.5 py-0.5 font-medium ${SOURCE_REQ_STYLE[src]}`}>
+                        {SOURCE_REQ_LABEL[src]}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setFormItemId(showForm ? null : it.id)}
+                        disabled={!it.catalog_item_id}
+                        className="text-[10px] rounded border border-gray-300 px-2 py-0.5 text-gray-600 hover:bg-gray-50 transition-colors disabled:opacity-40"
+                        title={it.catalog_item_id ? undefined : 'El ítem de catálogo fue eliminado'}
+                      >
+                        {showForm ? 'Cerrar' : 'Cargar oficial'}
+                      </button>
+                    </div>
+                    {wrongBrand && (
+                      <p className="mt-1 text-[10px] text-amber-700">
+                        ⚠ Hay un oficial cargado de otra marca; este componente pide {it.brand_snapshot}.
+                      </p>
+                    )}
+                    {showForm && it.catalog_item_id && (
+                      <div className="mt-2 rounded border border-gray-100 bg-gray-50/60 px-3 py-2">
+                        <PriceAddForm
+                          itemId={it.catalog_item_id}
+                          requestItemId={it.id}
+                          suppliers={suppliers}
+                          usdRateInfo={usdRateInfo}
+                          itemUnitSymbol={unitSym}
+                          units={units}
+                          onDone={() => setFormItemId(null)}
+                        />
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {/* ── Cancelados por OT ── */}
+          {cancelledItems.length > 0 && (
+            <ul className="divide-y divide-gray-50 border-t border-gray-100">
+              {cancelledItems.map((it) => (
+                <li key={it.id} className="px-4 py-2 opacity-60" data-testid="composition-cancelled-item">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[11px] text-gray-600 flex-1 min-w-0 truncate line-through">
+                      {it.designation_snapshot}
+                    </span>
+                    <span className="text-[9px] uppercase tracking-wider border rounded px-1 py-0.5 text-gray-500 bg-gray-100 border-gray-200">
+                      Cancelado por OT
+                    </span>
+                  </div>
+                  {it.change_reason && (
+                    <p className="mt-0.5 text-[10px] text-gray-400 italic">Motivo: {it.change_reason}</p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {/* ── Resueltos (siempre visibles) ── */}
+          {resolvedItems.length > 0 && (
+            <div className="border-t border-gray-100 bg-emerald-50/20">
+              <p className="px-4 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-700/70">
+                Cargados ({resolvedItems.length})
+              </p>
+              <ul className="divide-y divide-emerald-100/40">
+                {resolvedItems.map((it) => {
+                  const price = it.resolved_supplier_price_id
+                    ? priceById.get(it.resolved_supplier_price_id) ?? null
+                    : null;
+                  const isEditing = editItemId === it.id;
+                  const unitSym = it.catalog_item_id
+                    ? (() => {
+                        const uid = unitById.get(it.catalog_item_id);
+                        return uid ? (units.find((u) => u.id === uid)?.symbol ?? it.unit_symbol_snapshot) : it.unit_symbol_snapshot;
+                      })()
+                    : it.unit_symbol_snapshot;
+                  // Precio en ARS del oficial cargado.
+                  const arsValue = price
+                    ? (price.currency === 'USD' && price.usd_rate
+                        ? (price.net_price ?? price.unit_price) * price.usd_rate
+                        : (price.net_price ?? price.unit_price))
+                    : null;
+                  return (
+                    <li key={it.id} className="px-4 py-2.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs text-gray-700 flex-1 min-w-0 truncate">
+                          {it.designation_snapshot}
+                          {it.unit_symbol_snapshot && (
+                            <span className="ml-1.5 text-[10px] text-gray-400">· {it.unit_symbol_snapshot}</span>
+                          )}
+                        </span>
+                        {arsValue != null && (
+                          <span className="text-xs font-mono text-gray-700">{fmtPrice(arsValue, 'ARS')}</span>
+                        )}
+                        {price?.brand && (
+                          <span className="text-[10px] text-gray-400">{price.brand}</span>
+                        )}
+                        <span className="text-[10px] border rounded px-1.5 py-0.5 font-medium text-emerald-700 bg-emerald-50 border-emerald-200">
+                          Cargado
+                        </span>
+                        {price && (
+                          <button
+                            type="button"
+                            onClick={() => setEditItemId(isEditing ? null : it.id)}
+                            className="text-[10px] rounded border border-gray-300 px-2 py-0.5 text-gray-600 hover:bg-gray-50 transition-colors"
+                          >
+                            {isEditing ? 'Cerrar' : 'Editar'}
+                          </button>
+                        )}
+                      </div>
+                      {isEditing && price && (
+                        <div className="mt-2 rounded border border-gray-100 bg-white px-3 py-2">
+                          <PriceEditForm
+                            price={price}
+                            suppliers={suppliers}
+                            usdRateInfo={usdRateInfo}
+                            itemUnitSymbol={unitSym}
+                            units={units}
+                            onDone={() => setEditItemId(null)}
+                          />
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function RequestsSection({
   requests, requestItems, projects, revisions, suppliers, usdRateInfo,
   units, items, prices,
@@ -1683,7 +2144,8 @@ function RequestsSection({
       if (req.created_at > g.latestAt) g.latestAt = req.created_at;
     } else {
       groupIndex[k] = groups.length;
-      groups.push({ key: k, projectId: req.project_id, revisionId: req.revision_id, reqs: [req], latestAt: req.created_at });
+      // RequestsSection sólo recibe solicitudes de revisión (project_id no-null).
+      groups.push({ key: k, projectId: req.project_id ?? '', revisionId: req.revision_id, reqs: [req], latestAt: req.created_at });
     }
   }
   groups.sort((a, b) => b.latestAt.localeCompare(a.latestAt));

@@ -472,7 +472,40 @@ export default async function RevisionComputePage({
     is_ready: boolean;
   };
   const recipePricesById: CatalogData['recipePricesById'] = {};
+
+  // Fase 2.D — vista de snapshot. Cuando la revisión está enviada/aceptada,
+  // las composiciones se leen del snapshot congelado (catalog_recipe_snapshots),
+  // NO del catálogo vivo. Esto resiste cambios de precio posteriores.
+  const SNAPSHOT_VIEW_STATUSES = ['enviada_cliente', 'aceptada_cliente'];
+  const isSnapshotView = SNAPSHOT_VIEW_STATUSES.includes(revision.status as string);
+  const snapshotMetaByRecipe: Record<string, { snapshotted_at: string }> = {};
+
+  if (isSnapshotView) {
+    const { data: snaps } = await supabase
+      .from('catalog_recipe_snapshots')
+      .select('recipe_id, components_json, total_unit_price, snapshotted_at')
+      .eq('organization_id', orgId)
+      .eq('revision_id', revisionId);
+    for (const s of (snaps ?? []) as Array<{
+      recipe_id: string;
+      components_json: unknown;
+      total_unit_price: number | string;
+      snapshotted_at: string;
+    }>) {
+      const comps = Array.isArray(s.components_json) ? s.components_json : [];
+      recipePricesById[s.recipe_id] = {
+        total: Number(s.total_unit_price ?? 0),
+        components_resolved: comps,
+        missing_count: comps.filter((c: unknown) => (c as { missing?: boolean })?.missing).length,
+        is_ready: true,
+      };
+      snapshotMetaByRecipe[s.recipe_id] = { snapshotted_at: s.snapshotted_at };
+    }
+  }
+
+  // Recetas que aún no tienen snapshot (o vista normal): precio en vivo.
   for (const recipeId of pinnedRecipeIds) {
+    if (recipePricesById[recipeId]) continue; // ya cubierto por snapshot
     const { data: pr } = await supabase.rpc('compute_recipe_unit_price', {
       p_recipe_id: recipeId,
     });
@@ -519,6 +552,10 @@ export default async function RevisionComputePage({
     officialOptionsByCatalogId,
     recipesByComposite,
     recipePricesById,
+    // Fase 2.D — meta de snapshot por receta (badge "Snapshot" + fecha) cuando
+    // la revisión está enviada/aceptada y se lee del congelado.
+    snapshotMetaByRecipe,
+    isSnapshotView,
   };
 
   t.end(`levels=${levels.length} typs=${typologyIds.length} items=${items.length}`);
