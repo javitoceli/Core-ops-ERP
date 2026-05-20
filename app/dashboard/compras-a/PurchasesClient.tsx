@@ -74,6 +74,11 @@ type RequestItemRow = {
   status: PriceRequestItemStatus;
   resolved_supplier_price_id: string | null;
   resolved_at: string | null;
+  // Fase 2.D — supersede / cancelación cuando OT revisa un pedido enviado.
+  superseded_at?: string | null;
+  superseded_by?: string | null;
+  cancelled_at?: string | null;
+  change_reason?: string | null;
   derived_from_catalog_item_id: string | null;
   derived_from_supplier_price_id: string | null;
 };
@@ -1816,16 +1821,34 @@ function CompositionCard({
   const [formItemId, setFormItemId] = useState<string | null>(null);
   const [editItemId, setEditItemId] = useState<string | null>(null);
 
-  // Pendientes (sin precio / sin oficial) arriba, en orden original.
-  const openItems = allItems.filter((it) => it.status === 'open');
-  // Resueltos (oficial cargado) abajo, siempre visibles, por orden de resolución.
+  // Fase 2.D — clasificación con supersede/cancelación:
+  //  · live = no superseded ni cancelled (definen el estado real).
+  //  · superseded (viejos reemplazados) → se muestran como "Versión anterior"
+  //    sobre el item nuevo que los reemplaza (bySupersededByNew).
+  //  · cancelled → "Cancelado por OT".
+  const isLive = (it: RequestItemRow) => !it.superseded_at && !it.cancelled_at;
+  const openItems = allItems.filter((it) => isLive(it) && it.status === 'open');
   const resolvedItems = allItems
-    .filter((it) => it.status === 'resolved')
+    .filter((it) => isLive(it) && it.status === 'resolved')
     .sort((a, b) => {
       const at = a.resolved_at ? new Date(a.resolved_at).getTime() : 0;
       const bt = b.resolved_at ? new Date(b.resolved_at).getTime() : 0;
       return at - bt;
     });
+  const cancelledItems = allItems.filter((it) => !!it.cancelled_at);
+  // Map newItemId → item viejo superseded (para renderizar la cascada).
+  const oldBySupersededBy = new Map<string, RequestItemRow>();
+  for (const it of allItems) {
+    if (it.superseded_at && it.superseded_by) oldBySupersededBy.set(it.superseded_by, it);
+  }
+  // ¿Esta tarjeta recibió una revisión de OT? (hay supersede o cancelación)
+  const hasRevision = allItems.some((it) => it.superseded_at || it.cancelled_at);
+  const lastRevisionAt = allItems
+    .map((it) => it.superseded_at || it.cancelled_at)
+    .filter(Boolean)
+    .sort()
+    .pop() as string | undefined;
+
   const priceById = new Map(prices.map((p) => [p.id, p]));
   const compositeName = recipe ? (designById.get(recipe.composite_item_id) ?? 'Compuesto') : 'Compuesto';
 
@@ -1852,10 +1875,19 @@ function CompositionCard({
       >
         <Stack2Icon className="w-[18px] h-[18px] text-blue-600 shrink-0" />
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-gray-900 truncate">
-            {compositeName}
+          <p className="text-sm font-medium text-gray-900 truncate flex items-center gap-1.5">
+            <span className="truncate">{compositeName}</span>
             {recipe && (
-              <span className="ml-1.5 text-xs font-normal text-gray-500">({recipe.name})</span>
+              <span className="text-xs font-normal text-gray-500">({recipe.name})</span>
+            )}
+            {hasRevision && (
+              <span
+                data-testid="composition-revision-badge"
+                title={lastRevisionAt ? `Revisión de OT recibida · ${new Date(lastRevisionAt).toLocaleString('es-AR')}` : 'Revisión de OT recibida'}
+                className="shrink-0 text-[9px] uppercase tracking-wider border rounded px-1 py-0.5 text-amber-700 bg-amber-50 border-amber-200"
+              >
+                Revisión recibida
+              </span>
             )}
           </p>
           <p className="mt-0.5 text-[11px] text-gray-500">
@@ -1889,8 +1921,36 @@ function CompositionCard({
                       return uid ? (units.find((u) => u.id === uid)?.symbol ?? it.unit_symbol_snapshot) : it.unit_symbol_snapshot;
                     })()
                   : it.unit_symbol_snapshot;
+                // Fase 2.D — item viejo reemplazado por este (cascada).
+                const supersededOld = oldBySupersededBy.get(it.id);
                 return (
-                  <li key={it.id} className="px-4 py-2.5">
+                  <li key={it.id} className="px-4 py-2.5" data-testid="composition-pending-item">
+                    {supersededOld && (() => {
+                      const oldPrice = supersededOld.resolved_supplier_price_id
+                        ? priceById.get(supersededOld.resolved_supplier_price_id) ?? null
+                        : null;
+                      const oldArs = oldPrice
+                        ? (oldPrice.currency === 'USD' && oldPrice.usd_rate
+                            ? (oldPrice.net_price ?? oldPrice.unit_price) * oldPrice.usd_rate
+                            : (oldPrice.net_price ?? oldPrice.unit_price))
+                        : null;
+                      return (
+                        <div className="mb-1.5" data-testid="composition-superseded-item">
+                          <div className="flex items-center gap-2 flex-wrap rounded bg-gray-50 border border-gray-100 px-2 py-1 opacity-60">
+                            <span className="text-[11px] text-gray-600 flex-1 min-w-0 truncate line-through">
+                              {supersededOld.designation_snapshot}
+                            </span>
+                            {oldArs != null && (
+                              <span className="text-[11px] font-mono text-gray-500 line-through">{fmtPrice(oldArs, 'ARS')}</span>
+                            )}
+                            <span className="text-[9px] uppercase tracking-wider border rounded px-1 py-0.5 text-gray-500 bg-gray-100 border-gray-200">
+                              Versión anterior · archivado
+                            </span>
+                          </div>
+                          <div className="text-center text-gray-300 text-xs leading-none">↓</div>
+                        </div>
+                      );
+                    })()}
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-xs text-gray-900 flex-1 min-w-0 truncate">
                         {it.designation_snapshot}
@@ -1942,6 +2002,27 @@ function CompositionCard({
                   </li>
                 );
               })}
+            </ul>
+          )}
+
+          {/* ── Cancelados por OT ── */}
+          {cancelledItems.length > 0 && (
+            <ul className="divide-y divide-gray-50 border-t border-gray-100">
+              {cancelledItems.map((it) => (
+                <li key={it.id} className="px-4 py-2 opacity-60" data-testid="composition-cancelled-item">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[11px] text-gray-600 flex-1 min-w-0 truncate line-through">
+                      {it.designation_snapshot}
+                    </span>
+                    <span className="text-[9px] uppercase tracking-wider border rounded px-1 py-0.5 text-gray-500 bg-gray-100 border-gray-200">
+                      Cancelado por OT
+                    </span>
+                  </div>
+                  {it.change_reason && (
+                    <p className="mt-0.5 text-[10px] text-gray-400 italic">Motivo: {it.change_reason}</p>
+                  )}
+                </li>
+              ))}
             </ul>
           )}
 
