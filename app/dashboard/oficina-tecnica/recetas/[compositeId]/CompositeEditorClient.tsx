@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { supabase as supabaseBrowser } from '@/lib/supabase/client';
 import type { RecipeState, ComputeRecipePriceResult } from '@/types';
 import {
   updateCompositeItem,
@@ -177,10 +178,25 @@ export default function CompositeEditorClient({
   // Estado local optimista de nombre de recetas (rename inmediato).
   const [recipeNameOverrides, setRecipeNameOverrides] = useState<Record<string, string>>({});
 
-  // Auto-refresh cada 30s para reflejar cambios de precios desde Compras A.
+  // Realtime sobre supplier_prices + tablas de recetas para reflejar cambios
+  // de precios desde Compras A casi en vivo. Fallback de polling 30s si la
+  // suscripción cae. Trae precios nuevos del server (source of truth); el
+  // total que ve el usuario se computa localmente (ver localTotal) para no
+  // mostrar un número stale mientras llega el refresh.
   useEffect(() => {
-    const id = setInterval(() => router.refresh(), 30_000);
-    return () => clearInterval(id);
+    let fallback: ReturnType<typeof setInterval> | null = null;
+    const startFallback = () => { if (!fallback) fallback = setInterval(() => router.refresh(), 30_000); };
+    const stopFallback = () => { if (fallback) { clearInterval(fallback); fallback = null; } };
+    const channel = supabaseBrowser
+      .channel('composite-editor-prices')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'supplier_prices' }, () => router.refresh())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_components' }, () => router.refresh())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_recipes' }, () => router.refresh())
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') stopFallback();
+        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') startFallback();
+      });
+    return () => { stopFallback(); void supabaseBrowser.removeChannel(channel); };
   }, [router]);
 
   const itemsById = useMemo(() => {
@@ -270,6 +286,39 @@ export default function CompositeEditorClient({
   const activeRecipe = recipes.find((r) => r.id === activeRecipeId);
   const activeComponents = localComponents.filter((c) => c.recipe_id === activeRecipeId);
   const activePrice = activeRecipeId ? recipePrices[activeRecipeId] : null;
+
+  // ── Total OPTIMISTA de la composición ──────────────────────────────────────
+  // El total = Σ (cantidad_local × unit_price). Las cantidades vienen del
+  // array de componentes en memoria (localComponents, optimistic: cambian al
+  // instante sin esperar al server). Los unit_price vienen del último compute
+  // del server (components_resolved), keyed por component_id. Cuando llega un
+  // precio nuevo (Realtime / carga desde Compras A → router.refresh), activePrice
+  // se actualiza y el total se recalcula. Nunca mostramos el total stale del
+  // server mientras el usuario edita cantidades o llega un precio.
+  const unitPriceByComp = useMemo(() => {
+    const m = new Map<string, number | null>();
+    for (const c of activePrice?.components_resolved ?? []) {
+      m.set(c.component_id, c.unit_price_ars);
+    }
+    return m;
+  }, [activePrice]);
+
+  const localTotal = useMemo(() => {
+    let total = 0;
+    for (const c of activeComponents) {
+      const up = unitPriceByComp.get(c.id);
+      if (up != null) total += c.quantity * up;
+    }
+    return total;
+  }, [activeComponents, unitPriceByComp]);
+
+  const localMissingCount = useMemo(() => {
+    let n = 0;
+    for (const c of activeComponents) {
+      if (unitPriceByComp.get(c.id) == null) n++;
+    }
+    return n;
+  }, [activeComponents, unitPriceByComp]);
 
   // ── Acciones (no-optimistic, para flujos no críticos) ───────────────────
 
@@ -538,12 +587,12 @@ export default function CompositeEditorClient({
                   {STATE_LABEL[activeRecipe.state]}
                 </span>
               </span>
-              {activePrice && (
+              {activeComponents.length > 0 && (
                 <span>
-                  Total: <strong className="text-gray-900">{fmtArs(activePrice.total)}</strong>
-                  {activePrice.missing_count > 0 && (
+                  Total: <strong className="text-gray-900">{fmtArs(localTotal)}</strong>
+                  {localMissingCount > 0 && (
                     <span className="ml-1 text-amber-700">
-                      · {activePrice.missing_count} sin precio
+                      · {localMissingCount} sin precio
                     </span>
                   )}
                 </span>
