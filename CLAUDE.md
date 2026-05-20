@@ -117,3 +117,11 @@ Descripción opcional del cambio si aplica.
 ```
 
 Sin firmas, sin footer de atribución, sin nada más. La aplicación es propiedad del usuario y los commits reflejan solo su autoría.
+
+## 14. Cierre de tarea: resumen breve, no reporte
+
+Al terminar cualquier tarea, no escribir un reporte técnico extenso. Cerrar con un resumen de un párrafo breve, en tono natural, que el usuario pueda copiar a otro chat sin filtrar.
+
+Formato: [qué se hizo en términos de producto], [archivos o áreas clave], [estado de validación], [pendientes si los hay]. Máximo 15 líneas.
+
+La investigación y el detalle técnico van en commits y docs, no en el chat con el usuario.
