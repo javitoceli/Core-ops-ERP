@@ -291,9 +291,9 @@ export async function replicateRecipe(sourceRecipeId: string, newName: string) {
  * Cada entry: { projectId, projectName, revisionId, revisionLabel,
  * revisionStatus, itemCount }. Vacío = receta segura de borrar.
  *
- * TODO Fase 2.D: cuando exista catalog_recipe_snapshots, excluir las
- * revisiones cuyo estado sea 'enviada_cliente' / 'aceptada_cliente'
- * (tienen snapshot propio y no dependen de la receta viva).
+ * Fase 2.D: las revisiones 'enviada_cliente' / 'aceptada_cliente' se excluyen
+ * del conteo — tienen snapshot congelado en catalog_recipe_snapshots y no
+ * dependen de la receta viva, así que no bloquean su borrado.
  */
 export async function getRecipeUsage(recipeId: string) {
   const auth = await getAuth();
@@ -365,6 +365,11 @@ export async function getRecipeUsage(recipeId: string) {
     };
     const proj = Array.isArray(r2.projects) ? r2.projects[0] : r2.projects;
     if (!proj) continue;
+
+    // Fase 2.D — excluir revisiones enviadas/aceptadas: ya tienen snapshot
+    // congelado y no dependen del catálogo vivo, así que la receta puede
+    // borrarse aunque figure en ellas.
+    if (r2.status === 'enviada_cliente' || r2.status === 'aceptada_cliente') continue;
 
     const existing = byRevision.get(r2.id);
     if (existing) {

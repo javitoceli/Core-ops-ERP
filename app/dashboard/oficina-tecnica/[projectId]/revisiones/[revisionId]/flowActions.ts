@@ -415,6 +415,38 @@ export async function rejectOrCancelRevision(
   return { success: true };
 }
 
+// ── Fase 2.D — Recotizar: enviada_cliente → borrador ────────────────────────
+// Vuelve una revisión enviada a borrador para re-trabajarla (cliente pidió
+// ajuste, cambió un plazo, etc.). Los snapshots NO se borran (quedan como
+// histórico). El cómputo vuelve a leer del catálogo vivo automáticamente
+// (page.tsx sólo lee del snapshot cuando el status es enviada/aceptada).
+const RECOTIZAR_FROM: RevisionStatus[] = ['enviada_cliente'];
+
+export async function recotizarRevision(revisionId: string, motivo: string) {
+  const reason = motivo?.trim() ?? '';
+  if (reason.length < 20) {
+    return { error: 'El motivo es obligatorio (mínimo 20 caracteres).' };
+  }
+  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const rev = await loadRevision(ctx, revisionId);
+  if (!rev) return { error: 'Revisión no encontrada' };
+  if (!RECOTIZAR_FROM.includes(rev.status as RevisionStatus)) {
+    return { error: `Sólo se puede recotizar desde enviada_cliente (estado actual: ${rev.status})` };
+  }
+
+  const { error } = await ctx.supabase
+    .from('budget_revisions')
+    .update({ status: 'borrador' })
+    .eq('id', revisionId)
+    .eq('organization_id', ctx.orgId);
+  if (error) return { error: error.message };
+
+  await logEvent(ctx, revisionId, rev.status as RevisionStatus, 'borrador',
+    'recotizar', reason);
+  revalidateRevision(rev.project_id, revisionId);
+  return { success: true };
+}
+
 // ── Reemplazo por cambio post-aceptación ────────────────────────────────────
 // Duplica la revisión usando la lógica existente (createRevisionDuplicate-like)
 // en transacción simple por pasos. La nueva revisión queda en 'borrador' con

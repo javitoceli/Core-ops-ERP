@@ -11,6 +11,7 @@ import {
   markRevisionAcceptedByClient,
   rejectOrCancelRevision,
   createReplacementRevisionFromAccepted,
+  recotizarRevision,
 } from './flowActions';
 
 type Props = {
@@ -28,6 +29,7 @@ export default function RevisionFlowControls({ projectId, revisionId, status }: 
   const [showReplace, setShowReplace] = useState(false);
   const [showReject, setShowReject] = useState(false);
   const [showCancel, setShowCancel] = useState(false);
+  const [showRecotizar, setShowRecotizar] = useState(false);
   const [comment, setComment] = useState('');
   const [matPct, setMatPct] = useState<string>('25');
   const [genPct, setGenPct] = useState<string>('15');
@@ -45,6 +47,7 @@ export default function RevisionFlowControls({ projectId, revisionId, status }: 
         setShowReplace(false);
         setShowReject(false);
         setShowCancel(false);
+        setShowRecotizar(false);
         router.refresh();
       }
     });
@@ -59,6 +62,9 @@ export default function RevisionFlowControls({ projectId, revisionId, status }: 
   // Reemplazo: principalmente desde aceptada_cliente. Antes de eso no debería
   // verse como acción normal — se oculta en estados previos.
   const canReplace = ['aceptada_cliente', 'aceptado'].includes(status);
+  // Fase 2.D — Recotizar: revierte una revisión enviada a borrador para
+  // re-trabajarla. Los snapshots quedan como histórico.
+  const canRecotizar = status === 'enviada_cliente';
   const canCancel = ['borrador', 'observada', 'en_revision_gerencia', 'en_revision_gerencial', 'en_revision_tecnica', 'aprobada_para_enviar', 'enviada_cliente', 'aprobado', 'emitido'].includes(status);
   // Acciones COMERCIALES (Gerencia): cierre del número y aprobación para enviar.
   // DEUDA: hoy no hay roles finos; se separan visualmente y están marcadas
@@ -97,6 +103,11 @@ export default function RevisionFlowControls({ projectId, revisionId, status }: 
           {canReject && (
             <Btn variant="red" onClick={() => setShowReject((v) => !v)} disabled={isPending}>
               ✕ Rechazada por cliente
+            </Btn>
+          )}
+          {canRecotizar && (
+            <Btn variant="amber" onClick={() => setShowRecotizar((v) => !v)} disabled={isPending}>
+              ↩ Recotizar
             </Btn>
           )}
           {canReplace && (
@@ -207,6 +218,24 @@ export default function RevisionFlowControls({ projectId, revisionId, status }: 
           <Field label="Motivo de cancelación (obligatorio)">
             <textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={3} className={inputCls} />
           </Field>
+        </Form>
+      )}
+
+      {showRecotizar && (
+        <Form
+          title="Recotizar (volver a borrador)"
+          submitLabel="Confirmar recotización"
+          onCancel={() => setShowRecotizar(false)}
+          onSubmit={() => run(() => recotizarRevision(revisionId, comment))}
+          disabled={isPending || comment.trim().length < 20}
+        >
+          <p className="text-[11px] text-gray-500">
+            La revisión vuelve a <strong>Borrador</strong> para re-trabajarla. Los snapshots enviados al cliente quedan como histórico; el cómputo vuelve a leer del catálogo vivo.
+          </p>
+          <Field label="Motivo (obligatorio, mínimo 20 caracteres)">
+            <textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={3} className={inputCls} />
+          </Field>
+          <p className="text-[10px] text-gray-400">{comment.trim().length}/20</p>
         </Form>
       )}
 
