@@ -180,6 +180,33 @@ async function waitRecipeState(sb: SupabaseClient, recipeId: string, state: stri
   return false;
 }
 
+// Espera a que exista una solicitud de composición para una receta (polling DB).
+// El server action puede tardar en commitear (Next compila on-demand la 1ra vez).
+async function waitForCompositionRequest(sb: SupabaseClient, recipeId: string, timeoutMs = 20000): Promise<string | null> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const { data } = await sb
+      .from('price_review_requests')
+      .select('id')
+      .eq('recipe_id', recipeId)
+      .eq('request_type', 'composition')
+      .limit(1)
+      .maybeSingle();
+    if (data?.id) return data.id as string;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return null;
+}
+
+// Lleva una receta con todos sus componentes con oficial al estado 'listo'
+// (recompute_recipe_state no promueve borrador→listo; hay que pasar por
+// pendiente). Necesario para pinear recipe_id en budget_items: el trigger de
+// mig 034 rechaza recipe_id en estado borrador.
+async function makeRecipeReady(sb: SupabaseClient, recipeId: string) {
+  await sb.from('catalog_item_recipes').update({ state: 'pendiente' }).eq('id', recipeId);
+  await sb.rpc('recompute_recipe_state', { p_recipe_id: recipeId });
+}
+
 // ── Tests ───────────────────────────────────────────────────────────────────
 
 test.describe('Fase 2.D — flujo completo de composiciones', () => {
@@ -200,29 +227,26 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
       // OT publica desde el editor.
       await page.goto(`/dashboard/oficina-tecnica/recetas/${fx.compositeId}`, { waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: /crear y solicitar precios/i }).click();
-      await page.waitForTimeout(1500);
 
-      // Se creó la solicitud de composición.
-      const { data: reqs } = await sb
-        .from('price_review_requests')
-        .select('id, status')
-        .eq('recipe_id', fx.recipeId)
-        .eq('request_type', 'composition');
-      expect(reqs?.length, 'debería existir una solicitud de composición').toBeGreaterThan(0);
-      for (const r of reqs ?? []) fx.createdRequestIds.push(r.id as string);
+      // Se creó la solicitud de composición (poll: el action puede tardar).
+      const requestId = await waitForCompositionRequest(sb, fx.recipeId);
+      expect(requestId, 'debería existir una solicitud de composición').toBeTruthy();
+      fx.createdRequestIds.push(requestId!);
 
       // Compras carga los 3 oficiales (simulado vía trigger).
       await loadOfficial(sb, orgId, fx, fx.componentItemIds[0], 1000);
       await loadOfficial(sb, orgId, fx, fx.componentItemIds[1], 2000);
       await loadOfficial(sb, orgId, fx, fx.componentItemIds[2], 3000);
 
-      // Los 3 items del request quedan resueltos por el trigger 029.
-      const { data: items } = await sb
-        .from('price_request_items')
-        .select('status')
-        .eq('request_id', fx.createdRequestIds[0]);
-      const resolved = (items ?? []).filter((i) => i.status === 'resolved').length;
-      expect(resolved, 'los 3 items deberían resolverse').toBe(3);
+      // Los 3 items del request quedan resueltos por el trigger 029 (poll).
+      await expect(async () => {
+        const { data: items } = await sb
+          .from('price_request_items')
+          .select('status')
+          .eq('request_id', requestId!);
+        const resolved = (items ?? []).filter((i) => i.status === 'resolved').length;
+        expect(resolved, 'los 3 items deberían resolverse').toBe(3);
+      }).toPass({ timeout: 10000 });
 
       // La receta pasa a listo (recompute_recipe_state por el trigger de precios).
       expect(await waitRecipeState(sb, fx.recipeId, 'listo'), 'la receta debería pasar a listo').toBe(true);
@@ -240,13 +264,9 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
       // OT publica.
       await page.goto(`/dashboard/oficina-tecnica/recetas/${fx.compositeId}`, { waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: /crear y solicitar precios/i }).click();
-      await page.waitForTimeout(1500);
-      const { data: reqs } = await sb
-        .from('price_review_requests').select('id')
-        .eq('recipe_id', fx.recipeId).eq('request_type', 'composition');
-      const requestId = reqs?.[0]?.id as string;
+      const requestId = await waitForCompositionRequest(sb, fx.recipeId);
       expect(requestId).toBeTruthy();
-      fx.createdRequestIds.push(requestId);
+      fx.createdRequestIds.push(requestId!);
 
       // Compras carga precio del componente 1.
       await loadOfficial(sb, orgId, fx, fx.componentItemIds[0], 1500);
@@ -270,16 +290,23 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
       await avisar.click();
       // Modal → confirmar.
       await page.getByRole('button', { name: /^avisar$/i }).click();
-      await page.waitForTimeout(1500);
 
-      // DB: el item viejo del componente 2 quedó superseded apuntando al nuevo.
-      const { data: itemsC2 } = await sb
-        .from('price_request_items')
-        .select('id, superseded_at, superseded_by, catalog_item_id')
-        .eq('request_id', requestId)
-        .eq('catalog_item_id', fx.componentItemIds[1]);
-      const supersededOld = (itemsC2 ?? []).find((i) => i.superseded_at && i.superseded_by);
-      const newItem = (itemsC2 ?? []).find((i) => !i.superseded_at);
+      // DB: el item viejo del componente 2 quedó superseded apuntando al nuevo
+      // (poll: notify puede tardar en commitear).
+      let supersededOld: { id: string; superseded_at: string | null; superseded_by: string | null } | undefined;
+      let newItem: { id: string; superseded_at: string | null } | undefined;
+      const startSup = Date.now();
+      while (Date.now() - startSup < 15000) {
+        const { data: itemsC2 } = await sb
+          .from('price_request_items')
+          .select('id, superseded_at, superseded_by, catalog_item_id')
+          .eq('request_id', requestId!)
+          .eq('catalog_item_id', fx.componentItemIds[1]);
+        supersededOld = (itemsC2 ?? []).find((i) => i.superseded_at && i.superseded_by) as typeof supersededOld;
+        newItem = (itemsC2 ?? []).find((i) => !i.superseded_at) as typeof newItem;
+        if (supersededOld && newItem) break;
+        await new Promise((r) => setTimeout(r, 500));
+      }
       expect(supersededOld, 'debería haber un item superseded para el componente 2').toBeTruthy();
       expect(newItem, 'debería haber un item nuevo activo para el componente 2').toBeTruthy();
       expect(supersededOld!.superseded_by).toBe(newItem!.id);
@@ -303,9 +330,11 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
     let revisionId: string | null = null;
     let priorStatus: string | null = null;
     try {
-      // Componente con oficial → receta lista.
+      // Componente con oficial → receta lista (pendiente→listo; el trigger de
+      // budget_items rechaza recipe_id en borrador).
       await loadOfficial(sb, orgId, fx, fx.componentItemIds[0], 5000);
-      await sb.rpc('recompute_recipe_state', { p_recipe_id: fx.recipeId });
+      await makeRecipeReady(sb, fx.recipeId);
+      expect(await waitRecipeState(sb, fx.recipeId, 'listo'), 'la receta debería estar lista').toBe(true);
 
       // Revisión editable + tipología; insertar budget_item composite pinneado.
       const { data: rev } = await sb
@@ -339,18 +368,25 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
       // Llevar la revisión a aprobada_para_enviar (precondición del botón).
       await sb.from('budget_revisions').update({ status: 'aprobada_para_enviar' }).eq('id', revisionId);
 
-      // UI: marcar enviada al cliente → dispara snapshot.
+      // UI: abrir panel Resumen (contiene los botones de flujo) y marcar
+      // enviada al cliente → dispara snapshot.
       await page.goto(`/dashboard/oficina-tecnica/${rev.project_id}/revisiones/${revisionId}`, { waitUntil: 'domcontentloaded' });
-      await page.getByRole('button', { name: /marcar enviada al cliente/i }).click();
-      await page.waitForTimeout(2000);
+      await page.getByRole('button', { name: /^resumen$/i }).click();
+      await page.getByRole('button', { name: /marcar enviada al cliente/i }).click({ timeout: 15000 });
 
-      // DB: snapshot creado para (revision, recipe).
-      const { data: snap } = await sb
-        .from('catalog_recipe_snapshots')
-        .select('id, total_unit_price')
-        .eq('revision_id', revisionId)
-        .eq('recipe_id', fx.recipeId)
-        .maybeSingle();
+      // DB: snapshot creado para (revision, recipe) — poll, el action puede tardar.
+      let snap: { id: string; total_unit_price: number | string } | null = null;
+      const startSnap = Date.now();
+      while (Date.now() - startSnap < 15000) {
+        const { data } = await sb
+          .from('catalog_recipe_snapshots')
+          .select('id, total_unit_price')
+          .eq('revision_id', revisionId)
+          .eq('recipe_id', fx.recipeId)
+          .maybeSingle();
+        if (data?.id) { snap = data as { id: string; total_unit_price: number | string }; break; }
+        await new Promise((r) => setTimeout(r, 500));
+      }
       expect(snap, 'debería existir snapshot de la composición').toBeTruthy();
       expect(Number(snap!.total_unit_price)).toBeGreaterThan(0);
 
@@ -388,7 +424,8 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
     let projectId: string | null = null;
     try {
       await loadOfficial(sb, orgId, fx, fx.componentItemIds[0], 4000);
-      await sb.rpc('recompute_recipe_state', { p_recipe_id: fx.recipeId });
+      await makeRecipeReady(sb, fx.recipeId);
+      expect(await waitRecipeState(sb, fx.recipeId, 'listo'), 'la receta debería estar lista').toBe(true);
 
       const { data: rev } = await sb
         .from('budget_revisions').select('id, project_id, status')
@@ -411,22 +448,29 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
       }).select('id').single();
       budgetItemId = bi!.id as string;
 
-      // Llevar a enviada_cliente vía snapshot (action real para crear el snapshot).
+      // Llevar a enviada_cliente vía la action real (crea el snapshot).
       await sb.from('budget_revisions').update({ status: 'aprobada_para_enviar' }).eq('id', revisionId);
       await page.goto(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`, { waitUntil: 'domcontentloaded' });
-      await page.getByRole('button', { name: /marcar enviada al cliente/i }).click();
-      await page.waitForTimeout(1500);
+      await page.getByRole('button', { name: /^resumen$/i }).click();
+      await page.getByRole('button', { name: /marcar enviada al cliente/i }).click({ timeout: 15000 });
+      // Esperar a que la revisión quede enviada (la UI refresca sola).
+      await expect(async () => {
+        const { data } = await sb.from('budget_revisions').select('status').eq('id', revisionId!).maybeSingle();
+        expect(data?.status).toBe('enviada_cliente');
+      }).toPass({ timeout: 15000 });
 
-      // Recotizar.
-      await page.getByRole('button', { name: /recotizar/i }).click();
+      // Recotizar: el panel Resumen sigue abierto (router.refresh preserva el
+      // state del cliente). Click directo en Recotizar, motivo ≥20, confirmar.
+      await page.getByRole('button', { name: /recotizar/i }).click({ timeout: 15000 });
       const textarea = page.locator('textarea').first();
       await textarea.fill('Cliente pide ajuste de plazos y revisión de alcance.');
       await page.getByRole('button', { name: /confirmar recotización/i }).click();
-      await page.waitForTimeout(1500);
 
-      // DB: revisión volvió a borrador.
-      const { data: after } = await sb.from('budget_revisions').select('status').eq('id', revisionId).maybeSingle();
-      expect(after?.status, 'la revisión debería volver a borrador').toBe('borrador');
+      // DB: revisión volvió a borrador (poll).
+      await expect(async () => {
+        const { data } = await sb.from('budget_revisions').select('status').eq('id', revisionId!).maybeSingle();
+        expect(data?.status, 'la revisión debería volver a borrador').toBe('borrador');
+      }).toPass({ timeout: 15000 });
 
       // Snapshot NO se borra.
       const { data: snap } = await sb.from('catalog_recipe_snapshots')
