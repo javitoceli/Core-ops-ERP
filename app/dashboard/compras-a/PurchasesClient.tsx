@@ -2261,6 +2261,7 @@ function RequestsSection({
                   >
                     <button
                       type="button"
+                      data-testid="request-card-toggle"
                       onClick={() => setOpenId((cur) => (cur === req.id ? null : req.id))}
                       className="w-full text-left px-4 py-3 hover:bg-gray-50/40 transition-colors"
                     >

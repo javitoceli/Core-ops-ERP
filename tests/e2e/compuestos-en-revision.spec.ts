@@ -163,7 +163,43 @@ async function poll<T>(fn: () => Promise<T | null | undefined>, timeoutMs = 1200
 
 async function openAnalysisPanel(page: Page, projectId: string, revisionId: string) {
   await page.goto(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`, { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: /^análisis$/i }).click();
+  // En dev la ruta compila on-demand la 1ra vez y el primer click puede caer
+  // pre-hidratación (no-op). Click idempotente con reintento hasta que el
+  // panel quede abierto.
+  const btn = page.getByRole('button', { name: /^análisis$/i });
+  await btn.waitFor({ state: 'visible', timeout: 60_000 });
+  const header = page.getByText(/análisis de revisión/i).first();
+  await expect(async () => {
+    if (!(await header.isVisible())) await btn.click();
+    await expect(header).toBeVisible({ timeout: 4_000 });
+  }).toPass({ timeout: 60_000 });
+}
+
+// Devuelve la fila del panel para un compuesto, esperando a que aparezca
+// (tolerante a compilación on-demand en dev).
+async function panelRow(page: Page, designation: string) {
+  const row = page.locator('tr', { hasText: designation }).first();
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  return row;
+}
+
+// Abre la tab Solicitudes de Compras A, expande la solicitud más reciente
+// (la del test) y espera el árbol de compuestos. Clicks idempotentes con
+// reintento (tolerante a hidratación on-demand en dev).
+async function openComprasRevisionRequests(page: Page) {
+  await page.goto('/dashboard/compras-a', { waitUntil: 'domcontentloaded' });
+  const tab = page.getByRole('button', { name: /solicitudes/i }).first();
+  await tab.waitFor({ state: 'visible', timeout: 60_000 });
+  const toggle = page.getByTestId('request-card-toggle').first();
+  await expect(async () => {
+    if (!(await toggle.isVisible())) await tab.click();
+    await expect(toggle).toBeVisible({ timeout: 4_000 });
+  }).toPass({ timeout: 60_000 });
+  const card = page.getByTestId('composite-tree-card').first();
+  await expect(async () => {
+    if (!(await card.isVisible())) await toggle.click();
+    await expect(card).toBeVisible({ timeout: 4_000 });
+  }).toPass({ timeout: 40_000 });
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────────
@@ -172,6 +208,9 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
   test.skip(!HAS_CREDS, 'Faltan TEST_USER_EMAIL / TEST_USER_PASSWORD.');
   test.skip(!hasServiceRole(), 'Falta SUPABASE_SERVICE_ROLE_KEY.');
   test.setTimeout(120_000);
+  // Cap por acción: si un locator no aparece, falla con mensaje claro a los 25s
+  // en lugar de colgar hasta el timeout del test (120s).
+  test.use({ actionTimeout: 25_000 });
 
   test.beforeEach(async ({ page }) => {
     await loginAs(page, TEST_EMAIL, TEST_PASSWORD);
@@ -195,7 +234,7 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
       await expect(page.getByText(designation)).toHaveCount(0);
       // Filtro Oficial: aparece.
       await page.getByRole('button', { name: /^Oficial \(/ }).click();
-      await expect(page.getByText(designation)).toBeVisible({ timeout: 8000 });
+      await expect(page.getByText(designation)).toBeVisible({ timeout: 15000 });
     } finally {
       await cleanup(sb, fx);
     }
@@ -215,8 +254,7 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
 
       await openAnalysisPanel(page, pin.projectId, pin.revisionId);
       const designation = `[E2E pin] ${compositeId.slice(0, 8)}`;
-      const row = page.locator('tr', { hasText: designation }).first();
-      await expect(row).toBeVisible({ timeout: 8000 });
+      const row = await panelRow(page, designation);
       await expect(row.getByTestId('composite-icon')).toBeVisible();
       await expect(row.getByText('Sin precio')).toBeVisible();
       await expect(row.getByText('Manual OT')).toHaveCount(0);
@@ -238,9 +276,9 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
       if (!pin) return;
 
       await openAnalysisPanel(page, pin.projectId, pin.revisionId);
-      const row = page.locator('tr', { hasText: `[E2E pin] ${compositeId.slice(0, 8)}` }).first();
+      const row = await panelRow(page, `[E2E pin] ${compositeId.slice(0, 8)}`);
       await row.getByTestId('composite-icon').hover();
-      await expect(page.getByTestId('composite-tooltip')).toBeVisible({ timeout: 5000 });
+      await expect(page.getByTestId('composite-tooltip')).toBeVisible({ timeout: 10000 });
       await expect(page.getByTestId('composite-component-row').first()).toBeVisible();
     } finally {
       await cleanup(sb, fx);
@@ -263,8 +301,7 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
 
       await openAnalysisPanel(page, pin.projectId, pin.revisionId);
       const designation = `[E2E pin] ${outer.compositeId.slice(0, 8)}`;
-      const row = page.locator('tr', { hasText: designation }).first();
-      await expect(row).toBeVisible({ timeout: 8000 });
+      const row = await panelRow(page, designation);
       await row.locator('input[type="checkbox"]').check();
       await page.getByRole('button', { name: /^Solicitar/ }).click();
 
@@ -299,7 +336,7 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
 
       // Enviar solicitud desde el panel.
       await openAnalysisPanel(page, pin.projectId, pin.revisionId);
-      const row = page.locator('tr', { hasText: `[E2E pin] ${compositeId.slice(0, 8)}` }).first();
+      const row = await panelRow(page, `[E2E pin] ${compositeId.slice(0, 8)}`);
       await row.locator('input[type="checkbox"]').check();
       await page.getByRole('button', { name: /^Solicitar/ }).click();
       const reqItem = await poll(async () => {
@@ -310,14 +347,16 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
       expect(reqItem, 'request_item del componente creado').toBeTruthy();
 
       // Compras: abrir el árbol y cargar el oficial del componente vía form inline.
-      await page.goto('/dashboard/compras-a', { waitUntil: 'domcontentloaded' });
-      await page.getByRole('button', { name: /solicitudes/i }).first().click();
-      // Abrir la tarjeta de la solicitud (la más reciente) y el árbol.
-      await page.getByTestId('composite-tree-card').first().waitFor({ timeout: 10000 }).catch(() => {});
+      await openComprasRevisionRequests(page);
       const card = page.getByTestId('composite-tree-card').first();
       await card.getByRole('button', { name: /cargar oficial/i }).first().click();
+      // El PriceAddForm requiere proveedor + precio. Elegir el primer proveedor
+      // real (índice 1; el 0 es el placeholder) y cargar el precio.
+      await page.locator('select[name="supplier_id"]').first().selectOption({ index: 1 });
       await page.locator('input[name="unit_price"]').first().fill('1234');
-      await page.getByRole('button', { name: /^guardar|^cargar|^agregar/i }).first().click();
+      // El submit es "Guardar precio" (no usar /cargar/ que re-matchea el botón
+      // "Cargar oficial" del árbol y cerraría el form).
+      await page.getByRole('button', { name: /guardar precio/i }).first().click();
 
       // DB: el request_item se resuelve (trigger 029) y la solicitud cierra.
       const resolved = await poll(async () => {
@@ -382,7 +421,7 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
       if (!pin) return;
 
       await openAnalysisPanel(page, pin.projectId, pin.revisionId);
-      const row = page.locator('tr', { hasText: `[E2E pin] ${compositeId.slice(0, 8)}` }).first();
+      const row = await panelRow(page, `[E2E pin] ${compositeId.slice(0, 8)}`);
       await row.locator('input[type="checkbox"]').check();
       await page.getByRole('button', { name: /^Solicitar/ }).click();
       await poll(async () => {
@@ -390,10 +429,8 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
         return data ?? null;
       }, 15000);
 
-      await page.goto('/dashboard/compras-a', { waitUntil: 'domcontentloaded' });
-      await page.getByRole('button', { name: /solicitudes/i }).first().click();
+      await openComprasRevisionRequests(page);
       const card = page.getByTestId('composite-tree-card').first();
-      await expect(card).toBeVisible({ timeout: 10000 });
       // La hoja ya oficial: badge "Ya oficial" + botón Re-cotizar.
       await expect(card.getByTestId('leaf-already-official').first()).toBeVisible();
       await expect(card.getByRole('button', { name: /re-cotizar/i }).first()).toBeVisible();
@@ -416,7 +453,7 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
 
       // Enviar solicitud (crea request_item del componente).
       await openAnalysisPanel(page, pin.projectId, pin.revisionId);
-      const row = page.locator('tr', { hasText: `[E2E pin] ${compositeId.slice(0, 8)}` }).first();
+      const row = await panelRow(page, `[E2E pin] ${compositeId.slice(0, 8)}`);
       await row.locator('input[type="checkbox"]').check();
       await page.getByRole('button', { name: /^Solicitar/ }).click();
       const orig = await poll(async () => {
@@ -430,12 +467,17 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
         .select('id').eq('recipe_id', recipeId).eq('component_item_id', s1).maybeSingle();
       await sb.from('catalog_item_components').update({ brand_locked: true, brand_text: 'MarcaPliego' }).eq('id', comp!.id);
 
-      // OT avisa la actualización desde el editor.
+      // OT avisa la actualización desde el editor. Click idempotente del banner
+      // hasta que abra el modal (tolerante a hidratación), luego confirmar.
       await page.goto(`/dashboard/oficina-tecnica/recetas/${compositeId}`, { waitUntil: 'domcontentloaded' });
       const avisar = page.getByRole('button', { name: /avisar actualización/i });
-      await expect(avisar).toBeVisible({ timeout: 8000 });
-      await avisar.click();
-      await page.getByRole('button', { name: /^avisar$/i }).click();
+      await avisar.waitFor({ state: 'visible', timeout: 30_000 });
+      const modalConfirm = page.getByRole('button', { name: /^avisar$/i });
+      await expect(async () => {
+        if (!(await modalConfirm.isVisible())) await avisar.click();
+        await expect(modalConfirm).toBeVisible({ timeout: 4_000 });
+      }).toPass({ timeout: 30_000 });
+      await modalConfirm.click();
 
       // DB: el item original quedó superseded apuntando a uno nuevo (revisión).
       const sup = await poll(async () => {
