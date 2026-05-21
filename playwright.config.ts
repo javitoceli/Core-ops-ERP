@@ -67,6 +67,10 @@ export default defineConfig({
     url: process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3000',
     timeout: 180_000,            // build + start puede tardar
     reuseExistingServer: false,  // siempre server fresco precompilado
+    // Headroom de memoria: la suite completa (48+ tests pesados con cascadas
+    // recursivas) corre contra un único `next start`; sin esto el server podía
+    // quedarse sin heap a mitad del run (ERR_CONNECTION_REFUSED en cadena).
+    env: { NODE_OPTIONS: '--max-old-space-size=4096' },
     stdout: 'ignore',
     stderr: 'pipe',
   },
