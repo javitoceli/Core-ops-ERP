@@ -195,6 +195,7 @@ export default function PurchasesClient({
   categories, subcategories, subfamilies, families,
   units, items, suppliers, prices,
   requests, requestItems, projects, revisions, recipes,
+  compositeBudgetItems,
   usdRateInfo,
 }: {
   categories: Cat[];
@@ -210,6 +211,9 @@ export default function PurchasesClient({
   projects: ProjectRow[];
   revisions: RevisionRow[];
   recipes: RecipeRow[];
+  // Fase 2.D.3 — budget_items compuestos referenciados por request_items de
+  // componentes (agrupador visual en el globo de revisión).
+  compositeBudgetItems: { id: string; designation: string }[];
   usdRateInfo: UsdRateInfo;
 }) {
   const [selectedCatId, setSelectedCatId] = useState('');
@@ -489,6 +493,7 @@ export default function PurchasesClient({
               units={units}
               items={items}
               prices={prices}
+              compositeBudgetItems={compositeBudgetItems}
             />
           ) : showSuppliers ? (
             <SuppliersSection suppliers={suppliers} />
@@ -2104,7 +2109,7 @@ function CompositionCard({
 
 function RequestsSection({
   requests, requestItems, projects, revisions, suppliers, usdRateInfo,
-  units, items, prices,
+  units, items, prices, compositeBudgetItems,
 }: {
   requests: RequestRow[];
   requestItems: RequestItemRow[];
@@ -2117,6 +2122,7 @@ function RequestsSection({
   units: Unit[];
   items: Item[];
   prices: Price[];
+  compositeBudgetItems: { id: string; designation: string }[];
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [filter, setFilter] = useState<'active' | 'all'>('active');
@@ -2294,6 +2300,7 @@ function RequestsSection({
                         units={units}
                         catalogItems={items}
                         allPrices={prices}
+                        compositeBudgetItems={compositeBudgetItems}
                       />
                     )}
                   </div>
@@ -2309,7 +2316,7 @@ function RequestsSection({
 
 function RequestDetail({
   request, items, suppliers, usdRateInfo,
-  units, catalogItems, allPrices,
+  units, catalogItems, allPrices, compositeBudgetItems,
 }: {
   request: RequestRow;
   items: RequestItemRow[];
@@ -2319,7 +2326,13 @@ function RequestDetail({
   units: Unit[];
   catalogItems: Item[];
   allPrices: Price[];
+  compositeBudgetItems: { id: string; designation: string }[];
 }) {
+  // Fase 2.D.3 — budget_item_id → designación del compuesto. Los request_items
+  // de componentes llevan budget_item_id = el budget_item compuesto; con esto
+  // marcamos esas filas como "componente de <compuesto>" con el ícono Stack2.
+  const compositeDesignationByBi: Record<string, string> = {};
+  for (const c of compositeBudgetItems) compositeDesignationByBi[c.id] = c.designation;
   // V2.1 — lookups para detectar campos modificados por OT cuando el ítem
   // es una variante derivada (derived_from_*). Memoizados localmente.
   const catalogItemMap: Record<string, Item> = {};
@@ -2542,7 +2555,37 @@ function RequestDetail({
                       className={`px-3 py-2 text-gray-900 ${diff.designation ? modCls : ''}`}
                       title={diff.designation ? modTip : undefined}
                     >
+                      {(() => {
+                        const compName = rep.budget_item_id
+                          ? compositeDesignationByBi[rep.budget_item_id]
+                          : undefined;
+                        if (!compName) return null;
+                        return (
+                          <span
+                            className="inline-flex items-center align-middle mr-1 text-blue-600"
+                            title={`Componente del compuesto «${compName}». Cargá el oficial del componente; el precio del compuesto se recalcula solo.`}
+                          >
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+                                 strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5">
+                              <path d="M12 4l-8 4l8 4l8 -4l-8 -4" />
+                              <path d="M4 12l8 4l8 -4" />
+                              <path d="M4 16l8 4l8 -4" />
+                            </svg>
+                          </span>
+                        );
+                      })()}
                       {rep.designation_snapshot}
+                      {(() => {
+                        const compName = rep.budget_item_id
+                          ? compositeDesignationByBi[rep.budget_item_id]
+                          : undefined;
+                        if (!compName) return null;
+                        return (
+                          <span className="ml-1.5 text-[10px] text-blue-700">
+                            · de {compName}
+                          </span>
+                        );
+                      })()}
                       {memberCount > 1 && (
                         <span className="ml-1.5 text-[10px] text-gray-400">×{memberCount}</span>
                       )}

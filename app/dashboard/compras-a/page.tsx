@@ -100,6 +100,28 @@ export default async function ComprasAPage() {
       .eq('organization_id', orgId),
   ]);
 
+  // Fase 2.D.3 — los request_items de componentes de un compuesto llevan
+  // budget_item_id = el budget_item compuesto. Resolvemos cuáles de esos
+  // budget_items son compuestos (recipe_id) para que Compras vea el agrupador
+  // (ícono Stack2 + designación del compuesto) en el globo de revisión.
+  const budgetItemIds = Array.from(
+    new Set(
+      ((requestItemsRaw ?? []) as { budget_item_id: string | null }[])
+        .map((ri) => ri.budget_item_id)
+        .filter((x): x is string => !!x),
+    ),
+  );
+  let compositeBudgetItems: { id: string; designation: string }[] = [];
+  if (budgetItemIds.length > 0) {
+    const { data: biRows } = await supabase
+      .from('budget_items')
+      .select('id, recipe_id, free_description')
+      .in('id', budgetItemIds)
+      .not('recipe_id', 'is', null);
+    compositeBudgetItems = ((biRows ?? []) as { id: string; free_description: string | null }[])
+      .map((b) => ({ id: b.id, designation: b.free_description ?? 'Compuesto' }));
+  }
+
   return (
     <PurchasesClient
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -128,6 +150,7 @@ export default async function ComprasAPage() {
       revisions={    (revisionsRaw    ?? []) as any}
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       recipes={      (recipesRaw      ?? []) as any}
+      compositeBudgetItems={compositeBudgetItems}
       usdRateInfo={  usdRateInfo}
     />
   );
