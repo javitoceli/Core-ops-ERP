@@ -475,11 +475,12 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
 
   // ──────────────────────────────────────────────────────────────────────────
   // GRUPO 4 — manual_ot cruzado con compuestos
-  // (Hallazgo de diseño relacionado: _compute_recipe_impl (mig 035) usa
-  //  manual_ot como FALLBACK en el precio de receta cuando no hay oficial. Estos
-  //  tests verifican el comportamiento donde el oficial está presente / se carga,
-  //  y la independencia a nivel budget_item. El fallback manual_ot se reporta
-  //  como hallazgo, no se asevera aquí.)
+  // Decisión de producto (Fase 2.D.4, Opción B): _compute_recipe_impl (mig 035)
+  // usa manual_ot del componente como FALLBACK en el precio de receta cuando no
+  // hay oficial vigente. El compuesto avanza con ese precio aproximado y el panel
+  // de Análisis lo refleja como 'Manual OT' (peor estado entre componentes), en
+  // lugar de bloquearlo en sin_precio. Estos tests aseveran ese invariante +
+  // la independencia a nivel budget_item.
   // ──────────────────────────────────────────────────────────────────────────
 
   test('Grupo 4 — manual_ot del técnico (budget_item simple) y compuesto coexisten sin contaminarse', async ({ page }) => {
@@ -553,6 +554,65 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
     }
   });
 
+  test('Grupo 4 — Compuesto con componente sólo en manual_ot: el panel lo muestra como Manual OT', async ({ page }) => {
+    const sb = getServiceClient();
+    const orgId = await getTestUserOrgId(TEST_EMAIL);
+    const fx = newFixture(await resolveCtx(sb, orgId));
+    try {
+      // Componente con manual_ot y sin oficial → el cálculo de receta cae al fallback.
+      const arandela = await mkSimple(sb, orgId, fx, 'g4d-arandela', { price: 850, source: 'manual_ot' });
+      const comp = await mkComposite(sb, orgId, fx, 'g4d-conjunto', [arandela]);
+      const pin = await pinComposite(sb, orgId, fx, comp.compositeId, comp.recipeId);
+      test.skip(!pin, 'No hay revisión borrador con tipología.');
+      if (!pin) return;
+
+      // Consistencia: el precio del compuesto deriva del manual_ot (no es 0).
+      expect(await budgetItemPrice(sb, pin.budgetItemId), 'el compuesto usa el manual_ot como fallback').toBe(850);
+
+      await openAnalysisPanel(page, pin.projectId, pin.revisionId);
+      const row = await panelRow(page, `[E2E pin] ${comp.compositeId.slice(0, 8)}`);
+      // Aparece por defecto (no oficial) y muestra el tag Manual OT, NO sin_precio.
+      await expect(row.getByText('Manual OT')).toBeVisible();
+      await expect(row.getByText('Sin precio')).toHaveCount(0);
+      // El ícono Stack2 sigue presente (es compuesto).
+      await expect(row.getByTestId('composite-icon')).toBeVisible();
+    } finally {
+      await cleanup(sb, fx);
+    }
+  });
+
+  test('Grupo 4 — Compuesto manual_ot enviado a Compras: al cargar oficial la hoja resuelve y el compuesto pasa a oficial', async ({ page }) => {
+    const sb = getServiceClient();
+    const orgId = await getTestUserOrgId(TEST_EMAIL);
+    const fx = newFixture(await resolveCtx(sb, orgId));
+    try {
+      const arandela = await mkSimple(sb, orgId, fx, 'g4e-arandela', { price: 850, source: 'manual_ot' });
+      const comp = await mkComposite(sb, orgId, fx, 'g4e-conjunto', [arandela]);
+      const pin = await pinComposite(sb, orgId, fx, comp.compositeId, comp.recipeId);
+      test.skip(!pin, 'No hay revisión borrador con tipología.');
+      if (!pin) return;
+
+      // Compuesto manual_ot → se envía a Compras desde el panel (la hoja manual_ot
+      // se considera pendiente: no tiene oficial vigente).
+      await sendCompositeFromPanel(page, sb, pin, comp.compositeId);
+      const ri = await poll(async () => (await sb.from('price_request_items').select('id')
+        .eq('budget_item_id', pin.budgetItemId).eq('catalog_item_id', arandela).maybeSingle()).data, 15_000);
+      expect(ri, 'la hoja manual_ot se pide (no es oficial)').toBeTruthy();
+
+      // Compras carga oficial → el request_item resuelve y el oficial gana sobre manual_ot.
+      await addPrice(sb, orgId, fx, arandela, 900, 'oficial');
+      const resolved = await poll(async () => {
+        const it = (await sb.from('price_request_items').select('status')
+          .eq('budget_item_id', pin.budgetItemId).eq('catalog_item_id', arandela).maybeSingle()).data;
+        return it?.status === 'resolved' ? true : null;
+      }, 15_000);
+      expect(resolved, 'cargar oficial resuelve la hoja que estaba manual_ot').toBe(true);
+      expect(await pollBudgetItemPrice(sb, pin.budgetItemId, 900), 'el compuesto pasa a reflejar el oficial').toBe(true);
+    } finally {
+      await cleanup(sb, fx);
+    }
+  });
+
   // ──────────────────────────────────────────────────────────────────────────
   // GRUPO 5 — Panel de Análisis con anidados
   // ──────────────────────────────────────────────────────────────────────────
@@ -615,7 +675,8 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
 
       await openAnalysisPanel(page, pin.projectId, pin.revisionId);
       const row = await panelRow(page, `[E2E pin] ${root.compositeId.slice(0, 8)}`);
-      // Aparece por defecto (proyectado no se excluye) y NUNCA como Manual OT.
+      // Peor estado = proyectado (no hay componente manual_ot en este escenario).
+      // Aparece por defecto (proyectado no se excluye) y no como Manual OT.
       await expect(row.getByText('Proyectado')).toBeVisible();
       await expect(row.getByText('Manual OT')).toHaveCount(0);
     } finally {
@@ -752,6 +813,81 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
         await sb.from('catalog_recipe_snapshots').delete().eq('revision_id', revisionId);
         await sb.from('budget_revisions').update({ status: 'borrador' }).eq('id', revisionId);
       }
+      await cleanup(sb, fx);
+    }
+  });
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // GRUPO 7 — Supersede transitivo en compuestos anidados (Fase 2.D.4)
+  // Un compuesto es UNO solo viva donde viva: editar la receta de un anidado
+  // debe propagar supersede a las solicitudes de revisión que pinnean el raíz
+  // que lo contiene, no sólo a las que pinnean la receta editada directamente.
+  // ──────────────────────────────────────────────────────────────────────────
+
+  test('Grupo 7 — Anidado nivel 2: editar la receta INTERNA propaga supersede a la solicitud del raíz', async ({ page }) => {
+    const sb = getServiceClient();
+    const orgId = await getTestUserOrgId(TEST_EMAIL);
+    const fx = newFixture(await resolveCtx(sb, orgId));
+    try {
+      // root (Nivel1) → inner (Nivel2) → hojas. El budget_item pinnea SOLO el raíz.
+      const nested = await createNestedRecipe(sb, orgId, fx, { depth: 2, leafCount: 2, leafPrice: null });
+      const innerRecipeId    = nested.recipeIdsByLevel[1];
+      const innerCompositeId = nested.compositeIdsByLevel[1];
+      const pin = await pinComposite(sb, orgId, fx, nested.rootCompositeId, nested.rootRecipeId);
+      test.skip(!pin, 'No hay revisión borrador con tipología.');
+      if (!pin) return;
+      await sendCompositeFromPanel(page, sb, pin, nested.rootCompositeId);
+
+      // OT agrega un componente a la receta INTERNA (no pinneada directamente).
+      const sNuevo = await mkSimple(sb, orgId, fx, 'g7a-nuevo', {});
+      await addComponent(sb, orgId, innerRecipeId, sNuevo);
+      await avisarFromEditor(page, innerCompositeId);
+
+      // El supersede transitivo debe crear el request_item en el budget_item del RAÍZ.
+      const newItem = await poll(async () => {
+        const items = await reqItemsOf(sb, pin.budgetItemId);
+        return items.find((i) => i.catalog_item_id === sNuevo && !i.superseded_at && !i.cancelled_at) ?? null;
+      }, 15_000);
+      expect(newItem, 'editar la receta interna debería sumar un request_item al raíz').toBeTruthy();
+
+      // El motivo debe indicar que el cambio fue en un anidado.
+      const { data: ri } = await sb.from('price_request_items')
+        .select('change_reason').eq('id', newItem!.id).maybeSingle();
+      expect(ri?.change_reason ?? '', 'el motivo indica anidación').toMatch(/anidado/i);
+    } finally {
+      await cleanup(sb, fx);
+    }
+  });
+
+  test('Grupo 7 — Anidado nivel 3: editar la receta del MEDIO propaga supersede al raíz en solicitud', async ({ page }) => {
+    const sb = getServiceClient();
+    const orgId = await getTestUserOrgId(TEST_EMAIL);
+    const fx = newFixture(await resolveCtx(sb, orgId));
+    try {
+      // root (Nivel1) → medio (Nivel2) → interno (Nivel3) → hojas. Pin SOLO el raíz.
+      const nested = await createNestedRecipe(sb, orgId, fx, { depth: 3, leafCount: 1, leafPrice: null });
+      const midRecipeId    = nested.recipeIdsByLevel[1];
+      const midCompositeId = nested.compositeIdsByLevel[1];
+      const pin = await pinComposite(sb, orgId, fx, nested.rootCompositeId, nested.rootRecipeId);
+      test.skip(!pin, 'No hay revisión borrador con tipología.');
+      if (!pin) return;
+      await sendCompositeFromPanel(page, sb, pin, nested.rootCompositeId);
+
+      // OT agrega un componente a la receta del MEDIO (a dos niveles del raíz).
+      const sNuevo = await mkSimple(sb, orgId, fx, 'g7b-nuevo', {});
+      await addComponent(sb, orgId, midRecipeId, sNuevo);
+      await avisarFromEditor(page, midCompositeId);
+
+      const newItem = await poll(async () => {
+        const items = await reqItemsOf(sb, pin.budgetItemId);
+        return items.find((i) => i.catalog_item_id === sNuevo && !i.superseded_at && !i.cancelled_at) ?? null;
+      }, 15_000);
+      expect(newItem, 'editar la receta del medio debería sumar un request_item al raíz').toBeTruthy();
+
+      const { data: ri } = await sb.from('price_request_items')
+        .select('change_reason').eq('id', newItem!.id).maybeSingle();
+      expect(ri?.change_reason ?? '', 'el motivo indica anidación').toMatch(/anidado/i);
+    } finally {
       await cleanup(sb, fx);
     }
   });
