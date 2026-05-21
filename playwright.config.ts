@@ -33,19 +33,21 @@ if (fs.existsSync(testEnvPath)) {
 }
 
 /**
- * Configuración mínima para smoke tests de performance.
+ * Configuración E2E — corre contra BUILD PRECOMPILADO (determinista).
  *
- * No corre el dev server automáticamente: el test asume que ya está corriendo
- * en localhost:3000 (`npm run dev` o `npm run start` en otra terminal). Esto
- * evita warm-up overhead en cada corrida y refleja la experiencia real.
+ * `webServer` levanta `npm run build && npm run start` y espera a que
+ * localhost:3000 responda antes de correr. Esto evita la flakiness de
+ * `next dev` (JIT compilation + hidratación generan race conditions en clicks
+ * de UI). `reuseExistingServer: false` ⇒ siempre arranca un server fresco; si
+ * :3000 ya está ocupado (típicamente un dev server), `next start` falla con
+ * "port in use" — recordatorio de apagar el dev (ver CLAUDE.md).
  *
  * Para correr:
- *   1. Terminal A: npm run dev   (o build + start)
- *   2. Terminal B: npx playwright test
+ *   npm run test:e2e            (build + start automáticos)
+ *   npm run test:e2e:dev        (contra un `next dev` ya corriendo; NO determinista)
  *
- * No incluye autenticación: los tests navegan a /login y verifican respuesta.
- * Cuando haya un user de smoke-test seedeado, agregar pasos de login en el
- * setup de cada spec o en un global setup.
+ * Credenciales: TEST_USER_EMAIL / TEST_USER_PASSWORD desde .env.local /
+ * .env.test.local (los tests que necesitan login se skipean si faltan).
  */
 export default defineConfig({
   testDir: './tests/e2e',
@@ -59,6 +61,14 @@ export default defineConfig({
     baseURL: process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3000',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure', // los scale tests lo sobreescriben a 'on' con test.use()
+  },
+  webServer: {
+    command: 'npm run build && npm run start',
+    url: process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3000',
+    timeout: 180_000,            // build + start puede tardar
+    reuseExistingServer: false,  // siempre server fresco precompilado
+    stdout: 'ignore',
+    stderr: 'pipe',
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
