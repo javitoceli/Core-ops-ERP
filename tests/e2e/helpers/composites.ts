@@ -183,6 +183,32 @@ export async function createNestedRecipe(
   };
 }
 
+/** Agrega un componente a una receta existente (dispara has_unsent_changes). */
+export async function addComponent(
+  sb: SupabaseClient, orgId: string, recipeId: string, componentId: string,
+  opts: { quantity?: number; brand_locked?: boolean; brand_text?: string | null } = {},
+): Promise<void> {
+  await sb.from('catalog_item_components').insert({
+    organization_id: orgId, recipe_id: recipeId, component_item_id: componentId,
+    quantity: opts.quantity ?? 1, brand_locked: opts.brand_locked ?? false,
+    brand_text: opts.brand_text ?? null, supplier_locked: false, display_order: 99,
+  });
+}
+
+/** Marca un componente como pending_delete (soft-delete; dispara el flag). */
+export async function softRemoveComponent(sb: SupabaseClient, recipeId: string, componentId: string): Promise<void> {
+  await sb.from('catalog_item_components').update({ pending_delete: true })
+    .eq('recipe_id', recipeId).eq('component_item_id', componentId);
+}
+
+/** Fija la marca de un componente (cambio estructural; dispara el flag). */
+export async function setComponentBrandLock(
+  sb: SupabaseClient, recipeId: string, componentId: string, brandText: string,
+): Promise<void> {
+  await sb.from('catalog_item_components').update({ brand_locked: true, brand_text: brandText })
+    .eq('recipe_id', recipeId).eq('component_item_id', componentId);
+}
+
 /** Pinea un budget_item compuesto en una revisión borrador con tipología. */
 export async function pinComposite(
   sb: SupabaseClient, orgId: string, fx: Fixture, compositeId: string, recipeId: string, qty = 1,
