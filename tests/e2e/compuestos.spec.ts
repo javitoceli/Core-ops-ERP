@@ -122,6 +122,9 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
     const fixture = await ensureBudgetItemCompositeWithMultipleRecipes(orgId);
     test.skip(!fixture, 'No se pudo crear fixture con >1 composición.');
     if (!fixture) return;
+    const sb = getServiceClient();
+    const beforeRecipeId = (await sb.from('budget_items').select('recipe_id')
+      .eq('id', fixture.budgetItemId).maybeSingle()).data?.recipe_id ?? null;
 
     try {
       await page.goto(fixture.url, { waitUntil: 'domcontentloaded' });
@@ -192,6 +195,15 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
         const now = (await recipeSelectorTrigger(page).first().textContent())?.trim() ?? '';
         expect(cleanRecipeName(now).toLowerCase()).toBe(newClean.toLowerCase());
       }).toPass({ timeout: 5_000 });
+
+      // Persistencia determinista: esperar a que el server commitee el cambio de
+      // recipe_id en DB ANTES de recargar (en dev el POST puede tardar; recargar
+      // antes leería el valor viejo y haría el test flaky).
+      await expect(async () => {
+        const { data } = await sb.from('budget_items').select('recipe_id')
+          .eq('id', fixture.budgetItemId).maybeSingle();
+        expect(data?.recipe_id, 'el recipe_id debería haber cambiado en DB').not.toBe(beforeRecipeId);
+      }).toPass({ timeout: 15_000 });
 
       // Refrescar y verificar persistencia (lee de DB, no del optimistic).
       await page.reload({ waitUntil: 'domcontentloaded' });

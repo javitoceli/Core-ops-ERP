@@ -20,6 +20,7 @@ import {
   getServiceClient,
   getTestUserOrgId,
 } from './helpers/db';
+import { clickUntilVisible, clickUntilTrue } from './helpers/ui';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 const TEST_EMAIL = process.env.TEST_USER_EMAIL ?? '';
@@ -263,7 +264,14 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
     try {
       // OT publica.
       await page.goto(`/dashboard/oficina-tecnica/recetas/${fx.compositeId}`, { waitUntil: 'domcontentloaded' });
-      await page.getByRole('button', { name: /crear y solicitar precios/i }).click();
+      // Publish idempotente (dedup server-side): reintenta el click hasta que la
+      // solicitud de composición exista en DB (tolerante a click pre-hidratación).
+      await clickUntilTrue(
+        page.getByRole('button', { name: /crear y solicitar precios/i }),
+        async () => !!(await sb.from('price_review_requests').select('id')
+          .eq('recipe_id', fx.recipeId).eq('request_type', 'composition')
+          .in('status', ['open', 'in_progress']).limit(1).maybeSingle()).data,
+      );
       const requestId = await waitForCompositionRequest(sb, fx.recipeId);
       expect(requestId).toBeTruthy();
       fx.createdRequestIds.push(requestId!);
@@ -286,10 +294,10 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
       // OT abre el editor y avisa la actualización.
       await page.goto(`/dashboard/oficina-tecnica/recetas/${fx.compositeId}`, { waitUntil: 'domcontentloaded' });
       const avisar = page.getByRole('button', { name: /avisar actualización/i });
-      await expect(avisar, 'el banner de cambios sin avisar debería aparecer').toBeVisible({ timeout: 8000 });
-      await avisar.click();
-      // Modal → confirmar.
-      await page.getByRole('button', { name: /^avisar$/i }).click();
+      const modalConfirm = page.getByRole('button', { name: /^avisar$/i });
+      // Abrir el modal de forma idempotente (el banner puede no estar hidratado).
+      await clickUntilVisible(avisar, modalConfirm);
+      await modalConfirm.click();
 
       // DB: el item viejo del componente 2 quedó superseded apuntando al nuevo
       // (poll: notify puede tardar en commitear).
@@ -313,9 +321,11 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
 
       // UI Compras: badge "Revisión recibida" + cascada visible.
       await page.goto('/dashboard/compras-a', { waitUntil: 'domcontentloaded' });
-      await page.getByRole('button', { name: /composiciones/i }).click();
-      await expect(page.getByTestId('composition-revision-badge').first()).toBeVisible({ timeout: 8000 });
-      await expect(page.getByTestId('composition-superseded-item').first()).toBeVisible({ timeout: 5000 });
+      await clickUntilVisible(
+        page.getByRole('button', { name: /composiciones/i }),
+        page.getByTestId('composition-revision-badge').first(),
+      );
+      await expect(page.getByTestId('composition-superseded-item').first()).toBeVisible({ timeout: 8000 });
     } finally {
       await cleanupComposition(sb, fx);
     }
@@ -451,26 +461,26 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
       // Llevar a enviada_cliente vía la action real (crea el snapshot).
       await sb.from('budget_revisions').update({ status: 'aprobada_para_enviar' }).eq('id', revisionId);
       await page.goto(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`, { waitUntil: 'domcontentloaded' });
-      await page.getByRole('button', { name: /^resumen$/i }).click();
-      await page.getByRole('button', { name: /marcar enviada al cliente/i }).click({ timeout: 15000 });
-      // Esperar a que la revisión quede enviada (la UI refresca sola).
-      await expect(async () => {
-        const { data } = await sb.from('budget_revisions').select('status').eq('id', revisionId!).maybeSingle();
-        expect(data?.status).toBe('enviada_cliente');
-      }).toPass({ timeout: 15000 });
+      // Abrir Resumen (idempotente) y marcar enviada con reintento hasta que el
+      // estado cambie en DB (acción gateada por estado → re-click seguro).
+      await clickUntilVisible(
+        page.getByRole('button', { name: /^resumen$/i }),
+        page.getByRole('button', { name: /marcar enviada al cliente/i }),
+      );
+      await clickUntilTrue(
+        page.getByRole('button', { name: /marcar enviada al cliente/i }),
+        async () => (await sb.from('budget_revisions').select('status').eq('id', revisionId!).maybeSingle()).data?.status === 'enviada_cliente',
+      );
 
-      // Recotizar: el panel Resumen sigue abierto (router.refresh preserva el
-      // state del cliente). Click directo en Recotizar, motivo ≥20, confirmar.
-      await page.getByRole('button', { name: /recotizar/i }).click({ timeout: 15000 });
+      // Recotizar: abrir el form (idempotente) → textarea, motivo ≥20, confirmar
+      // con reintento hasta que la revisión vuelva a borrador.
       const textarea = page.locator('textarea').first();
+      await clickUntilVisible(page.getByRole('button', { name: /recotizar/i }), textarea);
       await textarea.fill('Cliente pide ajuste de plazos y revisión de alcance.');
-      await page.getByRole('button', { name: /confirmar recotización/i }).click();
-
-      // DB: revisión volvió a borrador (poll).
-      await expect(async () => {
-        const { data } = await sb.from('budget_revisions').select('status').eq('id', revisionId!).maybeSingle();
-        expect(data?.status, 'la revisión debería volver a borrador').toBe('borrador');
-      }).toPass({ timeout: 15000 });
+      await clickUntilTrue(
+        page.getByRole('button', { name: /confirmar recotización/i }),
+        async () => (await sb.from('budget_revisions').select('status').eq('id', revisionId!).maybeSingle()).data?.status === 'borrador',
+      );
 
       // Snapshot NO se borra.
       const { data: snap } = await sb.from('catalog_recipe_snapshots')
