@@ -710,6 +710,148 @@ export async function publishCompositionForPricing(recipeId: string, note?: stri
   };
 }
 
+// ── supersedeRevisionRequestsForRecipe (Fase 2.D.3 — B) ─────────────────────
+// Cuando OT edita la composición de un compuesto que está en solicitudes de
+// REVISIÓN abiertas (type='revision'), propaga el cambio a sus request_items de
+// componentes: cancela los que se dieron de baja, supersedea los que cambiaron
+// estructuralmente y suma los nuevos. Sólo hojas simples (las que viven como
+// request_item en el árbol de revisión). Reusa el modelo superseded/cancelled
+// de 2.D — no toca el schema.
+type ChangedComponent = {
+  id: string;
+  component_item_id: string;
+  brand_locked: boolean;
+  brand_text: string | null;
+  supplier_locked: boolean;
+  supplier_id: string | null;
+  pending_delete: boolean;
+  has_unsent_changes: boolean;
+};
+
+async function supersedeRevisionRequestsForRecipe(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  orgId: string,
+  recipeId: string,
+  changed: ChangedComponent[],
+  now: string,
+  reason: string | null,
+): Promise<void> {
+  if (changed.length === 0) return;
+
+  // budget_items que pinnean esta receta (los compuestos en revisiones).
+  const { data: bis } = await supabase
+    .from('budget_items')
+    .select('id')
+    .eq('organization_id', orgId)
+    .eq('recipe_id', recipeId);
+  const biIds = (bis ?? []).map((b) => b.id as string);
+  if (biIds.length === 0) return;
+
+  // request_items abiertos de type='revision' para esos budget_items.
+  const { data: revItems } = await supabase
+    .from('price_request_items')
+    .select('id, request_id, budget_item_id, catalog_item_id, superseded_at, cancelled_at, price_review_requests!inner(request_type, status)')
+    .in('budget_item_id', biIds)
+    .eq('organization_id', orgId)
+    .eq('status', 'open')
+    .eq('price_review_requests.request_type', 'revision')
+    .in('price_review_requests.status', ['open', 'in_progress']);
+  const live = (revItems ?? []).filter(
+    (it: { superseded_at: string | null; cancelled_at: string | null }) =>
+      !it.superseded_at && !it.cancelled_at,
+  ) as Array<{ id: string; request_id: string; budget_item_id: string; catalog_item_id: string }>;
+  if (live.length === 0) return;
+
+  // kind + designación de los componentes cambiados (sólo simples se tratan como hoja).
+  const compIds = Array.from(new Set(changed.map((c) => c.component_item_id)));
+  const { data: meta } = await supabase
+    .from('catalog_items')
+    .select('id, kind, designation')
+    .in('id', compIds);
+  const metaById = new Map(
+    (meta ?? []).map((m) => [m.id as string, m as { id: string; kind: string; designation: string }]),
+  );
+
+  // Index de items vivos + targets (request_id, budget_item_id) activos.
+  const liveByKey = new Map<string, string>(); // `${req}|${bi}|${catalog}` → itemId
+  const targets = new Map<string, { requestId: string; budgetItemId: string }>();
+  for (const it of live) {
+    liveByKey.set(`${it.request_id}|${it.budget_item_id}|${it.catalog_item_id}`, it.id);
+    targets.set(`${it.request_id}|${it.budget_item_id}`, {
+      requestId: it.request_id, budgetItemId: it.budget_item_id,
+    });
+  }
+
+  const touchedRequests = new Set<string>();
+
+  for (const c of changed) {
+    const m = metaById.get(c.component_item_id);
+    const isSimple = m?.kind !== 'composite';
+    for (const t of targets.values()) {
+      const existingId = liveByKey.get(`${t.requestId}|${t.budgetItemId}|${c.component_item_id}`);
+
+      if (c.pending_delete) {
+        if (existingId) {
+          await supabase
+            .from('price_request_items')
+            .update({ cancelled_at: now, change_reason: reason, status: 'cancelled' })
+            .eq('id', existingId)
+            .eq('organization_id', orgId);
+          touchedRequests.add(t.requestId);
+        }
+        continue;
+      }
+
+      if (!isSimple) continue; // sólo hojas simples se agregan/superseden en el árbol
+
+      const { data: newItem } = await supabase
+        .from('price_request_items')
+        .insert({
+          organization_id: orgId,
+          request_id: t.requestId,
+          catalog_item_id: c.component_item_id,
+          budget_item_id: t.budgetItemId,
+          designation_snapshot: m?.designation ?? '—',
+          brand_snapshot: c.brand_locked ? (c.brand_text ?? null) : null,
+          brand_locked_snapshot: c.brand_locked,
+          supplier_locked_snapshot: c.supplier_locked,
+          current_source: 'sin_precio',
+          change_reason: reason,
+          status: 'open',
+        })
+        .select('id')
+        .single();
+      if (existingId && newItem) {
+        await supabase
+          .from('price_request_items')
+          .update({ superseded_at: now, superseded_by: newItem.id })
+          .eq('id', existingId)
+          .eq('organization_id', orgId);
+      }
+      if (newItem) touchedRequests.add(t.requestId);
+    }
+  }
+
+  // Re-rollup de las cabeceras tocadas (open ↔ in_progress según items vivos).
+  // Reusa refreshPriceRequestStatus vía recálculo manual liviano.
+  for (const rid of touchedRequests) {
+    const { data: its } = await supabase
+      .from('price_request_items')
+      .select('status, superseded_at, cancelled_at')
+      .eq('request_id', rid)
+      .eq('organization_id', orgId);
+    const liveIts = (its ?? []).filter((i) => !i.superseded_at && !i.cancelled_at);
+    const open = liveIts.filter((i) => i.status === 'open').length;
+    const resolved = liveIts.filter((i) => i.status === 'resolved').length;
+    const next = open > 0 ? (resolved > 0 ? 'in_progress' : 'open') : (resolved > 0 ? 'resolved' : 'open');
+    await supabase
+      .from('price_review_requests')
+      .update({ status: next, resolved_at: next === 'resolved' ? now : null })
+      .eq('id', rid)
+      .eq('organization_id', orgId);
+  }
+}
+
 // ── notifyCompositionUpdate (Fase 2.D) ──────────────────────────────────────
 // "Avisar actualización": OT revisó una composición ya enviada a Compras y
 // quiere comunicar los cambios estructurales (marca/lock/alta/baja de
@@ -740,6 +882,22 @@ export async function notifyCompositionUpdate(recipeId: string, motivo?: string)
     .maybeSingle();
   if (!rec) return { error: 'Composición no encontrada' };
 
+  // Componentes con cambios sin avisar (capturados antes de cualquier mutación).
+  const { data: comps } = await supabase
+    .from('catalog_item_components')
+    .select('id, component_item_id, brand_locked, brand_text, supplier_locked, supplier_id, pending_delete, has_unsent_changes')
+    .eq('recipe_id', recipeId)
+    .eq('organization_id', orgId);
+  const changed = (comps ?? []).filter((c) => c.has_unsent_changes);
+
+  const now = new Date().toISOString();
+  const reason = motivo?.trim() || null;
+
+  // B (Fase 2.D.3) — propagar supersede a solicitudes de REVISIÓN abiertas que
+  // incluyan componentes de este compuesto. Independiente del request de
+  // composición; reusa el modelo superseded/cancelled de 2.D.
+  await supersedeRevisionRequestsForRecipe(supabase, orgId, recipeId, changed, now, reason);
+
   // ¿Solicitud de composición activa?
   const { data: req } = await supabase
     .from('price_review_requests')
@@ -751,18 +909,12 @@ export async function notifyCompositionUpdate(recipeId: string, motivo?: string)
     .limit(1)
     .maybeSingle();
 
-  // Sin request activo → comportarse como publish (crea uno nuevo si hace falta).
+  // Sin request de composición → comportarse como publish (crea uno si hace
+  // falta; resetea has_unsent_changes). El supersede de revisión ya corrió.
   if (!req) {
     return await publishCompositionForPricing(recipeId, motivo);
   }
 
-  // Componentes con cambios sin avisar.
-  const { data: comps } = await supabase
-    .from('catalog_item_components')
-    .select('id, component_item_id, brand_locked, brand_text, supplier_locked, supplier_id, pending_delete, has_unsent_changes')
-    .eq('recipe_id', recipeId)
-    .eq('organization_id', orgId);
-  const changed = (comps ?? []).filter((c) => c.has_unsent_changes);
   if (changed.length === 0) {
     return { success: true as const, message: 'Sin cambios pendientes para avisar.' };
   }
@@ -796,9 +948,6 @@ export async function notifyCompositionUpdate(recipeId: string, motivo?: string)
   const catName = new Map((cats ?? []).map((c) => [c.id as string, c.name as string]));
   const famName = new Map((fams ?? []).map((f) => [f.id as string, f.name as string]));
   const unitSym = new Map((unitsRows ?? []).map((u) => [u.id as string, u.symbol as string]));
-
-  const now = new Date().toISOString();
-  const reason = motivo?.trim() || null;
 
   for (const c of changed) {
     const existingItemId = activeItemByCatalog.get(c.component_item_id);

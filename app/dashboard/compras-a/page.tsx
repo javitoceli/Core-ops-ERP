@@ -2,7 +2,81 @@ import { redirect } from 'next/navigation';
 import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
 import { fetchOfficialUsdRate } from '@/lib/usd-rate';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
-import PurchasesClient from './PurchasesClient';
+import PurchasesClient, { type CompositeTree, type CompositeTreeNode } from './PurchasesClient';
+
+// ── Fase 2.D.3 — árbol recursivo de un compuesto para el globo de revisión ────
+// Construye el árbol recursivo de una receta (cap profundidad 5, igual que
+// mig 041). Para cada componente simple resuelve si tiene oficial vigente;
+// para cada componente compuesto baja por su receta default.
+async function buildRecipeTree(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  orgId: string,
+  recipeId: string,
+  depth: number,
+  seen: Set<string>,
+): Promise<CompositeTreeNode[]> {
+  if (depth > 5 || seen.has(recipeId)) {
+    if (depth > 5) console.warn(`buildRecipeTree: profundidad >5 en receta ${recipeId} (anidado anómalo)`);
+    return [];
+  }
+  seen.add(recipeId);
+
+  const { data: comps } = await supabase
+    .from('catalog_item_components')
+    .select('component_item_id, quantity, display_order, catalog_items!inner(id, kind, designation)')
+    .eq('recipe_id', recipeId)
+    .eq('organization_id', orgId)
+    .order('display_order');
+
+  const nodes: CompositeTreeNode[] = [];
+  for (const c of (comps ?? []) as Array<{
+    component_item_id: string;
+    quantity: number;
+    catalog_items: { id: string; kind: string; designation: string } | { id: string; kind: string; designation: string }[];
+  }>) {
+    const item = Array.isArray(c.catalog_items) ? c.catalog_items[0] : c.catalog_items;
+    if (!item) continue;
+
+    if (item.kind === 'composite') {
+      const { data: def } = await supabase
+        .from('catalog_item_recipes')
+        .select('id')
+        .eq('organization_id', orgId)
+        .eq('composite_item_id', item.id)
+        .eq('is_default', true)
+        .maybeSingle();
+      const children = def?.id
+        ? await buildRecipeTree(supabase, orgId, def.id, depth + 1, new Set(seen))
+        : [];
+      nodes.push({
+        catalogItemId: item.id,
+        designation: item.designation,
+        kind: 'composite',
+        quantity: Number(c.quantity),
+        recipeId: def?.id ?? null,
+        children,
+      });
+    } else {
+      const { data: off } = await supabase
+        .from('supplier_prices')
+        .select('id')
+        .eq('organization_id', orgId)
+        .eq('catalog_item_id', item.id)
+        .eq('source', 'oficial')
+        .eq('active', true)
+        .limit(1)
+        .maybeSingle();
+      nodes.push({
+        catalogItemId: item.id,
+        designation: item.designation,
+        kind: 'simple',
+        quantity: Number(c.quantity),
+        isOfficial: !!off?.id,
+      });
+    }
+  }
+  return nodes;
+}
 
 export default async function ComprasAPage() {
   const { user, orgId } = await getCurrentUserOrg();
@@ -100,6 +174,36 @@ export default async function ComprasAPage() {
       .eq('organization_id', orgId),
   ]);
 
+  // Fase 2.D.3 — los request_items de componentes de un compuesto llevan
+  // budget_item_id = el budget_item compuesto. Reconstruimos el árbol recursivo
+  // de cada compuesto (receta → componentes → compuestos anidados → hojas) para
+  // que Compras lo vea jerárquico en el globo de revisión y cargue el oficial
+  // de cada hoja inline.
+  const budgetItemIds = Array.from(
+    new Set(
+      ((requestItemsRaw ?? []) as { budget_item_id: string | null }[])
+        .map((ri) => ri.budget_item_id)
+        .filter((x): x is string => !!x),
+    ),
+  );
+  const compositeTrees: CompositeTree[] = [];
+  if (budgetItemIds.length > 0) {
+    const { data: biRows } = await supabase
+      .from('budget_items')
+      .select('id, recipe_id, free_description')
+      .in('id', budgetItemIds)
+      .not('recipe_id', 'is', null);
+    for (const b of (biRows ?? []) as { id: string; recipe_id: string; free_description: string | null }[]) {
+      const tree = await buildRecipeTree(supabase, orgId, b.recipe_id, 0, new Set());
+      compositeTrees.push({
+        budgetItemId: b.id,
+        recipeId: b.recipe_id,
+        designation: b.free_description ?? 'Compuesto',
+        nodes: tree,
+      });
+    }
+  }
+
   return (
     <PurchasesClient
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -128,6 +232,7 @@ export default async function ComprasAPage() {
       revisions={    (revisionsRaw    ?? []) as any}
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       recipes={      (recipesRaw      ?? []) as any}
+      compositeTrees={compositeTrees}
       usdRateInfo={  usdRateInfo}
     />
   );

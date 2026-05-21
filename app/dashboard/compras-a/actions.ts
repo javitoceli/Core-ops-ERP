@@ -48,11 +48,16 @@ async function pinPriceToBudgetItem(
   try {
     const { data: bi } = await supabase
       .from('budget_items')
-      .select('id, typology_id, unit_symbol')
+      .select('id, typology_id, unit_symbol, recipe_id')
       .eq('id', budgetItemId)
       .eq('organization_id', orgId)
       .maybeSingle();
     if (!bi?.typology_id) return false;
+    // Fase 2.D.3 — guard: un budget_item compuesto (recipe_id set) NUNCA recibe
+    // un supplier_price directo. Su unit_price lo resuelven los triggers de
+    // recompute (039/040/041) a partir del precio vivo de la receta. Pinear el
+    // precio de UN componente acá pisaría el precio del compuesto entero.
+    if ((bi as { recipe_id?: string | null }).recipe_id) return false;
 
     const { data: typ } = await supabase
       .from('budget_typologies')

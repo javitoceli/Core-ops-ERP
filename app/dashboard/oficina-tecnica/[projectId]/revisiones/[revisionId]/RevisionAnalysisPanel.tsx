@@ -19,7 +19,20 @@ import {
   type TypologyMultiplierMap, type AnalysisItem,
 } from '@/lib/priceMaturity';
 import { createPriceReviewRequest } from './actions';
-import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
+import type { ManualItemRow, CatalogData, ComponentResolved } from './SubcategoryComputeSection';
+import { CompositeIconTooltip } from './CompositeTooltip';
+
+// Fase 2.D.3 — madurez derivada de un compuesto a partir de sus componentes
+// resueltos. Un compuesto NUNCA es 'manual_ot' (sus precios los pone Compras).
+//   · 'oficial'    si todos los componentes están en oficial.
+//   · 'sin_precio' si algún componente falta / sin precio.
+//   · 'proyectado' si hay precio pero algún componente no es oficial.
+function deriveCompositeMaturity(components: ComponentResolved[]): PriceMaturity {
+  if (components.length === 0) return 'sin_precio';
+  if (components.some((c) => c.missing || c.price_state === 'sin_precio')) return 'sin_precio';
+  if (components.every((c) => c.price_state === 'oficial')) return 'oficial';
+  return 'proyectado';
+}
 
 // ── Tipos locales ───────────────────────────────────────────────────────────────
 
@@ -60,6 +73,9 @@ type ConsolidatedRow = {
   dup_state: DupState | undefined;
   all_open: boolean;                // todos los miembros tienen solicitud abierta
   members: AnalysisItem[];          // budget_items expandidos para submit
+  // Fase 2.D.3 — identidad de compuesto (ícono Stack2 + tooltip de componentes).
+  is_composite: boolean;
+  recipe_id: string | null;
 };
 
 type CategoryConsolGroup = { name: string; rows: ConsolidatedRow[]; totalImpact: number };
@@ -204,6 +220,8 @@ function consolidate(
         dup_state:                     undefined,
         all_open:                      false,
         members:                       [r],
+        is_composite:                  r.is_composite,
+        recipe_id:                     r.recipe_id,
       });
     }
   }
@@ -291,10 +309,31 @@ export default function RevisionAnalysisPanel({
     // a un oficial (catalog_item_id=null, supplier_price_id=oficial) se
     // resuelvan como 'oficial' en el bucket de madurez en lugar de 'manual_ot'.
     const supplierPriceSourceById = catalogData?.supplierPriceSourceById ?? {};
+    // Fase 2.D.3 — madurez derivada por receta (compuestos). Live para
+    // borrador/aprobada, snapshot para enviada/aceptada (ambos vienen en
+    // recipePricesById desde page.tsx).
+    const recipeMaturityById: Record<string, PriceMaturity> = {};
+    if (catalogData?.recipePricesById) {
+      for (const [rid, rp] of Object.entries(catalogData.recipePricesById)) {
+        recipeMaturityById[rid] = deriveCompositeMaturity(rp.components_resolved ?? []);
+      }
+    }
     return {
       categoriesById, familyNameById, unitSymbolById,
       catalogItemsById, bestPriceSourceById, supplierPriceSourceById,
+      recipeMaturityById,
     };
+  }, [catalogData]);
+
+  // Nombre de receta por recipe_id (header del tooltip de compuesto).
+  const recipeNameById = useMemo<Record<string, string>>(() => {
+    const out: Record<string, string> = {};
+    if (catalogData?.recipesByComposite) {
+      for (const list of Object.values(catalogData.recipesByComposite)) {
+        for (const r of list) out[r.id] = r.name;
+      }
+    }
+    return out;
   }, [catalogData]);
 
   const multipliers = useMemo<TypologyMultiplierMap>(() => {
@@ -486,6 +525,9 @@ export default function RevisionAnalysisPanel({
         otNote:                     note,
         derivedFromCatalogItemId:   m.derived_from_catalog_item_id ?? null,
         derivedFromSupplierPriceId: m.derived_from_supplier_price_id ?? null,
+        // Fase 2.D.3 — compuestos: el server expande a componentes hoja.
+        recipeId:                   m.recipe_id,
+        isComposite:                m.is_composite,
       }));
     });
     start(async () => {
@@ -538,6 +580,15 @@ export default function RevisionAnalysisPanel({
             />
           </td>
           <td className="px-3 py-1.5 text-gray-900">
+            {g.is_composite && g.recipe_id && (
+              <span className="inline-flex items-center align-middle mr-1">
+                <CompositeIconTooltip
+                  recipeName={recipeNameById[g.recipe_id] ?? '—'}
+                  components={catalogData?.recipePricesById?.[g.recipe_id]?.components_resolved ?? []}
+                  iconClassName="w-3.5 h-3.5 text-blue-600"
+                />
+              </span>
+            )}
             {g.designation}
             {!g.hasLink && <span className="ml-1.5 text-[9px] text-gray-400 italic">(libre)</span>}
             {g.has_derived && (

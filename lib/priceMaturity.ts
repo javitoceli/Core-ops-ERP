@@ -120,7 +120,12 @@ export type AnalysisItem = {
   brand: string | null;
   unit_price: number | null;
   quantity_base: number;
+  // Fase 2.D.3 — pin de receta (mig 035). Si está set, el item es compuesto:
+  //   su madurez se deriva de los componentes, NUNCA es manual_ot.
+  recipe_id: string | null;
+  is_composite: boolean;
   // Fuente del precio resuelta a nivel revisión:
+  //   · compuesto (recipe_id) → derivada de los componentes (recipeMaturityById).
   //   · si el item tiene catalog_item_id Y existe bestPrices → su source.
   //   · si no, manual_ot si hay unit_price > 0, sin_precio si no.
   source: PriceMaturity;
@@ -160,12 +165,23 @@ export type AnalysisCatalogLookup = {
    * caen erróneamente a 'manual_ot' aunque tengan precio oficial pinneado.
    */
   supplierPriceSourceById?: Record<string, PriceSource>;
+  /**
+   * Fase 2.D.3 — recipe_id → madurez derivada del compuesto. La calcula el
+   * caller desde recipePricesById (componentes resueltos, en vivo o snapshot):
+   *   · 'oficial'    si todos los componentes están en oficial.
+   *   · 'sin_precio' si algún componente falta / sin precio.
+   *   · 'proyectado' si hay precio pero algún componente no es oficial.
+   * Un compuesto NUNCA es 'manual_ot'.
+   */
+  recipeMaturityById?: Record<string, PriceMaturity>;
 };
 
 export type AnalysisInputItem = {
   id: string;
   typology_id: string;
   catalog_item_id?: string | null;
+  /** Fase 2.D.3 — pin de receta; si está set el item es compuesto. */
+  recipe_id?: string | null;
   free_description: string | null;
   family_code: string | null;
   brand: string | null;
@@ -212,8 +228,18 @@ export function buildAnalysisRows(
     const baseArs    = it.unit_price != null && it.unit_price > 0 ? it.quantity_base * it.unit_price : 0;
     const impactArs  = baseArs * m.typMult * m.lvlMult;
 
+    // Fase 2.D.3 — un item con recipe_id es compuesto: su precio lo pone
+    // Compras vía los componentes, nunca OT a mano. Por eso su madurez se
+    // deriva de los componentes (recipeMaturityById) y NUNCA es 'manual_ot'.
+    const isComposite = !!it.recipe_id;
+
     let source: PriceMaturity;
-    if (it.unit_price == null || it.unit_price <= 0) {
+    if (isComposite) {
+      const derived = it.recipe_id ? (lookup.recipeMaturityById?.[it.recipe_id] ?? null) : null;
+      // Sin lookup de receta (edge): caer a precio>0 → proyectado, si no sin_precio.
+      // Nunca manual_ot para un compuesto.
+      source = derived ?? ((it.unit_price != null && it.unit_price > 0) ? 'proyectado' : 'sin_precio');
+    } else if (it.unit_price == null || it.unit_price <= 0) {
       source = 'sin_precio';
     } else if (cId && lookup.bestPriceSourceById[cId]) {
       source = lookup.bestPriceSourceById[cId];
@@ -240,6 +266,8 @@ export function buildAnalysisRows(
       brand: it.brand,
       unit_price: it.unit_price,
       quantity_base: it.quantity_base,
+      recipe_id: it.recipe_id ?? null,
+      is_composite: isComposite,
       source,
       impactArs,
       baseArs,

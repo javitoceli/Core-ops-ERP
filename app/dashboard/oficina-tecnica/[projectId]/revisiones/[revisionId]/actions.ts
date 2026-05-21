@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import type { CostType } from '@/types';
-import { COST_TYPES } from '@/lib/constants';
+import { COST_TYPES, REVISION_LOCKED_STATUSES } from '@/lib/constants';
 import { perfStart } from '@/lib/perf';
 
 // ── Helpers privados para promoción a Varios family ──────────────────────────
@@ -1037,7 +1037,87 @@ type PriceRequestItemInput = {
   // el precio en el oficial original o en el catalog_item actual / Varios.
   derivedFromCatalogItemId?: string | null;
   derivedFromSupplierPriceId?: string | null;
+  // Fase 2.D.3 — compuestos. Si isComposite, el item NO se manda como ítem
+  // suelto: se expande recursivamente a request_items de sus componentes hoja
+  // pendientes (catalog_item_id=componente, budget_item_id=el compuesto), para
+  // que Compras los atienda inline desde el mismo globo de revisión.
+  recipeId?: string | null;
+  isComposite?: boolean;
 };
+
+// Fase 2.D.3 — componente hoja (simple) sin precio oficial vigente, recolectado
+// recursivamente desde una receta (baja por compuestos anidados hasta el simple).
+type LeafPending = {
+  component_item_id: string;
+  designation: string;
+  brand_locked: boolean;
+  brand_text: string | null;
+  supplier_locked: boolean;
+};
+
+async function collectLeafPendingComponents(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  orgId: string,
+  recipeId: string,
+  depth: number,
+  acc: Map<string, LeafPending>,
+  seen: Set<string>,
+): Promise<void> {
+  if (depth > 5 || seen.has(recipeId)) return;
+  seen.add(recipeId);
+
+  const { data: comps } = await supabase
+    .from('catalog_item_components')
+    .select('component_item_id, brand_locked, brand_text, supplier_locked, catalog_items!inner(id, kind, designation)')
+    .eq('recipe_id', recipeId)
+    .eq('organization_id', orgId);
+
+  for (const c of (comps ?? []) as Array<{
+    component_item_id: string;
+    brand_locked: boolean;
+    brand_text: string | null;
+    supplier_locked: boolean;
+    catalog_items: { id: string; kind: string; designation: string } | { id: string; kind: string; designation: string }[];
+  }>) {
+    const item = Array.isArray(c.catalog_items) ? c.catalog_items[0] : c.catalog_items;
+    if (!item) continue;
+
+    if (item.kind === 'composite') {
+      // Bajar por la receta default del compuesto anidado.
+      const { data: def } = await supabase
+        .from('catalog_item_recipes')
+        .select('id')
+        .eq('organization_id', orgId)
+        .eq('composite_item_id', item.id)
+        .eq('is_default', true)
+        .maybeSingle();
+      if (def?.id) await collectLeafPendingComponents(supabase, orgId, def.id, depth + 1, acc, seen);
+      continue;
+    }
+
+    // Hoja simple. Si ya está en acc, saltar (dedup por componente).
+    if (acc.has(item.id)) continue;
+    // ¿Ya tiene oficial vigente? Entonces no es pendiente (Compras no lo pide).
+    const { data: off } = await supabase
+      .from('supplier_prices')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('catalog_item_id', item.id)
+      .eq('source', 'oficial')
+      .eq('active', true)
+      .limit(1)
+      .maybeSingle();
+    if (off?.id) continue;
+
+    acc.set(item.id, {
+      component_item_id: item.id,
+      designation: item.designation,
+      brand_locked: c.brand_locked,
+      brand_text: c.brand_text,
+      supplier_locked: c.supplier_locked,
+    });
+  }
+}
 
 export async function createPriceReviewRequest(args: {
   projectId: string;
@@ -1052,49 +1132,143 @@ export async function createPriceReviewRequest(args: {
 
   if (!args.items?.length) return { error: 'Seleccioná al menos un ítem' };
 
-  // V1.2.1 — RPC transaccional (mig 026):
-  //   · Valida org, pertenencia revisión↔proyecto, revisión NO locked.
-  //   · Deduplica por (budget_item_id, request abierta en misma revisión).
-  //   · Rollback automático si todo era duplicado o si algún insert falla.
-  // Para variantes derivadas: si no hay catalog_item_id pero sí
-  // derived_from_catalog_item_id, mandamos el original como catalog_item_id
-  // del request_item (así el trigger DB resuelve cuando llega oficial), y
-  // mantenemos derived_from_* como snapshot informativo.
-  const itemsPayload = args.items.map((it) => ({
-    catalog_item_id:
-      it.catalogItemId ?? it.derivedFromCatalogItemId ?? null,
-    budget_item_id:                  it.budgetItemId,
-    designation_snapshot:            it.designation,
-    category_name_snapshot:          it.categoryName,
-    family_code_snapshot:            it.familyCode,
-    unit_symbol_snapshot:            it.unitSymbol,
-    brand_snapshot:                  it.brand ?? null,
-    current_source:                  it.currentSource,
-    current_price_ars:               it.currentPriceArs,
-    estimated_impact_ars:            it.estimatedImpactArs,
-    ot_note:                         it.otNote,
-    derived_from_catalog_item_id:    it.derivedFromCatalogItemId ?? null,
-    derived_from_supplier_price_id:  it.derivedFromSupplierPriceId ?? null,
-  }));
+  // Fase 2.D.3 — particionar: ítems simples (ruta RPC transaccional con dedup
+  // por budget_item) vs compuestos (se expanden a request_items de sus
+  // componentes hoja pendientes, insertados directo con budget_item_id=el
+  // compuesto, para atenderse inline en el mismo globo de revisión).
+  const simples    = args.items.filter((it) => !it.isComposite);
+  const composites = args.items.filter((it) => it.isComposite && it.recipeId && it.budgetItemId);
 
-  const { data, error } = await supabase.rpc('create_price_review_request_atomic', {
-    p_project_id:  args.projectId,
-    p_revision_id: args.revisionId,
-    p_note:        args.note,
-    p_target_date: args.targetDate ?? null,
-    p_items:       itemsPayload,
-  });
+  let requestId: string | null = null;
+  let inserted = 0;
+  let skipped  = 0;
 
-  if (error) return { error: error.message };
+  // 1. Simples → RPC transaccional (mig 026).
+  if (simples.length > 0) {
+    const itemsPayload = simples.map((it) => ({
+      catalog_item_id:
+        it.catalogItemId ?? it.derivedFromCatalogItemId ?? null,
+      budget_item_id:                  it.budgetItemId,
+      designation_snapshot:            it.designation,
+      category_name_snapshot:          it.categoryName,
+      family_code_snapshot:            it.familyCode,
+      unit_symbol_snapshot:            it.unitSymbol,
+      brand_snapshot:                  it.brand ?? null,
+      current_source:                  it.currentSource,
+      current_price_ars:               it.currentPriceArs,
+      estimated_impact_ars:            it.estimatedImpactArs,
+      ot_note:                         it.otNote,
+      derived_from_catalog_item_id:    it.derivedFromCatalogItemId ?? null,
+      derived_from_supplier_price_id:  it.derivedFromSupplierPriceId ?? null,
+    }));
 
-  const result = (data ?? {}) as { request_id?: string; inserted?: number; skipped?: number };
+    const { data, error } = await supabase.rpc('create_price_review_request_atomic', {
+      p_project_id:  args.projectId,
+      p_revision_id: args.revisionId,
+      p_note:        args.note,
+      p_target_date: args.targetDate ?? null,
+      p_items:       itemsPayload,
+    });
+    if (error) return { error: error.message };
+    const result = (data ?? {}) as { request_id?: string; inserted?: number; skipped?: number };
+    requestId = result.request_id ?? null;
+    inserted += result.inserted ?? 0;
+    skipped  += result.skipped  ?? 0;
+  }
+
+  // 2. Compuestos → expandir a componentes hoja pendientes.
+  if (composites.length > 0) {
+    const { data: orgRow } = await supabase
+      .from('organization_members')
+      .select('organization_id')
+      .eq('user_id', user.id)
+      .maybeSingle();
+    const orgId = orgRow?.organization_id as string | undefined;
+    if (!orgId) return { error: 'Sin organización' };
+
+    const { data: rev } = await supabase
+      .from('budget_revisions')
+      .select('status, project_id')
+      .eq('id', args.revisionId)
+      .eq('organization_id', orgId)
+      .maybeSingle();
+    if (!rev) return { error: 'Revisión inválida' };
+    if (rev.project_id !== args.projectId) return { error: 'Revisión no pertenece al proyecto' };
+    if (REVISION_LOCKED_STATUSES.includes(rev.status as never)) {
+      return { error: 'La revisión está cerrada — no acepta nuevas solicitudes' };
+    }
+
+    // Header si todavía no existe (caso: sólo compuestos seleccionados).
+    if (!requestId) {
+      const { data: hdr, error: hErr } = await supabase
+        .from('price_review_requests')
+        .insert({
+          organization_id: orgId,
+          project_id:      args.projectId,
+          revision_id:     args.revisionId,
+          requested_by:    user.id,
+          note:            args.note,
+          target_date:     args.targetDate ?? null,
+          status:          'open',
+          request_type:    'revision',
+        })
+        .select('id')
+        .single();
+      if (hErr || !hdr) return { error: hErr?.message ?? 'No se pudo crear la solicitud' };
+      requestId = hdr.id;
+    }
+    const reqId = requestId;
+
+    for (const comp of composites) {
+      const acc = new Map<string, LeafPending>();
+      await collectLeafPendingComponents(supabase, orgId, comp.recipeId!, 0, acc, new Set());
+      if (acc.size === 0) continue; // todos los componentes ya oficiales
+
+      // Dedup: componentes de este compuesto con request_item abierto en esta revisión.
+      const { data: openItems } = await supabase
+        .from('price_request_items')
+        .select('catalog_item_id, price_review_requests!inner(revision_id, status)')
+        .eq('organization_id', orgId)
+        .eq('budget_item_id', comp.budgetItemId!)
+        .eq('status', 'open')
+        .eq('price_review_requests.revision_id', args.revisionId)
+        .in('price_review_requests.status', ['open', 'in_progress']);
+      const alreadyOpen = new Set(
+        (openItems ?? []).map((r: { catalog_item_id: string | null }) => r.catalog_item_id),
+      );
+
+      const rows = Array.from(acc.values())
+        .filter((leaf) => !alreadyOpen.has(leaf.component_item_id))
+        .map((leaf) => ({
+          organization_id:          orgId,
+          request_id:               reqId,
+          catalog_item_id:          leaf.component_item_id,
+          budget_item_id:           comp.budgetItemId,
+          designation_snapshot:     leaf.designation,
+          brand_snapshot:           leaf.brand_locked ? (leaf.brand_text ?? null) : null,
+          brand_locked_snapshot:    leaf.brand_locked,
+          supplier_locked_snapshot: leaf.supplier_locked,
+          current_source:           'sin_precio',
+          ot_note:                  comp.otNote,
+          status:                   'open',
+        }));
+
+      if (rows.length === 0) { skipped += acc.size; continue; }
+      const { error: insErr } = await supabase.from('price_request_items').insert(rows);
+      if (insErr) return { error: insErr.message };
+      inserted += rows.length;
+      skipped  += acc.size - rows.length;
+    }
+
+    // Header manual que quedó vacío (todo ya oficial / duplicado) → limpiar.
+    if (inserted === 0 && simples.length === 0 && requestId) {
+      await supabase.from('price_review_requests').delete()
+        .eq('id', requestId).eq('organization_id', orgId);
+      return { error: 'Los compuestos seleccionados ya tienen sus componentes oficiales o con solicitud abierta.' };
+    }
+  }
 
   revalidatePath(`/dashboard/oficina-tecnica/${args.projectId}/revisiones/${args.revisionId}`);
   revalidatePath('/dashboard/compras-a');
-  return {
-    success:   true,
-    requestId: result.request_id ?? null,
-    inserted:  result.inserted   ?? 0,
-    skipped:   result.skipped    ?? 0,
-  };
+  return { success: true, requestId, inserted, skipped };
 }
