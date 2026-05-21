@@ -121,7 +121,8 @@ export type AnalysisItem = {
   unit_price: number | null;
   quantity_base: number;
   // Fase 2.D.3 — pin de receta (mig 035). Si está set, el item es compuesto:
-  //   su madurez se deriva de los componentes, NUNCA es manual_ot.
+  //   su madurez se deriva de los componentes (PEOR estado). Fase 2.D.4: puede
+  //   ser manual_ot cuando _compute_recipe_impl cayó a ese fallback.
   recipe_id: string | null;
   is_composite: boolean;
   // Fuente del precio resuelta a nivel revisión:
@@ -166,12 +167,14 @@ export type AnalysisCatalogLookup = {
    */
   supplierPriceSourceById?: Record<string, PriceSource>;
   /**
-   * Fase 2.D.3 — recipe_id → madurez derivada del compuesto. La calcula el
-   * caller desde recipePricesById (componentes resueltos, en vivo o snapshot):
-   *   · 'oficial'    si todos los componentes están en oficial.
-   *   · 'sin_precio' si algún componente falta / sin precio.
-   *   · 'proyectado' si hay precio pero algún componente no es oficial.
-   * Un compuesto NUNCA es 'manual_ot'.
+   * Fase 2.D.3 / 2.D.4 — recipe_id → madurez derivada del compuesto. La calcula
+   * el caller desde recipePricesById (componentes resueltos, en vivo o snapshot)
+   * como el PEOR estado entre sus componentes, con jerarquía
+   *   oficial > manual_ot > proyectado > sugerido > sin_precio.
+   * Esto hace que la madurez visual coincida con lo que _compute_recipe_impl
+   * (mig 035) usó para el precio: si el cálculo cayó a manual_ot como fallback
+   * (no había oficial vigente), el compuesto se muestra 'manual_ot' (no se
+   * fuerza a sin_precio).
    */
   recipeMaturityById?: Record<string, PriceMaturity>;
 };
@@ -228,16 +231,17 @@ export function buildAnalysisRows(
     const baseArs    = it.unit_price != null && it.unit_price > 0 ? it.quantity_base * it.unit_price : 0;
     const impactArs  = baseArs * m.typMult * m.lvlMult;
 
-    // Fase 2.D.3 — un item con recipe_id es compuesto: su precio lo pone
-    // Compras vía los componentes, nunca OT a mano. Por eso su madurez se
-    // deriva de los componentes (recipeMaturityById) y NUNCA es 'manual_ot'.
+    // Fase 2.D.3 / 2.D.4 — un item con recipe_id es compuesto: su madurez se
+    // deriva de los componentes (recipeMaturityById = PEOR estado). Puede ser
+    // 'manual_ot' si el cálculo de la receta cayó a ese fallback (mig 035), de
+    // modo que la madurez visual coincide con el precio efectivo del compuesto.
     const isComposite = !!it.recipe_id;
 
     let source: PriceMaturity;
     if (isComposite) {
       const derived = it.recipe_id ? (lookup.recipeMaturityById?.[it.recipe_id] ?? null) : null;
-      // Sin lookup de receta (edge): caer a precio>0 → proyectado, si no sin_precio.
-      // Nunca manual_ot para un compuesto.
+      // Sin lookup de receta (edge): no podemos conocer el estado real de los
+      // componentes; caemos a precio>0 → proyectado, si no sin_precio.
       source = derived ?? ((it.unit_price != null && it.unit_price > 0) ? 'proyectado' : 'sin_precio');
     } else if (it.unit_price == null || it.unit_price <= 0) {
       source = 'sin_precio';
