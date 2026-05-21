@@ -1399,7 +1399,9 @@ function ComponentRow({
       </td>
 
       {/* Subtotal = cantidad_local × unit_price. Vivo: refleja la cantidad
-          que el usuario está tipeando antes de que blur dispare onUpdate. */}
+          que el usuario está tipeando antes de que blur dispare onUpdate.
+          B4 — además del subtotal (peso visual principal), mostramos el
+          precio unitario en una línea tenue debajo para evitar confusión. */}
       <td className="py-2 px-2 text-right" data-testid="component-subtotal">
         {missing || resolvedUnitPrice == null ? (
           <span className="text-amber-700 text-[11px]">Sin precio</span>
@@ -1409,9 +1411,17 @@ function ComponentRow({
               ? parsed
               : component.quantity;
             return (
-              <span className="text-gray-900 font-mono text-xs">
-                {fmtArs(resolvedUnitPrice * liveQty)}
-              </span>
+              <div className="leading-tight">
+                <span className="text-gray-900 font-mono text-xs">
+                  {fmtArs(resolvedUnitPrice * liveQty)}
+                </span>
+                <div
+                  className="text-[10px] text-gray-400 font-mono"
+                  data-testid="component-unit-price"
+                >
+                  {liveQty.toLocaleString('es-AR', { maximumFractionDigits: 2 })} × {fmtArs(resolvedUnitPrice)}
+                </div>
+              </div>
             );
           })()}
       </td>
