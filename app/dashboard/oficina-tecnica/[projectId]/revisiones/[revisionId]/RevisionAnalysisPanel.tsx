@@ -525,6 +525,9 @@ export default function RevisionAnalysisPanel({
         otNote:                     note,
         derivedFromCatalogItemId:   m.derived_from_catalog_item_id ?? null,
         derivedFromSupplierPriceId: m.derived_from_supplier_price_id ?? null,
+        // Fase 2.D.3 — compuestos: el server expande a componentes hoja.
+        recipeId:                   m.recipe_id,
+        isComposite:                m.is_composite,
       }));
     });
     start(async () => {
