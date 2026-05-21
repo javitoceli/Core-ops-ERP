@@ -333,6 +333,14 @@ export default function RevisionWorkspace({
         quantity_base: fields.quantity_base,
         unit_price: fields.unit_price,
         notes: fields.notes,
+        // Fase 2.D.1 — preservar el link al catálogo y la receta en la fila
+        // optimista. Sin esto, la detección de compuesto (catalog_item_id →
+        // kind='composite') falla en el primer render y el ícono Stack2 no
+        // aparece hasta que el server reconcilia. Con esto, el compuesto se
+        // reconoce al instante (Optimistic UI).
+        catalog_item_id: fields.catalog_item_id ?? null,
+        recipe_id: fields.recipe_id ?? null,
+        supplier_price_id: fields.supplier_price_id ?? null,
         display_order: Number.MAX_SAFE_INTEGER, // se renderiza al final
         __draftStatus: 'saving',
       };

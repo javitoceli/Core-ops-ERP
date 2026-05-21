@@ -1713,10 +1713,24 @@ export default function SubcategoryComputeSection({
                           {(() => {
                             // Sutilizar precio si no es oficial: gris suave + punto ámbar.
                             // Detalle completo del estado vive en el panel "Análisis".
-                            const bp = item.catalog_item_id
-                              ? catalogData?.bestPrices[item.catalog_item_id]
-                              : undefined;
-                            const isOfficial = bp && (bp.source ?? 'oficial') === 'oficial';
+                            // Fase 2.D.2 — los compuestos no tienen supplier_price propio:
+                            // su price_state se deriva de los componentes resueltos
+                            // (en vivo para borrador/aprobada, del snapshot para
+                            // enviada/aceptada). Es "oficial" sólo si TODOS los
+                            // componentes están en oficial; si alguno falta o es
+                            // manual/proyectado/sugerido, se sutiliza.
+                            let isOfficial: boolean;
+                            if (isComposite) {
+                              const comps = recipePrice?.components_resolved ?? [];
+                              isOfficial =
+                                comps.length > 0 &&
+                                comps.every((c) => c.price_state === 'oficial');
+                            } else {
+                              const bp = item.catalog_item_id
+                                ? catalogData?.bestPrices[item.catalog_item_id]
+                                : undefined;
+                              isOfficial = !!bp && (bp.source ?? 'oficial') === 'oficial';
+                            }
                             const hasPrice = item.unit_price != null;
                             const cls = !hasPrice
                               ? 'text-gray-400'
