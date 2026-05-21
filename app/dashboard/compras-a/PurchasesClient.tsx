@@ -190,12 +190,29 @@ const SEL   = 'w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:o
 const BTN   = 'rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700 disabled:opacity-50 transition-colors';
 const BTN_S = 'rounded border border-gray-200 px-2 py-0.5 text-[10px] text-gray-500 hover:bg-gray-100 transition-colors disabled:opacity-50';
 
+// ── Fase 2.D.3 — árbol recursivo de un compuesto (lo arma page.tsx) ───────────
+export type CompositeTreeNode = {
+  catalogItemId: string;
+  designation: string;
+  kind: 'simple' | 'composite';
+  quantity: number;
+  isOfficial?: boolean;       // hoja simple
+  recipeId?: string | null;   // compuesto anidado
+  children?: CompositeTreeNode[];
+};
+export type CompositeTree = {
+  budgetItemId: string;
+  recipeId: string;
+  designation: string;
+  nodes: CompositeTreeNode[];
+};
+
 // ── Main component ────────────────────────────────────────────────────────────
 export default function PurchasesClient({
   categories, subcategories, subfamilies, families,
   units, items, suppliers, prices,
   requests, requestItems, projects, revisions, recipes,
-  compositeBudgetItems,
+  compositeTrees,
   usdRateInfo,
 }: {
   categories: Cat[];
@@ -211,9 +228,9 @@ export default function PurchasesClient({
   projects: ProjectRow[];
   revisions: RevisionRow[];
   recipes: RecipeRow[];
-  // Fase 2.D.3 — budget_items compuestos referenciados por request_items de
-  // componentes (agrupador visual en el globo de revisión).
-  compositeBudgetItems: { id: string; designation: string }[];
+  // Fase 2.D.3 — árboles recursivos de los compuestos referenciados por
+  // request_items de componentes (render jerárquico en el globo de revisión).
+  compositeTrees: CompositeTree[];
   usdRateInfo: UsdRateInfo;
 }) {
   const [selectedCatId, setSelectedCatId] = useState('');
@@ -493,7 +510,7 @@ export default function PurchasesClient({
               units={units}
               items={items}
               prices={prices}
-              compositeBudgetItems={compositeBudgetItems}
+              compositeTrees={compositeTrees}
             />
           ) : showSuppliers ? (
             <SuppliersSection suppliers={suppliers} />
@@ -2109,7 +2126,7 @@ function CompositionCard({
 
 function RequestsSection({
   requests, requestItems, projects, revisions, suppliers, usdRateInfo,
-  units, items, prices, compositeBudgetItems,
+  units, items, prices, compositeTrees,
 }: {
   requests: RequestRow[];
   requestItems: RequestItemRow[];
@@ -2122,7 +2139,7 @@ function RequestsSection({
   units: Unit[];
   items: Item[];
   prices: Price[];
-  compositeBudgetItems: { id: string; designation: string }[];
+  compositeTrees: CompositeTree[];
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [filter, setFilter] = useState<'active' | 'all'>('active');
@@ -2300,7 +2317,7 @@ function RequestsSection({
                         units={units}
                         catalogItems={items}
                         allPrices={prices}
-                        compositeBudgetItems={compositeBudgetItems}
+                        compositeTrees={compositeTrees}
                       />
                     )}
                   </div>
@@ -2314,9 +2331,210 @@ function RequestsSection({
   );
 }
 
+// ── Fase 2.D.3 — árbol jerárquico de un compuesto en el globo de revisión ─────
+function Stack2Mini({ className = 'w-3.5 h-3.5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+         strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <path d="M12 4l-8 4l8 4l8 -4l-8 -4" />
+      <path d="M4 12l8 4l8 -4" />
+      <path d="M4 16l8 4l8 -4" />
+    </svg>
+  );
+}
+
+function collectLeaves(nodes: CompositeTreeNode[]): CompositeTreeNode[] {
+  const out: CompositeTreeNode[] = [];
+  for (const n of nodes) {
+    if (n.kind === 'composite') out.push(...collectLeaves(n.children ?? []));
+    else out.push(n);
+  }
+  return out;
+}
+
+function CompositeRequestCard({
+  tree, items, suppliers, usdRateInfo, units, catalogItems,
+}: {
+  tree: CompositeTree;
+  items: RequestItemRow[];
+  suppliers: Supplier[];
+  usdRateInfo: UsdRateInfo;
+  units: Unit[];
+  catalogItems: Item[];
+}) {
+  const [openLeaf, setOpenLeaf] = useState<string | null>(null);
+
+  // Madurez del compuesto = estado de sus hojas.
+  const leaves = collectLeaves(tree.nodes);
+  const officialCount = leaves.filter((l) => l.isOfficial).length;
+  const total = leaves.length;
+  const allOfficial = total > 0 && officialCount === total;
+
+  return (
+    <div className="rounded-md border border-blue-200 bg-blue-50/20 overflow-hidden">
+      <div className="flex items-center gap-2 px-3 py-2 bg-blue-50/60 border-b border-blue-100">
+        <span className="text-blue-600"><Stack2Mini className="w-4 h-4" /></span>
+        <span className="text-xs font-medium text-gray-800">{tree.designation}</span>
+        <span className="text-[10px] text-gray-500">· compuesto</span>
+        <span className={`ml-auto text-[10px] border rounded px-1.5 py-0.5 font-medium ${
+          allOfficial
+            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+            : 'bg-amber-50 text-amber-700 border-amber-200'
+        }`}>
+          {allOfficial ? 'Componentes oficiales' : `Pendiente ${officialCount}/${total}`}
+        </span>
+      </div>
+      <div className="p-2 space-y-0.5">
+        {tree.nodes.map((node) => (
+          <CompositeTreeNodeRow
+            key={node.catalogItemId}
+            node={node}
+            budgetItemId={tree.budgetItemId}
+            depth={0}
+            path={[tree.designation]}
+            items={items}
+            suppliers={suppliers}
+            usdRateInfo={usdRateInfo}
+            units={units}
+            catalogItems={catalogItems}
+            openLeaf={openLeaf}
+            setOpenLeaf={setOpenLeaf}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CompositeTreeNodeRow({
+  node, budgetItemId, depth, path, items, suppliers, usdRateInfo, units, catalogItems,
+  openLeaf, setOpenLeaf,
+}: {
+  node: CompositeTreeNode;
+  budgetItemId: string;
+  depth: number;
+  path: string[];
+  items: RequestItemRow[];
+  suppliers: Supplier[];
+  usdRateInfo: UsdRateInfo;
+  units: Unit[];
+  catalogItems: Item[];
+  openLeaf: string | null;
+  setOpenLeaf: (v: string | null) => void;
+}) {
+  const indent = { marginLeft: depth * 24 } as const;
+
+  if (node.kind === 'composite') {
+    return (
+      <div>
+        <div
+          style={indent}
+          className="flex items-center gap-1.5 py-1 border-l-2 border-blue-100 pl-2"
+        >
+          <span className="text-blue-600"><Stack2Mini /></span>
+          <span className="text-[11px] font-medium text-gray-700">{node.designation}</span>
+          <span className="text-[9px] text-gray-400">· {node.quantity}×</span>
+        </div>
+        {(node.children ?? []).map((child) => (
+          <CompositeTreeNodeRow
+            key={child.catalogItemId}
+            node={child}
+            budgetItemId={budgetItemId}
+            depth={depth + 1}
+            path={[...path, node.designation]}
+            items={items}
+            suppliers={suppliers}
+            usdRateInfo={usdRateInfo}
+            units={units}
+            catalogItems={catalogItems}
+            openLeaf={openLeaf}
+            setOpenLeaf={setOpenLeaf}
+          />
+        ))}
+      </div>
+    );
+  }
+
+  // Hoja simple. Resolver request_item vivo (no superseded/cancelled) por catálogo.
+  const reqItem = items.find(
+    (it) => it.catalog_item_id === node.catalogItemId && !it.superseded_at && !it.cancelled_at,
+  );
+  const supersededItem = items.find(
+    (it) => it.catalog_item_id === node.catalogItemId && it.superseded_at,
+  );
+  const isResolved = reqItem?.status === 'resolved';
+  const leafKey = `${budgetItemId}|${node.catalogItemId}`;
+  const formOpen = openLeaf === leafKey;
+
+  const baseUnitId = catalogItems.find((ci) => ci.id === node.catalogItemId)?.unit_id ?? null;
+  const baseUnitSymbol = baseUnitId ? (units.find((u) => u.id === baseUnitId)?.symbol ?? null) : null;
+
+  // Re-cotizar: hoja ya oficial pero Compras quiere actualizar (sin request_item).
+  const canReQuote = node.isOfficial && !reqItem;
+  // Cargar: hoja pendiente con request_item abierto.
+  const canLoad = !!reqItem && reqItem.status === 'open';
+
+  return (
+    <div>
+      <div
+        style={indent}
+        className="flex items-center gap-2 py-1 border-l-2 border-gray-100 pl-2"
+      >
+        <span className="flex-1 text-[11px] text-gray-800 truncate">
+          {node.designation}
+          <span className="ml-1 text-[9px] text-gray-400">{node.quantity}×</span>
+        </span>
+        {node.isOfficial ? (
+          <span className="text-[9px] text-emerald-700 border border-emerald-200 bg-emerald-50 rounded px-1.5 py-0.5 font-medium">
+            Ya oficial
+          </span>
+        ) : isResolved ? (
+          <span className="text-[9px] text-emerald-700 border border-emerald-200 bg-emerald-50 rounded px-1.5 py-0.5 font-medium">
+            Resuelto
+          </span>
+        ) : supersededItem && !reqItem ? (
+          <span className="text-[9px] text-gray-400 line-through">versión anterior</span>
+        ) : reqItem ? (
+          <span className="text-[9px] text-amber-700 border border-amber-300 bg-amber-50 rounded px-1.5 py-0.5 font-medium">
+            Pendiente
+          </span>
+        ) : (
+          <span className="text-[9px] text-gray-400">—</span>
+        )}
+        {(canLoad || canReQuote) && (
+          <button
+            onClick={() => setOpenLeaf(formOpen ? null : leafKey)}
+            className={`rounded px-2 py-0.5 text-[10px] font-medium text-white transition-colors ${
+              canReQuote ? 'bg-gray-500 hover:bg-gray-600' : 'bg-emerald-600 hover:bg-emerald-700'
+            }`}
+          >
+            {formOpen ? 'Cerrar' : canReQuote ? 'Re-cotizar' : 'Cargar oficial'}
+          </button>
+        )}
+      </div>
+      {formOpen && (
+        <div style={{ marginLeft: (depth + 1) * 24 }} className="my-1 rounded bg-emerald-50/30 border border-emerald-100 p-2">
+          {depth >= 2 && (
+            <p className="text-[9px] text-gray-400 mb-1">{[...path, node.designation].join(' › ')}</p>
+          )}
+          <PriceAddForm
+            itemId={node.catalogItemId}
+            requestItemId={reqItem?.id}
+            suppliers={suppliers}
+            usdRateInfo={usdRateInfo}
+            itemUnitSymbol={baseUnitSymbol}
+            units={units}
+            onDone={() => setOpenLeaf(null)}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function RequestDetail({
   request, items, suppliers, usdRateInfo,
-  units, catalogItems, allPrices, compositeBudgetItems,
+  units, catalogItems, allPrices, compositeTrees,
 }: {
   request: RequestRow;
   items: RequestItemRow[];
@@ -2326,13 +2544,19 @@ function RequestDetail({
   units: Unit[];
   catalogItems: Item[];
   allPrices: Price[];
-  compositeBudgetItems: { id: string; designation: string }[];
+  compositeTrees: CompositeTree[];
 }) {
-  // Fase 2.D.3 — budget_item_id → designación del compuesto. Los request_items
-  // de componentes llevan budget_item_id = el budget_item compuesto; con esto
-  // marcamos esas filas como "componente de <compuesto>" con el ícono Stack2.
-  const compositeDesignationByBi: Record<string, string> = {};
-  for (const c of compositeBudgetItems) compositeDesignationByBi[c.id] = c.designation;
+  // Fase 2.D.3 — particionar: request_items de componentes de un compuesto
+  // (budget_item_id = un budget_item compuesto) se renderizan en el ÁRBOL
+  // jerárquico; el resto (ítems simples) en la tabla plana de siempre.
+  const compositeBiIds = new Set(compositeTrees.map((t) => t.budgetItemId));
+  // Árboles que efectivamente tienen request_items vivos en ESTA solicitud.
+  const treesInRequest = compositeTrees.filter((t) =>
+    items.some((it) => it.budget_item_id === t.budgetItemId),
+  );
+  const flatItems = items.filter(
+    (it) => !(it.budget_item_id && compositeBiIds.has(it.budget_item_id)),
+  );
   // V2.1 — lookups para detectar campos modificados por OT cuando el ítem
   // es una variante derivada (derived_from_*). Memoizados localmente.
   const catalogItemMap: Record<string, Item> = {};
@@ -2373,7 +2597,7 @@ function RequestDetail({
   }
   const groups: CGroup[] = (() => {
     const map = new Map<string, CGroup>();
-    for (const it of items) {
+    for (const it of flatItems) {
       const k = consolidateKey(it);
       if (!map.has(k)) {
         map.set(k, { key: k, representative: it, members: [], openMembers: [], impactSum: 0 });
@@ -2502,6 +2726,21 @@ function RequestDetail({
           {err}
         </p>
       )}
+
+      {/* Fase 2.D.3 — compuestos: árbol jerárquico (cascada visible). */}
+      {treesInRequest.map((tree) => (
+        <CompositeRequestCard
+          key={tree.budgetItemId}
+          tree={tree}
+          items={items.filter((it) => it.budget_item_id === tree.budgetItemId)}
+          suppliers={suppliers}
+          usdRateInfo={usdRateInfo}
+          units={units}
+          catalogItems={catalogItems}
+        />
+      ))}
+
+      {flatItems.length > 0 && (
       <div className="rounded-md border border-gray-200 overflow-hidden bg-white">
         <table className="w-full text-xs">
           <thead>
@@ -2555,37 +2794,7 @@ function RequestDetail({
                       className={`px-3 py-2 text-gray-900 ${diff.designation ? modCls : ''}`}
                       title={diff.designation ? modTip : undefined}
                     >
-                      {(() => {
-                        const compName = rep.budget_item_id
-                          ? compositeDesignationByBi[rep.budget_item_id]
-                          : undefined;
-                        if (!compName) return null;
-                        return (
-                          <span
-                            className="inline-flex items-center align-middle mr-1 text-blue-600"
-                            title={`Componente del compuesto «${compName}». Cargá el oficial del componente; el precio del compuesto se recalcula solo.`}
-                          >
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-                                 strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5">
-                              <path d="M12 4l-8 4l8 4l8 -4l-8 -4" />
-                              <path d="M4 12l8 4l8 -4" />
-                              <path d="M4 16l8 4l8 -4" />
-                            </svg>
-                          </span>
-                        );
-                      })()}
                       {rep.designation_snapshot}
-                      {(() => {
-                        const compName = rep.budget_item_id
-                          ? compositeDesignationByBi[rep.budget_item_id]
-                          : undefined;
-                        if (!compName) return null;
-                        return (
-                          <span className="ml-1.5 text-[10px] text-blue-700">
-                            · de {compName}
-                          </span>
-                        );
-                      })()}
                       {memberCount > 1 && (
                         <span className="ml-1.5 text-[10px] text-gray-400">×{memberCount}</span>
                       )}
@@ -2722,6 +2931,7 @@ function RequestDetail({
           </tbody>
         </table>
       </div>
+      )}
 
       {(request.status === 'open' || request.status === 'in_progress') && (
         <div className="flex justify-end">
