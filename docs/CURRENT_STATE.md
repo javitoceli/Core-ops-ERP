@@ -139,6 +139,8 @@ Concepto: un ítem del catálogo puede ser **simple** (comercial directo) o **co
 - **Fase 2.C**: tab "Composiciones" en Compras A con tarjetas colapsables, carga inline reusando `PriceAddForm`, Realtime + polling. Al publicar una composición se crea un `price_review_request` de tipo `composition` con los componentes sin oficial. Mig 037 (`request_type`, `recipe_id`, `project_id` nullable en `price_review_requests`; `brand_locked_snapshot`/`supplier_locked_snapshot` en `price_request_items`).
 - **Fase 2.C.1**: componentes resueltos quedan visibles abajo con precio + "Editar" inline; subtotal de composición con optimistic UI; regla **2.1 de CLAUDE.md** (optimistic UI obligatorio).
 - **Fase 2.D**: **snapshots** de composición al pasar la revisión a `enviada_cliente` (hook en `markRevisionSentToClient` → `catalog_recipe_snapshots`, reusando la tabla de mig 032 + `taken_by`/unique de mig 038); el cómputo de revisiones enviadas/aceptadas lee del snapshot congelado (badge "Snapshot"). **Recotizar** (enviada→borrador con motivo ≥20 chars en `revision_status_events`; snapshots se conservan). **Revisiones sobre pedido enviado**: `notifyCompositionUpdate` supersedea/cancela `price_request_items`; `removeComponent` soft-delete (`pending_delete`); trigger de tracking `has_unsent_changes`; banner "Avisar actualización" en el editor; cascada inline en Compras A ("Versión anterior" → item nuevo, "Cancelado por OT", badge "Revisión recibida"). `getRecipeUsage` excluye revisiones enviada/aceptada. Mig 038.
+- **Fase 2.D.1** (correctivo post-validación): **precio vivo de compuesto propagado a `budget_items`** vía triggers DB — mig 039 (cambios de composición en `catalog_item_components`) y mig 040 (cambios de precio de componente en `supplier_prices`) recalculan `compute_recipe_unit_price` y propagan el total a `budget_items.unit_price` de revisiones no snapshoteadas/bloqueadas (excluyen estados legacy-locked + snapshot, así nunca abortan por `enforce_revision_lock`). **Ícono Stack2 preservado** tras updates optimistas (la fila temp arranca con `catalog_item_id`/`recipe_id`; `updateBudgetItem` devuelve `recipe_id`).
+- **Fase 2.D.2** (correctivo final): **`price_state` oficial cuando todos los componentes del compuesto están oficiales**. La fila de compuesto en el cómputo derivaba "es oficial" de `bestPrices[catalog_item_id]` (inexistente para compuestos) y caía siempre en estilo no-oficial (cursiva + punto ámbar). Ahora se deriva de los componentes resueltos (`recipePricesById`, en vivo para borrador/aprobada y del snapshot para enviada/aceptada): oficial sólo si todos los componentes están en oficial. Sin migración (fix de cliente en `SubcategoryComputeSection`).
 
 #### Decisiones de diseño (Paso 5 cierre)
 
@@ -263,8 +265,10 @@ Concepto: un ítem del catálogo puede ser **simple** (comercial directo) o **co
 | 036 | Habilita Realtime (ALTER PUBLICATION) para `supplier_prices`, `catalog_item_components`, `catalog_item_recipes`. Idempotente |
 | 037 | Solicitudes de precio tipo `composition`: `price_review_requests.request_type` + `recipe_id` + `project_id` nullable + constraint de forma por tipo + index parcial. `price_request_items.brand_locked_snapshot` + `supplier_locked_snapshot` (Fase 2.C) |
 | 038 | Snapshots + supersede (Fase 2.D): `catalog_recipe_snapshots` (+ `taken_by`, unique `(revision_id, recipe_id)`, RLS member-all). `price_request_items.superseded_at/by` + `cancelled_at` + `change_reason`. `catalog_item_components.has_unsent_changes` + `pending_delete` + trigger de tracking |
+| 039 | Cascade de precio vivo de compuesto a `budget_items` (Fase 2.D.1): helper `refresh_budget_items_for_recipe()` + trigger AFTER en `catalog_item_components` + index parcial `idx_bitems_recipe`. Propaga `compute_recipe_unit_price` a `budget_items.unit_price` excluyendo revisiones snapshot/cerradas/legacy-bloqueadas (no aborta por `enforce_revision_lock`; sólo setea `unit_price`, sin recursión) |
+| 040 | Complemento de 039: reusa `refresh_budget_items_for_recipe()` desde el trigger existente de `supplier_prices` para que un cambio de precio de componente también propague a `budget_items` |
 
-Total: **38 migraciones** (001-038). Todas aditivas desde 023, salvo 031 que dropea columna sin uso. RLS sin tocar antes de 033 (que relaja policies recién creadas en 032; 038 relaja la de snapshots a member-all). Schema sin cambios destructivos.
+Total: **40 migraciones** (001-040). Todas aditivas desde 023, salvo 031 que dropea columna sin uso. RLS sin tocar antes de 033 (que relaja policies recién creadas en 032; 038 relaja la de snapshots a member-all). Schema sin cambios destructivos.
 
 ---
 
@@ -369,8 +373,10 @@ Total: **38 migraciones** (001-038). Todas aditivas desde 023, salvo 031 que dro
 - ✅ **Fase 2.C — tab Composiciones en Compras A**: bucket de composiciones pendientes (request_type `composition`, mig 037). Al publicar una composición se crea el request con los componentes sin oficial. Carga inline reusando `PriceAddForm`; resolución reusa trigger 029 + `rollupPriceRequest`.
 - ✅ **Fase 2.C.1**: componentes resueltos visibles con edición inline, subtotal de composición optimista, confirmar cantidad con Enter, regla 2.1 de CLAUDE.md (optimistic UI obligatorio).
 - ✅ **Fase 2.D — snapshots + revisiones sobre pedido enviado** (mig 038): snapshot de composición al enviar a cliente (hook en `markRevisionSentToClient`); cómputo de revisiones enviadas lee del congelado (badge "Snapshot"); **Recotizar** (enviada→borrador, motivo registrado, snapshots conservados); **avisar actualización** (`notifyCompositionUpdate` supersedea/cancela items; soft-delete de componentes con `pending_delete`; banner en editor); cascada inline en Compras A. `getRecipeUsage` excluye enviada/aceptada.
+- ✅ **Fase 2.D.1 — precio vivo de compuesto + ícono Stack2** (mig 039 + 040): triggers DB que propagan `compute_recipe_unit_price` a `budget_items.unit_price` ante cambios de composición y de precio de componente (excluyen revisiones snapshot/cerradas/legacy-bloqueadas, no abortan por `enforce_revision_lock`). Ícono Stack2 preservado tras updates optimistas. Verificado con smoke aislado contra remoto (cascade 200→500→1000, sin abort de lock).
+- ✅ **Fase 2.D.2 — `price_state` visual del compuesto**: la fila se renderiza con estilo oficial sólo si todos los componentes están en oficial (derivado de los componentes resueltos, en vivo o del snapshot). Sin migración.
 - ✅ **Suite E2E del flujo de composiciones**: `composiciones-flujo-completo.spec.ts` 4/4 + `compuestos.spec.ts` 6/6. Total suite 18 passed / 1 skipped.
-- ✅ **Merge a `main` con merge-commit** preservando los 13 commits encadenados de 2.C + 2.C.1 + 2.D. Branches `feat/composiciones-pendientes-2c` y `feat/snapshots-y-revisiones-2d` borradas (local + remota).
+- ✅ **Merge a `main` con merge-commit** preservando los 13 commits encadenados de 2.C + 2.C.1 + 2.D. Branches `feat/composiciones-pendientes-2c` y `feat/snapshots-y-revisiones-2d` borradas (local + remota). Correctivos 2.D.1 + 2.D.2 mergeados después en `feat/fixes-2d1` (`--no-ff`, 4 commits) y branch borrada.
 
 ### Resueltos en checkpoint 2026-05-19
 - ✅ **Subtotal de componente escala con cantidad en el editor de composiciones**: la columna `Precio u.` mostraba el `unit_price` fijo del componente, dando la impresión de no responder al cambio de cantidad. Renombrada a `Subtotal`; el render calcula `cantidad_local × resolvedUnitPrice` en vivo (la cantidad refleja lo que el usuario tipea antes del blur).
@@ -407,7 +413,7 @@ Total: **38 migraciones** (001-038). Todas aditivas desde 023, salvo 031 que dro
 9. **Exportaciones** — PDF de presupuesto aprobado, Excel de comparativa de cotizaciones.
 10. **Tests E2E** del flujo OT⇄Compras A para ítems simples (composiciones ya cubierto).
 
-> **Paso 5 — Ítems Compuestos: CERRADO COMPLETO (2.A → 2.D).** Backend mig 032-038, frontend OT + Compras A, snapshots y revisiones, suite E2E verde.
+> **Paso 5 — Ítems Compuestos: CERRADO COMPLETO (2.A → 2.D.2).** Backend mig 032-040, frontend OT + Compras A, snapshots y revisiones, precio/price_state vivo del compuesto, suite E2E verde.
 
 ---
 
@@ -452,12 +458,13 @@ La tasa USD se obtiene de `https://dolarapi.com/v1/dolares/oficial` (pública, s
 
 ## Estado al cierre
 
-Build, tsc, lint limpios. Todas las versiones V1.2.x, V2.x y V2.7 integradas y compatibles. Catálogo del piloto IEC cargado completo (1.275 ítems, 439 precios, 10 proveedores). Migraciones 030-038 aplicadas en remoto. **Paso 5 (Ítems Compuestos) cerrado completo: Fases 2.A → 2.D mergeadas a `main`** (merge-commit preservando historia). Suite E2E 18 passed / 1 skipped.
+Build, tsc, lint limpios. Todas las versiones V1.2.x, V2.x y V2.7 integradas y compatibles. Catálogo del piloto IEC cargado completo (1.275 ítems, 439 precios, 10 proveedores). Migraciones 030-040 aplicadas en remoto. **Paso 5 (Ítems Compuestos) cerrado completo: Fases 2.A → 2.D.2 mergeadas a `main`** (merge-commit preservando historia). Suite E2E 18 passed / 1 skipped.
 
 **Bloques cerrados (2026-05-20) — Paso 5 completo:**
 - Fase 2.C (tab Composiciones en Compras A + solicitudes de composición, mig 037) + 2.C.1 (resueltos visibles con edición, optimistic UI, regla 2.1).
 - Fase 2.D (snapshots al enviar a cliente, Recotizar, revisiones sobre pedido enviado con cascada de supersede, mig 038) + suite E2E `composiciones-flujo-completo.spec.ts` 4/4.
-- Merge `feat/snapshots-y-revisiones-2d` → `main` con `--no-ff` (13 commits encadenados). Branches 2.C y 2.D borradas.
+- Fase 2.D.1 (precio vivo de compuesto a `budget_items` vía triggers, mig 039 + 040; ícono Stack2 preservado) + 2.D.2 (price_state oficial cuando todos los componentes están oficiales, sin migración). Verificado con smoke aislado contra remoto.
+- Merge `feat/snapshots-y-revisiones-2d` → `main` con `--no-ff` (13 commits encadenados). Branches 2.C y 2.D borradas. Correctivos en `feat/fixes-2d1` mergeados después (`--no-ff`, 4 commits) y branch borrada.
 
 **Próximo: Paso 6 — Infraestructura IA** (MCPs, Claude in Chrome, Skills, subagentes, conectores).
 
