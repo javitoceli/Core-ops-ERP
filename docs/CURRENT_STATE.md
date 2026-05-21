@@ -286,10 +286,12 @@ Total: **40 migraciones** (001-040). Todas aditivas desde 023, salvo 031 que dro
   2. Revisión sobre pedido enviado: OT cambia marca + avisa → item viejo `superseded` apuntando al nuevo (DB) + badge "Revisión recibida" y cascada en Compras A (UI).
   3. Snapshot al enviar a cliente: snapshot creado (DB) + el cómputo de la revisión enviada muestra el precio congelado (badge "Snapshot") aunque cambie el catálogo.
   4. Recotizar: revisión vuelve a `borrador` (DB) y el snapshot se conserva.
+- **`tests/e2e/compuestos-en-revision.spec.ts` — 9/9 verde** (Fase 2.D.3 + B4). Compuestos en el Panel de Análisis (madurez derivada, nunca "Manual OT", Stack2 + tooltip), expansión recursiva de la solicitud a request_items de componentes hoja, atención inline en el árbol de Compras A (carga que cierra la solicitud, cascada anidada vía mig 041, ya-oficial readonly + Re-cotizar), supersede al editar la composición, y precio unitario del editor.
 - **`tests/e2e/smoke.spec.ts`** — navegación + perf + login (vía `loginAs`) + carga de ítem manual (skip graceful si la revisión no tiene fila de carga).
-- **Total suite: 18 passed, 1 skipped, 0 failed.**
-- **Helpers** reutilizables: `auth.ts` (`loginAs`, robusto para inputs controlados por React: native setter + dispatch de `input`/`change`), `db.ts` (fixtures con service role + `REVISION_LOCKED_STATUSES` como fuente de verdad), `selectors.ts` (`data-testid` constants).
-- **Setup**: `.env.test.local` (no committeado) con `TEST_USER_EMAIL`, `TEST_USER_PASSWORD` y `SUPABASE_SERVICE_ROLE_KEY`. Usuario temporal: `iec.cao2026@gmail.com`. Scripts: `npm run test:e2e` (headless) y `npm run test:e2e:ui` (interactivo). Tests que requieren service role se skipean con mensaje claro si falta.
+- **Total suite: 26 passed, 2 skipped, 0 failed** (build mode). Determinista en build y en dev.
+- **Convención (regla 15 de CLAUDE.md): la suite corre contra build precompilado.** `npm run test:e2e` levanta `npm run build && npm run start` vía `webServer` de Playwright (sin la flakiness de `next dev`). Para dev explícito: `npm run test:e2e:dev` (config `playwright.dev.config.ts`). Pre-hook `scripts/check-no-dev-server.cjs` (en `prebuild` + `pretest:e2e`) aborta si :3000 está ocupado.
+- **Helpers** reutilizables: `auth.ts` (`loginAs`, robusto para inputs controlados por React: native setter + dispatch de `input`/`change`), `db.ts` (fixtures con service role + `REVISION_LOCKED_STATUSES` como fuente de verdad), `selectors.ts` (`data-testid` constants), `ui.ts` (`clickUntilVisible`/`clickUntilTrue`: click idempotente con reintento tolerante a hidratación, sólo para acciones server-side idempotentes).
+- **Setup**: `.env.test.local` (no committeado) con `TEST_USER_EMAIL`, `TEST_USER_PASSWORD` y `SUPABASE_SERVICE_ROLE_KEY`. Usuario temporal: `iec.cao2026@gmail.com`. Tests que requieren service role se skipean con mensaje claro si falta.
 - **Pendiente**: cobertura E2E del flujo OT⇄Compras A para ítems simples (revisión).
 
 > ⚠️ No correr `npm run build` mientras `npm run dev` está activo: corrompe `.next` (chunks de cliente 404) y los tests E2E fallan en login porque React no hidrata. Ver `docs/lessons_claude_code.md`.
@@ -458,7 +460,7 @@ La tasa USD se obtiene de `https://dolarapi.com/v1/dolares/oficial` (pública, s
 
 ## Estado al cierre
 
-Build, tsc, lint limpios. Todas las versiones V1.2.x, V2.x y V2.7 integradas y compatibles. Catálogo del piloto IEC cargado completo (1.275 ítems, 439 precios, 10 proveedores). Migraciones 030-040 aplicadas en remoto. **Paso 5 (Ítems Compuestos) cerrado completo: Fases 2.A → 2.D.2 mergeadas a `main`** (merge-commit preservando historia). Suite E2E 18 passed / 1 skipped.
+Build, tsc, lint limpios. Todas las versiones V1.2.x, V2.x y V2.7 integradas y compatibles. Catálogo del piloto IEC cargado completo (1.275 ítems, 439 precios, 10 proveedores). Migraciones 030-041 aplicadas en remoto. **Paso 5 (Ítems Compuestos) cerrado completo: Fases 2.A → 2.D.3 mergeadas a `main`** (merge-commit preservando historia). Suite E2E **26 passed / 2 skipped / 0 failed**, determinista contra build precompilado (convención: regla 15 de CLAUDE.md; ver tab Tests E2E).
 
 **Bloques cerrados (2026-05-20) — Paso 5 completo:**
 - Fase 2.C (tab Composiciones en Compras A + solicitudes de composición, mig 037) + 2.C.1 (resueltos visibles con edición, optimistic UI, regla 2.1).

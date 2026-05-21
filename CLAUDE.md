@@ -125,3 +125,15 @@ Al terminar cualquier tarea, no escribir un reporte técnico extenso. Cerrar con
 Formato: [qué se hizo en términos de producto], [archivos o áreas clave], [estado de validación], [pendientes si los hay]. Máximo 15 líneas.
 
 La investigación y el detalle técnico van en commits y docs, no en el chat con el usuario.
+
+## 15. E2E corre contra build precompilado
+
+La suite E2E (`npm run test:e2e`) DEBE correrse contra `npm run build && npm run start`, no contra `npm run dev`. El dev mode introduce flakiness por JIT compilation e hidratación (race conditions en clicks de UI). La config de Playwright (`playwright.config.ts`) ya levanta el server de producción automáticamente vía `webServer`.
+
+Para correr contra dev (debugging local explícito), usar `npm run test:e2e:dev` (config `playwright.dev.config.ts`) y aceptar que puede haber falsos rojos.
+
+ANTES de correr cualquier test o build:
+- Verificar que el dev server NO esté activo (mata el build / corrompe `.next`).
+- Si está activo, detenerlo (Ctrl+C). El pre-hook `scripts/check-no-dev-server.cjs` (enganchado a `prebuild` y `pretest:e2e`) aborta con mensaje claro si el puerto 3000 está ocupado.
+
+CRÍTICO: nunca correr `npm run build` con dev server activo. Corrompe `.next` y rompe tanto build como E2E.
