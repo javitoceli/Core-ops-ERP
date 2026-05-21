@@ -2369,6 +2369,9 @@ function CompositeRequestCard({
   const officialCount = leaves.filter((l) => l.isOfficial).length;
   const total = leaves.length;
   const allOfficial = total > 0 && officialCount === total;
+  // B (2.D.3) — OT modificó la composición después de enviar: hay items
+  // superseded/cancelled con motivo. Avisar a Compras.
+  const modifiedByOt = items.some((it) => it.superseded_at || it.cancelled_at || it.change_reason);
 
   return (
     <div className="rounded-md border border-blue-200 bg-blue-50/20 overflow-hidden">
@@ -2384,6 +2387,11 @@ function CompositeRequestCard({
           {allOfficial ? 'Componentes oficiales' : `Pendiente ${officialCount}/${total}`}
         </span>
       </div>
+      {modifiedByOt && (
+        <div className="px-3 py-1.5 bg-amber-50 border-b border-amber-100 text-[10px] text-amber-800">
+          ⚠ Composición modificada por OT — algunos componentes ya no aplican (tachados) o se reemplazaron.
+        </div>
+      )}
       <div className="p-2 space-y-0.5">
         {tree.nodes.map((node) => (
           <CompositeTreeNodeRow
