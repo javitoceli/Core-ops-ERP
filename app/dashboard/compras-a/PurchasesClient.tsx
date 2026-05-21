@@ -2374,7 +2374,7 @@ function CompositeRequestCard({
   const modifiedByOt = items.some((it) => it.superseded_at || it.cancelled_at || it.change_reason);
 
   return (
-    <div className="rounded-md border border-blue-200 bg-blue-50/20 overflow-hidden">
+    <div className="rounded-md border border-blue-200 bg-blue-50/20 overflow-hidden" data-testid="composite-tree-card">
       <div className="flex items-center gap-2 px-3 py-2 bg-blue-50/60 border-b border-blue-100">
         <span className="text-blue-600"><Stack2Mini className="w-4 h-4" /></span>
         <span className="text-xs font-medium text-gray-800">{tree.designation}</span>
@@ -2483,7 +2483,7 @@ function CompositeTreeNodeRow({
   const canLoad = !!reqItem && reqItem.status === 'open';
 
   return (
-    <div>
+    <div data-testid="composite-leaf" data-leaf-official={node.isOfficial ? '1' : '0'}>
       <div
         style={indent}
         className="flex items-center gap-2 py-1 border-l-2 border-gray-100 pl-2"
@@ -2493,7 +2493,7 @@ function CompositeTreeNodeRow({
           <span className="ml-1 text-[9px] text-gray-400">{node.quantity}×</span>
         </span>
         {node.isOfficial ? (
-          <span className="text-[9px] text-emerald-700 border border-emerald-200 bg-emerald-50 rounded px-1.5 py-0.5 font-medium">
+          <span data-testid="leaf-already-official" className="text-[9px] text-emerald-700 border border-emerald-200 bg-emerald-50 rounded px-1.5 py-0.5 font-medium">
             Ya oficial
           </span>
         ) : isResolved ? (
