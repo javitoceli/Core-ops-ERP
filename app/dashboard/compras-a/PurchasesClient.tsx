@@ -2373,6 +2373,11 @@ function CompositeRequestCard({
   // B (2.D.3) — OT modificó la composición después de enviar: hay items
   // superseded/cancelled con motivo. Avisar a Compras.
   const modifiedByOt = items.some((it) => it.superseded_at || it.cancelled_at || it.change_reason);
+  // B (2.D.4) — motivos distintos de la modificación. Para anidados, el motivo
+  // indica QUÉ compuesto se editó y dentro de cuál vive ("anidado en …").
+  const otReasons = Array.from(new Set(
+    items.map((it) => it.change_reason?.trim()).filter((r): r is string => !!r),
+  ));
 
   return (
     <div className="rounded-md border border-blue-200 bg-blue-50/20 overflow-hidden" data-testid="composite-tree-card">
@@ -2389,8 +2394,11 @@ function CompositeRequestCard({
         </span>
       </div>
       {modifiedByOt && (
-        <div className="px-3 py-1.5 bg-amber-50 border-b border-amber-100 text-[10px] text-amber-800">
-          ⚠ Composición modificada por OT — algunos componentes ya no aplican (tachados) o se reemplazaron.
+        <div className="px-3 py-1.5 bg-amber-50 border-b border-amber-100 text-[10px] text-amber-800" data-testid="composition-modified-banner">
+          <p>⚠ Composición modificada por OT — algunos componentes ya no aplican (tachados) o se reemplazaron.</p>
+          {otReasons.map((r) => (
+            <p key={r} className="mt-0.5 italic text-amber-700">↳ {r}</p>
+          ))}
         </div>
       )}
       <div className="p-2 space-y-0.5">

@@ -738,14 +738,61 @@ async function supersedeRevisionRequestsForRecipe(
 ): Promise<void> {
   if (changed.length === 0) return;
 
-  // budget_items que pinnean esta receta (los compuestos en revisiones).
+  // Fase 2.D.4 — propagación transitiva: un compuesto es UNO solo viva donde
+  // viva. El conjunto de recetas afectadas = la editada + todas las que la
+  // contienen directa o transitivamente (mig 042, CTE recursiva hacia arriba,
+  // cap 5). Así el supersede alcanza solicitudes cuyo budget_item pinnea un
+  // compuesto raíz que contiene al anidado editado, no sólo las que pinnean la
+  // receta editada directamente.
+  const { data: depData, error: depErr } = await supabase
+    .rpc('recipes_dependent_on', { p_recipe_id: recipeId });
+  const dependentIds = (!depErr && Array.isArray(depData) && depData.length > 0)
+    ? (depData as string[])
+    : [recipeId]; // defensa: sin RPC, comportamiento directo de un solo nivel.
+
+  // budget_items que pinnean cualquiera de las recetas afectadas (compuestos en
+  // revisiones). Guardamos su recipe_id para distinguir raíz/anidado en el motivo.
   const { data: bis } = await supabase
     .from('budget_items')
-    .select('id')
+    .select('id, recipe_id')
     .eq('organization_id', orgId)
-    .eq('recipe_id', recipeId);
+    .in('recipe_id', dependentIds);
   const biIds = (bis ?? []).map((b) => b.id as string);
   if (biIds.length === 0) return;
+  const recipeByBudgetItem = new Map<string, string>(
+    (bis ?? []).map((b) => [b.id as string, b.recipe_id as string]),
+  );
+
+  // Nombre del compuesto por receta afectada (para el motivo "anidado dentro de…").
+  const { data: depRecipes } = await supabase
+    .from('catalog_item_recipes')
+    .select('id, composite_item_id')
+    .in('id', dependentIds)
+    .eq('organization_id', orgId);
+  const compositeIds = Array.from(new Set((depRecipes ?? []).map((r) => r.composite_item_id as string)));
+  const { data: compositeRows } = compositeIds.length
+    ? await supabase.from('catalog_items').select('id, designation').in('id', compositeIds)
+    : { data: [] as Array<{ id: string; designation: string }> };
+  const designationByComposite = new Map(
+    (compositeRows ?? []).map((c) => [c.id as string, c.designation as string]),
+  );
+  const compositeNameByRecipe = new Map<string, string>(
+    (depRecipes ?? []).map((r) => [
+      r.id as string,
+      designationByComposite.get(r.composite_item_id as string) ?? '—',
+    ]),
+  );
+  const editedCompositeName = compositeNameByRecipe.get(recipeId) ?? '—';
+
+  // Motivo por target: si el budget_item pinnea la receta editada → motivo crudo
+  // de OT (compat). Si pinnea un compuesto raíz que la contiene (anidado) →
+  // se antepone el contexto de anidación para que Compras sepa QUÉ se modificó.
+  const reasonForTarget = (budgetItemRecipeId: string): string | null => {
+    if (budgetItemRecipeId === recipeId) return reason;
+    const parentName = compositeNameByRecipe.get(budgetItemRecipeId) ?? '—';
+    const note = `Compuesto «${editedCompositeName}» (anidado en «${parentName}») modificado por OT`;
+    return reason ? `${note}. ${reason}` : note;
+  };
 
   // request_items abiertos de type='revision' para esos budget_items.
   const { data: revItems } = await supabase
@@ -774,11 +821,12 @@ async function supersedeRevisionRequestsForRecipe(
 
   // Index de items vivos + targets (request_id, budget_item_id) activos.
   const liveByKey = new Map<string, string>(); // `${req}|${bi}|${catalog}` → itemId
-  const targets = new Map<string, { requestId: string; budgetItemId: string }>();
+  const targets = new Map<string, { requestId: string; budgetItemId: string; budgetItemRecipeId: string }>();
   for (const it of live) {
     liveByKey.set(`${it.request_id}|${it.budget_item_id}|${it.catalog_item_id}`, it.id);
     targets.set(`${it.request_id}|${it.budget_item_id}`, {
       requestId: it.request_id, budgetItemId: it.budget_item_id,
+      budgetItemRecipeId: recipeByBudgetItem.get(it.budget_item_id) ?? recipeId,
     });
   }
 
@@ -789,12 +837,13 @@ async function supersedeRevisionRequestsForRecipe(
     const isSimple = m?.kind !== 'composite';
     for (const t of targets.values()) {
       const existingId = liveByKey.get(`${t.requestId}|${t.budgetItemId}|${c.component_item_id}`);
+      const targetReason = reasonForTarget(t.budgetItemRecipeId);
 
       if (c.pending_delete) {
         if (existingId) {
           await supabase
             .from('price_request_items')
-            .update({ cancelled_at: now, change_reason: reason, status: 'cancelled' })
+            .update({ cancelled_at: now, change_reason: targetReason, status: 'cancelled' })
             .eq('id', existingId)
             .eq('organization_id', orgId);
           touchedRequests.add(t.requestId);
@@ -816,7 +865,7 @@ async function supersedeRevisionRequestsForRecipe(
           brand_locked_snapshot: c.brand_locked,
           supplier_locked_snapshot: c.supplier_locked,
           current_source: 'sin_precio',
-          change_reason: reason,
+          change_reason: targetReason,
           status: 'open',
         })
         .select('id')
