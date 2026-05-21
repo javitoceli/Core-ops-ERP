@@ -130,17 +130,15 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
       await page.goto(fixture.url, { waitUntil: 'domcontentloaded' });
       await expandAllSubcategories(page);
 
-      // Encontrar un trigger que sea botón (composite con >1 receta).
-      const allTriggers = recipeSelectorTrigger(page);
-      const triggerCount = await allTriggers.count();
-      let pickedTrigger = null;
-      for (let i = 0; i < triggerCount; i++) {
-        const t = allTriggers.nth(i);
-        const tag = await t.evaluate((el) => el.tagName.toLowerCase());
-        if (tag === 'button') { pickedTrigger = t; break; }
-      }
-      expect(pickedTrigger, 'El fixture debería garantizar >=1 trigger botón.').not.toBeNull();
-      if (!pickedTrigger) return;
+      // Trigger del compuesto DEL FIXTURE, scoped a su fila por designación.
+      // (Antes se usaba recipeSelectorTrigger(page).first(), que leía el trigger
+      // de CUALQUIER compuesto de la revisión — falso rojo si había otro
+      // compuesto antes en la tabla.) El fixture garantiza >=2 recetas → el
+      // trigger es un <button> con dropdown.
+      const fixtureRow = page.locator('tr', { hasText: fixture.designation }).first();
+      const pickedTrigger = fixtureRow.getByTestId('recipe-selector-trigger').first();
+      await expect(pickedTrigger, 'El trigger del compuesto del fixture debería estar visible.')
+        .toBeVisible({ timeout: 10_000 });
 
       const beforeRaw = (await pickedTrigger.textContent())?.trim() ?? '';
       const beforeClean = cleanRecipeName(beforeRaw);
@@ -190,9 +188,9 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
       await waitPost;
       await page.waitForTimeout(800);
 
-      // Optimistic UI: el trigger debe reflejar el cambio de inmediato.
+      // Optimistic UI: el trigger del fixture debe reflejar el cambio de inmediato.
       await expect(async () => {
-        const now = (await recipeSelectorTrigger(page).first().textContent())?.trim() ?? '';
+        const now = (await pickedTrigger.textContent())?.trim() ?? '';
         expect(cleanRecipeName(now).toLowerCase()).toBe(newClean.toLowerCase());
       }).toPass({ timeout: 5_000 });
 
@@ -208,7 +206,10 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
       // Refrescar y verificar persistencia (lee de DB, no del optimistic).
       await page.reload({ waitUntil: 'domcontentloaded' });
       await expandAllSubcategories(page);
-      const afterRaw = (await recipeSelectorTrigger(page).first().textContent())?.trim() ?? '';
+      const afterTrigger = page.locator('tr', { hasText: fixture.designation }).first()
+        .getByTestId('recipe-selector-trigger').first();
+      await expect(afterTrigger).toBeVisible({ timeout: 10_000 });
+      const afterRaw = (await afterTrigger.textContent())?.trim() ?? '';
       const afterClean = cleanRecipeName(afterRaw);
       expect(afterClean.toLowerCase()).toBe(newClean.toLowerCase());
       expect(afterClean.toLowerCase()).not.toBe(beforeClean.toLowerCase());
