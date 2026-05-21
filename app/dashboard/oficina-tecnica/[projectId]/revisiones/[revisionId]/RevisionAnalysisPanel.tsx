@@ -22,16 +22,33 @@ import { createPriceReviewRequest } from './actions';
 import type { ManualItemRow, CatalogData, ComponentResolved } from './SubcategoryComputeSection';
 import { CompositeIconTooltip } from './CompositeTooltip';
 
-// Fase 2.D.3 — madurez derivada de un compuesto a partir de sus componentes
-// resueltos. Un compuesto NUNCA es 'manual_ot' (sus precios los pone Compras).
-//   · 'oficial'    si todos los componentes están en oficial.
-//   · 'sin_precio' si algún componente falta / sin precio.
-//   · 'proyectado' si hay precio pero algún componente no es oficial.
+// Fase 2.D.4 — madurez derivada de un compuesto a partir de sus componentes
+// resueltos. El estado del compuesto es el PEOR estado entre sus componentes,
+// con la jerarquía oficial > manual_ot > proyectado > sugerido > sin_precio.
+// Así coincide con lo que _compute_recipe_impl (mig 035) usó para el precio:
+// si el cálculo de la receta cayó a manual_ot como fallback (no había oficial
+// vigente del componente), el compuesto se muestra 'manual_ot' — no se fuerza
+// a sin_precio. price_state de componente 'manual' (mig 035) ≙ 'manual_ot'.
+const COMPONENT_STATE_TO_MATURITY: Record<ComponentResolved['price_state'], PriceMaturity> = {
+  oficial:    'oficial',
+  manual:     'manual_ot',
+  proyectado: 'proyectado',
+  sugerido:   'sugerido',
+  sin_precio: 'sin_precio',
+};
+// Rank: mayor = peor (menos confiable). Define qué componente "gana" como
+// estado del compuesto.
+const MATURITY_RANK: Record<PriceMaturity, number> = {
+  oficial: 0, manual_ot: 1, proyectado: 2, sugerido: 3, sin_precio: 4,
+};
 function deriveCompositeMaturity(components: ComponentResolved[]): PriceMaturity {
   if (components.length === 0) return 'sin_precio';
-  if (components.some((c) => c.missing || c.price_state === 'sin_precio')) return 'sin_precio';
-  if (components.every((c) => c.price_state === 'oficial')) return 'oficial';
-  return 'proyectado';
+  let worst: PriceMaturity = 'oficial';
+  for (const c of components) {
+    const m = c.missing ? 'sin_precio' : COMPONENT_STATE_TO_MATURITY[c.price_state];
+    if (MATURITY_RANK[m] > MATURITY_RANK[worst]) worst = m;
+  }
+  return worst;
 }
 
 // ── Tipos locales ───────────────────────────────────────────────────────────────
