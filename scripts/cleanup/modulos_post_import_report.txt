@@ -1,0 +1,57 @@
+==============================================================================
+REPORTE POST-IMPORT — categoría Módulos
+==============================================================================
+
+Items por familia (total / compuestos):
+  · Componentes de Módulos        16  (compuestos: 0)
+  · Llaves                        12  (compuestos: 12)
+  · Señales Débiles               13  (compuestos: 13)
+  · Sistema Contra Incendio        4  (compuestos: 0)
+  · Tomacorrientes                 9  (compuestos: 3)
+  TOTAL: 54  (esperado 54)
+
+Compuestos (28) — #componentes · estado · total · is_ready:
+  · Llave Combinación                        comp=5 state=listo     total=$    2,342.68 ready=True
+  · Llave Combinación + Llave Doble          comp=5 state=listo     total=$    4,217.70 ready=True
+  · Llave Combinación + Llave Simple         comp=6 state=listo     total=$    3,280.19 ready=True
+  · Llave Combinación Doble                  comp=5 state=listo     total=$    3,500.31 ready=True
+  · Llave Combinación Doble + Llave Simple   comp=5 state=listo     total=$    4,437.82 ready=True
+  · Llave Combinación Triple                 comp=4 state=listo     total=$    4,657.95 ready=True
+  · Llave Doble                              comp=5 state=listo     total=$    3,060.07 ready=True
+  · Llave Doble + Toma 10A                   comp=5 state=listo     total=$    4,040.20 ready=True
+  · Llave Simple                             comp=5 state=listo     total=$    2,122.56 ready=True
+  · Llave Simple + Toma 10A                  comp=6 state=listo     total=$    3,102.69 ready=True
+  · Llave Triple                             comp=4 state=listo     total=$    3,997.58 ready=True
+  · RJ45 Cat 5e                              comp=4 state=pendiente total=$   12,222.21 ready=False
+  · RJ45 Cat 6                               comp=4 state=pendiente total=$   16,346.96 ready=False
+  · TEL                                      comp=4 state=pendiente total=$      295.56 ready=False
+  · TEL + RJ45 Cat 6                         comp=6 state=pendiente total=$   17,047.47 ready=False
+  · Timbre Pulsador                          comp=4 state=pendiente total=$    1,300.27 ready=False
+  · Toma Doble 10A                           comp=4 state=listo     total=$    3,672.08 ready=True
+  · Toma Simple 10A                          comp=5 state=listo     total=$    2,165.18 ready=True
+  · Toma Uso Especial 20A                    comp=5 state=listo     total=$    2,582.73 ready=True
+  · TV                                       comp=4 state=pendiente total=$    3,434.84 ready=False
+  · TV + RJ45 Cat 6                          comp=6 state=listo     total=$   20,186.75 ready=True
+  · TV + RJ45 Cat 6 + TEL                    comp=6 state=pendiente total=$   20,092.26 ready=False
+  · TV + RJ45 Cat 6 + USB                    comp=6 state=pendiente total=$   20,092.26 ready=False
+  · TV + TEL                                 comp=6 state=pendiente total=$    4,135.34 ready=False
+  · TV + USB                                 comp=6 state=pendiente total=$    4,135.34 ready=False
+  · USB                                      comp=4 state=pendiente total=$      295.56 ready=False
+  · USB + RJ45 Cat 6                         comp=6 state=pendiente total=$   17,047.47 ready=False
+  · USB + TEL                                comp=6 state=pendiente total=$      996.07 ready=False
+
+  Resumen estado: {'oficial/listo': 15, 'sin_precio': 13}
+
+supplier_prices por proveedor (items de Módulos):
+  · Feyro: 5
+  · Starligh: 4
+  · Teclastar: 13
+
+Simples SIN precio (4):
+  · Mod. Tapa Embellecedora 5×5
+  · Mod. TEL RJ11
+  · Mod. USB 5V
+  · Toma Trifásico 3F+N+T
+
+Prerequisito Cajas:
+  · 'Caja Embutir 5×5' status=sin_precio
