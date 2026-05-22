@@ -117,7 +117,7 @@ type PriceStatus = 'sin_precio' | 'actualizado' | 'a_revisar' | 'vencido' | 'man
 
 const STATUS_LABEL: Record<PriceStatus, string> = {
   sin_precio: 'Sin precio', actualizado: 'Actualizado',
-  a_revisar: 'A revisar', vencido: 'Vencido',
+  a_revisar: 'A revisar', vencido: 'Proyectado', // B5 (2.E): label visual; lógica de estado sin cambios
   // Etiqueta corta para cuando solo hay precio manual de OT (no validado).
   // OT puede usarlo para avanzar; queda explícito que no es oficial.
   manual_ot: 'Manual OT',
