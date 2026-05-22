@@ -245,6 +245,18 @@ export async function addSupplierPrice(formData: FormData) {
   const catalog_item_id = (formData.get('catalog_item_id') as string)?.trim();
   if (!catalog_item_id) return { error: 'Ítem requerido' };
 
+  // Fase 2.E (B7) — un compuesto NUNCA recibe un precio simple. Su precio sale
+  // de la receta (componentes). Guard defensivo además del bloqueo de UI.
+  const { data: ciKind } = await supabase
+    .from('catalog_items')
+    .select('kind')
+    .eq('id', catalog_item_id)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (ciKind?.kind === 'composite') {
+    return { error: 'Un compuesto no recibe precio simple; cargá los precios de sus componentes desde "Ver/Editar composiciones".' };
+  }
+
   const unit_price_raw = parseFloat(formData.get('unit_price') as string);
   if (isNaN(unit_price_raw) || unit_price_raw < 0) return { error: 'Precio inválido' };
 
@@ -842,4 +854,77 @@ export async function promoteManualItemToVarios(args: PromoteArgs) {
   revalidatePath(REVALIDATE);
   revalidatePath('/dashboard/catalogo');
   return { success: true, catalogItemId: newItem.id };
+}
+
+// ── duplicateRecipeForPricing (Fase 2.E — B8, modo Compras) ─────────────────
+// Compras duplica una composición existente con estructura IDÉNTICA (mismos
+// componentes y cantidades) para cargarle precios/marcas de otra marca. La
+// estructura es readonly desde este contexto: Compras NO agrega/quita
+// componentes ni cambia cantidades (sólo copia). La receta nueva nace
+// 'pendiente' (visible/usable para OT, sin flujo de aprobación) y NO default,
+// para que OT la encuentre como composición alternativa al computar.
+export async function duplicateRecipeForPricing(sourceRecipeId: string, newName: string) {
+  const { supabase, user, orgId } = await getCtx();
+  if (!user) return { error: 'No autenticado' };
+  if (!orgId) return { error: 'Sin organización' };
+
+  const trimmed = (newName ?? '').trim();
+  if (!trimmed) return { error: 'Nombre obligatorio' };
+
+  const { data: source } = await supabase
+    .from('catalog_item_recipes')
+    .select('id, composite_item_id')
+    .eq('id', sourceRecipeId)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (!source) return { error: 'Composición origen no encontrada' };
+
+  const { data: newRec, error: e1 } = await supabase
+    .from('catalog_item_recipes')
+    .insert({
+      organization_id: orgId,
+      composite_item_id: source.composite_item_id,
+      name: trimmed,
+      state: 'pendiente',
+      is_default: false,
+    })
+    .select('id')
+    .single();
+  if (e1 || !newRec) {
+    return { error: e1?.code === '23505' ? 'Ya existe una composición con ese nombre' : (e1?.message ?? 'No se pudo crear la composición') };
+  }
+
+  const { data: srcComps } = await supabase
+    .from('catalog_item_components')
+    .select('component_item_id, quantity, brand_text, brand_locked, supplier_locked, supplier_id, notes, display_order')
+    .eq('recipe_id', sourceRecipeId)
+    .eq('organization_id', orgId)
+    .order('display_order');
+
+  if (srcComps && srcComps.length > 0) {
+    const rows = srcComps.map((c) => ({
+      organization_id: orgId,
+      recipe_id: newRec.id,
+      component_item_id: c.component_item_id,
+      quantity: c.quantity,
+      brand_text: c.brand_text,
+      brand_locked: c.brand_locked,
+      supplier_locked: c.supplier_locked,
+      supplier_id: c.supplier_id,
+      notes: c.notes,
+      display_order: c.display_order,
+    }));
+    const { error: e2 } = await supabase.from('catalog_item_components').insert(rows);
+    if (e2) {
+      await supabase.from('catalog_item_recipes').delete().eq('id', newRec.id).eq('organization_id', orgId);
+      return { error: `No se pudieron copiar los componentes: ${e2.message}` };
+    }
+  }
+
+  await supabase.rpc('recompute_recipe_state', { p_recipe_id: newRec.id });
+
+  revalidatePath(REVALIDATE);
+  revalidatePath(REVALIDATE_OT_LAYOUT);
+  revalidatePath(`/dashboard/oficina-tecnica/recetas/${source.composite_item_id}`);
+  return { success: true, recipeId: newRec.id };
 }

@@ -117,7 +117,7 @@ type PriceStatus = 'sin_precio' | 'actualizado' | 'a_revisar' | 'vencido' | 'man
 
 const STATUS_LABEL: Record<PriceStatus, string> = {
   sin_precio: 'Sin precio', actualizado: 'Actualizado',
-  a_revisar: 'A revisar', vencido: 'Vencido',
+  a_revisar: 'A revisar', vencido: 'Proyectado', // B5 (2.E): label visual; lógica de estado sin cambios
   // Etiqueta corta para cuando solo hay precio manual de OT (no validado).
   // OT puede usarlo para avanzar; queda explícito que no es oficial.
   manual_ot: 'Manual OT',
@@ -928,8 +928,11 @@ export default function SubcategoryComputeSection({
     if (item.kind === 'composite') {
       const recipes = catalogData?.recipesByComposite?.[item.id] ?? [];
       const defaultRecipe = recipes.find((r) => r.is_default) ?? recipes[0] ?? null;
-      setRowBrand('');
-      setRowPrice('');             // precio se renderiza desde compute, input deshabilitado
+      // Fase 2.E (B6) — precarga: marca = nombre de la receta default; precio =
+      // total computado de la receta (readonly, deriva de los componentes).
+      const total = defaultRecipe ? (catalogData?.recipePricesById?.[defaultRecipe.id]?.total ?? null) : null;
+      setRowBrand(defaultRecipe?.name ?? '');
+      setRowPrice(total != null ? String(Math.round(total)) : '');
       setRowQty('1');
       setRowSupplierPriceId(null);
       setRowLastOfficialPickId(null);
@@ -975,6 +978,17 @@ export default function SubcategoryComputeSection({
     // bp puede ser un manual_ot — NO es oficial pick, queda null.
     setRowSupplierPriceId(null);
     setRowLastOfficialPickId(null);
+  }
+
+  // Fase 2.E (B6) — cambiar la receta del compuesto en la fila de carga (antes
+  // de "Agregar"): actualiza pin + marca (nombre receta) + precio (total) en vivo.
+  function handleRowRecipeChange(recipeId: string) {
+    setRowRecipeId(recipeId);
+    const recipes = catalogData?.recipesByComposite?.[rowItemId] ?? [];
+    const rec = recipes.find((r) => r.id === recipeId) ?? null;
+    setRowBrand(rec?.name ?? '');
+    const total = catalogData?.recipePricesById?.[recipeId]?.total ?? null;
+    setRowPrice(total != null ? String(Math.round(total)) : '');
   }
 
   function resetRow() {
@@ -1793,43 +1807,83 @@ export default function SubcategoryComputeSection({
                       />
                     </td>
 
-                    {/* Marca — V2.3: filtrada al formato/unidad seleccionada. */}
+                    {/* Marca — V2.3: filtrada al formato/unidad. Fase 2.E (B6):
+                        para compuestos, selector de composición (= "marca") con
+                        las recetas publicadas; al cambiar, precio/marca en vivo. */}
                     <td className="px-2 py-1.5">
-                      <BrandSelectorInline
-                        value={rowBrand}
-                        onManualChange={(v) => {
-                          setRowBrand(v);
-                          // V1.2.4 — tipeo manual rompe el pin oficial.
-                          if (rowSupplierPriceId) setRowSupplierPriceId(null);
-                        }}
-                        options={rowBrandOptionsForUnit}
-                        onPickOption={(o) => {
-                          setRowBrand(o.brand ?? '');
-                          // V2.5 — precio según la unidad de la fila: si rowUnit
-                          // coincide con el pack del oficial, usar net_price_ars
-                          // (precio del pack); si está en base, per_base_ars.
-                          setRowPrice(String(Math.round(priceForRowUnit(o, rowUnit, rowBaseUnitSymbol))));
-                          setRowSupplierPriceId(o.id);
-                          setRowLastOfficialPickId(o.id);
-                        }}
-                      />
+                      {rowSelItem?.kind === 'composite' ? (
+                        (() => {
+                          const recs = catalogData?.recipesByComposite?.[rowItemId] ?? [];
+                          if (recs.length > 1) {
+                            return (
+                              <select
+                                value={rowRecipeId ?? ''}
+                                onChange={(e) => handleRowRecipeChange(e.target.value)}
+                                className={SEL_S}
+                                data-testid="row-recipe-selector"
+                              >
+                                {recs.map((r) => (
+                                  <option key={r.id} value={r.id}>{r.name}{r.is_default ? ' (default)' : ''}</option>
+                                ))}
+                              </select>
+                            );
+                          }
+                          return (
+                            <span className="inline-flex items-center gap-1 text-xs text-gray-600">
+                              <Stack2Icon className="w-3 h-3 text-blue-600 shrink-0" />
+                              {rowBrand || '—'}
+                            </span>
+                          );
+                        })()
+                      ) : (
+                        <BrandSelectorInline
+                          value={rowBrand}
+                          onManualChange={(v) => {
+                            setRowBrand(v);
+                            // V1.2.4 — tipeo manual rompe el pin oficial.
+                            if (rowSupplierPriceId) setRowSupplierPriceId(null);
+                          }}
+                          options={rowBrandOptionsForUnit}
+                          onPickOption={(o) => {
+                            setRowBrand(o.brand ?? '');
+                            // V2.5 — precio según la unidad de la fila: si rowUnit
+                            // coincide con el pack del oficial, usar net_price_ars
+                            // (precio del pack); si está en base, per_base_ars.
+                            setRowPrice(String(Math.round(priceForRowUnit(o, rowUnit, rowBaseUnitSymbol))));
+                            setRowSupplierPriceId(o.id);
+                            setRowLastOfficialPickId(o.id);
+                          }}
+                        />
+                      )}
                     </td>
 
-                    {/* Precio unit. — auto-completado desde catálogo, editable */}
+                    {/* Precio unit. — simple: auto-completado editable.
+                        Fase 2.E (B6): compuesto: total de la receta, readonly. */}
                     <td className="px-2 py-1.5 text-right">
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={rowPrice}
-                        onChange={(e) => {
-                          setRowPrice(e.target.value);
-                          // V1.2.4 — tipeo manual de precio rompe el pin oficial.
-                          if (rowSupplierPriceId) setRowSupplierPriceId(null);
-                        }}
-                        placeholder="0.00"
-                        className="w-28 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400"
-                      />
-                      {rowSelItem && rowStatus !== 'actualizado' && (
+                      {rowSelItem?.kind === 'composite' ? (
+                        <input
+                          type="text"
+                          value={rowPrice}
+                          readOnly
+                          title="Precio derivado de la composición (se calcula desde los componentes)"
+                          className="w-28 rounded border border-gray-200 bg-gray-100 px-2 py-1 text-xs text-right text-gray-600 cursor-not-allowed"
+                          data-testid="row-composite-price"
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={rowPrice}
+                          onChange={(e) => {
+                            setRowPrice(e.target.value);
+                            // V1.2.4 — tipeo manual de precio rompe el pin oficial.
+                            if (rowSupplierPriceId) setRowSupplierPriceId(null);
+                          }}
+                          placeholder="0.00"
+                          className="w-28 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400"
+                        />
+                      )}
+                      {rowSelItem && rowSelItem.kind !== 'composite' && rowStatus !== 'actualizado' && (
                         <div className={`text-[9px] mt-0.5 ${
                           rowStatus === 'sin_precio' ? 'text-gray-400' : 'text-amber-600'
                         }`}>

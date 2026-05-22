@@ -460,10 +460,12 @@ export default async function RevisionComputePage({
     if (it.recipe_id) pinnedRecipeIds.add(it.recipe_id);
     if (it.catalog_item_id) referencedComposites.add(it.catalog_item_id);
   }
+  // Fase 2.E (B6) — precomputar TODAS las recetas publicadas (no sólo las de
+  // compuestos ya referenciados) para que la fila de carga del cómputo precargue
+  // precio + marca (nombre de receta) de cualquier compuesto del combobox,
+  // incluso uno todavía no agregado, y el cambio de receta sea en vivo.
   for (const r of (recipesRaw as RecipeLiteRaw[] | null) ?? []) {
-    if (referencedComposites.has(r.composite_item_id)) {
-      pinnedRecipeIds.add(r.id);
-    }
+    pinnedRecipeIds.add(r.id);
   }
   type RecipePriceRow = {
     total: number | string;
