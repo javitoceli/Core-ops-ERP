@@ -1,0 +1,45 @@
+================================================================================
+DIAGNÓSTICO PRE-LIMPIEZA categoría Módulos — 2026-05-21T21:02:39
+================================================================================
+
+Categorías candidatas a "Módulos": [('881a757d-77af-4a3b-88cd-641c04cc4e97', 'Módulos')]
+
+Familias en Módulos (1):
+  · 'Varios Módulos' kind=varios items=6
+
+catalog_items en Módulos: 6 (composite=2, simple=4)
+
+Ligados a Módulos:
+  · catalog_item_recipes:    5
+  · catalog_item_components: 25
+  · catalog_recipe_snapshots:1
+  · supplier_prices:         9
+
+budget_items que apuntan a items de Módulos: 1
+  · status='borrador': 1
+
+price_request_items ligados a budget_items de Módulos: 0
+price_review_requests de composición sobre recetas de Módulos: 3
+
+✅ Ningún budget_item de Módulos en revisión bloqueada (todo borrador/testing).
+
+================================================================================
+PREREQUISITO — cajas referenciadas por las recetas (Caja 5×5 / Caja 5×10)
+================================================================================
+  Items en Cajas que matchean 5x5 / 5x10 (2):
+    · 'Caja Aluminio 5×10'
+    · 'Caja Embutir 5×10'
+    match exacto 'Caja 5×5': NO
+    match exacto 'Caja 5x5': NO
+    match exacto 'Caja 5×10': NO
+    match exacto 'Caja 5x10': NO
+
+================================================================================
+SUPPLIERS / MARCAS
+================================================================================
+  supplier ~'TeclaStar': ['Teclastar']
+  supplier ~'Feyro': ['Feyro']
+  supplier ~'Starligh': —
+  supplier ~'Tecnova': —
+  supplier ~'Exultt': —
+  supplier ~'Kalop': —
