@@ -1,0 +1,9 @@
+CLEANUP E2E SPAM — 2026-05-22T00:07:09
+  price_request_items: 10
+  price_review_requests: 4
+  catalog_recipe_snapshots: 4
+  budget_items: 5
+  catalog_item_components: 100
+  catalog_item_recipes: 78
+  supplier_prices: 14
+  catalog_items: 340
