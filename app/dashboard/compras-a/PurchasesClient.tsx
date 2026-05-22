@@ -15,6 +15,7 @@ import {
   deactivatePrice,
   cancelPriceRequest,
   cancelPriceRequestItem,
+  duplicateRecipeForPricing,
 } from './actions';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -26,6 +27,7 @@ type Unit     = { id: string; symbol: string };
 type Item     = {
   id: string; designation: string; category_id: string;
   family_id: string | null; unit_id: string | null; cost_type: CostType;
+  kind: 'simple' | 'composite';   // Fase 2.E (B4/B7)
 };
 type Supplier = { id: string; name: string; contact: string | null; active: boolean };
 type Price    = {
@@ -91,7 +93,9 @@ const COST_LABEL: Record<CostType, string> = {
 };
 const STATUS_LABEL: Record<PriceStatus, string> = {
   sin_precio: 'Sin precio', actualizado: 'Actualizado',
-  a_revisar: 'A revisar', vencido: 'Vencido',
+  // B5 (2.E): la etiqueta visible de 'vencido' pasa a "Proyectado" (solo UI;
+  // la lógica de cómo/cuándo se calcula el estado no cambia).
+  a_revisar: 'A revisar', vencido: 'Proyectado',
 };
 const STATUS_STYLE: Record<PriceStatus, string> = {
   sin_precio:  'text-gray-500 bg-gray-100 border-gray-200',
@@ -99,6 +103,21 @@ const STATUS_STYLE: Record<PriceStatus, string> = {
   a_revisar:   'text-amber-700 bg-amber-50 border-amber-200',
   vencido:     'text-red-700 bg-red-50 border-red-200',
 };
+// Fase 2.E (B7) — madurez de un compuesto (derivada de su receta default).
+const MAT_LABEL: Record<string, string> = {
+  oficial: 'Oficial', manual_ot: 'Manual OT', proyectado: 'Proyectado',
+  sugerido: 'Sugerido', sin_precio: 'Sin precio',
+};
+const MAT_STYLE: Record<string, string> = {
+  oficial:    'text-emerald-700 bg-emerald-50 border-emerald-200',
+  manual_ot:  'text-amber-700 bg-amber-50 border-amber-200',
+  proyectado: 'text-blue-700 bg-blue-50 border-blue-200',
+  sugerido:   'text-violet-700 bg-violet-50 border-violet-200',
+  sin_precio: 'text-gray-500 bg-gray-100 border-gray-200',
+};
+function fmtArsInt(n: number): string {
+  return '$ ' + Math.round(n).toLocaleString('es-AR');
+}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function calcStatus(prices: Price[]): PriceStatus {
@@ -199,11 +218,24 @@ export type CompositeTreeNode = {
   isOfficial?: boolean;       // hoja simple
   recipeId?: string | null;   // compuesto anidado
   children?: CompositeTreeNode[];
+  // Fase 2.E (B7) — para la cascada editable de catálogo (hoja simple):
+  unitId?: string | null;
+  brandLocked?: boolean;      // OT fijó la marca → Compras carga ESA marca, no la cambia
+  brandText?: string | null;  // marca fijada por OT
 };
 export type CompositeTree = {
   budgetItemId: string;
   recipeId: string;
   designation: string;
+  nodes: CompositeTreeNode[];
+};
+// Fase 2.E (B7) — info de un compuesto del catálogo (receta default + total +
+// madurez derivada + árbol) para mostrarlo readonly en la lista de Compras A.
+export type CompositeInfo = {
+  recipeId: string | null;
+  recipeName: string | null;
+  total: number;
+  maturity: 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido' | 'sin_precio';
   nodes: CompositeTreeNode[];
 };
 
@@ -212,7 +244,7 @@ export default function PurchasesClient({
   categories, subcategories, subfamilies, families,
   units, items, suppliers, prices,
   requests, requestItems, projects, revisions, recipes,
-  compositeTrees,
+  compositeTrees, compositeInfoByItemId,
   usdRateInfo,
 }: {
   categories: Cat[];
@@ -231,6 +263,8 @@ export default function PurchasesClient({
   // Fase 2.D.3 — árboles recursivos de los compuestos referenciados por
   // request_items de componentes (render jerárquico en el globo de revisión).
   compositeTrees: CompositeTree[];
+  // Fase 2.E (B7) — info readonly de cada compuesto del catálogo (por catalog_item_id).
+  compositeInfoByItemId: Record<string, CompositeInfo>;
   usdRateInfo: UsdRateInfo;
 }) {
   const [selectedCatId, setSelectedCatId] = useState('');
@@ -239,6 +273,8 @@ export default function PurchasesClient({
   const [showSuppliers, setShowSuppliers] = useState(false);
   const [showRequests,  setShowRequests]  = useState(false);
   const [showCompositions, setShowCompositions] = useState(false);
+  // Fase 2.E (B8) — filtro "Compuestos" del buscador (lista todos los compuestos vivos).
+  const [showCompositeFilter, setShowCompositeFilter] = useState(false);
   const [priceViewId,   setPriceViewId]   = useState<string | null>(null);
   const [priceFormId,   setPriceFormId]   = useState<string | null>(null);
   const [showQuickAdd,  setShowQuickAdd]  = useState(false);
@@ -439,9 +475,27 @@ export default function PurchasesClient({
           />
           <button
             onClick={() => {
+              setShowCompositeFilter((p) => !p);
+              setShowRequests(false);
+              setShowSuppliers(false);
+              setShowCompositions(false);
+            }}
+            className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${
+              showCompositeFilter
+                ? 'bg-blue-600 text-white border-blue-600'
+                : 'border-gray-300 text-gray-600 hover:bg-gray-50'
+            }`}
+            data-testid="filtro-compuestos"
+          >
+            <Stack2Icon className="w-3.5 h-3.5" />
+            Compuestos
+          </button>
+          <button
+            onClick={() => {
               setShowRequests((p) => !p);
               setShowSuppliers(false);
               setShowCompositions(false);
+              setShowCompositeFilter(false);
             }}
             className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-colors ${
               showRequests
@@ -458,6 +512,7 @@ export default function PurchasesClient({
               setShowCompositions((p) => !p);
               setShowRequests(false);
               setShowSuppliers(false);
+              setShowCompositeFilter(false);
             }}
             className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${
               showCompositions
@@ -475,6 +530,7 @@ export default function PurchasesClient({
               setShowSuppliers((p) => !p);
               setShowRequests(false);
               setShowCompositions(false);
+              setShowCompositeFilter(false);
             }}
             className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-colors ${
               showSuppliers
@@ -488,7 +544,21 @@ export default function PurchasesClient({
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto bg-gray-50">
-          {showCompositions ? (
+          {showCompositeFilter ? (
+            <CompositesFilterSection
+              items={items}
+              compositeInfoByItemId={compositeInfoByItemId}
+              catMap={catMap}
+              famMap={famMap}
+              unitMap={unitMap}
+              pricesByItem={pricesByItem}
+              suppliers={suppliers}
+              units={units}
+              usdRateInfo={usdRateInfo}
+              priceViewId={priceViewId}
+              toggleView={toggleView}
+            />
+          ) : showCompositions ? (
             <CompositionsSection
               requests={compositionRequests}
               requestItems={requestItems}
@@ -529,6 +599,7 @@ export default function PurchasesClient({
               toggleForm={toggleForm}
               suppliers={suppliers}
               usdRateInfo={usdRateInfo}
+              compositeInfoByItemId={compositeInfoByItemId}
             />
           ) : selectedFamId ? (
             <ItemsSection
@@ -547,6 +618,7 @@ export default function PurchasesClient({
               units={units}
               suppliers={suppliers}
               usdRateInfo={usdRateInfo}
+              compositeInfoByItemId={compositeInfoByItemId}
             />
           ) : (
             <EmptySection categories={categories} />
@@ -695,7 +767,7 @@ function SuppliersSection({ suppliers }: { suppliers: Supplier[] }) {
 function SearchSection({
   results, catMap, famMap, unitMap, units, supMap,
   pricesByItem, priceViewId, priceFormId, toggleView, toggleForm, suppliers,
-  usdRateInfo,
+  usdRateInfo, compositeInfoByItemId,
 }: {
   results: Item[];
   catMap: Record<string, string>;
@@ -711,6 +783,7 @@ function SearchSection({
   toggleForm: (id: string) => void;
   suppliers: Supplier[];
   usdRateInfo: UsdRateInfo;
+  compositeInfoByItemId: Record<string, CompositeInfo>;
 }) {
   if (results.length === 0) {
     return (
@@ -741,6 +814,19 @@ function SearchSection({
           </thead>
           <tbody className="divide-y divide-gray-100">
             {results.map((item) => {
+              // Fase 2.E (B4/B7) — compuesto: fila readonly + cascada, sin "+ Proveedor".
+              if (item.kind === 'composite') {
+                return (
+                  <CompositeListRow
+                    key={item.id} item={item}
+                    info={compositeInfoByItemId[item.id] ?? EMPTY_COMPOSITE_INFO}
+                    catMap={catMap} famMap={famMap} unitMap={unitMap}
+                    pricesByItem={pricesByItem} suppliers={suppliers} units={units}
+                    usdRateInfo={usdRateInfo}
+                    expanded={priceViewId === item.id} onToggle={() => toggleView(item.id)}
+                  />
+                );
+              }
               const itemPrices = pricesByItem[item.id] ?? [];
               const status     = calcStatus(itemPrices);
               const best       = pickBestForRow(itemPrices, item.unit_id ?? null);
@@ -843,6 +929,7 @@ function ItemsSection({
   items, catId, famId, unitMap, supMap, pricesByItem,
   priceViewId, priceFormId, toggleView, toggleForm,
   showQuickAdd, setShowQuickAdd, units, suppliers, usdRateInfo,
+  compositeInfoByItemId,
 }: {
   items: Item[];
   catId: string;
@@ -859,6 +946,7 @@ function ItemsSection({
   units: Unit[];
   suppliers: Supplier[];
   usdRateInfo: UsdRateInfo;
+  compositeInfoByItemId: Record<string, CompositeInfo>;
 }) {
   return (
     <div className="p-4 space-y-3">
@@ -912,6 +1000,51 @@ function ItemsSection({
             </thead>
             <tbody className="divide-y divide-gray-100">
               {items.map((item) => {
+                // Fase 2.E (B4/B7) — compuesto: readonly + cascada, sin "+ Proveedor".
+                if (item.kind === 'composite') {
+                  const info = compositeInfoByItemId[item.id] ?? EMPTY_COMPOSITE_INFO;
+                  const expanded = priceViewId === item.id;
+                  return (
+                    <Fragment key={item.id}>
+                      <tr className="hover:bg-gray-50/40" data-testid="composite-catalog-row">
+                        <td className="px-3 py-2 text-gray-900">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Stack2Icon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                            {item.designation}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 font-mono text-gray-500 whitespace-nowrap">
+                          {item.unit_id ? (unitMap[item.unit_id] ?? '—') : '—'}
+                        </td>
+                        <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{COST_LABEL[item.cost_type]}</td>
+                        <td className="px-3 py-2">
+                          <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${MAT_STYLE[info.maturity]}`}>
+                            {MAT_LABEL[info.maturity]}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{info.recipeName ?? '—'}</td>
+                        <td className="px-3 py-2 font-mono font-medium text-gray-900 whitespace-nowrap">{fmtArsInt(info.total)}</td>
+                        <td className="px-3 py-2 text-gray-400 whitespace-nowrap">Compuesto</td>
+                        <td className="px-3 py-2 text-gray-300">—</td>
+                        <td className="px-3 py-2 whitespace-nowrap text-right">
+                          <button onClick={() => toggleView(item.id)} className={BTN_S} data-testid="ver-editar-composiciones">
+                            {expanded ? 'Cerrar' : 'Ver/Editar composiciones'}
+                          </button>
+                        </td>
+                      </tr>
+                      {expanded && (
+                        <tr>
+                          <td colSpan={9} className="px-4 py-3 bg-blue-50/20 border-b border-blue-100">
+                            <CompositeCascade
+                              info={info} pricesByItem={pricesByItem} suppliers={suppliers}
+                              units={units} unitMap={unitMap} usdRateInfo={usdRateInfo}
+                            />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                }
                 const itemPrices = pricesByItem[item.id] ?? [];
                 const status     = calcStatus(itemPrices);
                 const best       = pickBestForRow(itemPrices, item.unit_id ?? null);
@@ -1009,6 +1142,311 @@ function ItemsSection({
           </table>
         </div>
       )}
+    </div>
+  );
+}
+
+// ── CompositeCascade (Fase 2.E — B7) ──────────────────────────────────────────
+// Cascada inline de un compuesto en el catálogo de Compras A. Estructura
+// readonly (la define OT): Compras ve componentes + anidados a todos los niveles
+// y carga/actualiza precio y marca de cada hoja simple (recalcula la receta por
+// triggers). Puede duplicar la composición (otra marca) — estructura idéntica,
+// readonly. No agrega/quita componentes ni cambia cantidades.
+function CascadeNode({
+  node, depth, pricesByItem, suppliers, units, unitMap, usdRateInfo,
+}: {
+  node: CompositeTreeNode;
+  depth: number;
+  pricesByItem: Record<string, Price[]>;
+  suppliers: Supplier[];
+  units: Unit[];
+  unitMap: Record<string, string>;
+  usdRateInfo: UsdRateInfo;
+}) {
+  const [open, setOpen] = useState(false);
+  const pad = { paddingLeft: depth * 18 + 4 };
+
+  if (node.kind === 'composite') {
+    return (
+      <div data-testid="cascade-composite">
+        <div style={pad} className="flex items-center gap-1.5 py-1 text-[11px] border-b border-gray-50">
+          <Stack2Icon className="w-3 h-3 text-blue-500 shrink-0" />
+          <span className="text-gray-700">{node.quantity}× {node.designation}</span>
+          <span className="text-[9px] text-gray-400">· anidado</span>
+        </div>
+        {(node.children ?? []).map((ch) => (
+          <CascadeNode
+            key={ch.catalogItemId} node={ch} depth={depth + 1}
+            pricesByItem={pricesByItem} suppliers={suppliers} units={units}
+            unitMap={unitMap} usdRateInfo={usdRateInfo}
+          />
+        ))}
+      </div>
+    );
+  }
+
+  const itemPrices = pricesByItem[node.catalogItemId] ?? [];
+  const best = pickBestForRow(itemPrices, node.unitId ?? null);
+  return (
+    <div data-testid="cascade-leaf">
+      <div style={pad} className="flex items-center gap-2 py-1 text-[11px] border-b border-gray-50">
+        <span className="flex-1 min-w-0 text-gray-700 truncate">
+          {node.quantity}× {node.designation}
+          {node.brandLocked && node.brandText && (
+            <span className="ml-1 text-[9px] text-violet-700">· marca fijada: {node.brandText}</span>
+          )}
+        </span>
+        <span className={`text-[9px] border rounded px-1 py-0.5 shrink-0 ${
+          node.isOfficial
+            ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+            : 'text-amber-700 bg-amber-50 border-amber-200'
+        }`}>
+          {node.isOfficial ? 'Oficial' : 'Sin oficial'}
+        </span>
+        <span className="font-mono text-gray-600 shrink-0">{best ? fmtBestPrice(best) : '—'}</span>
+        <button onClick={() => setOpen((o) => !o)} className={BTN_S}>
+          {open ? 'Cerrar' : (node.isOfficial ? 'Actualizar precio' : 'Cargar precio')}
+        </button>
+      </div>
+      {open && (
+        <div style={{ paddingLeft: depth * 18 + 4 }} className="pb-2 pt-1">
+          <div className="rounded border border-amber-100 bg-amber-50/20 p-2">
+            <PriceAddForm
+              itemId={node.catalogItemId}
+              suppliers={suppliers}
+              usdRateInfo={usdRateInfo}
+              itemUnitSymbol={node.unitId ? (unitMap[node.unitId] ?? null) : null}
+              units={units}
+              lockedBrand={node.brandLocked ? (node.brandText ?? undefined) : undefined}
+              onDone={() => setOpen(false)}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CompositeCascade({
+  info, pricesByItem, suppliers, units, unitMap, usdRateInfo,
+}: {
+  info: CompositeInfo;
+  pricesByItem: Record<string, Price[]>;
+  suppliers: Supplier[];
+  units: Unit[];
+  unitMap: Record<string, string>;
+  usdRateInfo: UsdRateInfo;
+}) {
+  const [dupOpen, setDupOpen] = useState(false);
+  const [dupName, setDupName] = useState('');
+  const [dupErr, setDupErr]   = useState<string | null>(null);
+  const [pending, start]      = useTransition();
+  const router = useRouter();
+
+  function handleDup(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault(); setDupErr(null);
+    if (!info.recipeId) return;
+    start(async () => {
+      const r = await duplicateRecipeForPricing(info.recipeId!, dupName);
+      if (r.error) setDupErr(r.error);
+      else { setDupOpen(false); setDupName(''); router.refresh(); }
+    });
+  }
+
+  return (
+    <div className="space-y-2" data-testid="catalog-composite-cascade">
+      <p className="text-[10px] text-gray-500">
+        Composición <span className="font-medium text-gray-700">{info.recipeName ?? '—'}</span>
+        {' · total '}<span className="font-mono">{fmtArsInt(info.total)}</span>
+        {' · '}estructura definida por Oficina Técnica (readonly). Cargás precios/marcas de los componentes.
+      </p>
+      <div className="rounded border border-blue-100 bg-white px-2">
+        {info.nodes.length === 0 ? (
+          <p className="text-[11px] text-gray-400 italic px-1 py-2">Sin componentes.</p>
+        ) : (
+          info.nodes.map((n) => (
+            <CascadeNode
+              key={n.catalogItemId} node={n} depth={0}
+              pricesByItem={pricesByItem} suppliers={suppliers} units={units}
+              unitMap={unitMap} usdRateInfo={usdRateInfo}
+            />
+          ))
+        )}
+      </div>
+      {info.recipeId && (
+        <div>
+          {!dupOpen ? (
+            <button onClick={() => setDupOpen(true)} className={BTN_S} data-testid="cascade-duplicate">
+              + Duplicar composición (otra marca)
+            </button>
+          ) : (
+            <form onSubmit={handleDup} className="flex items-end gap-2 flex-wrap rounded border border-gray-200 bg-gray-50 p-2">
+              <div className="flex-1 min-w-48">
+                <label className="block text-[10px] text-gray-500 mb-1">Nombre de la composición nueva *</label>
+                <input
+                  value={dupName} onChange={(e) => setDupName(e.target.value)}
+                  required maxLength={120} placeholder="Ej: marca alternativa" className={IN}
+                />
+              </div>
+              <button type="submit" disabled={pending || !dupName.trim()} className={BTN}>
+                {pending ? 'Duplicando…' : 'Duplicar'}
+              </button>
+              <button type="button" onClick={() => { setDupOpen(false); setDupName(''); }} className={BTN_S}>
+                Cancelar
+              </button>
+              {dupErr && <p className="w-full text-[10px] text-red-600">{dupErr}</p>}
+            </form>
+          )}
+          <p className="text-[10px] text-gray-400 mt-1">
+            Copia la estructura (readonly) con un nombre nuevo. Cargás precios/marcas; OT la encuentra como composición alternativa al computar.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── CompositeListRow (Fase 2.E — B4/B7) ───────────────────────────────────────
+// Fila de un compuesto en la lista de Compras A (layout de 8 columnas, igual que
+// SearchSection / filtro Compuestos): ícono Stack2, estado/marca/precio readonly
+// derivados de la receta default, SIN "+ Proveedor" (un compuesto nunca recibe
+// precio simple), con "Ver/Editar composiciones" que despliega la cascada.
+function CompositeListRow({
+  item, info, catMap, famMap, unitMap, pricesByItem, suppliers, units, usdRateInfo,
+  expanded, onToggle,
+}: {
+  item: Item;
+  info: CompositeInfo;
+  catMap: Record<string, string>;
+  famMap: Record<string, Fam>;
+  unitMap: Record<string, string>;
+  pricesByItem: Record<string, Price[]>;
+  suppliers: Supplier[];
+  units: Unit[];
+  usdRateInfo: UsdRateInfo;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <Fragment>
+      <tr className="hover:bg-gray-50/60" data-testid="composite-catalog-row">
+        <td className="px-3 py-2 text-gray-900">
+          <span className="inline-flex items-center gap-1.5">
+            <Stack2Icon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            {item.designation}
+          </span>
+        </td>
+        <td className="px-3 py-2 text-gray-500 whitespace-nowrap">
+          {catMap[item.category_id] ?? '—'}
+          {item.family_id && famMap[item.family_id] && (
+            <span className="text-gray-400"> · {famMap[item.family_id].name}</span>
+          )}
+        </td>
+        <td className="px-3 py-2 font-mono text-gray-500 whitespace-nowrap">
+          {item.unit_id ? (unitMap[item.unit_id] ?? '—') : '—'}
+        </td>
+        <td className="px-3 py-2">
+          <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${MAT_STYLE[info.maturity]}`}>
+            {MAT_LABEL[info.maturity]}
+          </span>
+        </td>
+        <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{info.recipeName ?? '—'}</td>
+        <td className="px-3 py-2 font-mono font-medium text-gray-900 whitespace-nowrap">{fmtArsInt(info.total)}</td>
+        <td className="px-3 py-2 text-gray-400 whitespace-nowrap">Compuesto</td>
+        <td className="px-3 py-2 whitespace-nowrap text-right">
+          <button onClick={onToggle} className={BTN_S} data-testid="ver-editar-composiciones">
+            {expanded ? 'Cerrar' : 'Ver/Editar composiciones'}
+          </button>
+        </td>
+      </tr>
+      {expanded && (
+        <tr>
+          <td colSpan={8} className="px-4 py-3 bg-blue-50/20 border-b border-blue-100">
+            <CompositeCascade
+              info={info} pricesByItem={pricesByItem} suppliers={suppliers}
+              units={units} unitMap={unitMap} usdRateInfo={usdRateInfo}
+            />
+          </td>
+        </tr>
+      )}
+    </Fragment>
+  );
+}
+
+const EMPTY_COMPOSITE_INFO: CompositeInfo = { recipeId: null, recipeName: null, total: 0, maturity: 'sin_precio', nodes: [] };
+
+// ── CompositesFilterSection (Fase 2.E — B8) ───────────────────────────────────
+// Vista "Compuestos" del buscador: lista TODOS los compuestos vivos del catálogo
+// agrupados por categoría. Acceso autónomo de Compras a los compuestos (Vía 3),
+// reusando la misma fila + cascada.
+function CompositesFilterSection({
+  items, compositeInfoByItemId, catMap, famMap, unitMap, pricesByItem,
+  suppliers, units, usdRateInfo, priceViewId, toggleView,
+}: {
+  items: Item[];
+  compositeInfoByItemId: Record<string, CompositeInfo>;
+  catMap: Record<string, string>;
+  famMap: Record<string, Fam>;
+  unitMap: Record<string, string>;
+  pricesByItem: Record<string, Price[]>;
+  suppliers: Supplier[];
+  units: Unit[];
+  usdRateInfo: UsdRateInfo;
+  priceViewId: string | null;
+  toggleView: (id: string) => void;
+}) {
+  const composites = items.filter((i) => i.kind === 'composite');
+  if (composites.length === 0) {
+    return <div className="p-8 text-center"><p className="text-sm text-gray-400 italic">Sin compuestos en el catálogo.</p></div>;
+  }
+  // Agrupar por categoría.
+  const byCat = new Map<string, Item[]>();
+  for (const it of composites) {
+    const k = catMap[it.category_id] ?? 'Sin categoría';
+    (byCat.get(k) ?? byCat.set(k, []).get(k)!).push(it);
+  }
+  const groups = Array.from(byCat.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+
+  return (
+    <div className="p-4 space-y-4">
+      <p className="text-[10px] text-gray-400">
+        {composites.length} compuesto{composites.length !== 1 ? 's' : ''} · estructura definida por Oficina Técnica · cargás precios de los componentes
+      </p>
+      {groups.map(([catName, list]) => (
+        <div key={catName} className="rounded-lg border border-gray-200 overflow-hidden bg-white">
+          <div className="bg-gray-50 px-3 py-1.5 border-b border-gray-100 flex items-center gap-1.5">
+            <Stack2Icon className="w-3.5 h-3.5 text-blue-600" />
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">{catName}</span>
+            <span className="text-[10px] text-gray-300">{list.length}</span>
+          </div>
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="bg-gray-50/60 text-gray-500 text-left">
+                <th className="px-3 py-1.5 font-medium">Designación</th>
+                <th className="px-3 py-1.5 font-medium whitespace-nowrap">Categoría · Familia</th>
+                <th className="px-3 py-1.5 font-medium">Un.</th>
+                <th className="px-3 py-1.5 font-medium">Estado</th>
+                <th className="px-3 py-1.5 font-medium">Composición</th>
+                <th className="px-3 py-1.5 font-medium whitespace-nowrap">Precio (ARS)</th>
+                <th className="px-3 py-1.5 font-medium"></th>
+                <th className="px-3 py-1.5 font-medium"></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {list.map((item) => (
+                <CompositeListRow
+                  key={item.id} item={item}
+                  info={compositeInfoByItemId[item.id] ?? EMPTY_COMPOSITE_INFO}
+                  catMap={catMap} famMap={famMap} unitMap={unitMap}
+                  pricesByItem={pricesByItem} suppliers={suppliers} units={units}
+                  usdRateInfo={usdRateInfo}
+                  expanded={priceViewId === item.id} onToggle={() => toggleView(item.id)}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
     </div>
   );
 }
@@ -1457,7 +1895,7 @@ function PriceListView({
 //     solicitante y revalida OT (ver compras-a/actions.ts addSupplierPrice).
 function PriceAddForm({
   itemId, suppliers, onDone, requestItemId, usdRateInfo, itemUnitSymbol, units,
-  lockedSupplierId, lockedSupplierName, defaultPackUnitId,
+  lockedSupplierId, lockedSupplierName, defaultPackUnitId, lockedBrand,
 }: {
   itemId: string;
   suppliers: Supplier[];
@@ -1475,6 +1913,9 @@ function PriceAddForm({
   // V2.4 — preseleccionar formato pedido por OT cuando se abre desde
   // una solicitud con unit_symbol_snapshot que es un formato (no base).
   defaultPackUnitId?: string | null;
+  // Fase 2.E (B7) — marca fijada por OT en un componente de receta: Compras
+  // carga el precio de ESA marca y no puede cambiarla.
+  lockedBrand?: string;
 }) {
   const [unitPrice, setUnitPrice] = useState('');
   const [discPct,   setDiscPct]   = useState('0');
@@ -1551,7 +1992,19 @@ function PriceAddForm({
           )}
           <div className={lockedSupplierId ? 'col-span-2' : ''}>
             <label className="block text-[10px] text-gray-500 mb-1">Marca</label>
-            <input name="brand" maxLength={100} placeholder="Opcional" className={IN} />
+            {lockedBrand ? (
+              <>
+                <input type="hidden" name="brand" value={lockedBrand} />
+                <input
+                  value={lockedBrand}
+                  readOnly
+                  title="Marca fijada por Oficina Técnica"
+                  className={`${IN} bg-gray-100 text-gray-500 cursor-not-allowed`}
+                />
+              </>
+            ) : (
+              <input name="brand" maxLength={100} placeholder="Opcional" className={IN} />
+            )}
           </div>
           <div>
             <label className="block text-[10px] text-gray-500 mb-1">Moneda</label>

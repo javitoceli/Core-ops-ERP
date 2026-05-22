@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
 import { fetchOfficialUsdRate } from '@/lib/usd-rate';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
-import PurchasesClient, { type CompositeTree, type CompositeTreeNode } from './PurchasesClient';
+import PurchasesClient, { type CompositeTree, type CompositeTreeNode, type CompositeInfo } from './PurchasesClient';
 
 // ── Fase 2.D.3 — árbol recursivo de un compuesto para el globo de revisión ────
 // Construye el árbol recursivo de una receta (cap profundidad 5, igual que
@@ -23,7 +23,7 @@ async function buildRecipeTree(
 
   const { data: comps } = await supabase
     .from('catalog_item_components')
-    .select('component_item_id, quantity, display_order, catalog_items!inner(id, kind, designation)')
+    .select('component_item_id, quantity, display_order, brand_locked, brand_text, catalog_items!inner(id, kind, designation, unit_id)')
     .eq('recipe_id', recipeId)
     .eq('organization_id', orgId)
     .order('display_order');
@@ -32,7 +32,9 @@ async function buildRecipeTree(
   for (const c of (comps ?? []) as Array<{
     component_item_id: string;
     quantity: number;
-    catalog_items: { id: string; kind: string; designation: string } | { id: string; kind: string; designation: string }[];
+    brand_locked: boolean;
+    brand_text: string | null;
+    catalog_items: { id: string; kind: string; designation: string; unit_id: string | null } | { id: string; kind: string; designation: string; unit_id: string | null }[];
   }>) {
     const item = Array.isArray(c.catalog_items) ? c.catalog_items[0] : c.catalog_items;
     if (!item) continue;
@@ -72,6 +74,9 @@ async function buildRecipeTree(
         kind: 'simple',
         quantity: Number(c.quantity),
         isOfficial: !!off?.id,
+        unitId: item.unit_id ?? null,
+        brandLocked: !!c.brand_locked,
+        brandText: c.brand_text ?? null,
       });
     }
   }
@@ -127,7 +132,8 @@ export default async function ComprasAPage() {
     fetchAllRows(() =>
       supabase
         .from('catalog_items')
-        .select('id, designation, category_id, family_id, unit_id, cost_type')
+        // Fase 2.E (B4/B7): kind para distinguir simples de compuestos en la lista.
+        .select('id, designation, category_id, family_id, unit_id, cost_type, kind')
         .eq('organization_id', orgId)
         .order('designation'),
     ),
@@ -170,7 +176,7 @@ export default async function ComprasAPage() {
     // de composición). Tabla chica; sin paginar.
     supabase
       .from('catalog_item_recipes')
-      .select('id, name, composite_item_id')
+      .select('id, name, composite_item_id, is_default, state')
       .eq('organization_id', orgId),
   ]);
 
@@ -204,6 +210,45 @@ export default async function ComprasAPage() {
     }
   }
 
+  // ── Fase 2.E (B7) — info de cada compuesto del catálogo para la lista de
+  // Compras A: receta default (id/nombre = "marca"), total, madurez derivada
+  // (peor estado entre componentes) y árbol para la cascada "Ver/Editar
+  // composiciones". Readonly; el precio sale de la receta, nunca de un
+  // supplier_price simple sobre el compuesto.
+  const MATURITY_RANK: Record<string, number> = { oficial: 0, manual_ot: 1, proyectado: 2, sugerido: 3, sin_precio: 4 };
+  const COMP_STATE_TO_MAT: Record<string, string> = { oficial: 'oficial', manual: 'manual_ot', proyectado: 'proyectado', sugerido: 'sugerido', sin_precio: 'sin_precio' };
+  function deriveMaturity(comps: Array<{ price_state?: string; missing?: boolean }>): CompositeInfo['maturity'] {
+    if (!comps.length) return 'sin_precio';
+    let worst = 'oficial';
+    for (const c of comps) {
+      const m = c.missing ? 'sin_precio' : (COMP_STATE_TO_MAT[c.price_state ?? ''] ?? 'sin_precio');
+      if ((MATURITY_RANK[m] ?? 4) > (MATURITY_RANK[worst] ?? 0)) worst = m;
+    }
+    return worst as CompositeInfo['maturity'];
+  }
+
+  const defaultRecipeByComposite = new Map<string, { id: string; name: string }>();
+  for (const r of (recipesRaw ?? []) as Array<{ id: string; name: string; composite_item_id: string; is_default: boolean }>) {
+    if (r.is_default) defaultRecipeByComposite.set(r.composite_item_id, { id: r.id, name: r.name });
+  }
+  const compositeItemList = ((items ?? []) as Array<{ id: string; kind?: string }>).filter((i) => i.kind === 'composite');
+  const compositeInfoByItemId: Record<string, CompositeInfo> = {};
+  await Promise.all(compositeItemList.map(async (it) => {
+    const rec = defaultRecipeByComposite.get(it.id);
+    if (!rec) {
+      compositeInfoByItemId[it.id] = { recipeId: null, recipeName: null, total: 0, maturity: 'sin_precio', nodes: [] };
+      return;
+    }
+    const { data: pr } = await supabase.rpc('compute_recipe_unit_price', { p_recipe_id: rec.id });
+    const row = (Array.isArray(pr) ? pr[0] : pr) as { total?: number | string; components_resolved?: unknown } | null;
+    const comps = (Array.isArray(row?.components_resolved) ? row!.components_resolved : []) as Array<{ price_state?: string; missing?: boolean }>;
+    const tree = await buildRecipeTree(supabase, orgId, rec.id, 0, new Set());
+    compositeInfoByItemId[it.id] = {
+      recipeId: rec.id, recipeName: rec.name, total: Number(row?.total ?? 0),
+      maturity: deriveMaturity(comps), nodes: tree,
+    };
+  }));
+
   return (
     <PurchasesClient
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -233,6 +278,7 @@ export default async function ComprasAPage() {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       recipes={      (recipesRaw      ?? []) as any}
       compositeTrees={compositeTrees}
+      compositeInfoByItemId={compositeInfoByItemId}
       usdRateInfo={  usdRateInfo}
     />
   );
