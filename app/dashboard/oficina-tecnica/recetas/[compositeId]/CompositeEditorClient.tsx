@@ -18,6 +18,7 @@ import {
   updateComponent,
   removeComponent,
   selectComponentPrice,
+  selectComponentRecipe,
 } from '../actions';
 import HierarchicalComponentSelector from './HierarchicalComponentSelector';
 import InlineManualItemEditor from './InlineManualItemEditor';
@@ -61,6 +62,8 @@ type ComponentRow = {
   pending_delete?: boolean;
   // Fase 2.F (B7) — precio elegido explícito para el componente.
   selected_supplier_price_id?: string | null;
+  // Fase 2.G (B9) — receta elegida cuando el componente es un compuesto anidado.
+  selected_recipe_id?: string | null;
 };
 
 type Category = { id: string; name: string };
@@ -164,6 +167,7 @@ export default function CompositeEditorClient({
   units,
   allItems,
   supplierPrices,
+  nestedRecipesByComposite,
 }: {
   composite: Composite;
   recipes: Recipe[];
@@ -174,6 +178,8 @@ export default function CompositeEditorClient({
   units: Unit[];
   allItems: ItemSlim[];
   supplierPrices: SupplierPrice[];
+  // Fase 2.G (B9) — recetas seleccionables por cada compuesto anidado.
+  nestedRecipesByComposite: Record<string, { id: string; name: string; isDefault: boolean }[]>;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -801,6 +807,8 @@ export default function CompositeEditorClient({
                           brands={item ? (brandsByItem[item.id] ?? []) : []}
                           pricesForItem={item ? (pricesByItem[item.id] ?? []) : []}
                           selectedSupplierPriceId={cmp.selected_supplier_price_id ?? null}
+                          nestedRecipes={item && item.kind === 'composite' ? (nestedRecipesByComposite[item.id] ?? []) : []}
+                          selectedRecipeId={cmp.selected_recipe_id ?? null}
                           unitSym={unitSym}
                           catName={catName}
                           categories={categories}
@@ -1236,6 +1244,8 @@ function ComponentRow({
   brands,
   pricesForItem,
   selectedSupplierPriceId,
+  nestedRecipes,
+  selectedRecipeId,
   unitSym,
   catName,
   categories,
@@ -1260,6 +1270,9 @@ function ComponentRow({
   // primero) + el precio elegido actual, para ofrecer selección.
   pricesForItem: SupplierPrice[];
   selectedSupplierPriceId: string | null;
+  // Fase 2.G (B9) — recetas del compuesto anidado + la elegida (si es composite).
+  nestedRecipes: { id: string; name: string; isDefault: boolean }[];
+  selectedRecipeId: string | null;
   unitSym: Record<string, string>;
   catName: Record<string, string>;
   categories: Category[];
@@ -1379,10 +1392,33 @@ function ComponentRow({
         />
       </td>
 
-      {/* Marca — input editable + checkbox "Fijar marca" */}
+      {/* Marca — input editable (simple) / selector de receta (compuesto anidado) */}
       <td className="py-2 px-2">
         {isComposite ? (
-          <span className="text-[10px] text-gray-400">—</span>
+          // Fase 2.G (B9) — elegir qué receta del anidado usa este componente.
+          // Un solo nivel: sólo la receta del componente directo. Default = la
+          // receta default del compuesto anidado.
+          nestedRecipes.length > 1 ? (
+            <select
+              value={selectedRecipeId ?? ''}
+              onChange={(e) => {
+                const v = e.target.value || null;
+                startSelPrice(async () => { await selectComponentRecipe(component.id, v); onItemSaved(); });
+              }}
+              title="Elegí qué receta del compuesto anidado usar (default = la receta default)"
+              data-testid="component-recipe-select"
+              className="w-full rounded border border-gray-300 px-1 py-1 text-[11px] bg-white focus:outline-none focus:ring-1 focus:ring-gray-400"
+            >
+              <option value="">
+                Default{(() => { const d = nestedRecipes.find((r) => r.isDefault); return d ? ` · ${d.name}` : ''; })()}
+              </option>
+              {nestedRecipes.map((r) => (
+                <option key={r.id} value={r.id}>{r.name}{r.isDefault ? ' (default)' : ''}</option>
+              ))}
+            </select>
+          ) : (
+            <span className="text-[10px] text-gray-400">— receta única —</span>
+          )
         ) : (
           <div className="space-y-1">
             <div className="flex items-center gap-2">

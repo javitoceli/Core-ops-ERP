@@ -32,6 +32,7 @@ export default async function CompositeEditorPage({
     { data: units },
     { data: allItemsSlim },
     { data: supplierPrices },
+    { data: allRecipes },
   ] = await Promise.all([
     supabase
       .from('catalog_items')
@@ -87,8 +88,14 @@ export default async function CompositeEditorPage({
         .eq('organization_id', orgId)
         .eq('active', true),
     ),
+    // Fase 2.G (B9) — todas las recetas del org para ofrecer, por cada
+    // componente compuesto, qué receta del anidado usar. Tabla chica.
+    supabase
+      .from('catalog_item_recipes')
+      .select('id, name, composite_item_id, is_default, state')
+      .eq('organization_id', orgId),
   ]);
-  t.lap('round1-parallel(7)');
+  t.lap('round1-parallel(8)');
 
   if (!composite) notFound();
 
@@ -114,6 +121,8 @@ export default async function CompositeEditorPage({
     pending_delete: boolean;
     // Fase 2.F (B7) — precio elegido explícito para el componente.
     selected_supplier_price_id: string | null;
+    // Fase 2.G (B9) — receta elegida cuando el componente es un compuesto anidado.
+    selected_recipe_id: string | null;
   };
   const recipeIds = (recipes ?? []).map((r) => r.id);
 
@@ -122,7 +131,7 @@ export default async function CompositeEditorPage({
       ? Promise.resolve({ data: [] as ComponentRow[] })
       : supabase
           .from('catalog_item_components')
-          .select('id, recipe_id, component_item_id, quantity, brand_locked, brand_text, supplier_locked, supplier_id, notes, display_order, created_at, has_unsent_changes, pending_delete, selected_supplier_price_id')
+          .select('id, recipe_id, component_item_id, quantity, brand_locked, brand_text, supplier_locked, supplier_id, notes, display_order, created_at, has_unsent_changes, pending_delete, selected_supplier_price_id, selected_recipe_id')
           .eq('organization_id', orgId)
           .in('recipe_id', recipeIds)
           .order('display_order', { ascending: true }),
@@ -154,6 +163,15 @@ export default async function CompositeEditorPage({
   }
   t.end(`recipes=${recipeIds.length} comps=${components.length} items=${(allItemsSlim ?? []).length}`);
 
+  // Fase 2.G (B9) — recetas publicadas por compuesto anidado, para el selector
+  // de "qué receta usar" en cada componente compuesto. Sólo recetas usables
+  // (no borrador) + siempre la default.
+  const nestedRecipesByComposite: Record<string, { id: string; name: string; isDefault: boolean }[]> = {};
+  for (const r of (allRecipes ?? []) as Array<{ id: string; name: string; composite_item_id: string; is_default: boolean; state: string }>) {
+    if (r.state === 'borrador' && !r.is_default) continue;
+    (nestedRecipesByComposite[r.composite_item_id] ??= []).push({ id: r.id, name: r.name, isDefault: r.is_default });
+  }
+
   return (
     <>
       <OtSubNav />
@@ -183,6 +201,7 @@ export default async function CompositeEditorPage({
         units={(units ?? []) as { id: string; symbol: string; name: string }[]}
         allItems={allItemsSlim ?? []}
         supplierPrices={supplierPrices ?? []}
+        nestedRecipesByComposite={nestedRecipesByComposite}
       />
     </>
   );

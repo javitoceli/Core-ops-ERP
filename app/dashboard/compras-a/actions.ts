@@ -957,24 +957,29 @@ async function buildCascade(
   seen.add(recipeId);
   const { data: comps } = await supabase
     .from('catalog_item_components')
-    .select('id, component_item_id, quantity, display_order, brand_locked, brand_text, selected_supplier_price_id, catalog_items!inner(id, kind, designation, unit_id)')
+    .select('id, component_item_id, quantity, display_order, brand_locked, brand_text, selected_supplier_price_id, selected_recipe_id, catalog_items!inner(id, kind, designation, unit_id)')
     .eq('recipe_id', recipeId)
     .eq('organization_id', orgId)
     .order('display_order');
   const nodes: CascadeNodeDTO[] = [];
   for (const c of (comps ?? []) as Array<{
     id: string; component_item_id: string; quantity: number; brand_locked: boolean; brand_text: string | null;
-    selected_supplier_price_id: string | null;
+    selected_supplier_price_id: string | null; selected_recipe_id: string | null;
     catalog_items: { id: string; kind: string; designation: string; unit_id: string | null } | { id: string; kind: string; designation: string; unit_id: string | null }[];
   }>) {
     const item = Array.isArray(c.catalog_items) ? c.catalog_items[0] : c.catalog_items;
     if (!item) continue;
     if (item.kind === 'composite') {
-      const { data: def } = await supabase
-        .from('catalog_item_recipes').select('id')
-        .eq('organization_id', orgId).eq('composite_item_id', item.id).eq('is_default', true).maybeSingle();
-      const children = def?.id ? await buildCascade(supabase, orgId, def.id, depth + 1, new Set(seen)) : [];
-      nodes.push({ catalogItemId: item.id, designation: item.designation, kind: 'composite', quantity: Number(c.quantity), recipeId: def?.id ?? null, children });
+      // Fase 2.G (B9) — descender por la receta elegida del anidado si está set.
+      let chosenRecipe: string | null = c.selected_recipe_id ?? null;
+      if (!chosenRecipe) {
+        const { data: def } = await supabase
+          .from('catalog_item_recipes').select('id')
+          .eq('organization_id', orgId).eq('composite_item_id', item.id).eq('is_default', true).maybeSingle();
+        chosenRecipe = def?.id ?? null;
+      }
+      const children = chosenRecipe ? await buildCascade(supabase, orgId, chosenRecipe, depth + 1, new Set(seen)) : [];
+      nodes.push({ catalogItemId: item.id, designation: item.designation, kind: 'composite', quantity: Number(c.quantity), recipeId: chosenRecipe, children });
     } else {
       const { data: off } = await supabase
         .from('supplier_prices').select('id')
