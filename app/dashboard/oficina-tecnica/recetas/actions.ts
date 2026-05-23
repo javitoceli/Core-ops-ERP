@@ -1226,6 +1226,52 @@ export async function removeComponent(componentId: string) {
   return { success: true, softDeleted: !!req };
 }
 
+// Fase 2.F (B7/B1) — fija (o limpia) el supplier_price elegido para un
+// componente de la receta. NULL = volver al más barato (default). El trigger
+// 043/041 recalcula la receta y propaga a budget_items. Espejo OT de la acción
+// homónima de Compras (misma operación; sólo cambia el path de revalidación).
+export async function selectComponentPrice(componentId: string, supplierPriceId: string | null) {
+  const auth = await getAuth();
+  if ('error' in auth) return auth;
+  const { supabase, orgId } = auth;
+
+  const { data: comp } = await supabase
+    .from('catalog_item_components')
+    .select('id, component_item_id, recipe_id')
+    .eq('id', componentId)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (!comp) return { error: 'Componente no encontrado' };
+
+  if (supplierPriceId) {
+    const { data: sp } = await supabase
+      .from('supplier_prices')
+      .select('id')
+      .eq('id', supplierPriceId)
+      .eq('organization_id', orgId)
+      .eq('catalog_item_id', comp.component_item_id)
+      .eq('active', true)
+      .maybeSingle();
+    if (!sp) return { error: 'El precio elegido no pertenece a este componente o no está activo' };
+  }
+
+  const { error } = await supabase
+    .from('catalog_item_components')
+    .update({ selected_supplier_price_id: supplierPriceId })
+    .eq('id', componentId)
+    .eq('organization_id', orgId);
+  if (error) return { error: error.message };
+
+  const { data: rec } = await supabase
+    .from('catalog_item_recipes')
+    .select('composite_item_id')
+    .eq('id', comp.recipe_id)
+    .maybeSingle();
+  if (rec) revalidatePath(`${REVALIDATE_ROOT}/${rec.composite_item_id}`);
+  revalidatePath('/dashboard/compras-a');
+  return { success: true };
+}
+
 export async function reorderComponents(recipeId: string, orderedIds: string[]) {
   const auth = await getAuth();
   if ('error' in auth) return auth;

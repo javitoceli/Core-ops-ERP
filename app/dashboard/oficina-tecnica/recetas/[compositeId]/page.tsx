@@ -73,12 +73,18 @@ export default async function CompositeEditorPage({
         .eq('organization_id', orgId)
         .order('designation'),
     ),
-    fetchAllRows<{ catalog_item_id: string; brand: string | null }>(() =>
+    // Fase 2.F (B7) — precios activos (todas las fuentes) para ofrecer marcas/
+    // precios existentes seleccionables por componente en el editor, además de
+    // las marcas para el datalist.
+    fetchAllRows<{
+      id: string; catalog_item_id: string; brand: string | null; unit_price: number;
+      discount_pct: number; net_price: number | null; currency: string; pack_quantity: number | null;
+      source: string | null; price_date: string;
+    }>(() =>
       supabase
         .from('supplier_prices')
-        .select('catalog_item_id, brand')
+        .select('id, catalog_item_id, brand, unit_price, discount_pct, net_price, currency, pack_quantity, source, price_date')
         .eq('organization_id', orgId)
-        .eq('source', 'oficial')
         .eq('active', true),
     ),
   ]);
@@ -106,6 +112,8 @@ export default async function CompositeEditorPage({
     // Fase 2.D — tracking de cambios sin avisar + soft-delete.
     has_unsent_changes: boolean;
     pending_delete: boolean;
+    // Fase 2.F (B7) — precio elegido explícito para el componente.
+    selected_supplier_price_id: string | null;
   };
   const recipeIds = (recipes ?? []).map((r) => r.id);
 
@@ -114,7 +122,7 @@ export default async function CompositeEditorPage({
       ? Promise.resolve({ data: [] as ComponentRow[] })
       : supabase
           .from('catalog_item_components')
-          .select('id, recipe_id, component_item_id, quantity, brand_locked, brand_text, supplier_locked, supplier_id, notes, display_order, created_at, has_unsent_changes, pending_delete')
+          .select('id, recipe_id, component_item_id, quantity, brand_locked, brand_text, supplier_locked, supplier_id, notes, display_order, created_at, has_unsent_changes, pending_delete, selected_supplier_price_id')
           .eq('organization_id', orgId)
           .in('recipe_id', recipeIds)
           .order('display_order', { ascending: true }),
