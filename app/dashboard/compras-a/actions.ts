@@ -929,6 +929,88 @@ export async function duplicateRecipeForPricing(sourceRecipeId: string, newName:
   return { success: true, recipeId: newRec.id };
 }
 
+// ── getRecipeCascade (Fase 2.F — B6) ────────────────────────────────────────
+// Devuelve el árbol (componentes + anidados + hojas) de UNA receta cualquiera de
+// un compuesto, más su total y madurez. Permite que la cascada de Compras muestre
+// y edite recetas alternativas (p.ej. una duplicada por Compras) sin recargar la
+// página entera. Estructura readonly; lo editable son precios/marcas/selección.
+type CascadeNodeDTO = {
+  catalogItemId: string;
+  designation: string;
+  kind: 'simple' | 'composite';
+  quantity: number;
+  isOfficial?: boolean;
+  recipeId?: string | null;
+  children?: CascadeNodeDTO[];
+  unitId?: string | null;
+  brandLocked?: boolean;
+  brandText?: string | null;
+  componentId?: string;
+  selectedSupplierPriceId?: string | null;
+};
+
+async function buildCascade(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  orgId: string, recipeId: string, depth: number, seen: Set<string>,
+): Promise<CascadeNodeDTO[]> {
+  if (depth > 5 || seen.has(recipeId)) return [];
+  seen.add(recipeId);
+  const { data: comps } = await supabase
+    .from('catalog_item_components')
+    .select('id, component_item_id, quantity, display_order, brand_locked, brand_text, selected_supplier_price_id, catalog_items!inner(id, kind, designation, unit_id)')
+    .eq('recipe_id', recipeId)
+    .eq('organization_id', orgId)
+    .order('display_order');
+  const nodes: CascadeNodeDTO[] = [];
+  for (const c of (comps ?? []) as Array<{
+    id: string; component_item_id: string; quantity: number; brand_locked: boolean; brand_text: string | null;
+    selected_supplier_price_id: string | null;
+    catalog_items: { id: string; kind: string; designation: string; unit_id: string | null } | { id: string; kind: string; designation: string; unit_id: string | null }[];
+  }>) {
+    const item = Array.isArray(c.catalog_items) ? c.catalog_items[0] : c.catalog_items;
+    if (!item) continue;
+    if (item.kind === 'composite') {
+      const { data: def } = await supabase
+        .from('catalog_item_recipes').select('id')
+        .eq('organization_id', orgId).eq('composite_item_id', item.id).eq('is_default', true).maybeSingle();
+      const children = def?.id ? await buildCascade(supabase, orgId, def.id, depth + 1, new Set(seen)) : [];
+      nodes.push({ catalogItemId: item.id, designation: item.designation, kind: 'composite', quantity: Number(c.quantity), recipeId: def?.id ?? null, children });
+    } else {
+      const { data: off } = await supabase
+        .from('supplier_prices').select('id')
+        .eq('organization_id', orgId).eq('catalog_item_id', item.id).eq('source', 'oficial').eq('active', true).limit(1).maybeSingle();
+      nodes.push({
+        catalogItemId: item.id, designation: item.designation, kind: 'simple', quantity: Number(c.quantity),
+        isOfficial: !!off?.id, unitId: item.unit_id ?? null, brandLocked: !!c.brand_locked, brandText: c.brand_text ?? null,
+        componentId: c.id, selectedSupplierPriceId: c.selected_supplier_price_id ?? null,
+      });
+    }
+  }
+  return nodes;
+}
+
+const _MAT_RANK: Record<string, number> = { oficial: 0, manual_ot: 1, proyectado: 2, sugerido: 3, sin_precio: 4 };
+const _COMP_STATE_TO_MAT: Record<string, string> = { oficial: 'oficial', manual: 'manual_ot', proyectado: 'proyectado', sugerido: 'sugerido', sin_precio: 'sin_precio' };
+
+export async function getRecipeCascade(recipeId: string) {
+  const { supabase, user, orgId } = await getCtx();
+  if (!user || !orgId) return { error: 'No autenticado' };
+  const { data: rec } = await supabase
+    .from('catalog_item_recipes').select('id, name').eq('id', recipeId).eq('organization_id', orgId).maybeSingle();
+  if (!rec) return { error: 'Composición no encontrada' };
+  const { data: pr } = await supabase.rpc('compute_recipe_unit_price', { p_recipe_id: recipeId });
+  const row = (Array.isArray(pr) ? pr[0] : pr) as { total?: number | string; components_resolved?: unknown } | null;
+  const comps = (Array.isArray(row?.components_resolved) ? row!.components_resolved : []) as Array<{ price_state?: string; missing?: boolean }>;
+  let maturity = 'oficial';
+  if (comps.length === 0) maturity = 'sin_precio';
+  else for (const c of comps) {
+    const m = c.missing ? 'sin_precio' : (_COMP_STATE_TO_MAT[c.price_state ?? ''] ?? 'sin_precio');
+    if ((_MAT_RANK[m] ?? 4) > (_MAT_RANK[maturity] ?? 0)) maturity = m;
+  }
+  const nodes = await buildCascade(supabase, orgId, recipeId, 0, new Set());
+  return { success: true as const, recipeId: rec.id, recipeName: rec.name, total: Number(row?.total ?? 0), maturity, nodes };
+}
+
 // ── selectComponentPrice (Fase 2.F — B1) ────────────────────────────────────
 // Fija (o limpia) el supplier_price elegido para un componente de una receta.
 // NULL = volver al más barato (default). El trigger 043/041 recalcula la receta

@@ -16,7 +16,11 @@ import {
   cancelPriceRequestItem,
   duplicateRecipeForPricing,
   selectComponentPrice,
+  getRecipeCascade,
 } from './actions';
+// Fase 2.F (B6) — renombrar / marcar default reusan las acciones de OT (org-scoped,
+// sin candado de contexto); Compras las llama desde la cascada del catálogo.
+import { renameRecipe, setDefaultRecipe } from '@/app/dashboard/oficina-tecnica/recetas/actions';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type Cat      = { id: string; name: string; active: boolean };
@@ -241,6 +245,9 @@ export type CompositeInfo = {
   total: number;
   maturity: 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido' | 'sin_precio';
   nodes: CompositeTreeNode[];
+  // Fase 2.F (B6) — todas las recetas publicadas del compuesto (para que Compras
+  // pueda ver/editar/duplicar recetas alternativas desde la cascada).
+  recipes: { id: string; name: string; isDefault: boolean }[];
 };
 
 // ── Main component ────────────────────────────────────────────────────────────
@@ -1259,32 +1266,103 @@ function CompositeCascade({
 }) {
   const [dupOpen, setDupOpen] = useState(false);
   const [dupName, setDupName] = useState('');
-  const [dupErr, setDupErr]   = useState<string | null>(null);
+  const [err, setErr]         = useState<string | null>(null);
   const [pending, start]      = useTransition();
   const router = useRouter();
 
+  // Fase 2.F (B6) — receta seleccionada para ver/editar (default al abrir). Si
+  // se elige otra (p.ej. una duplicada por Compras), su árbol se carga lazy.
+  const [selRecipeId, setSelRecipeId] = useState<string | null>(info.recipeId);
+  const [view, setView] = useState<{ recipeName: string | null; total: number; nodes: CompositeTreeNode[] }>({
+    recipeName: info.recipeName, total: info.total, nodes: info.nodes,
+  });
+  const [renaming, setRenaming] = useState(false);
+  const [renameVal, setRenameVal] = useState('');
+
+  async function loadRecipe(rid: string) {
+    if (rid === info.recipeId) {
+      setView({ recipeName: info.recipeName, total: info.total, nodes: info.nodes });
+      return;
+    }
+    const r = await getRecipeCascade(rid);
+    if (!('error' in r)) {
+      setView({ recipeName: r.recipeName, total: r.total, nodes: r.nodes as CompositeTreeNode[] });
+    }
+  }
+  function onSelectRecipe(rid: string) { setSelRecipeId(rid); start(() => loadRecipe(rid)); }
+
   function handleDup(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault(); setDupErr(null);
+    e.preventDefault(); setErr(null);
     if (!info.recipeId) return;
     start(async () => {
       const r = await duplicateRecipeForPricing(info.recipeId!, dupName);
-      if (r.error) setDupErr(r.error);
-      else { setDupOpen(false); setDupName(''); router.refresh(); }
+      if (r.error) { setErr(r.error); return; }
+      setDupOpen(false); setDupName('');
+      if (r.recipeId) { setSelRecipeId(r.recipeId); await loadRecipe(r.recipeId); }
+      router.refresh();
+    });
+  }
+  function handleRename(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault(); setErr(null);
+    if (!selRecipeId) return;
+    start(async () => {
+      const r = await renameRecipe(selRecipeId, renameVal);
+      if (r.error) { setErr(r.error); return; }
+      setRenaming(false); setView((v) => ({ ...v, recipeName: renameVal })); router.refresh();
+    });
+  }
+  function handleSetDefault() {
+    if (!selRecipeId) return;
+    start(async () => {
+      const r = await setDefaultRecipe(selRecipeId);
+      if (r.error) { setErr(r.error); return; }
+      router.refresh();
     });
   }
 
+  const recipes = info.recipes ?? [];
+  const isDefaultSel = selRecipeId === info.recipeId;
+
   return (
     <div className="space-y-2" data-testid="catalog-composite-cascade">
+      {/* Selector de composición (default + duplicadas) + acciones de Compras. */}
+      {recipes.length > 0 && info.recipeId && (
+        <div className="flex items-center gap-2 flex-wrap">
+          <label className="text-[10px] text-gray-500">Composición:</label>
+          <select
+            value={selRecipeId ?? ''} onChange={(e) => onSelectRecipe(e.target.value)}
+            className={SEL} style={{ width: 'auto' }} data-testid="cascade-recipe-selector"
+          >
+            {recipes.map((r) => (
+              <option key={r.id} value={r.id}>{r.name}{r.isDefault ? ' (default)' : ''}</option>
+            ))}
+          </select>
+          {!isDefaultSel && (
+            <button onClick={handleSetDefault} disabled={pending} className={BTN_S}>Marcar default</button>
+          )}
+          <button onClick={() => { setRenaming((v) => !v); setRenameVal(view.recipeName ?? ''); }} className={BTN_S}>
+            Renombrar
+          </button>
+        </div>
+      )}
+      {renaming && (
+        <form onSubmit={handleRename} className="flex items-end gap-2 rounded border border-gray-200 bg-gray-50 p-2">
+          <input value={renameVal} onChange={(e) => setRenameVal(e.target.value)} required maxLength={120} className={IN} />
+          <button type="submit" disabled={pending || !renameVal.trim()} className={BTN}>Guardar</button>
+          <button type="button" onClick={() => setRenaming(false)} className={BTN_S}>Cancelar</button>
+        </form>
+      )}
+
       <p className="text-[10px] text-gray-500">
-        Composición <span className="font-medium text-gray-700">{info.recipeName ?? '—'}</span>
-        {' · total '}<span className="font-mono">{fmtArsInt(info.total)}</span>
+        Composición <span className="font-medium text-gray-700">{view.recipeName ?? '—'}</span>
+        {' · total '}<span className="font-mono">{fmtArsInt(view.total)}</span>
         {' · '}estructura definida por Oficina Técnica (readonly). Cargás precios/marcas de los componentes.
       </p>
       <div className="rounded border border-blue-100 bg-white px-2">
-        {info.nodes.length === 0 ? (
-          <p className="text-[11px] text-gray-400 italic px-1 py-2">Sin componentes.</p>
+        {view.nodes.length === 0 ? (
+          <p className="text-[11px] text-gray-400 italic px-1 py-2">{pending ? 'Cargando…' : 'Sin componentes.'}</p>
         ) : (
-          info.nodes.map((n) => (
+          view.nodes.map((n) => (
             <CascadeNode
               key={n.catalogItemId} node={n} depth={0}
               pricesByItem={pricesByItem} suppliers={suppliers} units={units}
@@ -1314,14 +1392,14 @@ function CompositeCascade({
               <button type="button" onClick={() => { setDupOpen(false); setDupName(''); }} className={BTN_S}>
                 Cancelar
               </button>
-              {dupErr && <p className="w-full text-[10px] text-red-600">{dupErr}</p>}
             </form>
           )}
           <p className="text-[10px] text-gray-400 mt-1">
-            Copia la estructura (readonly) con un nombre nuevo. Cargás precios/marcas; OT la encuentra como composición alternativa al computar.
+            Duplicar copia la estructura (readonly) con nombre nuevo y queda editable acá mismo; OT la encuentra como composición alternativa al computar.
           </p>
         </div>
       )}
+      {err && <p className="text-[10px] text-red-600">{err}</p>}
     </div>
   );
 }
@@ -1393,7 +1471,7 @@ function CompositeListRow({
   );
 }
 
-const EMPTY_COMPOSITE_INFO: CompositeInfo = { recipeId: null, recipeName: null, total: 0, maturity: 'sin_precio', nodes: [] };
+const EMPTY_COMPOSITE_INFO: CompositeInfo = { recipeId: null, recipeName: null, total: 0, maturity: 'sin_precio', nodes: [], recipes: [] };
 
 // ── CompositesFilterSection (Fase 2.E — B8) ───────────────────────────────────
 // Vista "Compuestos" del buscador: lista TODOS los compuestos vivos del catálogo
