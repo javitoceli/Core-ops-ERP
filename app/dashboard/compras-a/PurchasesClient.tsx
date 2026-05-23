@@ -1,8 +1,7 @@
 ﻿'use client';
 
-import { useState, useEffect, useTransition, Fragment } from 'react';
+import { useState, useTransition, Fragment } from 'react';
 import { useRouter } from 'next/navigation';
-import { supabase as supabaseBrowser } from '@/lib/supabase/client';
 import type {
   CostType, PriceSource, PriceRequestStatus, PriceRequestItemStatus, PriceRequestItemSource,
 } from '@/types';
@@ -105,8 +104,9 @@ const STATUS_STYLE: Record<PriceStatus, string> = {
   vencido:     'text-red-700 bg-red-50 border-red-200',
 };
 // Fase 2.E (B7) — madurez de un compuesto (derivada de su receta default).
+// Fase 2.F (B4) — 'oficial' se muestra "Actualizado" (capa visual unificada).
 const MAT_LABEL: Record<string, string> = {
-  oficial: 'Oficial', manual_ot: 'Manual OT', proyectado: 'Proyectado',
+  oficial: 'Actualizado', manual_ot: 'Manual OT', proyectado: 'Proyectado',
   sugerido: 'Sugerido', sin_precio: 'Sin precio',
 };
 const MAT_STYLE: Record<string, string> = {
@@ -247,7 +247,7 @@ export type CompositeInfo = {
 export default function PurchasesClient({
   categories, subcategories, subfamilies, families,
   units, items, suppliers, prices,
-  requests, requestItems, projects, revisions, recipes,
+  requests, requestItems, projects, revisions,
   compositeTrees, compositeInfoByItemId,
   usdRateInfo,
 }: {
@@ -263,7 +263,6 @@ export default function PurchasesClient({
   requestItems: RequestItemRow[];
   projects: ProjectRow[];
   revisions: RevisionRow[];
-  recipes: RecipeRow[];
   // Fase 2.D.3 — árboles recursivos de los compuestos referenciados por
   // request_items de componentes (render jerárquico en el globo de revisión).
   compositeTrees: CompositeTree[];
@@ -276,53 +275,23 @@ export default function PurchasesClient({
   const [searchQuery,   setSearchQuery]   = useState('');
   const [showSuppliers, setShowSuppliers] = useState(false);
   const [showRequests,  setShowRequests]  = useState(false);
-  const [showCompositions, setShowCompositions] = useState(false);
   // Fase 2.E (B8) — filtro "Compuestos" del buscador (lista todos los compuestos vivos).
   const [showCompositeFilter, setShowCompositeFilter] = useState(false);
   const [priceViewId,   setPriceViewId]   = useState<string | null>(null);
   const [priceFormId,   setPriceFormId]   = useState<string | null>(null);
   const [showQuickAdd,  setShowQuickAdd]  = useState(false);
 
-  // Fase 2.C — separar solicitudes por tipo. La tab "Solicitudes" sigue
-  // mostrando SOLO las de revisión (sin cambios); las de composición van a
-  // su propia tab.
+  // La tab "Solicitudes" muestra SOLO las de revisión. Fase 2.F (B5): el
+  // dashboard "Composiciones" se eliminó (Compras gestiona los precios de
+  // compuestos por el filtro "Compuestos" + cascada "Ver/Editar composiciones").
   const revisionRequests = requests.filter(
     (r) => (r.request_type ?? 'revision') === 'revision',
-  );
-  const compositionRequests = requests.filter(
-    (r) => r.request_type === 'composition',
   );
 
   // Solicitudes de revisión abiertas / en progreso = atención de Compras.
   const openRequestCount = revisionRequests.filter(
     (r) => r.status === 'open' || r.status === 'in_progress',
   ).length;
-  // Composiciones pendientes (open / in_progress).
-  const openCompositionCount = compositionRequests.filter(
-    (r) => r.status === 'open' || r.status === 'in_progress',
-  ).length;
-
-  // Fase 2.C — auto-refresh de la lista cuando la tab Composiciones está
-  // activa. Realtime sobre supplier_prices (la carga de un oficial cierra
-  // items vía trigger 029 → hay que repintar) + fallback de polling 30s.
-  // Acotado a showCompositions para no refrescar mientras se gestionan
-  // precios en otras tabs.
-  const compRouter = useRouter();
-  useEffect(() => {
-    if (!showCompositions) return;
-    const interval = setInterval(() => compRouter.refresh(), 30_000);
-    const channel = supabaseBrowser
-      .channel('compras-a-compositions')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'supplier_prices' },
-        () => compRouter.refresh())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'price_request_items' },
-        () => compRouter.refresh())
-      .subscribe();
-    return () => {
-      clearInterval(interval);
-      void supabaseBrowser.removeChannel(channel);
-    };
-  }, [showCompositions, compRouter]);
 
   // Lookups
   const catMap  = Object.fromEntries(categories.map((c) => [c.id, c.name]));
@@ -482,7 +451,6 @@ export default function PurchasesClient({
               setShowCompositeFilter((p) => !p);
               setShowRequests(false);
               setShowSuppliers(false);
-              setShowCompositions(false);
             }}
             className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${
               showCompositeFilter
@@ -498,7 +466,6 @@ export default function PurchasesClient({
             onClick={() => {
               setShowRequests((p) => !p);
               setShowSuppliers(false);
-              setShowCompositions(false);
               setShowCompositeFilter(false);
             }}
             className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-colors ${
@@ -513,27 +480,8 @@ export default function PurchasesClient({
           </button>
           <button
             onClick={() => {
-              setShowCompositions((p) => !p);
-              setShowRequests(false);
-              setShowSuppliers(false);
-              setShowCompositeFilter(false);
-            }}
-            className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${
-              showCompositions
-                ? 'bg-blue-600 text-white border-blue-600'
-                : openCompositionCount > 0
-                  ? 'border-blue-300 text-blue-700 bg-blue-50 hover:bg-blue-100'
-                  : 'border-gray-300 text-gray-600 hover:bg-gray-50'
-            }`}
-          >
-            <Stack2Icon className="w-3.5 h-3.5" />
-            Composiciones{openCompositionCount > 0 ? ` (${openCompositionCount})` : ''}
-          </button>
-          <button
-            onClick={() => {
               setShowSuppliers((p) => !p);
               setShowRequests(false);
-              setShowCompositions(false);
               setShowCompositeFilter(false);
             }}
             className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-colors ${
@@ -561,17 +509,6 @@ export default function PurchasesClient({
               usdRateInfo={usdRateInfo}
               priceViewId={priceViewId}
               toggleView={toggleView}
-            />
-          ) : showCompositions ? (
-            <CompositionsSection
-              requests={compositionRequests}
-              requestItems={requestItems}
-              recipes={recipes}
-              items={items}
-              suppliers={suppliers}
-              usdRateInfo={usdRateInfo}
-              units={units}
-              prices={prices}
             />
           ) : showRequests ? (
             <RequestsSection
@@ -2302,10 +2239,11 @@ function daysAgoLabel(iso: string): string {
   return `Hace ${d} días`;
 }
 
-// Tab "Composiciones": una tarjeta por price_review_request de tipo
-// 'composition' abierto. Cada tarjeta lista los componentes sin oficial y
-// permite cargar el precio inline con el PriceAddForm existente (mismo flujo
-// que Solicitudes: addSupplierPrice resuelve el item vía trigger 029 + rollup).
+// Fase 2.F (B5) — dashboard "Composiciones" ELIMINADO de la UI (era un diseño
+// previo descartado a favor del filtro "Compuestos" + cascada "Ver/Editar
+// composiciones"). Se conserva la función como referencia muerta; ya no se
+// renderiza ni hay botón. (Cleanup trivial: borrar la función en una pasada.)
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function CompositionsSection({
   requests, requestItems, recipes, items, suppliers, usdRateInfo, units, prices,
 }: {

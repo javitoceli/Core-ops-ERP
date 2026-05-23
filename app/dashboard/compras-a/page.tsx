@@ -279,8 +279,6 @@ export default async function ComprasAPage() {
       projects={     (projectsRaw     ?? []) as any}
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       revisions={    (revisionsRaw    ?? []) as any}
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      recipes={      (recipesRaw      ?? []) as any}
       compositeTrees={compositeTrees}
       compositeInfoByItemId={compositeInfoByItemId}
       usdRateInfo={  usdRateInfo}
