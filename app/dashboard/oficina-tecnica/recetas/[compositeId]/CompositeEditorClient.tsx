@@ -17,6 +17,7 @@ import {
   notifyCompositionUpdate,
   updateComponent,
   removeComponent,
+  selectComponentPrice,
 } from '../actions';
 import HierarchicalComponentSelector from './HierarchicalComponentSelector';
 import InlineManualItemEditor from './InlineManualItemEditor';
@@ -58,6 +59,8 @@ type ComponentRow = {
   // Fase 2.D — tracking de cambios sin avisar + soft-delete.
   has_unsent_changes?: boolean;
   pending_delete?: boolean;
+  // Fase 2.F (B7) — precio elegido explícito para el componente.
+  selected_supplier_price_id?: string | null;
 };
 
 type Category = { id: string; name: string };
@@ -77,8 +80,16 @@ type ItemSlim = {
 // (sugerencias del input de marca). El SELECT del server trae exactamente
 // estas 2 columnas para minimizar bytes al wire.
 type SupplierPrice = {
+  id: string;
   catalog_item_id: string;
   brand: string | null;
+  unit_price: number;
+  discount_pct: number;
+  net_price: number | null;
+  currency: string;
+  pack_quantity: number | null;
+  source: string | null;
+  price_date: string;
 };
 
 // ── Pill helpers ───────────────────────────────────────────────────────────
@@ -241,6 +252,20 @@ export default function CompositeEditorClient({
         m[p.catalog_item_id].push(p.brand.trim());
       }
     }
+    return m;
+  }, [supplierPrices]);
+
+  // Fase 2.F (B7) — precios existentes por catalog_item_id, ordenados por
+  // per-base ARS asc (el primero ≈ el más barato/default). Para ofrecer
+  // marcas/precios seleccionables al cargar un componente.
+  const pricesByItem = useMemo(() => {
+    const perBase = (p: SupplierPrice) => {
+      const net = p.net_price ?? (p.unit_price * (1 - (p.discount_pct || 0) / 100));
+      return net / (p.pack_quantity && p.pack_quantity > 0 ? p.pack_quantity : 1);
+    };
+    const m: Record<string, SupplierPrice[]> = {};
+    for (const p of supplierPrices) (m[p.catalog_item_id] ??= []).push(p);
+    for (const k of Object.keys(m)) m[k].sort((a, b) => perBase(a) - perBase(b));
     return m;
   }, [supplierPrices]);
 
@@ -774,6 +799,8 @@ export default function CompositeEditorClient({
                           resolvedUnitPrice={resolved?.unit_price_ars ?? null}
                           missing={resolved?.missing ?? true}
                           brands={item ? (brandsByItem[item.id] ?? []) : []}
+                          pricesForItem={item ? (pricesByItem[item.id] ?? []) : []}
+                          selectedSupplierPriceId={cmp.selected_supplier_price_id ?? null}
                           unitSym={unitSym}
                           catName={catName}
                           categories={categories}
@@ -1207,6 +1234,8 @@ function ComponentRow({
   resolvedUnitPrice,
   missing,
   brands,
+  pricesForItem,
+  selectedSupplierPriceId,
   unitSym,
   catName,
   categories,
@@ -1227,6 +1256,10 @@ function ComponentRow({
   resolvedUnitPrice: number | null;
   missing: boolean;
   brands: string[];
+  // Fase 2.F (B7) — precios existentes del componente (ordenados ≈ más barato
+  // primero) + el precio elegido actual, para ofrecer selección.
+  pricesForItem: SupplierPrice[];
+  selectedSupplierPriceId: string | null;
   unitSym: Record<string, string>;
   catName: Record<string, string>;
   categories: Category[];
@@ -1245,6 +1278,19 @@ function ComponentRow({
   const [quantity, setQuantity] = useState(String(component.quantity));
   const [brandText, setBrandText] = useState(component.brand_text ?? '');
   const [notes, setNotes]         = useState(component.notes ?? '');
+  const [, startSelPrice]         = useTransition();
+
+  // Fase 2.F (B7) — precios ofrecidos para elegir (filtrados a la marca si OT la
+  // fijó). El primero (más barato) es el default.
+  const lockedBrandNorm = component.brand_locked && component.brand_text
+    ? component.brand_text.trim().toLowerCase() : null;
+  const offeredPrices = lockedBrandNorm
+    ? pricesForItem.filter((p) => (p.brand ?? '').trim().toLowerCase() === lockedBrandNorm)
+    : pricesForItem;
+  const perBaseArs = (p: SupplierPrice) => {
+    const net = p.net_price ?? (p.unit_price * (1 - (p.discount_pct || 0) / 100));
+    return net / (p.pack_quantity && p.pack_quantity > 0 ? p.pack_quantity : 1);
+  };
 
   useEffect(() => { setQuantity(String(component.quantity)); }, [component.quantity]);
   useEffect(() => { setBrandText(component.brand_text ?? ''); }, [component.brand_text]);
@@ -1338,46 +1384,67 @@ function ComponentRow({
         {isComposite ? (
           <span className="text-[10px] text-gray-400">—</span>
         ) : (
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              list={brands.length > 0 ? `brands-${component.id}` : undefined}
-              value={brandText}
-              onChange={(e) => setBrandText(e.target.value)}
-              onBlur={() => {
-                if (brandText !== (component.brand_text ?? '')) {
-                  onUpdate({ brand_text: brandText.trim() || null });
-                }
-                if (!brandText.trim() && component.brand_locked) {
-                  onUpdate({ brand_locked: false });
-                }
-              }}
-              placeholder="Tipear marca (opcional)"
-              className="flex-1 min-w-0 rounded border border-gray-300 px-1.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
-            />
-            {brands.length > 0 && (
-              <datalist id={`brands-${component.id}`}>
-                {brands.map((b) => <option key={b} value={b} />)}
-              </datalist>
-            )}
-            <label
-              className={[
-                'flex items-center gap-1 text-[10px] shrink-0 select-none',
-                !brandText.trim() ? 'text-gray-300' : 'text-gray-600 cursor-pointer',
-              ].join(' ')}
-              title={!brandText.trim()
-                ? 'Tipeá una marca antes de poder fijarla'
-                : 'Si se fija, Compras A debe respetarla; si no, es sugerencia'}
-            >
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
               <input
-                type="checkbox"
-                checked={component.brand_locked}
-                onChange={(e) => onUpdate({ brand_locked: e.target.checked })}
-                disabled={!brandText.trim()}
-                className="shrink-0"
+                type="text"
+                list={brands.length > 0 ? `brands-${component.id}` : undefined}
+                value={brandText}
+                onChange={(e) => setBrandText(e.target.value)}
+                onBlur={() => {
+                  if (brandText !== (component.brand_text ?? '')) {
+                    onUpdate({ brand_text: brandText.trim() || null });
+                  }
+                  if (!brandText.trim() && component.brand_locked) {
+                    onUpdate({ brand_locked: false });
+                  }
+                }}
+                placeholder="Tipear marca (opcional)"
+                className="flex-1 min-w-0 rounded border border-gray-300 px-1.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
               />
-              Fijar
-            </label>
+              {brands.length > 0 && (
+                <datalist id={`brands-${component.id}`}>
+                  {brands.map((b) => <option key={b} value={b} />)}
+                </datalist>
+              )}
+              <label
+                className={[
+                  'flex items-center gap-1 text-[10px] shrink-0 select-none',
+                  !brandText.trim() ? 'text-gray-300' : 'text-gray-600 cursor-pointer',
+                ].join(' ')}
+                title={!brandText.trim()
+                  ? 'Tipeá una marca antes de poder fijarla'
+                  : 'Si se fija, Compras A debe respetarla; si no, es sugerencia'}
+              >
+                <input
+                  type="checkbox"
+                  checked={component.brand_locked}
+                  onChange={(e) => onUpdate({ brand_locked: e.target.checked })}
+                  disabled={!brandText.trim()}
+                  className="shrink-0"
+                />
+                Fijar
+              </label>
+            </div>
+            {/* Fase 2.F (B7) — elegir entre los precios/marcas que YA existen para
+                el componente (default = más barato). Si no hay, queda la marca libre. */}
+            {offeredPrices.length > 0 && (
+              <select
+                value={selectedSupplierPriceId ?? ''}
+                onChange={(e) => {
+                  const v = e.target.value || null;
+                  startSelPrice(async () => { await selectComponentPrice(component.id, v); onItemSaved(); });
+                }}
+                title="Elegí qué precio/marca usa este componente (default = más barato)"
+                data-testid="component-price-select"
+                className="w-full rounded border border-gray-300 px-1 py-1 text-[11px] bg-white focus:outline-none focus:ring-1 focus:ring-gray-400"
+              >
+                <option value="">Más barato (default)</option>
+                {offeredPrices.map((p) => (
+                  <option key={p.id} value={p.id}>{(p.brand || '—')} · {fmtArs(perBaseArs(p))}</option>
+                ))}
+              </select>
+            )}
           </div>
         )}
       </td>

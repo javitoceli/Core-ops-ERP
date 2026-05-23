@@ -23,17 +23,19 @@ async function buildRecipeTree(
 
   const { data: comps } = await supabase
     .from('catalog_item_components')
-    .select('component_item_id, quantity, display_order, brand_locked, brand_text, catalog_items!inner(id, kind, designation, unit_id)')
+    .select('id, component_item_id, quantity, display_order, brand_locked, brand_text, selected_supplier_price_id, catalog_items!inner(id, kind, designation, unit_id)')
     .eq('recipe_id', recipeId)
     .eq('organization_id', orgId)
     .order('display_order');
 
   const nodes: CompositeTreeNode[] = [];
   for (const c of (comps ?? []) as Array<{
+    id: string;
     component_item_id: string;
     quantity: number;
     brand_locked: boolean;
     brand_text: string | null;
+    selected_supplier_price_id: string | null;
     catalog_items: { id: string; kind: string; designation: string; unit_id: string | null } | { id: string; kind: string; designation: string; unit_id: string | null }[];
   }>) {
     const item = Array.isArray(c.catalog_items) ? c.catalog_items[0] : c.catalog_items;
@@ -77,6 +79,8 @@ async function buildRecipeTree(
         unitId: item.unit_id ?? null,
         brandLocked: !!c.brand_locked,
         brandText: c.brand_text ?? null,
+        componentId: c.id,
+        selectedSupplierPriceId: c.selected_supplier_price_id ?? null,
       });
     }
   }
@@ -228,15 +232,22 @@ export default async function ComprasAPage() {
   }
 
   const defaultRecipeByComposite = new Map<string, { id: string; name: string }>();
+  // Fase 2.F (B6) — todas las recetas publicadas por compuesto (default +
+  // duplicadas), para que Compras pueda seleccionarlas/editarlas en la cascada.
+  const recipesByComposite = new Map<string, { id: string; name: string; isDefault: boolean }[]>();
   for (const r of (recipesRaw ?? []) as Array<{ id: string; name: string; composite_item_id: string; is_default: boolean }>) {
     if (r.is_default) defaultRecipeByComposite.set(r.composite_item_id, { id: r.id, name: r.name });
+    const list = recipesByComposite.get(r.composite_item_id) ?? [];
+    list.push({ id: r.id, name: r.name, isDefault: r.is_default });
+    recipesByComposite.set(r.composite_item_id, list);
   }
   const compositeItemList = ((items ?? []) as Array<{ id: string; kind?: string }>).filter((i) => i.kind === 'composite');
   const compositeInfoByItemId: Record<string, CompositeInfo> = {};
   await Promise.all(compositeItemList.map(async (it) => {
+    const recList = recipesByComposite.get(it.id) ?? [];
     const rec = defaultRecipeByComposite.get(it.id);
     if (!rec) {
-      compositeInfoByItemId[it.id] = { recipeId: null, recipeName: null, total: 0, maturity: 'sin_precio', nodes: [] };
+      compositeInfoByItemId[it.id] = { recipeId: null, recipeName: null, total: 0, maturity: 'sin_precio', nodes: [], recipes: recList };
       return;
     }
     const { data: pr } = await supabase.rpc('compute_recipe_unit_price', { p_recipe_id: rec.id });
@@ -245,7 +256,7 @@ export default async function ComprasAPage() {
     const tree = await buildRecipeTree(supabase, orgId, rec.id, 0, new Set());
     compositeInfoByItemId[it.id] = {
       recipeId: rec.id, recipeName: rec.name, total: Number(row?.total ?? 0),
-      maturity: deriveMaturity(comps), nodes: tree,
+      maturity: deriveMaturity(comps), nodes: tree, recipes: recList,
     };
   }));
 
@@ -275,8 +286,6 @@ export default async function ComprasAPage() {
       projects={     (projectsRaw     ?? []) as any}
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       revisions={    (revisionsRaw    ?? []) as any}
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      recipes={      (recipesRaw      ?? []) as any}
       compositeTrees={compositeTrees}
       compositeInfoByItemId={compositeInfoByItemId}
       usdRateInfo={  usdRateInfo}
