@@ -31,6 +31,13 @@ function fmtUsd(n: number): string {
   const r = Math.round(n * 100) / 100;
   return Number.isInteger(r) ? r.toLocaleString('es-AR') : r.toFixed(2).replace('.', ',');
 }
+// Fase 2.G — indicador de origen USD coherente con MoneyDual de Compras A:
+// prefijo "USD" + 2 decimales (ej. "USD 25,66"). El número grande sigue en ARS;
+// esto es sólo el indicador chico. Mismo look que Compras A para que un precio
+// USD no se vea distinto entre las dos áreas.
+function usdTag(n: number): string {
+  return 'USD ' + n.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
 // USD neto unitario = bruto × (1 − desc/100). Usar siempre que se muestre USD
 // junto al ARS para reflejar el mismo descuento aplicado al neto ARS.
 function netUsdUnit(opt: QuoteOptionRow): number {
@@ -774,7 +781,7 @@ function ItemGridRow(props: {
                       className="text-[9px] tabular-nums text-gray-400"
                       title={`Bruto: ${fmtUsd(opt.unit_price)} USD · Desc: ${opt.discount_pct ?? 0}% · Neto: ${fmtUsd(netUsdUnit(opt))} USD`}
                     >
-                      ({fmtUsd(netUsdUnit(opt))} USD{effRate != null ? ` @ ${effRate} ${rateSourceLabel(opt, globalUsdMode)}` : ''})
+                      ({usdTag(netUsdUnit(opt))}{effRate != null ? ` @ ${effRate} ${rateSourceLabel(opt, globalUsdMode)}` : ''})
                     </div>
                   )}
                   {opt.lead_time_days != null && (
@@ -796,7 +803,7 @@ function ItemGridRow(props: {
               </div>
               {selOpt.currency === 'USD' && (
                 <div className="text-[9px] tabular-nums text-gray-400">
-                  ({fmtUsd(netUsdUnit(selOpt) * item.applied_quantity)} USD · {rateSourceLabel(selOpt, globalUsdMode)})
+                  ({usdTag(netUsdUnit(selOpt) * item.applied_quantity)} · {rateSourceLabel(selOpt, globalUsdMode)})
                 </div>
               )}
               {selection?.fixed_manually && selection.reason && (
@@ -1178,7 +1185,7 @@ function SlotEditor(props: {
                   className="ml-1.5 text-gray-400"
                   title={`Bruto: ${fmtUsd(option.unit_price)} USD · Desc: ${option.discount_pct ?? 0}% · Neto: ${fmtUsd(netUsdUnit(option))} USD`}
                 >
-                  ({fmtUsd(netUsdUnit(option))} USD{(() => {
+                  ({usdTag(netUsdUnit(option))}{(() => {
                     const r = effectiveRate(option, globalUsdRate);
                     return r != null ? ` @ ${r} ${rateSourceLabel(option, globalUsdMode)}` : '';
                   })()})
@@ -1618,7 +1625,7 @@ function StrategyStage(props: {
                         <td className="px-1 py-1 text-right tabular-nums text-gray-700 bg-emerald-50/20">
                           {r.selOpt ? fmt(r.selEffNet) : '—'}
                           {r.selOpt?.currency === 'USD' && (
-                            <div className="text-[8px] text-gray-400">({fmtUsd(netUsdUnit(r.selOpt))} USD)</div>
+                            <div className="text-[8px] text-gray-400">({usdTag(netUsdUnit(r.selOpt))})</div>
                           )}
                         </td>
                         <td className="px-1 py-1 text-right tabular-nums text-gray-900 font-medium bg-emerald-50/20">
@@ -1843,7 +1850,7 @@ function ApprovedSnapshotTable({
                   <td className="px-1 py-1 text-right tabular-nums text-gray-700">
                     {fmt(a.net_price_ars_approved ?? 0)}
                     {a.currency === 'USD' && netUsdU != null && (
-                      <div className="text-[8px] text-gray-400">({fmtUsd(netUsdU)} USD{a.usd_rate_used ? ` @ ${a.usd_rate_used}` : ''})</div>
+                      <div className="text-[8px] text-gray-400">({usdTag(netUsdU)}{a.usd_rate_used ? ` @ ${a.usd_rate_used}` : ''})</div>
                     )}
                   </td>
                   <td className="px-1 py-1 text-right tabular-nums text-gray-900 font-medium">{fmt(total)}</td>
