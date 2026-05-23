@@ -22,9 +22,11 @@ export function Stack2Icon({ className = 'w-4 h-4' }: { className?: string }) {
   );
 }
 
+// Fase 2.F (B4) — capa visual unificada: 'oficial' → "Actualizado", 'manual'
+// (manual_ot) → "Manual OT". Jerga interna sin cambios.
 const STATE_LABEL: Record<ComponentResolved['price_state'], string> = {
-  oficial:    'Oficial',
-  manual:     'Manual',
+  oficial:    'Actualizado',
+  manual:     'Manual OT',
   proyectado: 'Proyectado',
   sugerido:   'Sugerido',
   sin_precio: 'Sin precio',

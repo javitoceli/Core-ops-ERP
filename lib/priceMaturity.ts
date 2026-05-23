@@ -30,9 +30,12 @@ export type MaturityBreakdown = {
   totalWeight: number;
 };
 
-/** Etiqueta humana corta para cada bucket. */
+/** Etiqueta humana corta para cada bucket.
+ *  Fase 2.F (B4) — capa visual unificada: 'oficial' se muestra como "Actualizado"
+ *  (igual que los simples), no "Oficial". La jerga interna (oficial/manual_ot/…)
+ *  no cambia; sólo el string visible. */
 export const MATURITY_LABEL: Record<PriceMaturity, string> = {
-  oficial:    'Oficial',
+  oficial:    'Actualizado',
   proyectado: 'Proyectado',
   manual_ot:  'Manual OT',
   sugerido:   'Sugerido',
