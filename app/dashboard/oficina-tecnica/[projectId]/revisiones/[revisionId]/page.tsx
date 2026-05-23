@@ -506,12 +506,18 @@ export default async function RevisionComputePage({
   }
 
   // Recetas que aún no tienen snapshot (o vista normal): precio en vivo.
-  for (const recipeId of pinnedRecipeIds) {
-    if (recipePricesById[recipeId]) continue; // ya cubierto por snapshot
-    const { data: pr } = await supabase.rpc('compute_recipe_unit_price', {
-      p_recipe_id: recipeId,
-    });
-    const row = (Array.isArray(pr) ? pr[0] : pr) as RecipePriceRow | null;
+  // Fase 2.F (B3 perf) — antes era un for-await secuencial; con B6 (que precomputa
+  // TODAS las recetas publicadas) eso eran ~30+ round-trips en serie por carga de
+  // página → lentitud al entrar a una revisión. Ahora en paralelo (Promise.all).
+  const recipeIdsToCompute = Array.from(pinnedRecipeIds).filter((rid) => !recipePricesById[rid]);
+  const computedRecipes = await Promise.all(
+    recipeIdsToCompute.map(async (recipeId) => {
+      const { data: pr } = await supabase.rpc('compute_recipe_unit_price', { p_recipe_id: recipeId });
+      const row = (Array.isArray(pr) ? pr[0] : pr) as RecipePriceRow | null;
+      return [recipeId, row] as const;
+    }),
+  );
+  for (const [recipeId, row] of computedRecipes) {
     if (row) {
       recipePricesById[recipeId] = {
         total: Number(row.total ?? 0),
