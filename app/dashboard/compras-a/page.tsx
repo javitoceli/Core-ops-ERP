@@ -23,17 +23,19 @@ async function buildRecipeTree(
 
   const { data: comps } = await supabase
     .from('catalog_item_components')
-    .select('component_item_id, quantity, display_order, brand_locked, brand_text, catalog_items!inner(id, kind, designation, unit_id)')
+    .select('id, component_item_id, quantity, display_order, brand_locked, brand_text, selected_supplier_price_id, catalog_items!inner(id, kind, designation, unit_id)')
     .eq('recipe_id', recipeId)
     .eq('organization_id', orgId)
     .order('display_order');
 
   const nodes: CompositeTreeNode[] = [];
   for (const c of (comps ?? []) as Array<{
+    id: string;
     component_item_id: string;
     quantity: number;
     brand_locked: boolean;
     brand_text: string | null;
+    selected_supplier_price_id: string | null;
     catalog_items: { id: string; kind: string; designation: string; unit_id: string | null } | { id: string; kind: string; designation: string; unit_id: string | null }[];
   }>) {
     const item = Array.isArray(c.catalog_items) ? c.catalog_items[0] : c.catalog_items;
@@ -77,6 +79,8 @@ async function buildRecipeTree(
         unitId: item.unit_id ?? null,
         brandLocked: !!c.brand_locked,
         brandText: c.brand_text ?? null,
+        componentId: c.id,
+        selectedSupplierPriceId: c.selected_supplier_price_id ?? null,
       });
     }
   }

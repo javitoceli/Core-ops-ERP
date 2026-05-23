@@ -16,6 +16,7 @@ import {
   cancelPriceRequest,
   cancelPriceRequestItem,
   duplicateRecipeForPricing,
+  selectComponentPrice,
 } from './actions';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -222,6 +223,9 @@ export type CompositeTreeNode = {
   unitId?: string | null;
   brandLocked?: boolean;      // OT fijó la marca → Compras carga ESA marca, no la cambia
   brandText?: string | null;  // marca fijada por OT
+  // Fase 2.F (B1) — selección de precio por componente.
+  componentId?: string;                  // catalog_item_components.id (la fila componente-en-receta)
+  selectedSupplierPriceId?: string | null;
 };
 export type CompositeTree = {
   budgetItemId: string;
@@ -1152,6 +1156,89 @@ function ItemsSection({
 // y carga/actualiza precio y marca de cada hoja simple (recalcula la receta por
 // triggers). Puede duplicar la composición (otra marca) — estructura idéntica,
 // readonly. No agrega/quita componentes ni cambia cantidades.
+// Fase 2.F (B1) — panel de selección de precio de una hoja simple en la cascada.
+// Lista los precios YA existentes del componente (filtrados por marca si OT la
+// fijó), permite ELEGIR cuál usa la receta (radio; default = más barato) y cargar
+// uno nuevo sin autoseleccionarlo.
+function CascadeLeafPrices({
+  node, pricesByItem, suppliers, units, unitMap, usdRateInfo,
+}: {
+  node: CompositeTreeNode;
+  pricesByItem: Record<string, Price[]>;
+  suppliers: Supplier[];
+  units: Unit[];
+  unitMap: Record<string, string>;
+  usdRateInfo: UsdRateInfo;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [pending, start]    = useTransition();
+  const router = useRouter();
+
+  const all = pricesByItem[node.catalogItemId] ?? [];
+  const lockedBrand = node.brandLocked && node.brandText ? node.brandText.trim().toLowerCase() : null;
+  const prices = lockedBrand
+    ? all.filter((p) => (p.brand ?? '').trim().toLowerCase() === lockedBrand)
+    : all;
+  const best = pickBestForRow(prices, node.unitId ?? null);
+  const defaultId = best?.id ?? null;
+  const selectedId = node.selectedSupplierPriceId ?? null;
+  const supName = (id: string | null) => (id ? (suppliers.find((s) => s.id === id)?.name ?? '—') : 'Sin prov.');
+  const fmtNet = (p: Price) => (p.currency === 'USD' ? 'US$ ' : '$ ') +
+    Math.round((p.net_price ?? p.unit_price) || 0).toLocaleString('es-AR');
+
+  function choose(spId: string | null) {
+    if (!node.componentId) return;
+    start(async () => {
+      const r = await selectComponentPrice(node.componentId!, spId);
+      if (!r.error) router.refresh();
+    });
+  }
+
+  return (
+    <div className="rounded border border-gray-200 bg-white p-2 space-y-1.5" data-testid="cascade-leaf-prices">
+      {node.brandLocked && node.brandText && (
+        <p className="text-[10px] text-violet-700">Marca fijada por OT: <b>{node.brandText}</b> — sólo precios de esa marca.</p>
+      )}
+      {prices.length === 0 ? (
+        <p className="text-[11px] text-gray-400 italic">Sin precios cargados{lockedBrand ? ' de esa marca' : ''}. Cargá uno abajo.</p>
+      ) : (
+        <div className="space-y-0.5">
+          <label className="flex items-center gap-2 text-[11px] cursor-pointer py-0.5">
+            <input type="radio" name={`sel-${node.componentId}`} checked={!selectedId} onChange={() => choose(null)} disabled={pending} />
+            <span className="text-gray-600">Más barato vigente <span className="text-[9px] text-gray-400">(default)</span></span>
+          </label>
+          {prices.map((p) => (
+            <label key={p.id} className="flex items-center gap-2 text-[11px] cursor-pointer py-0.5" data-testid="cascade-price-option">
+              <input type="radio" name={`sel-${node.componentId}`} checked={selectedId === p.id} onChange={() => choose(p.id)} disabled={pending} />
+              <span className="flex-1 min-w-0 truncate text-gray-700">
+                {supName(p.supplier_id)} · {p.brand || '—'}
+                {p.id === defaultId && <span className="ml-1 text-[9px] text-emerald-600">(más barato)</span>}
+              </span>
+              <span className="font-mono text-gray-700 shrink-0">{fmtNet(p)}</span>
+              <span className="text-[9px] text-gray-400 shrink-0">{fmtDate(p.price_date)}</span>
+            </label>
+          ))}
+        </div>
+      )}
+      {!adding ? (
+        <button onClick={() => setAdding(true)} className={BTN_S} data-testid="cascade-add-price">+ Cargar precio nuevo</button>
+      ) : (
+        <div className="rounded border border-amber-100 bg-amber-50/20 p-2">
+          <PriceAddForm
+            itemId={node.catalogItemId}
+            suppliers={suppliers}
+            usdRateInfo={usdRateInfo}
+            itemUnitSymbol={node.unitId ? (unitMap[node.unitId] ?? null) : null}
+            units={units}
+            lockedBrand={node.brandLocked ? (node.brandText ?? undefined) : undefined}
+            onDone={() => { setAdding(false); router.refresh(); }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CascadeNode({
   node, depth, pricesByItem, suppliers, units, unitMap, usdRateInfo,
 }: {
@@ -1195,32 +1282,28 @@ function CascadeNode({
           {node.brandLocked && node.brandText && (
             <span className="ml-1 text-[9px] text-violet-700">· marca fijada: {node.brandText}</span>
           )}
+          {node.selectedSupplierPriceId && (
+            <span className="ml-1 text-[9px] text-indigo-600">· precio elegido</span>
+          )}
         </span>
         <span className={`text-[9px] border rounded px-1 py-0.5 shrink-0 ${
           node.isOfficial
             ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
             : 'text-amber-700 bg-amber-50 border-amber-200'
         }`}>
-          {node.isOfficial ? 'Oficial' : 'Sin oficial'}
+          {node.isOfficial ? 'Actualizado' : 'Sin precio'}
         </span>
         <span className="font-mono text-gray-600 shrink-0">{best ? fmtBestPrice(best) : '—'}</span>
-        <button onClick={() => setOpen((o) => !o)} className={BTN_S}>
-          {open ? 'Cerrar' : (node.isOfficial ? 'Actualizar precio' : 'Cargar precio')}
+        <button onClick={() => setOpen((o) => !o)} className={BTN_S} data-testid="cascade-choose-price">
+          {open ? 'Cerrar' : 'Elegir precio'}
         </button>
       </div>
-      {open && (
+      {open && node.componentId && (
         <div style={{ paddingLeft: depth * 18 + 4 }} className="pb-2 pt-1">
-          <div className="rounded border border-amber-100 bg-amber-50/20 p-2">
-            <PriceAddForm
-              itemId={node.catalogItemId}
-              suppliers={suppliers}
-              usdRateInfo={usdRateInfo}
-              itemUnitSymbol={node.unitId ? (unitMap[node.unitId] ?? null) : null}
-              units={units}
-              lockedBrand={node.brandLocked ? (node.brandText ?? undefined) : undefined}
-              onDone={() => setOpen(false)}
-            />
-          </div>
+          <CascadeLeafPrices
+            node={node} pricesByItem={pricesByItem} suppliers={suppliers}
+            units={units} unitMap={unitMap} usdRateInfo={usdRateInfo}
+          />
         </div>
       )}
     </div>

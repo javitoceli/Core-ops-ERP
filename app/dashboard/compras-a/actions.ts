@@ -928,3 +928,45 @@ export async function duplicateRecipeForPricing(sourceRecipeId: string, newName:
   revalidatePath(`/dashboard/oficina-tecnica/recetas/${source.composite_item_id}`);
   return { success: true, recipeId: newRec.id };
 }
+
+// ── selectComponentPrice (Fase 2.F — B1) ────────────────────────────────────
+// Fija (o limpia) el supplier_price elegido para un componente de una receta.
+// NULL = volver al más barato (default). El trigger 043/041 recalcula la receta
+// y propaga a budget_items. Vale tanto desde la cascada de Compras como desde el
+// editor de OT (sólo cambia el precio del componente, no la estructura).
+export async function selectComponentPrice(componentId: string, supplierPriceId: string | null) {
+  const { supabase, user, orgId } = await getCtx();
+  if (!user || !orgId) return { error: 'No autenticado' };
+
+  const { data: comp } = await supabase
+    .from('catalog_item_components')
+    .select('id, component_item_id')
+    .eq('id', componentId)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (!comp) return { error: 'Componente no encontrado' };
+
+  if (supplierPriceId) {
+    // El precio elegido debe pertenecer a ESE componente y estar activo.
+    const { data: sp } = await supabase
+      .from('supplier_prices')
+      .select('id')
+      .eq('id', supplierPriceId)
+      .eq('organization_id', orgId)
+      .eq('catalog_item_id', comp.component_item_id)
+      .eq('active', true)
+      .maybeSingle();
+    if (!sp) return { error: 'El precio elegido no pertenece a este componente o no está activo' };
+  }
+
+  const { error } = await supabase
+    .from('catalog_item_components')
+    .update({ selected_supplier_price_id: supplierPriceId })
+    .eq('id', componentId)
+    .eq('organization_id', orgId);
+  if (error) return { error: error.message };
+
+  revalidatePath(REVALIDATE);
+  revalidatePath(REVALIDATE_OT_LAYOUT);
+  return { success: true };
+}
