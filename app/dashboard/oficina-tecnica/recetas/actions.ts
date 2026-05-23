@@ -41,8 +41,23 @@ export async function createCompositeItem(formData: FormData) {
   const category_id = (formData.get('category_id') as string)?.trim();
   if (!category_id) return { error: 'La categoría es obligatoria' };
 
-  const family_id   = (formData.get('family_id') as string)?.trim() || null;
+  let family_id     = (formData.get('family_id') as string)?.trim() || null;
   const unit_id     = (formData.get('unit_id') as string)?.trim() || null;
+
+  // Fase 2.F (B2) — sin familia explícita: caer en la familia "Varios <cat>"
+  // (kind='varios') para que el compuesto aparezca en cómputo. Coherente con
+  // createManualSimpleItem. Antes quedaba family_id=null → "sin familia" → no
+  // se listaba en el cómputo.
+  if (!family_id) {
+    const { data: varios } = await supabase
+      .from('catalog_families')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('category_id', category_id)
+      .eq('kind', 'varios')
+      .maybeSingle();
+    family_id = varios?.id ?? null;
+  }
 
   // Resolver subcategory_id desde la familia, o la primera subcat de la categoría.
   let subcategory_id: string | null = null;
