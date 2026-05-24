@@ -2406,12 +2406,18 @@ function PriceListView({
 //   · con requestItemId: la action server-side propaga el precio al budget_item
 //     solicitante y revalida OT (ver compras-a/actions.ts addSupplierPrice).
 function PriceAddForm({
-  itemId, suppliers, onDone, requestItemId, usdRateInfo, itemUnitSymbol, units,
+  itemId, suppliers, onDone, onSaved, skipRefresh, requestItemId, usdRateInfo, itemUnitSymbol, units,
   lockedSupplierId, lockedSupplierName, defaultPackUnitId, lockedBrand,
 }: {
   itemId: string;
   suppliers: Supplier[];
   onDone: () => void;
+  // Fase 2.J (regresión) — reflejo "solo lo que cambió": el caller actualiza al
+  // instante la fila/solicitud afectada (optimistic) en vez de recargar todo.
+  onSaved?: (catalogItemId: string) => void;
+  // Si el caller refleja por su cuenta (optimistic), saltea el router.refresh
+  // global (que recalcula toda la página).
+  skipRefresh?: boolean;
   requestItemId?: string;
   usdRateInfo: UsdRateInfo;
   // V2 stabilization — unidad base para clarificar labels de variante.
@@ -2439,7 +2445,11 @@ function PriceAddForm({
     usdRateInfo.available && usdRateInfo.rate ? String(usdRateInfo.rate) : ''
   );
   const [error,     setError]     = useState<string | null>(null);
-  const [pending,   start]        = useTransition();
+  // Fase 2.J (regresión) — `saving` simple (no useTransition): la escritura se
+  // awaitea; al confirmar, el form se CIERRA al instante (urgente, no detrás de
+  // un router.refresh pesado) y el caller refleja sólo lo que cambió. El botón
+  // queda deshabilitado mientras guarda → reintentar no duplica.
+  const [saving,    setSaving]    = useState(false);
   const router = useRouter();
 
   const netPrice = (parseFloat(unitPrice) || 0) * (1 - (parseFloat(discPct) || 0) / 100);
@@ -2449,20 +2459,25 @@ function PriceAddForm({
   const today    = new Date().toISOString().slice(0, 10);
 
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault(); setError(null);
-    const f = e.currentTarget;
-    start(async () => {
-      // La escritura se AWAITEA (confiable): si falla, se ve el error inline y
-      // NO se cierra. Si persiste, el trigger 029 resuelve el/los
-      // price_request_items de ese ítem (incluso Manual OT) y recompone precios.
-      const r = await addSupplierPrice(new FormData(f));
-      if (r.error) { setError(r.error); return; }
-      // Fase 2.J (T3) — cerrar el form al instante (ya persistió) y reflejar con
-      // un refresh AHORA liviano (T2: page.tsx sin árboles eager). Antes el form
-      // quedaba "pending" durante el refresh pesado y parecía que no guardaba.
+    e.preventDefault();
+    if (saving) return; // idempotencia: ya hay un guardado en curso
+    setError(null);
+    const fd = new FormData(e.currentTarget);
+    setSaving(true);
+    // Plain async (NO useTransition): así el cierre del form (onDone) es una
+    // actualización URGENTE que se ve al instante, no queda detrás del refetch.
+    (async () => {
+      const r = await addSupplierPrice(fd);
+      if (r.error) { setSaving(false); setError(r.error); return; }
+      // Éxito: la escritura persistió y el trigger 029 resolvió el/los
+      // price_request_items del ítem (incluso Manual OT). Reflejar SOLO lo que
+      // cambió (onSaved → el caller marca resuelto/actualizado al instante) y
+      // cerrar el form ya. Si el caller no refleja por su cuenta, refresco de
+      // fondo (no bloqueante; el form ya cerró, no se reintenta → no duplica).
+      onSaved?.(itemId);
       onDone();
-      router.refresh();
-    });
+      if (!skipRefresh) router.refresh();
+    })();
   }
 
   return (
@@ -2663,8 +2678,8 @@ function PriceAddForm({
 
         <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
           <div className="col-span-2 flex items-center gap-2 pt-1">
-            <button type="submit" disabled={pending} className={BTN}>
-              {pending ? 'Guardando…' : 'Guardar precio'}
+            <button type="submit" disabled={saving} className={BTN}>
+              {saving ? 'Guardando…' : 'Guardar precio'}
             </button>
             <button type="button" onClick={onDone} className={BTN_S}>
               Cancelar
@@ -2753,12 +2768,28 @@ function RequestsSection({
   const hideReq   = (id: string) => setHiddenReqIds((s) => new Set(s).add(id));
   const unhideReq = (id: string) => setHiddenReqIds((s) => { const n = new Set(s); n.delete(id); return n; });
 
+  // Fase 2.J (regresión) — items en estado local para reflejar la resolución al
+  // INSTANTE (optimistic) al cargar un precio, sin recargar toda la página. Se
+  // resincroniza con las props cuando el server revalida/navegás.
+  const [itemsState, setItemsState] = useState<RequestItemRow[]>(requestItems);
+  useEffect(() => { setItemsState(requestItems); }, [requestItems]);
+  // Cargar oficial para un catalog_item → el trigger 029 resuelve sus
+  // price_request_items abiertos (en TODAS las solicitudes). Lo espejamos local.
+  const markResolved = (catalogItemId: string) => {
+    setItemsState((items) => items.map((it) =>
+      it.status === 'open' &&
+      (it.catalog_item_id === catalogItemId || it.derived_from_catalog_item_id === catalogItemId)
+        ? { ...it, status: 'resolved' as PriceRequestItemStatus }
+        : it,
+    ));
+  };
+
   const projectMap  = Object.fromEntries(projects.map((p)  => [p.id, p]));
   const revisionMap = Object.fromEntries(revisions.map((r) => [r.id, r]));
 
-  // index items por request
+  // index items por request (desde el estado local)
   const itemsByReq: Record<string, RequestItemRow[]> = {};
-  for (const it of requestItems) (itemsByReq[it.request_id] ??= []).push(it);
+  for (const it of itemsState) (itemsByReq[it.request_id] ??= []).push(it);
 
   const visibleRequests = requests.filter((r) =>
     !hiddenReqIds.has(r.id) && (filter === 'all' ? true : (r.status === 'open' || r.status === 'in_progress')),
@@ -2909,6 +2940,7 @@ function RequestsSection({
                       compositeTrees={compositeTrees}
                       onHide={hideReq}
                       onUnhide={unhideReq}
+                      onItemResolved={markResolved}
                     />
                   )}
                 </div>
@@ -3025,6 +3057,7 @@ function RequestsSection({
                         compositeTrees={compositeTrees}
                         onHide={hideReq}
                         onUnhide={unhideReq}
+                        onItemResolved={markResolved}
                       />
                     )}
                   </div>
@@ -3257,7 +3290,7 @@ function CompositeTreeNodeRow({
 
 function RequestDetail({
   request, items, suppliers, usdRateInfo,
-  units, catalogItems, allPrices, compositeTrees, onHide, onUnhide,
+  units, catalogItems, allPrices, compositeTrees, onHide, onUnhide, onItemResolved,
 }: {
   request: RequestRow;
   items: RequestItemRow[];
@@ -3272,6 +3305,9 @@ function RequestDetail({
   // si la escritura falla, se vuelve a mostrar.
   onHide?: (id: string) => void;
   onUnhide?: (id: string) => void;
+  // Fase 2.J (regresión) — marcar resuelto al instante el/los ítems del
+  // catalog_item recién cotizado (optimistic), sin recargar la página.
+  onItemResolved?: (catalogItemId: string) => void;
 }) {
   // Fase 2.D.3 — particionar: request_items de componentes de un compuesto
   // (budget_item_id = un budget_item compuesto) se renderizan en el ÁRBOL
@@ -3653,6 +3689,10 @@ function RequestDetail({
                           defaultPackUnitId={formDefaults.defaultPackUnitId}
                           units={units}
                           onDone={() => setOpenItemForm(null)}
+                          // Fase 2.J (regresión) — reflejo optimista: marcar resuelto
+                          // al instante el ítem cotizado, sin recargar la página.
+                          onSaved={(cid) => onItemResolved?.(cid)}
+                          skipRefresh
                         />
                       </td>
                     </tr>
