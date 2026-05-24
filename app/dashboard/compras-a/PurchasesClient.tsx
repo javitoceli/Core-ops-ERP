@@ -155,15 +155,6 @@ function comparableArs(p: Price): number | null {
   return null;
 }
 
-/** Línea principal del mejor precio, siempre en ARS. */
-function fmtBestPrice(best: Price | undefined): string {
-  if (!best) return '—';
-  if (best.currency === 'ARS') return fmtPrice(best.net_price, 'ARS');
-  const ars = comparableArs(best);
-  if (ars !== null) return `$ ${Math.round(ars).toLocaleString('es-AR')}`;
-  return fmtPrice(best.net_price, best.currency); // USD sin cotización
-}
-
 /**
  * V2.2 — selección del "mejor precio principal" para la fila del ítem.
  *
@@ -204,6 +195,42 @@ function pickBestForRow(prices: Price[], itemUnitId: string | null): Price | und
       ? b.net_price * b.usd_rate : (b.net_price ?? Infinity);
     return aA - bA;
   })[0];
+}
+
+// ── Fase 2.G (B5) — display de moneda consistente en toda la app ──────────────
+// El número GRANDE siempre en ARS (convertido al dólar oficial si el origen es
+// USD). Si el precio se cotiza en USD, se muestra el origen en chico: inline
+// "(USD 25,66)" para superficies compactas; apilado debajo en gris para tablas.
+// NUNCA presentar un número en USD como si fuera ARS sin indicarlo.
+function fmtUsdAmount(net: number): string {
+  return 'USD ' + net.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function MoneyDual({ p, inline = false }: { p: Price | undefined; inline?: boolean }) {
+  if (!p) return <span className="font-mono text-gray-400">—</span>;
+  const net = p.net_price ?? p.unit_price ?? null;
+  if (p.currency === 'USD') {
+    const ars = comparableArs(p);
+    const arsStr = ars !== null ? '$ ' + Math.round(ars).toLocaleString('es-AR') : '—';
+    const usdStr = net !== null ? fmtUsdAmount(net) : null;
+    if (inline) {
+      return (
+        <span className="font-mono text-gray-700" data-currency="usd">
+          {arsStr}{usdStr && <span className="ml-1 text-[9px] text-gray-400">({usdStr})</span>}
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex flex-col items-end leading-tight" data-currency="usd">
+        <span className="font-mono text-gray-700">{arsStr}</span>
+        {usdStr && <span className="text-[9px] text-gray-400">{usdStr}</span>}
+      </span>
+    );
+  }
+  return (
+    <span className="font-mono text-gray-700">
+      {net !== null ? '$ ' + Math.round(net).toLocaleString('es-AR') : '—'}
+    </span>
+  );
 }
 
 // ── Shared CSS ────────────────────────────────────────────────────────────────
@@ -253,7 +280,7 @@ export default function PurchasesClient({
   categories, subcategories, subfamilies, families,
   units, items, suppliers, prices,
   requests, requestItems, projects, revisions,
-  compositeTrees, compositeInfoByItemId,
+  compositeTrees, compositeInfoByItemId, compositeRequestMeta,
   usdRateInfo,
 }: {
   categories: Cat[];
@@ -273,6 +300,9 @@ export default function PurchasesClient({
   compositeTrees: CompositeTree[];
   // Fase 2.E (B7) — info readonly de cada compuesto del catálogo (por catalog_item_id).
   compositeInfoByItemId: Record<string, CompositeInfo>;
+  // Fase 2.G (B1) — recipe_id → designación del compuesto + nombre de receta,
+  // para mostrar las solicitudes de composición en la tab "Solicitudes".
+  compositeRequestMeta: Record<string, { designation: string; recipeName: string }>;
   usdRateInfo: UsdRateInfo;
 }) {
   const [selectedCatId, setSelectedCatId] = useState('');
@@ -286,15 +316,22 @@ export default function PurchasesClient({
   const [priceFormId,   setPriceFormId]   = useState<string | null>(null);
   const [showQuickAdd,  setShowQuickAdd]  = useState(false);
 
-  // La tab "Solicitudes" muestra SOLO las de revisión. Fase 2.F (B5): el
-  // dashboard "Composiciones" se eliminó (Compras gestiona los precios de
-  // compuestos por el filtro "Compuestos" + cascada "Ver/Editar composiciones").
+  // La tab "Solicitudes" recibe DOS clases de pedidos:
+  //  · revisión (request_type='revision'): cotizaciones de revisiones de OT,
+  //    agrupadas por proyecto/revisión.
+  //  · composición (request_type='composition'): avisos de actualización de
+  //    compuestos que OT editó. Fase 2.G (B1) — antes aterrizaban en el
+  //    dashboard "Composiciones" (eliminado en 2.F); ahora se muestran acá
+  //    diferenciados visualmente.
   const revisionRequests = requests.filter(
     (r) => (r.request_type ?? 'revision') === 'revision',
   );
+  const compositionRequests = requests.filter(
+    (r) => r.request_type === 'composition',
+  );
 
-  // Solicitudes de revisión abiertas / en progreso = atención de Compras.
-  const openRequestCount = revisionRequests.filter(
+  // Abiertas / en progreso (de ambos tipos) = atención de Compras.
+  const openRequestCount = requests.filter(
     (r) => r.status === 'open' || r.status === 'in_progress',
   ).length;
 
@@ -324,12 +361,17 @@ export default function PurchasesClient({
     : [];
 
   const q = searchQuery.trim().toLowerCase();
+  // Fase 2.G (B7) — límite de display del buscador subido de 60 → 250 (el
+  // catálogo actual —cables, bandejas— excede 60). NO es un rate limit de
+  // seguridad. Pendiente futuro (producción): rate limits reales (req/min por
+  // usuario), separado de esta paginación de display.
+  const SEARCH_LIMIT = 250;
   const searchResults = q.length >= 2
     ? items.filter((i) =>
         i.designation.toLowerCase().includes(q) ||
         (i.family_id && (famMap[i.family_id]?.name ?? '').toLowerCase().includes(q)) ||
         (catMap[i.category_id] ?? '').toLowerCase().includes(q),
-      ).slice(0, 60)
+      ).slice(0, SEARCH_LIMIT)
     : [];
 
   function selCat(id: string) {
@@ -514,10 +556,13 @@ export default function PurchasesClient({
               usdRateInfo={usdRateInfo}
               priceViewId={priceViewId}
               toggleView={toggleView}
+              q={q}
             />
           ) : showRequests ? (
             <RequestsSection
               requests={revisionRequests}
+              compositionRequests={compositionRequests}
+              compositeRequestMeta={compositeRequestMeta}
               requestItems={requestItems}
               projects={projects}
               revisions={revisions}
@@ -799,14 +844,7 @@ function SearchSection({
                     </td>
                     <td className="px-3 py-2 font-mono font-medium text-gray-900 whitespace-nowrap">
                       {best ? (
-                        <>
-                          <div>{fmtBestPrice(best)}</div>
-                          {best.currency === 'USD' && best.net_price !== null && (
-                            <div className="text-[10px] text-gray-400 font-normal">
-                              USD {Math.round(best.net_price).toLocaleString('es-AR')}
-                            </div>
-                          )}
-                        </>
+                        <MoneyDual p={best} />
                       ) : itemPrices.length > 0 ? (
                         <span className="text-[10px] text-amber-600 italic font-normal">
                           Solo packs cargados
@@ -894,6 +932,8 @@ function ItemsSection({
   usdRateInfo: UsdRateInfo;
   compositeInfoByItemId: Record<string, CompositeInfo>;
 }) {
+  // Fase 2.G (B2) — refrescar la lista al crear ítems (antes requería F5).
+  const router = useRouter();
   return (
     <div className="p-4 space-y-3">
       {/* Quick-add toggle */}
@@ -918,7 +958,7 @@ function ItemsSection({
           catId={catId}
           famId={famId}
           units={units}
-          onDone={() => setShowQuickAdd(false)}
+          onDone={() => { setShowQuickAdd(false); router.refresh(); }}
         />
       )}
 
@@ -1014,14 +1054,7 @@ function ItemsSection({
                       </td>
                       <td className="px-3 py-2 font-mono font-medium text-gray-900 whitespace-nowrap">
                         {best ? (
-                          <>
-                            <div>{fmtBestPrice(best)}</div>
-                            {best.currency === 'USD' && best.net_price !== null && (
-                              <div className="text-[10px] text-gray-400 font-normal">
-                                USD {Math.round(best.net_price).toLocaleString('es-AR')}
-                              </div>
-                            )}
-                          </>
+                          <MoneyDual p={best} />
                         ) : itemPrices.length > 0 ? (
                           <span className="text-[10px] text-amber-600 italic font-normal">
                             Solo packs cargados
@@ -1102,8 +1135,25 @@ function ItemsSection({
 // Lista los precios YA existentes del componente (filtrados por marca si OT la
 // fijó), permite ELEGIR cuál usa la receta (radio; default = más barato) y cargar
 // uno nuevo sin autoseleccionarlo.
+// Fase 2.G (B3) — actualización optimista del árbol de la cascada: fija/limpia
+// el precio elegido (selectedSupplierPriceId) de la hoja cuyo componentId
+// coincide, sin esperar al server. El total autoritativo llega después por
+// getRecipeCascade (ver CompositeCascade.applySelection).
+function setSelectedInTree(
+  nodes: CompositeTreeNode[], componentId: string, spId: string | null,
+): CompositeTreeNode[] {
+  return nodes.map((n) => {
+    if (n.kind === 'composite') {
+      return { ...n, children: setSelectedInTree(n.children ?? [], componentId, spId) };
+    }
+    if (n.componentId === componentId) return { ...n, selectedSupplierPriceId: spId };
+    return n;
+  });
+}
+
 function CascadeLeafPrices({
   node, pricesByItem, suppliers, units, unitMap, usdRateInfo,
+  onChoose, onAddedPrice,
 }: {
   node: CompositeTreeNode;
   pricesByItem: Record<string, Price[]>;
@@ -1111,10 +1161,11 @@ function CascadeLeafPrices({
   units: Unit[];
   unitMap: Record<string, string>;
   usdRateInfo: UsdRateInfo;
+  // Fase 2.G (B2/B3) — la selección la maneja el padre (optimista + recálculo).
+  onChoose: (componentId: string, spId: string | null) => void;
+  onAddedPrice: () => void;
 }) {
   const [adding, setAdding] = useState(false);
-  const [pending, start]    = useTransition();
-  const router = useRouter();
 
   const all = pricesByItem[node.catalogItemId] ?? [];
   const lockedBrand = node.brandLocked && node.brandText ? node.brandText.trim().toLowerCase() : null;
@@ -1125,15 +1176,12 @@ function CascadeLeafPrices({
   const defaultId = best?.id ?? null;
   const selectedId = node.selectedSupplierPriceId ?? null;
   const supName = (id: string | null) => (id ? (suppliers.find((s) => s.id === id)?.name ?? '—') : 'Sin prov.');
-  const fmtNet = (p: Price) => (p.currency === 'USD' ? 'US$ ' : '$ ') +
-    Math.round((p.net_price ?? p.unit_price) || 0).toLocaleString('es-AR');
+  // Fase 2.G (B8) — marca del precio más barato para mostrarla junto a "default".
+  const bestBrand = best?.brand?.trim() || null;
 
   function choose(spId: string | null) {
     if (!node.componentId) return;
-    start(async () => {
-      const r = await selectComponentPrice(node.componentId!, spId);
-      if (!r.error) router.refresh();
-    });
+    onChoose(node.componentId, spId); // instantáneo (optimista en el padre)
   }
 
   return (
@@ -1146,17 +1194,20 @@ function CascadeLeafPrices({
       ) : (
         <div className="space-y-0.5">
           <label className="flex items-center gap-2 text-[11px] cursor-pointer py-0.5">
-            <input type="radio" name={`sel-${node.componentId}`} checked={!selectedId} onChange={() => choose(null)} disabled={pending} />
-            <span className="text-gray-600">Más barato vigente <span className="text-[9px] text-gray-400">(default)</span></span>
+            <input type="radio" name={`sel-${node.componentId}`} checked={!selectedId} onChange={() => choose(null)} />
+            <span className="text-gray-600">
+              Más barato vigente <span className="text-[9px] text-gray-400">(default)</span>
+              {best && <span className="ml-1 text-[9px] text-gray-400">· {bestBrand ?? 'sin marca'}</span>}
+            </span>
           </label>
           {prices.map((p) => (
             <label key={p.id} className="flex items-center gap-2 text-[11px] cursor-pointer py-0.5" data-testid="cascade-price-option">
-              <input type="radio" name={`sel-${node.componentId}`} checked={selectedId === p.id} onChange={() => choose(p.id)} disabled={pending} />
+              <input type="radio" name={`sel-${node.componentId}`} checked={selectedId === p.id} onChange={() => choose(p.id)} />
               <span className="flex-1 min-w-0 truncate text-gray-700">
                 {supName(p.supplier_id)} · {p.brand || '—'}
                 {p.id === defaultId && <span className="ml-1 text-[9px] text-emerald-600">(más barato)</span>}
               </span>
-              <span className="font-mono text-gray-700 shrink-0">{fmtNet(p)}</span>
+              <span className="shrink-0"><MoneyDual p={p} inline /></span>
               <span className="text-[9px] text-gray-400 shrink-0">{fmtDate(p.price_date)}</span>
             </label>
           ))}
@@ -1173,7 +1224,7 @@ function CascadeLeafPrices({
             itemUnitSymbol={node.unitId ? (unitMap[node.unitId] ?? null) : null}
             units={units}
             lockedBrand={node.brandLocked ? (node.brandText ?? undefined) : undefined}
-            onDone={() => { setAdding(false); router.refresh(); }}
+            onDone={() => { setAdding(false); onAddedPrice(); }}
           />
         </div>
       )}
@@ -1182,15 +1233,21 @@ function CascadeLeafPrices({
 }
 
 function CascadeNode({
-  node, depth, pricesByItem, suppliers, units, unitMap, usdRateInfo,
+  node, depth, pathKey, pricesByItem, suppliers, units, unitMap, usdRateInfo,
+  onChoose, onAddedPrice,
 }: {
   node: CompositeTreeNode;
   depth: number;
+  // Fase 2.G (B10) — clave única por ruta del nodo en el árbol (el mismo
+  // catalogItemId puede repetirse en varias ramas/niveles).
+  pathKey: string;
   pricesByItem: Record<string, Price[]>;
   suppliers: Supplier[];
   units: Unit[];
   unitMap: Record<string, string>;
   usdRateInfo: UsdRateInfo;
+  onChoose: (componentId: string, spId: string | null) => void;
+  onAddedPrice: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const pad = { paddingLeft: depth * 18 + 4 };
@@ -1203,11 +1260,14 @@ function CascadeNode({
           <span className="text-gray-700">{node.quantity}× {node.designation}</span>
           <span className="text-[9px] text-gray-400">· anidado</span>
         </div>
-        {(node.children ?? []).map((ch) => (
+        {(node.children ?? []).map((ch, idx) => (
           <CascadeNode
-            key={ch.catalogItemId} node={ch} depth={depth + 1}
+            key={`${pathKey}/${idx}-${ch.catalogItemId}`}
+            pathKey={`${pathKey}/${idx}-${ch.catalogItemId}`}
+            node={ch} depth={depth + 1}
             pricesByItem={pricesByItem} suppliers={suppliers} units={units}
             unitMap={unitMap} usdRateInfo={usdRateInfo}
+            onChoose={onChoose} onAddedPrice={onAddedPrice}
           />
         ))}
       </div>
@@ -1216,6 +1276,12 @@ function CascadeNode({
 
   const itemPrices = pricesByItem[node.catalogItemId] ?? [];
   const best = pickBestForRow(itemPrices, node.unitId ?? null);
+  // Fase 2.G (B3/B5) — si hay precio elegido, la fila muestra ESE precio (no el
+  // más barato), consistente con el total recalculado por la receta.
+  const chosen = node.selectedSupplierPriceId
+    ? itemPrices.find((p) => p.id === node.selectedSupplierPriceId)
+    : undefined;
+  const shown = chosen ?? best;
   return (
     <div data-testid="cascade-leaf">
       <div style={pad} className="flex items-center gap-2 py-1 text-[11px] border-b border-gray-50">
@@ -1235,7 +1301,7 @@ function CascadeNode({
         }`}>
           {node.isOfficial ? 'Actualizado' : 'Sin precio'}
         </span>
-        <span className="font-mono text-gray-600 shrink-0">{best ? fmtBestPrice(best) : '—'}</span>
+        <span className="shrink-0">{shown ? <MoneyDual p={shown} inline /> : <span className="font-mono text-gray-400">—</span>}</span>
         <button onClick={() => setOpen((o) => !o)} className={BTN_S} data-testid="cascade-choose-price">
           {open ? 'Cerrar' : 'Elegir precio'}
         </button>
@@ -1245,6 +1311,7 @@ function CascadeNode({
           <CascadeLeafPrices
             node={node} pricesByItem={pricesByItem} suppliers={suppliers}
             units={units} unitMap={unitMap} usdRateInfo={usdRateInfo}
+            onChoose={onChoose} onAddedPrice={onAddedPrice}
           />
         </div>
       )}
@@ -1318,6 +1385,37 @@ function CompositeCascade({
     });
   }
 
+  // Fase 2.G (B3) — recarga autoritativa del árbol + total de la receta que se
+  // está viendo (default o duplicada). Reemplaza al router.refresh() que NO
+  // actualizaba `view` (estado local) y dejaba la cascada stale ("no aplica").
+  async function reloadView() {
+    const rid = selRecipeId ?? info.recipeId;
+    if (!rid) return;
+    const r = await getRecipeCascade(rid);
+    if (!('error' in r)) {
+      setView({ recipeName: r.recipeName, total: r.total, nodes: r.nodes as CompositeTreeNode[] });
+    }
+  }
+
+  // Fase 2.G (B2/B3) — selección de precio de un componente: optimista al
+  // instante (sin congelar la UI) + persistencia y recálculo en background.
+  function applySelection(componentId: string, spId: string | null) {
+    setView((v) => ({ ...v, nodes: setSelectedInTree(v.nodes, componentId, spId) }));
+    start(async () => {
+      const r = await selectComponentPrice(componentId, spId);
+      if (r.error) { setErr(r.error); await reloadView(); return; } // revertir a verdad del server
+      await reloadView();  // total autoritativo del compuesto
+      router.refresh();    // sincroniza fila externa + lista de precios
+    });
+  }
+
+  // Fase 2.G (B3) — tras cargar un precio nuevo en una hoja: refrescar precios
+  // (router) + recalcular el total de la receta (view).
+  function onAddedPrice() {
+    router.refresh();
+    start(async () => { await reloadView(); });
+  }
+
   const recipes = info.recipes ?? [];
   const isDefaultSel = selRecipeId === info.recipeId;
 
@@ -1360,11 +1458,14 @@ function CompositeCascade({
         {view.nodes.length === 0 ? (
           <p className="text-[11px] text-gray-400 italic px-1 py-2">{pending ? 'Cargando…' : 'Sin componentes.'}</p>
         ) : (
-          view.nodes.map((n) => (
+          view.nodes.map((n, idx) => (
             <CascadeNode
-              key={n.catalogItemId} node={n} depth={0}
+              key={`${idx}-${n.catalogItemId}`}
+              pathKey={`${idx}-${n.catalogItemId}`}
+              node={n} depth={0}
               pricesByItem={pricesByItem} suppliers={suppliers} units={units}
               unitMap={unitMap} usdRateInfo={usdRateInfo}
+              onChoose={applySelection} onAddedPrice={onAddedPrice}
             />
           ))
         )}
@@ -1477,7 +1578,7 @@ const EMPTY_COMPOSITE_INFO: CompositeInfo = { recipeId: null, recipeName: null, 
 // reusando la misma fila + cascada.
 function CompositesFilterSection({
   items, compositeInfoByItemId, catMap, famMap, unitMap, pricesByItem,
-  suppliers, units, usdRateInfo, priceViewId, toggleView,
+  suppliers, units, usdRateInfo, priceViewId, toggleView, q,
 }: {
   items: Item[];
   compositeInfoByItemId: Record<string, CompositeInfo>;
@@ -1490,30 +1591,57 @@ function CompositesFilterSection({
   usdRateInfo: UsdRateInfo;
   priceViewId: string | null;
   toggleView: (id: string) => void;
+  // Fase 2.G (B6) — texto del buscador: filtra los compuestos manteniendo el
+  // filtro "Compuestos" activo.
+  q: string;
 }) {
-  const composites = items.filter((i) => i.kind === 'composite');
-  if (composites.length === 0) {
+  const allComposites = items.filter((i) => i.kind === 'composite');
+  if (allComposites.length === 0) {
     return <div className="p-8 text-center"><p className="text-sm text-gray-400 italic">Sin compuestos en el catálogo.</p></div>;
   }
-  // Agrupar por categoría.
-  const byCat = new Map<string, Item[]>();
-  for (const it of composites) {
-    const k = catMap[it.category_id] ?? 'Sin categoría';
-    (byCat.get(k) ?? byCat.set(k, []).get(k)!).push(it);
+  // Fase 2.G (B6) — filtro por texto (designación / familia / categoría).
+  const ql = q.trim().toLowerCase();
+  const composites = ql.length >= 2
+    ? allComposites.filter((i) =>
+        i.designation.toLowerCase().includes(ql) ||
+        (i.family_id && (famMap[i.family_id]?.name ?? '').toLowerCase().includes(ql)) ||
+        (catMap[i.category_id] ?? '').toLowerCase().includes(ql))
+    : allComposites;
+  if (composites.length === 0) {
+    return (
+      <div className="p-8 text-center">
+        <p className="text-sm text-gray-400 italic">Sin compuestos que coincidan con «{q.trim()}».</p>
+      </div>
+    );
   }
-  const groups = Array.from(byCat.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  // Fase 2.G (B6) — agrupar por FAMILIA (subtítulo gris con su categoría), como
+  // el resto de las tablas del catálogo. Compuestos sin familia → "Sin familia".
+  type FamGroup = { key: string; famName: string; catName: string; list: Item[] };
+  const byFam = new Map<string, FamGroup>();
+  for (const it of composites) {
+    const key = it.family_id ?? 'sin-familia';
+    const famName = it.family_id ? (famMap[it.family_id]?.name ?? 'Sin familia') : 'Sin familia';
+    const catName = catMap[it.category_id] ?? 'Sin categoría';
+    if (!byFam.has(key)) byFam.set(key, { key, famName, catName, list: [] });
+    byFam.get(key)!.list.push(it);
+  }
+  const groups = Array.from(byFam.values()).sort(
+    (a, b) => (a.catName.localeCompare(b.catName) || a.famName.localeCompare(b.famName)),
+  );
 
   return (
     <div className="p-4 space-y-4">
       <p className="text-[10px] text-gray-400">
-        {composites.length} compuesto{composites.length !== 1 ? 's' : ''} · estructura definida por Oficina Técnica · cargás precios de los componentes
+        {composites.length} compuesto{composites.length !== 1 ? 's' : ''}
+        {ql.length >= 2 ? ` para «${q.trim()}»` : ''} · estructura definida por Oficina Técnica · cargás precios de los componentes
       </p>
-      {groups.map(([catName, list]) => (
-        <div key={catName} className="rounded-lg border border-gray-200 overflow-hidden bg-white">
+      {groups.map((g) => (
+        <div key={g.key} className="rounded-lg border border-gray-200 overflow-hidden bg-white">
           <div className="bg-gray-50 px-3 py-1.5 border-b border-gray-100 flex items-center gap-1.5">
             <Stack2Icon className="w-3.5 h-3.5 text-blue-600" />
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">{catName}</span>
-            <span className="text-[10px] text-gray-300">{list.length}</span>
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">{g.famName}</span>
+            <span className="text-[10px] text-gray-400">· {g.catName}</span>
+            <span className="text-[10px] text-gray-300">{g.list.length}</span>
           </div>
           <table className="w-full text-xs">
             <thead>
@@ -1529,7 +1657,7 @@ function CompositesFilterSection({
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {list.map((item) => (
+              {g.list.map((item) => (
                 <CompositeListRow
                   key={item.id} item={item}
                   info={compositeInfoByItemId[item.id] ?? EMPTY_COMPOSITE_INFO}
@@ -1966,6 +2094,7 @@ function PriceListView({
                                   itemUnitSymbol={itemUnitSymbol}
                                   units={units}
                                   onDone={() => setEditingId(null)}
+                                  onError={setErr}
                                 />
                               </td>
                             </tr>
@@ -2310,10 +2439,14 @@ function Stack2Icon({ className = 'w-4 h-4' }: { className?: string }) {
 
 
 function RequestsSection({
-  requests, requestItems, projects, revisions, suppliers, usdRateInfo,
+  requests, compositionRequests, compositeRequestMeta,
+  requestItems, projects, revisions, suppliers, usdRateInfo,
   units, items, prices, compositeTrees,
 }: {
   requests: RequestRow[];
+  // Fase 2.G (B1) — avisos de actualización de compuestos (request_type='composition').
+  compositionRequests: RequestRow[];
+  compositeRequestMeta: Record<string, { designation: string; recipeName: string }>;
   requestItems: RequestItemRow[];
   projects: ProjectRow[];
   revisions: RevisionRow[];
@@ -2339,6 +2472,11 @@ function RequestsSection({
   const visibleRequests = requests.filter((r) =>
     filter === 'all' ? true : (r.status === 'open' || r.status === 'in_progress'),
   );
+  // Fase 2.G (B1) — avisos de composición visibles según el mismo filtro.
+  // Ordenados por fecha desc (no se agrupan por proyecto: no tienen).
+  const visibleComposition = compositionRequests
+    .filter((r) => (filter === 'all' ? true : (r.status === 'open' || r.status === 'in_progress')))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
 
   // Agrupar por proyecto + revisión, ordenados por solicitud más reciente
   type ReqGroup = { key: string; projectId: string; revisionId: string | null; reqs: RequestRow[]; latestAt: string };
@@ -2374,15 +2512,15 @@ function RequestsSection({
     </div>
   );
 
-  if (groups.length === 0) {
+  if (groups.length === 0 && visibleComposition.length === 0) {
     return (
       <div className="p-6 max-w-4xl mx-auto">
         <div className="flex items-center gap-2 mb-4"><FilterBar /></div>
         <div className="rounded-lg border border-dashed border-gray-200 bg-white py-12 text-center">
           <p className="text-sm font-medium text-gray-700">Sin solicitudes</p>
           <p className="mt-1 text-xs text-gray-400 max-w-md mx-auto">
-            Cuando Oficina Técnica seleccione ítems para revisar precios, aparecerán
-            acá agrupados por proyecto y revisión.
+            Cuando Oficina Técnica seleccione ítems para revisar precios o avise una
+            actualización de composición, aparecerán acá.
           </p>
         </div>
       </div>
@@ -2393,11 +2531,99 @@ function RequestsSection({
     <div className="p-4 max-w-5xl mx-auto space-y-5">
       <div className="flex items-center justify-between">
         <p className="text-xs text-gray-600">
-          {visibleRequests.length} solicitud{visibleRequests.length !== 1 ? 'es' : ''}
-          {' '}en {groups.length} grupo{groups.length !== 1 ? 's' : ''}
+          {visibleRequests.length} de revisión
+          {' · '}{visibleComposition.length} de compuestos
         </p>
         <FilterBar />
       </div>
+
+      {/* Fase 2.G (B1) — avisos de actualización de compuestos. Diferenciados
+          visualmente (azul + ícono Stack2) de las cotizaciones de revisión. */}
+      {visibleComposition.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex items-center gap-2 border-b border-blue-100 pb-1.5">
+            <span className="text-blue-600"><Stack2Mini className="w-4 h-4" /></span>
+            <p className="text-xs font-semibold text-blue-800">Compuestos · actualización de composiciones</p>
+            <span className="text-[10px] text-gray-400 ml-auto whitespace-nowrap">
+              {visibleComposition.length} aviso{visibleComposition.length !== 1 ? 's' : ''}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3" data-testid="composition-requests">
+            {visibleComposition.map((req) => {
+              const reqItems       = itemsByReq[req.id] ?? [];
+              const openItems      = reqItems.filter((i) => i.status === 'open').length;
+              const resolvedItems  = reqItems.filter((i) => i.status === 'resolved').length;
+              const cancelledItems = reqItems.filter((i) => i.status === 'cancelled').length;
+              const isOpenCard = openId === req.id;
+              const isCompleted = openItems === 0 && (resolvedItems > 0 || cancelledItems > 0);
+              const meta = req.recipe_id ? compositeRequestMeta[req.recipe_id] : undefined;
+              return (
+                <div
+                  key={req.id}
+                  data-testid="composition-request-card"
+                  className={`rounded-lg border bg-blue-50/20 overflow-hidden transition-shadow ${
+                    isOpenCard ? 'border-blue-300 shadow-md md:col-span-2' : 'border-blue-200 hover:shadow-sm'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    data-testid="request-card-toggle"
+                    onClick={() => setOpenId((cur) => (cur === req.id ? null : req.id))}
+                    className="w-full text-left px-4 py-3 hover:bg-blue-50/40 transition-colors"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 min-w-0">
+                        <span className="text-blue-600 shrink-0"><Stack2Mini /></span>
+                        <span className="text-xs font-medium text-gray-800 truncate">
+                          {meta?.designation ?? 'Compuesto'}
+                        </span>
+                      </span>
+                      <span className={`shrink-0 text-[10px] border rounded px-1.5 py-0.5 font-medium ${STATUS_REQ_STYLE[req.status]}`}>
+                        {STATUS_REQ_LABEL[req.status]}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[10px] text-gray-500">
+                      Composición {meta?.recipeName ?? '—'} · {fmtDate(req.created_at.slice(0, 10))}
+                    </p>
+                    <div className="flex items-center gap-3 mt-1.5 text-[11px]">
+                      <span className="text-gray-600">
+                        {reqItems.length} componente{reqItems.length !== 1 ? 's' : ''}
+                      </span>
+                      {openItems > 0 && (
+                        <span className="text-amber-700">{openItems} sin precio</span>
+                      )}
+                      {resolvedItems > 0 && (
+                        <span className="text-emerald-700">{resolvedItems} resuelto{resolvedItems !== 1 ? 's' : ''}</span>
+                      )}
+                      {cancelledItems > 0 && (
+                        <span className="text-gray-500">{cancelledItems} dado{cancelledItems !== 1 ? 's' : ''} de baja</span>
+                      )}
+                    </div>
+                    {isCompleted && (
+                      <p className="mt-1.5 text-[10px] text-emerald-700">✓ Componentes resueltos</p>
+                    )}
+                    {req.note && (
+                      <p className="mt-1.5 text-[11px] text-gray-500 italic line-clamp-2">&ldquo;{req.note}&rdquo;</p>
+                    )}
+                  </button>
+                  {isOpenCard && (
+                    <RequestDetail
+                      request={req}
+                      items={reqItems}
+                      suppliers={suppliers}
+                      usdRateInfo={usdRateInfo}
+                      units={units}
+                      catalogItems={items}
+                      allPrices={prices}
+                      compositeTrees={compositeTrees}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {groups.map((g) => {
         const proj = projectMap[g.projectId];
@@ -3161,12 +3387,14 @@ function RequestDetail({
 // marca, notes), la action mantiene price_date original — no infla la
 // vigencia artificialmente.
 function PriceEditForm({
-  price, suppliers, usdRateInfo, onDone, itemUnitSymbol, units,
+  price, suppliers, usdRateInfo, onDone, onError, itemUnitSymbol, units,
 }: {
   price: Price;
   suppliers: Supplier[];
   usdRateInfo: UsdRateInfo;
   onDone: () => void;
+  // Fase 2.G (B2) — el error se reporta al padre (el form se cierra optimista).
+  onError?: (msg: string) => void;
   itemUnitSymbol?: string | null;
   units: Unit[];
 }) {
@@ -3174,8 +3402,19 @@ function PriceEditForm({
   const [discPct,   setDiscPct]   = useState(String(price.discount_pct));
   const [currency,  setCurrency]  = useState(price.currency);
   const [usdRate,   setUsdRate]   = useState(price.usd_rate ? String(price.usd_rate) : '');
-  const [error,     setError]     = useState<string | null>(null);
-  const [pending,   start]        = useTransition();
+
+  // Fase 2.G (B4) — la fecha se refresca a hoy cuando cambia el monto (dato
+  // económico), salvo que el usuario la edite a mano. Antes el form mandaba la
+  // fecha vieja siempre, y el precio quedaba "actualizado" con fecha caduca.
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const [priceDate,   setPriceDate]   = useState(price.price_date);
+  const [dateTouched, setDateTouched] = useState(false);
+  const economicChangedLocal =
+    (parseFloat(unitPrice) || 0) !== Number(price.unit_price) ||
+    (parseFloat(discPct) || 0) !== Number(price.discount_pct) ||
+    currency !== price.currency ||
+    (parseFloat(usdRate) || 0) !== Number(price.usd_rate ?? 0);
+  const effectiveDate = dateTouched ? priceDate : (economicChangedLocal ? todayStr : price.price_date);
 
   const netPrice = (parseFloat(unitPrice) || 0) * (1 - (parseFloat(discPct) || 0) / 100);
   const arsEquiv = currency === 'USD' && usdRate
@@ -3184,17 +3423,17 @@ function PriceEditForm({
 
   const router = useRouter();
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault(); setError(null);
-    const f = e.currentTarget;
-    start(async () => {
-      const r = await updateSupplierPrice(price.id, new FormData(f));
-      if (r.error) setError(r.error);
-      else {
-        // V1.2.3 — refresca tabla de precios + re-pin propagado a budget_items.
-        router.refresh();
-        onDone();
-      }
-    });
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    // Fase 2.G (B2) — optimista: cerrar el form al instante (no congelar la UI
+    // esperando el round-trip); persistir + refrescar en background. Si el
+    // server falla, el error se muestra en el banner del padre (PriceView).
+    onDone();
+    void (async () => {
+      const r = await updateSupplierPrice(price.id, fd);
+      if (r.error) { onError?.(r.error); return; }
+      router.refresh();
+    })();
   }
 
   return (
@@ -3304,11 +3543,14 @@ function PriceEditForm({
             <input
               name="price_date"
               type="date"
-              defaultValue={price.price_date}
+              value={effectiveDate}
+              onChange={(e) => { setDateTouched(true); setPriceDate(e.target.value); }}
               className={IN}
             />
             <p className="mt-0.5 text-[9px] text-gray-400">
-              Si solo cambia metadata, mantenemos esta fecha.
+              {economicChangedLocal && !dateTouched
+                ? 'Cambió el monto → fecha actualizada a hoy.'
+                : 'Si solo cambia metadata, mantenemos esta fecha.'}
             </p>
           </div>
           <div className="col-span-2">
@@ -3359,15 +3601,14 @@ function PriceEditForm({
 
         <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
           <div className="col-span-2 flex items-center gap-2 pt-1">
-            <button type="submit" disabled={pending} className={BTN}>
-              {pending ? 'Guardando…' : 'Guardar cambios'}
+            <button type="submit" className={BTN}>
+              Guardar cambios
             </button>
             <button type="button" onClick={onDone} className={BTN_S}>
               Cancelar
             </button>
           </div>
         </div>
-        {error && <p className="mt-1.5 text-[10px] text-red-600">{error}</p>}
       </form>
     </div>
   );

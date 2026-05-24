@@ -1272,6 +1272,63 @@ export async function selectComponentPrice(componentId: string, supplierPriceId:
   return { success: true };
 }
 
+// ── selectComponentRecipe (Fase 2.G — B9) ───────────────────────────────────
+// Fija (o limpia) qué receta de un compuesto ANIDADO usa este componente.
+// NULL = receta is_default del anidado (default). Un solo nivel: sólo elige la
+// receta del componente directo. El trigger 044/041 recalcula y propaga.
+export async function selectComponentRecipe(componentId: string, recipeId: string | null) {
+  const auth = await getAuth();
+  if ('error' in auth) return auth;
+  const { supabase, orgId } = auth;
+
+  const { data: comp } = await supabase
+    .from('catalog_item_components')
+    .select('id, component_item_id, recipe_id')
+    .eq('id', componentId)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (!comp) return { error: 'Componente no encontrado' };
+
+  // El componente debe ser un compuesto.
+  const { data: item } = await supabase
+    .from('catalog_items')
+    .select('id, kind')
+    .eq('id', comp.component_item_id)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (!item || item.kind !== 'composite') {
+    return { error: 'Sólo se puede elegir receta para un componente compuesto' };
+  }
+
+  // La receta elegida debe pertenecer a ESE compuesto.
+  if (recipeId) {
+    const { data: rcp } = await supabase
+      .from('catalog_item_recipes')
+      .select('id')
+      .eq('id', recipeId)
+      .eq('organization_id', orgId)
+      .eq('composite_item_id', comp.component_item_id)
+      .maybeSingle();
+    if (!rcp) return { error: 'La receta elegida no pertenece a este compuesto' };
+  }
+
+  const { error } = await supabase
+    .from('catalog_item_components')
+    .update({ selected_recipe_id: recipeId })
+    .eq('id', componentId)
+    .eq('organization_id', orgId);
+  if (error) return { error: error.message };
+
+  const { data: rec } = await supabase
+    .from('catalog_item_recipes')
+    .select('composite_item_id')
+    .eq('id', comp.recipe_id)
+    .maybeSingle();
+  if (rec) revalidatePath(`${REVALIDATE_ROOT}/${rec.composite_item_id}`);
+  revalidatePath('/dashboard/compras-a');
+  return { success: true };
+}
+
 export async function reorderComponents(recipeId: string, orderedIds: string[]) {
   const auth = await getAuth();
   if ('error' in auth) return auth;

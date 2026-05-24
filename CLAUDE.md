@@ -33,6 +33,8 @@ Toda mutación del usuario (insert, update, cálculo derivado) debe usar Optimis
 
 El server sigue siendo source of truth (para persistir y para resolver estados derivados como `price_state`): el estado local se reconcilia cuando llega la confirmación o el resync de props. Si el server falla, revertir al snapshot previo y mostrar el error inline (patrón `__draftStatus: 'saving' | 'failed'` ya usado en OT). Lo prohibido es mostrar un número o estado viejo bloqueando la UI a la espera del round-trip.
 
+**Regla dura (sin excepciones).** Optimistic UI obligatorio en TODA mutación de usuario: seleccionar marca/precio en un dropdown o radio, cargar/editar un precio, agregar/quitar un ítem, cambiar una cantidad, togglear un estado o filtro. Todo debe reflejarse en la UI de forma inmediata (latencia percibida cero), como si fuera local; el server impacta en background. NUNCA congelar, deshabilitar masivamente ni poner en gris la UI esperando al server (un `useTransition` que bloquea toda la fila/panel mientras corre la action es exactamente lo prohibido). Si el server falla, revertir el cambio optimista y avisar inline. Aplica a toda la app sin excepción — Oficina Técnica, Compras A/B, Gerencia y Catálogo por igual.
+
 ## 3. Componentes base reutilizables
 
 Cuando construyas UI, usá componentes reutilizables (`<Button>`, `<Modal>`, `<Tooltip>`, `<Combobox>`, etc.) aunque tengan estilos provisorios. Evitá inline styles repetidos por toda la app. Cuando llegue la fase de diseño visual final, queremos cambiar el componente una vez y que afecte a toda la app, no recorrer pantalla por pantalla.

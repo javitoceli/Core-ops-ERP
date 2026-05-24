@@ -23,7 +23,7 @@ async function buildRecipeTree(
 
   const { data: comps } = await supabase
     .from('catalog_item_components')
-    .select('id, component_item_id, quantity, display_order, brand_locked, brand_text, selected_supplier_price_id, catalog_items!inner(id, kind, designation, unit_id)')
+    .select('id, component_item_id, quantity, display_order, brand_locked, brand_text, selected_supplier_price_id, selected_recipe_id, catalog_items!inner(id, kind, designation, unit_id)')
     .eq('recipe_id', recipeId)
     .eq('organization_id', orgId)
     .order('display_order');
@@ -36,28 +36,35 @@ async function buildRecipeTree(
     brand_locked: boolean;
     brand_text: string | null;
     selected_supplier_price_id: string | null;
+    selected_recipe_id: string | null;
     catalog_items: { id: string; kind: string; designation: string; unit_id: string | null } | { id: string; kind: string; designation: string; unit_id: string | null }[];
   }>) {
     const item = Array.isArray(c.catalog_items) ? c.catalog_items[0] : c.catalog_items;
     if (!item) continue;
 
     if (item.kind === 'composite') {
-      const { data: def } = await supabase
-        .from('catalog_item_recipes')
-        .select('id')
-        .eq('organization_id', orgId)
-        .eq('composite_item_id', item.id)
-        .eq('is_default', true)
-        .maybeSingle();
-      const children = def?.id
-        ? await buildRecipeTree(supabase, orgId, def.id, depth + 1, new Set(seen))
+      // Fase 2.G (B9) — descender por la receta ELEGIDA del anidado si está set
+      // (la action la valida al escribir); si no, por la is_default.
+      let chosenRecipe: string | null = c.selected_recipe_id ?? null;
+      if (!chosenRecipe) {
+        const { data: def } = await supabase
+          .from('catalog_item_recipes')
+          .select('id')
+          .eq('organization_id', orgId)
+          .eq('composite_item_id', item.id)
+          .eq('is_default', true)
+          .maybeSingle();
+        chosenRecipe = def?.id ?? null;
+      }
+      const children = chosenRecipe
+        ? await buildRecipeTree(supabase, orgId, chosenRecipe, depth + 1, new Set(seen))
         : [];
       nodes.push({
         catalogItemId: item.id,
         designation: item.designation,
         kind: 'composite',
         quantity: Number(c.quantity),
-        recipeId: def?.id ?? null,
+        recipeId: chosenRecipe,
         children,
       });
     } else {
@@ -241,6 +248,21 @@ export default async function ComprasAPage() {
     list.push({ id: r.id, name: r.name, isDefault: r.is_default });
     recipesByComposite.set(r.composite_item_id, list);
   }
+  // Fase 2.G (B1) — metadata de las solicitudes de COMPOSICIÓN (avisos de
+  // actualización de compuestos): recipe_id → designación del compuesto +
+  // nombre de la receta. Se usa para presentarlas en la tab "Solicitudes"
+  // diferenciadas de las de revisión (su superficie propia fue eliminada en 2.F).
+  const itemDesigById = new Map(
+    ((items ?? []) as Array<{ id: string; designation: string }>).map((i) => [i.id, i.designation]),
+  );
+  const compositeRequestMeta: Record<string, { designation: string; recipeName: string }> = {};
+  for (const r of (recipesRaw ?? []) as Array<{ id: string; name: string; composite_item_id: string }>) {
+    compositeRequestMeta[r.id] = {
+      designation: itemDesigById.get(r.composite_item_id) ?? 'Compuesto',
+      recipeName: r.name,
+    };
+  }
+
   const compositeItemList = ((items ?? []) as Array<{ id: string; kind?: string }>).filter((i) => i.kind === 'composite');
   const compositeInfoByItemId: Record<string, CompositeInfo> = {};
   await Promise.all(compositeItemList.map(async (it) => {
@@ -288,6 +310,7 @@ export default async function ComprasAPage() {
       revisions={    (revisionsRaw    ?? []) as any}
       compositeTrees={compositeTrees}
       compositeInfoByItemId={compositeInfoByItemId}
+      compositeRequestMeta={compositeRequestMeta}
       usdRateInfo={  usdRateInfo}
     />
   );

@@ -319,13 +319,15 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
       expect(newItem, 'debería haber un item nuevo activo para el componente 2').toBeTruthy();
       expect(supersededOld!.superseded_by).toBe(newItem!.id);
 
-      // UI Compras: badge "Revisión recibida" + cascada visible.
+      // UI Compras (2.G/B1): la solicitud de composición aparece en "Solicitudes"
+      // (el dashboard "Composiciones" se eliminó en 2.F; ahora aterriza acá).
       await page.goto('/dashboard/compras-a', { waitUntil: 'domcontentloaded' });
-      await clickUntilVisible(
-        page.getByRole('button', { name: /composiciones/i }),
-        page.getByTestId('composition-revision-badge').first(),
-      );
-      await expect(page.getByTestId('composition-superseded-item').first()).toBeVisible({ timeout: 8000 });
+      const tab = page.getByRole('button', { name: /solicitudes/i }).first();
+      const card = page.getByTestId('composition-request-card').first();
+      await expect(async () => {
+        if (!(await card.isVisible())) await tab.click();
+        await expect(card).toBeVisible({ timeout: 4000 });
+      }).toPass({ timeout: 40000 });
     } finally {
       await cleanupComposition(sb, fx);
     }
