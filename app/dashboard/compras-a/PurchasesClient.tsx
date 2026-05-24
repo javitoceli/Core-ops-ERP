@@ -18,6 +18,7 @@ import {
   duplicateRecipeForPricing,
   selectComponentPrice,
   getRecipeCascade,
+  getCatalogItemUsage,
 } from './actions';
 // Fase 2.F (B6) — renombrar / marcar default reusan las acciones de OT (org-scoped,
 // sin candado de contexto); Compras las llama desde la cascada del catálogo.
@@ -3310,7 +3311,9 @@ function RequestDetail({
       ))}
 
       {flatItems.length > 0 && (
-      <div className="rounded-md border border-gray-200 overflow-hidden bg-white">
+      // Fase 2.H (B13) — overflow-x-auto (no overflow-hidden): la tabla ancha de
+      // ítems (estado / cargar oficial) ya no se corta; scrollea si no entra.
+      <div className="rounded-md border border-gray-200 overflow-x-auto bg-white">
         <table className="w-full text-xs">
           <thead>
             <tr className="bg-gray-50 text-gray-500 text-left">
@@ -3557,6 +3560,19 @@ function PriceEditForm({
     (parseFloat(usdRate) || 0) !== Number(price.usd_rate ?? 0);
   const effectiveDate = dateTouched ? priceDate : (economicChangedLocal ? todayStr : price.price_date);
 
+  // Fase 2.H (B12) — aviso NO bloqueante: si el ítem se usa en otros compuestos/
+  // revisiones, el cambio de precio impacta en todos (el precio vive en el
+  // catálogo). Se consulta el uso al abrir el form (una sola vez).
+  const [usage, setUsage] = useState<{ recipes: number; budgetItems: number } | null>(null);
+  useEffect(() => {
+    let active = true;
+    getCatalogItemUsage(price.catalog_item_id)
+      .then((u) => { if (active) setUsage(u); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [price.catalog_item_id]);
+  const shared = !!usage && (usage.recipes + usage.budgetItems) > 0;
+
   const netPrice = (parseFloat(unitPrice) || 0) * (1 - (parseFloat(discPct) || 0) / 100);
   const arsEquiv = currency === 'USD' && usdRate
     ? netPrice * (parseFloat(usdRate) || 0)
@@ -3582,6 +3598,17 @@ function PriceEditForm({
       <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
         Editar precio
       </p>
+      {shared && usage && (
+        <p
+          className="mb-2 rounded border border-amber-200 bg-amber-50/60 px-2 py-1.5 text-[10px] text-amber-800"
+          data-testid="shared-component-warning"
+        >
+          Este ítem se usa en{usage.recipes > 0 ? ` ${usage.recipes} composición${usage.recipes !== 1 ? 'es' : ''}` : ''}
+          {usage.recipes > 0 && usage.budgetItems > 0 ? ' y' : ''}
+          {usage.budgetItems > 0 ? ` ${usage.budgetItems} ítem${usage.budgetItems !== 1 ? 's' : ''} de revisión` : ''}.
+          El cambio de precio impacta en todos.
+        </p>
+      )}
       <form onSubmit={onSubmit}>
         <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
           <div className="col-span-2">

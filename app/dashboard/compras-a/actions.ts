@@ -573,6 +573,22 @@ export async function deactivatePrice(priceId: string) {
   return { success: true };
 }
 
+// ── getCatalogItemUsage (Fase 2.H — B12) ────────────────────────────────────
+// Cuántas veces se usa un ítem de catálogo: en recetas (componentes) y en
+// budget_items (revisiones). Para avisar, al editar su precio/marca, que el
+// cambio impacta en todos lados (el precio vive en el catálogo, no por uso).
+export async function getCatalogItemUsage(catalogItemId: string) {
+  const { supabase, user, orgId } = await getCtx();
+  if (!user || !orgId) return { recipes: 0, budgetItems: 0 };
+  const [{ count: recipes }, { count: budgetItems }] = await Promise.all([
+    supabase.from('catalog_item_components').select('*', { count: 'exact', head: true })
+      .eq('organization_id', orgId).eq('component_item_id', catalogItemId),
+    supabase.from('budget_items').select('*', { count: 'exact', head: true })
+      .eq('organization_id', orgId).eq('catalog_item_id', catalogItemId),
+  ]);
+  return { recipes: recipes ?? 0, budgetItems: budgetItems ?? 0 };
+}
+
 // ── deletePrice (Fase 2.H — B5) ─────────────────────────────────────────────
 // Elimina DE VERDAD un supplier_price (no lo deja active=false). Todas las FK a
 // supplier_prices son ON DELETE SET NULL, así que borrar es referencialmente
