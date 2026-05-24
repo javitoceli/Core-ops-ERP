@@ -275,13 +275,18 @@ export default async function ComprasAPage() {
       compositeInfoByItemId[it.id] = { recipeId: null, recipeName: null, total: 0, maturity: 'sin_precio', nodes: [], recipes: recList };
       return;
     }
+    // Fase 2.J (T2) — la LISTA sólo necesita total + madurez (1 RPC por
+    // compuesto). El ÁRBOL (nodes) NO se construye eager: era el costo grande
+    // (~200 queries recursivas para 31 compuestos) que saturaba PostgREST en
+    // cada router.refresh. Se carga al EXPANDIR la cascada (getRecipeCascade).
+    // [FUTURO opcional] mig 046: una RPC batcheada compute_composite_totals(org)
+    // colapsaría los 31 RPC en 1 — evaluar si en producción aún pesan.
     const { data: pr } = await supabase.rpc('compute_recipe_unit_price', { p_recipe_id: rec.id });
     const row = (Array.isArray(pr) ? pr[0] : pr) as { total?: number | string; components_resolved?: unknown } | null;
     const comps = (Array.isArray(row?.components_resolved) ? row!.components_resolved : []) as Array<{ price_state?: string; missing?: boolean }>;
-    const tree = await buildRecipeTree(supabase, orgId, rec.id, 0, new Set());
     compositeInfoByItemId[it.id] = {
       recipeId: rec.id, recipeName: rec.name, total: Number(row?.total ?? 0),
-      maturity: deriveMaturity(comps), nodes: tree, recipes: recList,
+      maturity: deriveMaturity(comps), nodes: [], recipes: recList,
     };
   }));
 

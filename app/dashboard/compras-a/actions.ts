@@ -959,17 +959,17 @@ export async function duplicateRecipeForPricing(sourceRecipeId: string, newName:
 
   const { data: srcComps } = await supabase
     .from('catalog_item_components')
-    .select('component_item_id, quantity, brand_text, brand_locked, supplier_locked, supplier_id, notes, display_order')
+    .select('component_item_id, quantity, brand_text, brand_locked, supplier_locked, supplier_id, notes, display_order, selected_supplier_price_id, selected_recipe_id')
     .eq('recipe_id', sourceRecipeId)
     .eq('organization_id', orgId)
     .order('display_order');
 
   if (srcComps && srcComps.length > 0) {
-    // Fase 2.I (B4) — la copia de Compras es para CAMBIAR MARCAS: se descongela
-    // la marca/proveedor (incluso las que OT había fijado) — el brand_text queda
-    // como valor inicial pero editable. La estructura (componentes/cantidades)
-    // sigue congelada por created_by_role='compras'. La receta original de OT no
-    // se toca: su marca fija se respeta intacta.
+    // Fase 2.J (B) — la copia trae las MISMAS marcas/precios de la receta elegida
+    // (brand_text + precio elegido + receta de anidados como valores iniciales),
+    // pero con las marcas DESBLOQUEADAS (brand_locked=false): el propósito del
+    // duplicar de Compras es cambiar marcas. La estructura sigue congelada
+    // (created_by_role='compras'); la receta original de OT no se toca.
     const rows = srcComps.map((c) => ({
       organization_id: orgId,
       recipe_id: newRec.id,
@@ -981,6 +981,8 @@ export async function duplicateRecipeForPricing(sourceRecipeId: string, newName:
       supplier_id: c.supplier_id,
       notes: c.notes,
       display_order: c.display_order,
+      selected_supplier_price_id: c.selected_supplier_price_id, // mismo precio elegido…
+      selected_recipe_id: c.selected_recipe_id,                 // …y receta de anidados
     }));
     const { error: e2 } = await supabase.from('catalog_item_components').insert(rows);
     if (e2) {
