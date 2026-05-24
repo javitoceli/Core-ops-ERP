@@ -896,6 +896,33 @@ export default function CompositeEditorClient({
                 Crear y solicitar precios
               </button>
             )}
+            {/* Fase 2.H (B6) — botón "Solicitar actualización de precio" PERSISTENTE:
+                aparece siempre que la composición ya publicada tenga >=1 componente
+                sin precio, sin depender del flag has_unsent_changes. Idempotente:
+                si ya hay una solicitud abierta avisa; si Compras la canceló, crea una nueva. */}
+            {activeRecipe.state !== 'borrador' && localMissingCount > 0 && (
+              <button
+                type="button"
+                data-testid="solicitar-precio-btn"
+                onClick={() => {
+                  startTransition(async () => {
+                    const res = await publishCompositionForPricing(activeRecipe.id);
+                    if ('error' in res && res.error) { setHeaderError(res.error); return; }
+                    setHeaderError(null);
+                    const msg = ('requested' in res && res.requested)
+                      ? 'Solicitud de precios enviada a Compras.'
+                      : (('message' in res && res.message) ? res.message : 'Ya estaba solicitado.');
+                    setToast(msg);
+                    setTimeout(() => setToast(null), 4000);
+                    router.refresh();
+                  });
+                }}
+                disabled={pending}
+                className="rounded bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-40 transition-colors"
+              >
+                Solicitar actualización de precio
+              </button>
+            )}
             {/* Sin botón "Volver a borrador": las ediciones en pendiente/listo
                 no cambian el state. El trigger DB ya re-evalúa pendiente↔listo
                 automáticamente al cambiar componentes/precios. */}
