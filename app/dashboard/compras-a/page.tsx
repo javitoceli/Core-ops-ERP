@@ -68,15 +68,18 @@ async function buildRecipeTree(
         children,
       });
     } else {
-      const { data: off } = await supabase
+      // Fase 2.I (B1) — "Actualizado" sólo si hay oficial DE LA MARCA FIJA.
+      let offQ = supabase
         .from('supplier_prices')
         .select('id')
         .eq('organization_id', orgId)
         .eq('catalog_item_id', item.id)
         .eq('source', 'oficial')
-        .eq('active', true)
-        .limit(1)
-        .maybeSingle();
+        .eq('active', true);
+      if (c.brand_locked && c.brand_text && c.brand_text.trim()) {
+        offQ = offQ.ilike('brand', c.brand_text.trim());
+      }
+      const { data: off } = await offQ.limit(1).maybeSingle();
       nodes.push({
         catalogItemId: item.id,
         designation: item.designation,

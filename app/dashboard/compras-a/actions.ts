@@ -965,14 +965,19 @@ export async function duplicateRecipeForPricing(sourceRecipeId: string, newName:
     .order('display_order');
 
   if (srcComps && srcComps.length > 0) {
+    // Fase 2.I (B4) — la copia de Compras es para CAMBIAR MARCAS: se descongela
+    // la marca/proveedor (incluso las que OT había fijado) — el brand_text queda
+    // como valor inicial pero editable. La estructura (componentes/cantidades)
+    // sigue congelada por created_by_role='compras'. La receta original de OT no
+    // se toca: su marca fija se respeta intacta.
     const rows = srcComps.map((c) => ({
       organization_id: orgId,
       recipe_id: newRec.id,
       component_item_id: c.component_item_id,
       quantity: c.quantity,
-      brand_text: c.brand_text,
-      brand_locked: c.brand_locked,
-      supplier_locked: c.supplier_locked,
+      brand_text: c.brand_text,   // valor inicial (sugerido), pero…
+      brand_locked: false,        // …editable en la copia (marca liberada)
+      supplier_locked: false,
       supplier_id: c.supplier_id,
       notes: c.notes,
       display_order: c.display_order,
@@ -1044,9 +1049,15 @@ async function buildCascade(
       const children = chosenRecipe ? await buildCascade(supabase, orgId, chosenRecipe, depth + 1, new Set(seen)) : [];
       nodes.push({ catalogItemId: item.id, designation: item.designation, kind: 'composite', quantity: Number(c.quantity), recipeId: chosenRecipe, children });
     } else {
-      const { data: off } = await supabase
+      // Fase 2.I (B1) — "Actualizado" sólo si hay oficial DE LA MARCA FIJA. Con
+      // marca fija y sin oficial de esa marca → no es oficial (queda sin precio).
+      let offQ = supabase
         .from('supplier_prices').select('id')
-        .eq('organization_id', orgId).eq('catalog_item_id', item.id).eq('source', 'oficial').eq('active', true).limit(1).maybeSingle();
+        .eq('organization_id', orgId).eq('catalog_item_id', item.id).eq('source', 'oficial').eq('active', true);
+      if (c.brand_locked && c.brand_text && c.brand_text.trim()) {
+        offQ = offQ.ilike('brand', c.brand_text.trim());
+      }
+      const { data: off } = await offQ.limit(1).maybeSingle();
       nodes.push({
         catalogItemId: item.id, designation: item.designation, kind: 'simple', quantity: Number(c.quantity),
         isOfficial: !!off?.id, unitId: item.unit_id ?? null, brandLocked: !!c.brand_locked, brandText: c.brand_text ?? null,
