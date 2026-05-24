@@ -107,9 +107,11 @@ const STATUS_STYLE: Record<PriceStatus, string> = {
 };
 // Fase 2.E (B7) — madurez de un compuesto (derivada de su receta default).
 // Fase 2.F (B4) — 'oficial' se muestra "Actualizado" (capa visual unificada).
+// Fase 2.H (B9) — un compuesto con ≥1 componente sin precio se rotula
+// "Incompleto" (no "Sin precio"): el compuesto existe pero le falta cotizar algo.
 const MAT_LABEL: Record<string, string> = {
   oficial: 'Actualizado', manual_ot: 'Manual OT', proyectado: 'Proyectado',
-  sugerido: 'Sugerido', sin_precio: 'Sin precio',
+  sugerido: 'Sugerido', sin_precio: 'Incompleto',
 };
 const MAT_STYLE: Record<string, string> = {
   oficial:    'text-emerald-700 bg-emerald-50 border-emerald-200',
@@ -120,6 +122,27 @@ const MAT_STYLE: Record<string, string> = {
 };
 function fmtArsInt(n: number): string {
   return '$ ' + Math.round(n).toLocaleString('es-AR');
+}
+
+// ── Fase 2.H (B11) — búsqueda por tokens estilo Ctrl+F ────────────────────────
+// Normaliza a minúsculas y convierte cualquier signo de puntuación en espacio,
+// para que "cable cu" encuentre "Cable SUBT. CU — 16 mm²" sin importar orden
+// parcial, mayúsculas ni puntuación. Cada palabra del query debe matchear como
+// substring del haystack normalizado.
+function normSearch(s: string): string {
+  return (s ?? '')
+    .toLowerCase()
+    .replace(/[^0-9a-záéíóúñü]+/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+function searchTokens(q: string): string[] {
+  return normSearch(q).split(' ').filter(Boolean);
+}
+function matchesAllTokens(haystack: string, tokens: string[]): boolean {
+  if (tokens.length === 0) return false;
+  const h = normSearch(haystack);
+  return tokens.every((t) => h.includes(t));
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -361,17 +384,17 @@ export default function PurchasesClient({
     : [];
 
   const q = searchQuery.trim().toLowerCase();
-  // Fase 2.G (B7) — límite de display del buscador subido de 60 → 250 (el
-  // catálogo actual —cables, bandejas— excede 60). NO es un rate limit de
-  // seguridad. Pendiente futuro (producción): rate limits reales (req/min por
-  // usuario), separado de esta paginación de display.
-  const SEARCH_LIMIT = 250;
-  const searchResults = q.length >= 2
-    ? items.filter((i) =>
-        i.designation.toLowerCase().includes(q) ||
-        (i.family_id && (famMap[i.family_id]?.name ?? '').toLowerCase().includes(q)) ||
-        (catMap[i.category_id] ?? '').toLowerCase().includes(q),
-      ).slice(0, SEARCH_LIMIT)
+  // Fase 2.H (B11) — límite de display 250 → 5000 (NO es rate limit de seguridad;
+  // pendiente futuro: rate limits reales req/min por usuario) + búsqueda por
+  // tokens (cada palabra del query matchea como substring en designación/familia/
+  // categoría, insensible a mayúsculas y puntuación).
+  const SEARCH_LIMIT = 5000;
+  const qTokens = searchTokens(searchQuery);
+  const searchResults = searchQuery.trim().length >= 2 && qTokens.length > 0
+    ? items.filter((i) => {
+        const hay = `${i.designation} ${i.family_id ? (famMap[i.family_id]?.name ?? '') : ''} ${catMap[i.category_id] ?? ''}`;
+        return matchesAllTokens(hay, qTokens);
+      }).slice(0, SEARCH_LIMIT)
     : [];
 
   function selCat(id: string) {
@@ -1599,13 +1622,14 @@ function CompositesFilterSection({
   if (allComposites.length === 0) {
     return <div className="p-8 text-center"><p className="text-sm text-gray-400 italic">Sin compuestos en el catálogo.</p></div>;
   }
-  // Fase 2.G (B6) — filtro por texto (designación / familia / categoría).
-  const ql = q.trim().toLowerCase();
-  const composites = ql.length >= 2
+  // Fase 2.H (B11B) — filtro por tokens (designación / familia / categoría).
+  const qTokens = searchTokens(q);
+  const composites = qTokens.length > 0
     ? allComposites.filter((i) =>
-        i.designation.toLowerCase().includes(ql) ||
-        (i.family_id && (famMap[i.family_id]?.name ?? '').toLowerCase().includes(ql)) ||
-        (catMap[i.category_id] ?? '').toLowerCase().includes(ql))
+        matchesAllTokens(
+          `${i.designation} ${i.family_id ? (famMap[i.family_id]?.name ?? '') : ''} ${catMap[i.category_id] ?? ''}`,
+          qTokens,
+        ))
     : allComposites;
   if (composites.length === 0) {
     return (
@@ -1614,63 +1638,74 @@ function CompositesFilterSection({
       </div>
     );
   }
-  // Fase 2.G (B6) — agrupar por FAMILIA (subtítulo gris con su categoría), como
-  // el resto de las tablas del catálogo. Compuestos sin familia → "Sin familia".
-  type FamGroup = { key: string; famName: string; catName: string; list: Item[] };
-  const byFam = new Map<string, FamGroup>();
+  // Fase 2.H (B11C) — jerarquía CATEGORÍA > familia (no mezclar familias de
+  // distintas categorías por orden alfabético). Compuestos sin familia → "Sin familia".
+  type FamGroup = { key: string; famName: string; list: Item[] };
+  type CatGroup = { key: string; catName: string; fams: Map<string, FamGroup> };
+  const byCat = new Map<string, CatGroup>();
   for (const it of composites) {
-    const key = it.family_id ?? 'sin-familia';
-    const famName = it.family_id ? (famMap[it.family_id]?.name ?? 'Sin familia') : 'Sin familia';
     const catName = catMap[it.category_id] ?? 'Sin categoría';
-    if (!byFam.has(key)) byFam.set(key, { key, famName, catName, list: [] });
-    byFam.get(key)!.list.push(it);
+    const cg = byCat.get(it.category_id) ?? { key: it.category_id, catName, fams: new Map<string, FamGroup>() };
+    byCat.set(it.category_id, cg);
+    const famKey = it.family_id ?? 'sin-familia';
+    const famName = it.family_id ? (famMap[it.family_id]?.name ?? 'Sin familia') : 'Sin familia';
+    const fg = cg.fams.get(famKey) ?? { key: famKey, famName, list: [] };
+    cg.fams.set(famKey, fg);
+    fg.list.push(it);
   }
-  const groups = Array.from(byFam.values()).sort(
-    (a, b) => (a.catName.localeCompare(b.catName) || a.famName.localeCompare(b.famName)),
-  );
+  const catGroups = Array.from(byCat.values()).sort((a, b) => a.catName.localeCompare(b.catName));
 
   return (
-    <div className="p-4 space-y-4">
+    <div className="p-4 space-y-5">
       <p className="text-[10px] text-gray-400">
         {composites.length} compuesto{composites.length !== 1 ? 's' : ''}
-        {ql.length >= 2 ? ` para «${q.trim()}»` : ''} · estructura definida por Oficina Técnica · cargás precios de los componentes
+        {qTokens.length > 0 ? ` para «${q.trim()}»` : ''} · estructura definida por Oficina Técnica · cargás precios de los componentes
       </p>
-      {groups.map((g) => (
-        <div key={g.key} className="rounded-lg border border-gray-200 overflow-hidden bg-white">
-          <div className="bg-gray-50 px-3 py-1.5 border-b border-gray-100 flex items-center gap-1.5">
-            <Stack2Icon className="w-3.5 h-3.5 text-blue-600" />
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">{g.famName}</span>
-            <span className="text-[10px] text-gray-400">· {g.catName}</span>
-            <span className="text-[10px] text-gray-300">{g.list.length}</span>
+      {catGroups.map((cg) => {
+        const fams = Array.from(cg.fams.values()).sort((a, b) => a.famName.localeCompare(b.famName));
+        return (
+          <div key={cg.key} className="space-y-2">
+            <div className="flex items-center gap-1.5 border-b border-gray-200 pb-1">
+              <Stack2Icon className="w-4 h-4 text-blue-600" />
+              <span className="text-xs font-semibold uppercase tracking-wider text-gray-700">{cg.catName}</span>
+            </div>
+            {fams.map((fg) => (
+              <div key={fg.key} className="rounded-lg border border-gray-200 overflow-hidden bg-white">
+                <div className="bg-gray-50 px-3 py-1.5 border-b border-gray-100 flex items-center gap-1.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">{fg.famName}</span>
+                  <span className="text-[10px] text-gray-300">{fg.list.length}</span>
+                </div>
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="bg-gray-50/60 text-gray-500 text-left">
+                      <th className="px-3 py-1.5 font-medium">Designación</th>
+                      <th className="px-3 py-1.5 font-medium whitespace-nowrap">Categoría · Familia</th>
+                      <th className="px-3 py-1.5 font-medium">Un.</th>
+                      <th className="px-3 py-1.5 font-medium">Estado</th>
+                      <th className="px-3 py-1.5 font-medium">Composición</th>
+                      <th className="px-3 py-1.5 font-medium whitespace-nowrap">Precio (ARS)</th>
+                      <th className="px-3 py-1.5 font-medium"></th>
+                      <th className="px-3 py-1.5 font-medium"></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {fg.list.map((item) => (
+                      <CompositeListRow
+                        key={item.id} item={item}
+                        info={compositeInfoByItemId[item.id] ?? EMPTY_COMPOSITE_INFO}
+                        catMap={catMap} famMap={famMap} unitMap={unitMap}
+                        pricesByItem={pricesByItem} suppliers={suppliers} units={units}
+                        usdRateInfo={usdRateInfo}
+                        expanded={priceViewId === item.id} onToggle={() => toggleView(item.id)}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
           </div>
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="bg-gray-50/60 text-gray-500 text-left">
-                <th className="px-3 py-1.5 font-medium">Designación</th>
-                <th className="px-3 py-1.5 font-medium whitespace-nowrap">Categoría · Familia</th>
-                <th className="px-3 py-1.5 font-medium">Un.</th>
-                <th className="px-3 py-1.5 font-medium">Estado</th>
-                <th className="px-3 py-1.5 font-medium">Composición</th>
-                <th className="px-3 py-1.5 font-medium whitespace-nowrap">Precio (ARS)</th>
-                <th className="px-3 py-1.5 font-medium"></th>
-                <th className="px-3 py-1.5 font-medium"></th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {g.list.map((item) => (
-                <CompositeListRow
-                  key={item.id} item={item}
-                  info={compositeInfoByItemId[item.id] ?? EMPTY_COMPOSITE_INFO}
-                  catMap={catMap} famMap={famMap} unitMap={unitMap}
-                  pricesByItem={pricesByItem} suppliers={suppliers} units={units}
-                  usdRateInfo={usdRateInfo}
-                  expanded={priceViewId === item.id} onToggle={() => toggleView(item.id)}
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

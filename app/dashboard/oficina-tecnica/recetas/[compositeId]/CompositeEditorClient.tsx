@@ -1329,6 +1329,11 @@ function ComponentRow({
     const net = p.net_price ?? (p.unit_price * (1 - (p.discount_pct || 0) / 100));
     return net / (p.pack_quantity && p.pack_quantity > 0 ? p.pack_quantity : 1);
   };
+  // Fase 2.H (B10) — marca del más barato, para mostrarla junto a "default".
+  const cheapestOffered = offeredPrices.length > 0
+    ? offeredPrices.reduce((a, b) => (perBaseArs(a) <= perBaseArs(b) ? a : b))
+    : null;
+  const cheapestBrand = cheapestOffered?.brand?.trim() || null;
 
   useEffect(() => { setQuantity(String(component.quantity)); }, [component.quantity]);
   useEffect(() => { setBrandText(component.brand_text ?? ''); }, [component.brand_text]);
@@ -1506,7 +1511,7 @@ function ComponentRow({
                 data-testid="component-price-select"
                 className="w-full rounded border border-gray-300 px-1 py-1 text-[11px] bg-white focus:outline-none focus:ring-1 focus:ring-gray-400"
               >
-                <option value="">Más barato (default)</option>
+                <option value="">Más barato (default) · {cheapestBrand ?? 'sin marca'}</option>
                 {offeredPrices.map((p) => (
                   <option key={p.id} value={p.id}>{(p.brand || '—')} · {fmtArs(perBaseArs(p))}</option>
                 ))}
