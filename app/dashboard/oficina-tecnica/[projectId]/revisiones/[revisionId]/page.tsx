@@ -148,7 +148,7 @@ export default async function RevisionComputePage({
     }>(() =>
       supabase
         .from('catalog_item_recipes')
-        .select('id, composite_item_id, name, is_default, state')
+        .select('id, composite_item_id, name, is_default, state, created_by_role')
         .eq('organization_id', orgId)
         .in('state', ['pendiente', 'listo']),
     ),
@@ -438,6 +438,7 @@ export default async function RevisionComputePage({
     name: string;
     is_default: boolean;
     state: 'pendiente' | 'listo';
+    created_by_role?: 'ot' | 'compras' | null;
   };
   const recipesByComposite: CatalogData['recipesByComposite'] = {};
   for (const r of (recipesRaw as RecipeLiteRaw[] | null) ?? []) {
@@ -446,6 +447,7 @@ export default async function RevisionComputePage({
       name: r.name,
       is_default: r.is_default,
       state: r.state,
+      created_by_role: r.created_by_role ?? 'ot',
     });
   }
 
