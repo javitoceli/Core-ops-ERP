@@ -573,6 +573,51 @@ export async function deactivatePrice(priceId: string) {
   return { success: true };
 }
 
+// ── deletePrice (Fase 2.H — B5) ─────────────────────────────────────────────
+// Elimina DE VERDAD un supplier_price (no lo deja active=false). Todas las FK a
+// supplier_prices son ON DELETE SET NULL, así que borrar es referencialmente
+// seguro: los budget_items pinneados pierden el link (no se rompe el cómputo).
+// PERO: si el precio está pinneado en revisiones, NO se borra silenciosamente —
+// se devuelve la lista para que la UI muestre la alerta y ofrezca alternativas.
+export async function deletePrice(priceId: string, opts?: { force?: boolean }) {
+  const { supabase, user, orgId } = await getCtx();
+  if (!user || !orgId) return { error: 'No autenticado' };
+
+  const { data: pinned } = await supabase
+    .from('budget_items')
+    .select('id, typology_id')
+    .eq('organization_id', orgId)
+    .eq('supplier_price_id', priceId);
+
+  if (pinned && pinned.length > 0 && !opts?.force) {
+    // Resolver etiquetas de revisión (best-effort) para la alerta.
+    const typIds = Array.from(new Set(pinned.map((p) => p.typology_id).filter(Boolean))) as string[];
+    const { data: typs } = typIds.length
+      ? await supabase.from('budget_typologies').select('id, level_id').in('id', typIds)
+      : { data: [] as { id: string; level_id: string }[] };
+    const levelIds = Array.from(new Set((typs ?? []).map((t) => t.level_id).filter(Boolean))) as string[];
+    const { data: lvls } = levelIds.length
+      ? await supabase.from('budget_levels').select('id, revision_id').in('id', levelIds)
+      : { data: [] as { id: string; revision_id: string }[] };
+    const revIds = Array.from(new Set((lvls ?? []).map((l) => l.revision_id).filter(Boolean))) as string[];
+    const { data: revs } = revIds.length
+      ? await supabase.from('budget_revisions').select('id, revision_number, name').in('id', revIds)
+      : { data: [] as { id: string; revision_number: number; name: string | null }[] };
+    const revisions = (revs ?? []).map((r) =>
+      `Rev.${String(r.revision_number).padStart(2, '0')}${r.name ? ` · ${r.name}` : ''}`);
+    return { inUse: true as const, count: pinned.length, revisions };
+  }
+
+  const { error } = await supabase
+    .from('supplier_prices')
+    .delete()
+    .eq('id', priceId)
+    .eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  revalidatePath(REVALIDATE);
+  return { success: true as const, deleted: true as const };
+}
+
 // NOTA: la antigua action `acceptCatalogItem` fue eliminada (migración 022).
 // La normalización ocurre cuando Compras carga un precio oficial vía
 // addSupplierPrice — el acto de cargar oficial ES la aceptación operativa.

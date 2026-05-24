@@ -1,6 +1,6 @@
 ﻿'use client';
 
-import { useState, useTransition, Fragment } from 'react';
+import { useState, useTransition, useEffect, Fragment } from 'react';
 import { useRouter } from 'next/navigation';
 import type {
   CostType, PriceSource, PriceRequestStatus, PriceRequestItemStatus, PriceRequestItemSource,
@@ -12,6 +12,7 @@ import {
   addSupplierPrice,
   updateSupplierPrice,
   deactivatePrice,
+  deletePrice,
   cancelPriceRequest,
   cancelPriceRequestItem,
   duplicateRecipeForPricing,
@@ -328,11 +329,26 @@ export default function PurchasesClient({
   compositeRequestMeta: Record<string, { designation: string; recipeName: string }>;
   usdRateInfo: UsdRateInfo;
 }) {
+  const router = useRouter();
   const [selectedCatId, setSelectedCatId] = useState('');
   const [selectedFamId, setSelectedFamId] = useState('');
   const [searchQuery,   setSearchQuery]   = useState('');
   const [showSuppliers, setShowSuppliers] = useState(false);
   const [showRequests,  setShowRequests]  = useState(false);
+
+  // Fase 2.H (B7) — el badge de "Solicitudes" se refresca solo (sin F5): cuando
+  // llega una solicitud nueva (revisión o compuesto), aparece sin recargar.
+  // Poll por revalidación cada 45s, sólo con la pestaña visible (no spamea en
+  // background). Mecanismo simple para el piloto; un endpoint liviano de conteo
+  // queda como optimización futura. [FUTURO] pop-up flotante de notificación.
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        router.refresh();
+      }
+    }, 45_000);
+    return () => clearInterval(id);
+  }, [router]);
   // Fase 2.E (B8) — filtro "Compuestos" del buscador (lista todos los compuestos vivos).
   const [showCompositeFilter, setShowCompositeFilter] = useState(false);
   const [priceViewId,   setPriceViewId]   = useState<string | null>(null);
@@ -1897,10 +1913,30 @@ function PriceListView({
   // itemId derivado de la primera fila — todas comparten catalog_item.
   const itemId = prices[0]?.catalog_item_id ?? null;
 
-  function handleDeactivate(priceId: string) {
-    if (!window.confirm('¿Desactivar este precio?')) return;
+  // Fase 2.H (B5) — "Eliminar" (no "Desactivar"): elimina de verdad si el precio
+  // no está en uso; si está pinneado en revisiones, abre una alerta con la lista
+  // y ofrece marcarlo "sin precio" (desactivar) en vez de borrarlo silenciosamente.
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [inUseModal, setInUseModal] = useState<{ priceId: string; count: number; revisions: string[] } | null>(null);
+
+  function confirmDelete() {
+    const id = confirmDeleteId;
+    if (!id) return;
+    setConfirmDeleteId(null);
     start(async () => {
-      const r = await deactivatePrice(priceId);
+      const r = await deletePrice(id);
+      if ('error' in r && r.error) { setErr(r.error); return; }
+      if ('inUse' in r && r.inUse) {
+        setInUseModal({ priceId: id, count: r.count, revisions: r.revisions ?? [] });
+      }
+    });
+  }
+  function handleMarkNoPrice() {
+    const id = inUseModal?.priceId;
+    if (!id) return;
+    setInUseModal(null);
+    start(async () => {
+      const r = await deactivatePrice(id);
       if (r?.error) setErr(r.error);
     });
   }
@@ -2110,11 +2146,11 @@ function PriceListView({
                                   {isEditing ? 'Cerrar' : 'Editar'}
                                 </button>
                                 <button
-                                  onClick={() => handleDeactivate(p.id)}
+                                  onClick={() => setConfirmDeleteId(p.id)}
                                   disabled={pending}
                                   className="rounded border border-red-200 px-2 py-0.5 text-[10px] text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
                                 >
-                                  Desactivar
+                                  Eliminar
                                 </button>
                               </div>
                             </td>
@@ -2142,6 +2178,50 @@ function PriceListView({
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Fase 2.H (B5) — confirmación de eliminación (reemplaza window.confirm). */}
+      {confirmDeleteId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={() => setConfirmDeleteId(null)}>
+          <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-sm font-semibold text-gray-900 mb-1">Eliminar precio</h3>
+            <p className="text-xs text-gray-500 mb-3">
+              Se elimina el precio del catálogo. Si está en uso en alguna revisión, te avisamos antes.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setConfirmDeleteId(null)} className="text-xs text-gray-500 hover:text-gray-900 px-2 py-1.5">Cancelar</button>
+              <button onClick={confirmDelete} disabled={pending} className="rounded bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-40">Eliminar</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Fase 2.H (B5) — alerta de uso: el precio está pinneado en revisiones. */}
+      {inUseModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={() => setInUseModal(null)}>
+          <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-sm font-semibold text-gray-900 mb-1">Precio en uso</h3>
+            <p className="text-xs text-gray-600 mb-2">
+              Este precio se usa en {inUseModal.count} ítem{inUseModal.count !== 1 ? 's' : ''} de revisión
+              {inUseModal.revisions.length > 0 ? ':' : '.'} No se elimina silenciosamente.
+            </p>
+            {inUseModal.revisions.length > 0 && (
+              <ul className="mb-3 max-h-28 overflow-y-auto text-[11px] text-gray-500 list-disc pl-4">
+                {inUseModal.revisions.map((r) => <li key={r}>{r}</li>)}
+              </ul>
+            )}
+            <p className="text-[11px] text-gray-500 mb-3">
+              Podés marcarlo como <strong>sin precio</strong> (se desactiva; los compuestos que lo usan quedan
+              &ldquo;Incompletos&rdquo; y los técnicos lo ven al computar).
+            </p>
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setInUseModal(null)} className="text-xs text-gray-500 hover:text-gray-900 px-2 py-1.5">Cancelar</button>
+              <button onClick={handleMarkNoPrice} disabled={pending} className="rounded bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-40">
+                Marcar sin precio
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
