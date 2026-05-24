@@ -1273,7 +1273,7 @@ function CascadeLeafPrices({
 
 function CascadeNode({
   node, depth, pathKey, pricesByItem, suppliers, units, unitMap, usdRateInfo,
-  onChoose, onAddedPrice,
+  onChoose, onAddedPrice, forceExpand,
 }: {
   node: CompositeTreeNode;
   depth: number;
@@ -1287,28 +1287,54 @@ function CascadeNode({
   usdRateInfo: UsdRateInfo;
   onChoose: (componentId: string, spId: string | null) => void;
   onAddedPrice: () => void;
+  // Fase 2.H (B3) — al desplegar un anidado se despliega TODO su interior de una
+  // (los hijos compuestos nacen expandidos), no nivel por nivel.
+  forceExpand?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState(!!forceExpand);
   const pad = { paddingLeft: depth * 18 + 4 };
 
   if (node.kind === 'composite') {
+    const children = node.children ?? [];
     return (
       <div data-testid="cascade-composite">
         <div style={pad} className="flex items-center gap-1.5 py-1 text-[11px] border-b border-gray-50">
+          {children.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setExpanded((e) => !e)}
+              className="shrink-0 w-4 text-gray-400 hover:text-gray-700"
+              data-testid="cascade-expand"
+              aria-label={expanded ? 'Colapsar' : 'Desplegar'}
+            >
+              {expanded ? '▾' : '▸'}
+            </button>
+          ) : (
+            <span className="w-4 shrink-0" />
+          )}
           <Stack2Icon className="w-3 h-3 text-blue-500 shrink-0" />
           <span className="text-gray-700">{node.quantity}× {node.designation}</span>
-          <span className="text-[9px] text-gray-400">· anidado</span>
+          <span className="text-[9px] text-gray-400">
+            · anidado{!expanded && children.length > 0 ? ` · ${children.length} comp.` : ''}
+          </span>
         </div>
-        {(node.children ?? []).map((ch, idx) => (
-          <CascadeNode
-            key={`${pathKey}/${idx}-${ch.catalogItemId}`}
-            pathKey={`${pathKey}/${idx}-${ch.catalogItemId}`}
-            node={ch} depth={depth + 1}
-            pricesByItem={pricesByItem} suppliers={suppliers} units={units}
-            unitMap={unitMap} usdRateInfo={usdRateInfo}
-            onChoose={onChoose} onAddedPrice={onAddedPrice}
-          />
-        ))}
+        {expanded && children.length > 0 && (
+          // Línea guía tipo carpeta: borde vertical que conecta los hijos del padre.
+          <div className="border-l border-gray-200" style={{ marginLeft: depth * 18 + 11 }}>
+            {children.map((ch, idx) => (
+              <CascadeNode
+                key={`${pathKey}/${idx}-${ch.catalogItemId}`}
+                pathKey={`${pathKey}/${idx}-${ch.catalogItemId}`}
+                node={ch} depth={depth + 1}
+                pricesByItem={pricesByItem} suppliers={suppliers} units={units}
+                unitMap={unitMap} usdRateInfo={usdRateInfo}
+                onChoose={onChoose} onAddedPrice={onAddedPrice}
+                forceExpand
+              />
+            ))}
+          </div>
+        )}
       </div>
     );
   }
