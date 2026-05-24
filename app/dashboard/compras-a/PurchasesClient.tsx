@@ -1425,10 +1425,15 @@ function CompositeCascade({
   function handleDup(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setErr(null);
     if (!info.recipeId) return;
+    const name = dupName;
+    // Fase 2.H (B4) — optimista: cerrar el form y mostrar el árbol de la receta
+    // origen al instante (la duplicada nace idéntica) en vez de congelar ~15s.
+    // El recipeId real + reconciliación llegan en background.
+    setDupOpen(false); setDupName('');
+    setView({ recipeName: name, total: info.total, nodes: info.nodes });
     start(async () => {
-      const r = await duplicateRecipeForPricing(info.recipeId!, dupName);
-      if (r.error) { setErr(r.error); return; }
-      setDupOpen(false); setDupName('');
+      const r = await duplicateRecipeForPricing(info.recipeId!, name);
+      if (r.error) { setErr(r.error); await loadRecipe(selRecipeId ?? info.recipeId!); return; }
       if (r.recipeId) { setSelRecipeId(r.recipeId); await loadRecipe(r.recipeId); }
       router.refresh();
     });
