@@ -43,6 +43,9 @@ type Recipe = {
   state: RecipeState;
   created_at: string;
   updated_at: string;
+  // Fase 2.H (B2/B8) — rol autor: 'compras' = variante solo-marcas, estructura
+  // congelada (sin alta/baja de componentes ni cambio de cantidades).
+  created_by_role: 'ot' | 'compras';
 };
 
 type ComponentRow = {
@@ -320,6 +323,10 @@ export default function CompositeEditorClient({
 
   const activeRecipe = recipes.find((r) => r.id === activeRecipeId);
   const activeComponents = localComponents.filter((c) => c.recipe_id === activeRecipeId);
+  // Fase 2.H (B2) — variante creada por Compras: estructura congelada. OT (y
+  // Compras) ven la composición readonly: sin alta/baja de componentes ni
+  // cambio de cantidades; sólo se eligen marcas/precios. La estructura es de OT.
+  const structureFrozen = activeRecipe?.created_by_role === 'compras';
   const activePrice = activeRecipeId ? recipePrices[activeRecipeId] : null;
 
   // ── Total OPTIMISTA de la composición ──────────────────────────────────────
@@ -655,6 +662,10 @@ export default function CompositeEditorClient({
                   STATE_CLASS[activeRecipe.state]].join(' ')}>
                   {STATE_LABEL[activeRecipe.state]}
                 </span>
+                {' · '}
+                <span className="text-[10px] text-gray-400" data-testid="recipe-author">
+                  Elaborado por {activeRecipe.created_by_role === 'compras' ? 'Compras' : 'Oficina Técnica'}
+                </span>
               </span>
               {activeComponents.length > 0 && (
                 <span>
@@ -809,6 +820,7 @@ export default function CompositeEditorClient({
                           selectedSupplierPriceId={cmp.selected_supplier_price_id ?? null}
                           nestedRecipes={item && item.kind === 'composite' ? (nestedRecipesByComposite[item.id] ?? []) : []}
                           selectedRecipeId={cmp.selected_recipe_id ?? null}
+                          structureFrozen={structureFrozen}
                           unitSym={unitSym}
                           catName={catName}
                           categories={categories}
@@ -832,18 +844,28 @@ export default function CompositeEditorClient({
               </div>
             )}
 
-            {/* Selector jerárquico para agregar */}
-            <div className="mt-3 pt-3 border-t border-gray-200">
-              <HierarchicalComponentSelector
-                recipeId={activeRecipe.id}
-                composite={composite}
-                allItems={allItems}
-                categories={categories}
-                families={families}
-                units={units}
-                onAdded={() => router.refresh()}
-              />
-            </div>
+            {/* Selector jerárquico para agregar — sólo en recetas de OT. Las
+                variantes de Compras (estructura congelada) no agregan componentes. */}
+            {structureFrozen ? (
+              <div className="mt-3 pt-3 border-t border-gray-200">
+                <p className="text-[11px] text-blue-700 bg-blue-50/60 border border-blue-100 rounded px-2 py-1.5" data-testid="frozen-structure-note">
+                  Variante de <strong>Compras</strong> — estructura congelada (la define Oficina Técnica).
+                  Acá sólo se eligen marcas/precios de los componentes; no se agregan, quitan ni cambian cantidades.
+                </p>
+              </div>
+            ) : (
+              <div className="mt-3 pt-3 border-t border-gray-200">
+                <HierarchicalComponentSelector
+                  recipeId={activeRecipe.id}
+                  composite={composite}
+                  allItems={allItems}
+                  categories={categories}
+                  families={families}
+                  units={units}
+                  onAdded={() => router.refresh()}
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -1246,6 +1268,7 @@ function ComponentRow({
   selectedSupplierPriceId,
   nestedRecipes,
   selectedRecipeId,
+  structureFrozen,
   unitSym,
   catName,
   categories,
@@ -1273,6 +1296,8 @@ function ComponentRow({
   // Fase 2.G (B9) — recetas del compuesto anidado + la elegida (si es composite).
   nestedRecipes: { id: string; name: string; isDefault: boolean }[];
   selectedRecipeId: string | null;
+  // Fase 2.H (B2) — variante de Compras: cantidad readonly + sin tachito.
+  structureFrozen: boolean;
   unitSym: Record<string, string>;
   catName: Record<string, string>;
   categories: Category[];
@@ -1365,31 +1390,37 @@ function ComponentRow({
         </div>
       </td>
 
-      {/* Cantidad */}
+      {/* Cantidad — readonly en variantes de Compras (estructura congelada). */}
       <td className="py-2 px-2 text-right">
-        <input
-          type="text"
-          inputMode="decimal"
-          value={quantity}
-          onChange={(e) => setQuantity(e.target.value)}
-          onKeyDown={(e) => {
-            // Enter confirma igual que el blur (dispara el mismo commit).
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              e.currentTarget.blur();
-            }
-          }}
-          onBlur={() => {
-            const n = parseFloat(quantity.replace(',', '.'));
-            if (!Number.isFinite(n) || n <= 0) {
-              setQuantity(String(component.quantity));
-              return;
-            }
-            if (n !== component.quantity) onUpdate({ quantity: n });
-          }}
-          data-testid="component-quantity-input"
-          className="w-16 rounded border border-gray-300 px-1.5 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400"
-        />
+        {structureFrozen ? (
+          <span className="inline-block w-16 px-1.5 py-1 text-xs text-right text-gray-600 tabular-nums" data-testid="component-quantity-frozen">
+            {component.quantity}
+          </span>
+        ) : (
+          <input
+            type="text"
+            inputMode="decimal"
+            value={quantity}
+            onChange={(e) => setQuantity(e.target.value)}
+            onKeyDown={(e) => {
+              // Enter confirma igual que el blur (dispara el mismo commit).
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                e.currentTarget.blur();
+              }
+            }}
+            onBlur={() => {
+              const n = parseFloat(quantity.replace(',', '.'));
+              if (!Number.isFinite(n) || n <= 0) {
+                setQuantity(String(component.quantity));
+                return;
+              }
+              if (n !== component.quantity) onUpdate({ quantity: n });
+            }}
+            data-testid="component-quantity-input"
+            className="w-16 rounded border border-gray-300 px-1.5 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400"
+          />
+        )}
       </td>
 
       {/* Marca — input editable (simple) / selector de receta (compuesto anidado) */}
@@ -1529,7 +1560,7 @@ function ComponentRow({
           })()}
       </td>
 
-      {/* Acciones */}
+      {/* Acciones — sin tachito en variantes de Compras (estructura congelada). */}
       <td className="py-2 px-2">
         {isFailed ? (
           <button
@@ -1540,7 +1571,7 @@ function ComponentRow({
           >
             ✕
           </button>
-        ) : (
+        ) : structureFrozen ? null : (
           <button
             type="button"
             onClick={onRemove}

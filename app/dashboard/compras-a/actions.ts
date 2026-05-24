@@ -887,6 +887,8 @@ export async function duplicateRecipeForPricing(sourceRecipeId: string, newName:
       name: trimmed,
       state: 'pendiente',
       is_default: false,
+      // Fase 2.H (B2/B8) — variante de Compras: estructura congelada + autoría.
+      created_by_role: 'compras',
     })
     .select('id')
     .single();
