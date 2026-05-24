@@ -330,26 +330,17 @@ export default function PurchasesClient({
   compositeRequestMeta: Record<string, { designation: string; recipeName: string }>;
   usdRateInfo: UsdRateInfo;
 }) {
-  const router = useRouter();
   const [selectedCatId, setSelectedCatId] = useState('');
   const [selectedFamId, setSelectedFamId] = useState('');
   const [searchQuery,   setSearchQuery]   = useState('');
   const [showSuppliers, setShowSuppliers] = useState(false);
   const [showRequests,  setShowRequests]  = useState(false);
 
-  // Fase 2.H (B7) — el badge de "Solicitudes" se refresca solo (sin F5): cuando
-  // llega una solicitud nueva (revisión o compuesto), aparece sin recargar.
-  // Poll por revalidación cada 45s, sólo con la pestaña visible (no spamea en
-  // background). Mecanismo simple para el piloto; un endpoint liviano de conteo
-  // queda como optimización futura. [FUTURO] pop-up flotante de notificación.
-  useEffect(() => {
-    const id = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        router.refresh();
-      }
-    }, 45_000);
-    return () => clearInterval(id);
-  }, [router]);
+  // Fase 2.J (T1) — se eliminó el poll de 45s (B7): cada `router.refresh()`
+  // re-corría toda la página de Compras (RPC por compuesto), saturando PostgREST
+  // en background y volviendo lenta/colgada la app (incl. escrituras). El badge
+  // de "Solicitudes" se actualiza con cada mutación + al navegar; un endpoint
+  // liviano de conteo (o realtime) queda como optimización futura.
   // Fase 2.E (B8) — filtro "Compuestos" del buscador (lista todos los compuestos vivos).
   const [showCompositeFilter, setShowCompositeFilter] = useState(false);
   const [priceViewId,   setPriceViewId]   = useState<string | null>(null);
@@ -1402,7 +1393,9 @@ function CascadeNode({
           </span>
         </span>
         <span className="w-28 shrink-0 text-right">
-          {shown ? <MoneyDual p={shown} inline /> : <span className="font-mono text-gray-400">—</span>}
+          {/* Fase 2.J (A) — USD DEBAJO del ARS (apilado), no al lado: el ARS
+              queda alineado en la columna y el (USD x) en chico abajo. */}
+          {shown ? <MoneyDual p={shown} /> : <span className="font-mono text-gray-400">—</span>}
         </span>
         <span className="w-24 shrink-0 text-right">
           <button onClick={() => setOpen((o) => !o)} className={BTN_S} data-testid="cascade-choose-price">
@@ -1438,6 +1431,8 @@ function CompositeCascade({
 }) {
   const [dupOpen, setDupOpen] = useState(false);
   const [dupName, setDupName] = useState('');
+  // Fase 2.J (B) — de cuál receta existente duplicar (default = la que se ve).
+  const [dupSourceId, setDupSourceId] = useState<string | null>(null);
   const [err, setErr]         = useState<string | null>(null);
   // Fase 2.I (B5/C) — transitions separadas: estructura (rename/default/selector)
   // vs precio (select/cargar) vs duplicar, para que no se bloqueen entre sí.
@@ -1470,16 +1465,15 @@ function CompositeCascade({
 
   function handleDup(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setErr(null);
-    if (!info.recipeId) return;
+    // Fase 2.J (B) — duplicar de la receta ELEGIDA (no siempre la default). La
+    // copia trae sus marcas/precios pero con las marcas desbloqueadas (en la
+    // action). Cerramos el form al instante; la copia carga en background.
+    const sourceId = dupSourceId ?? selRecipeId ?? info.recipeId;
+    if (!sourceId) return;
     const name = dupName;
-    // Fase 2.H (B4) — optimista: cerrar el form y mostrar el árbol de la receta
-    // origen al instante (la duplicada nace idéntica) en vez de congelar ~15s.
-    // El recipeId real + reconciliación llegan en background. Transition propia
-    // (B5/C) para no bloquear rename/default/selector.
     setDupOpen(false); setDupName('');
-    setView({ recipeName: name, total: info.total, nodes: info.nodes });
     startDup(async () => {
-      const r = await duplicateRecipeForPricing(info.recipeId!, name);
+      const r = await duplicateRecipeForPricing(sourceId, name);
       if (r.error) { setErr(r.error); await loadRecipe(selRecipeId ?? info.recipeId!); return; }
       if (r.recipeId) { setSelRecipeId(r.recipeId); await loadRecipe(r.recipeId); }
       router.refresh();
@@ -1536,6 +1530,17 @@ function CompositeCascade({
   function onAddedPrice() {
     startPrice(async () => { await reloadView(); router.refresh(); });
   }
+
+  // Fase 2.J (T2) — la cascada se monta al EXPANDIR. page.tsx ya no trae el
+  // árbol eager (nodes vacío), así que lo cargamos lazy acá la primera vez, sólo
+  // para el compuesto que se abre (1 getRecipeCascade), en vez de ~200 queries
+  // por cada compuesto en cada refresh.
+  useEffect(() => {
+    if (info.recipeId && view.nodes.length === 0) {
+      start(() => reloadView());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const recipes = info.recipes ?? [];
   const isDefaultSel = selRecipeId === info.recipeId;
@@ -1594,11 +1599,29 @@ function CompositeCascade({
       {info.recipeId && (
         <div>
           {!dupOpen ? (
-            <button onClick={() => setDupOpen(true)} className={BTN_S} data-testid="cascade-duplicate">
+            <button
+              onClick={() => { setDupSourceId(selRecipeId ?? info.recipeId); setDupOpen(true); }}
+              className={BTN_S} data-testid="cascade-duplicate"
+            >
               + Duplicar composición (otra marca)
             </button>
           ) : (
             <form onSubmit={handleDup} className="flex items-end gap-2 flex-wrap rounded border border-gray-200 bg-gray-50 p-2">
+              {/* Fase 2.J (B) — de cuál receta existente duplicar (trae sus
+                  marcas/precios, desbloqueadas). */}
+              {recipes.length > 1 && (
+                <div className="min-w-44">
+                  <label className="block text-[10px] text-gray-500 mb-1">Duplicar de</label>
+                  <select
+                    value={dupSourceId ?? ''} onChange={(e) => setDupSourceId(e.target.value)}
+                    className={SEL} data-testid="cascade-dup-source"
+                  >
+                    {recipes.map((r) => (
+                      <option key={r.id} value={r.id}>{r.name}{r.isDefault ? ' (default)' : ''}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div className="flex-1 min-w-48">
                 <label className="block text-[10px] text-gray-500 mb-1">Nombre de la composición nueva *</label>
                 <input
@@ -2429,17 +2452,16 @@ function PriceAddForm({
     e.preventDefault(); setError(null);
     const f = e.currentTarget;
     start(async () => {
+      // La escritura se AWAITEA (confiable): si falla, se ve el error inline y
+      // NO se cierra. Si persiste, el trigger 029 resuelve el/los
+      // price_request_items de ese ítem (incluso Manual OT) y recompone precios.
       const r = await addSupplierPrice(new FormData(f));
-      if (r.error) setError(r.error);
-      else {
-        f.reset();
-        setUnitPrice(''); setDiscPct('0');
-        setUsdRate(usdRateInfo.available && usdRateInfo.rate ? String(usdRateInfo.rate) : '');
-        // V1.2.3 — fuerza re-fetch de datos SSR (items resueltos, pin
-        // actualizado en cascada, tarjetas con estado nuevo).
-        router.refresh();
-        onDone();
-      }
+      if (r.error) { setError(r.error); return; }
+      // Fase 2.J (T3) — cerrar el form al instante (ya persistió) y reflejar con
+      // un refresh AHORA liviano (T2: page.tsx sin árboles eager). Antes el form
+      // quedaba "pending" durante el refresh pesado y parecía que no guardaba.
+      onDone();
+      router.refresh();
     });
   }
 
@@ -2725,6 +2747,11 @@ function RequestsSection({
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [filter, setFilter] = useState<'active' | 'all'>('active');
+  // Fase 2.J (T4) — solicitudes ocultadas optimistamente al cancelar (se vuelven
+  // a mostrar si la escritura falla). Espejo inmediato sin esperar el refresh.
+  const [hiddenReqIds, setHiddenReqIds] = useState<Set<string>>(new Set());
+  const hideReq   = (id: string) => setHiddenReqIds((s) => new Set(s).add(id));
+  const unhideReq = (id: string) => setHiddenReqIds((s) => { const n = new Set(s); n.delete(id); return n; });
 
   const projectMap  = Object.fromEntries(projects.map((p)  => [p.id, p]));
   const revisionMap = Object.fromEntries(revisions.map((r) => [r.id, r]));
@@ -2734,12 +2761,12 @@ function RequestsSection({
   for (const it of requestItems) (itemsByReq[it.request_id] ??= []).push(it);
 
   const visibleRequests = requests.filter((r) =>
-    filter === 'all' ? true : (r.status === 'open' || r.status === 'in_progress'),
+    !hiddenReqIds.has(r.id) && (filter === 'all' ? true : (r.status === 'open' || r.status === 'in_progress')),
   );
   // Fase 2.G (B1) — avisos de composición visibles según el mismo filtro.
   // Ordenados por fecha desc (no se agrupan por proyecto: no tienen).
   const visibleComposition = compositionRequests
-    .filter((r) => (filter === 'all' ? true : (r.status === 'open' || r.status === 'in_progress')))
+    .filter((r) => !hiddenReqIds.has(r.id) && (filter === 'all' ? true : (r.status === 'open' || r.status === 'in_progress')))
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 
   // Agrupar por proyecto + revisión, ordenados por solicitud más reciente
@@ -2880,6 +2907,8 @@ function RequestsSection({
                       catalogItems={items}
                       allPrices={prices}
                       compositeTrees={compositeTrees}
+                      onHide={hideReq}
+                      onUnhide={unhideReq}
                     />
                   )}
                 </div>
@@ -2994,6 +3023,8 @@ function RequestsSection({
                         catalogItems={items}
                         allPrices={prices}
                         compositeTrees={compositeTrees}
+                        onHide={hideReq}
+                        onUnhide={unhideReq}
                       />
                     )}
                   </div>
@@ -3226,7 +3257,7 @@ function CompositeTreeNodeRow({
 
 function RequestDetail({
   request, items, suppliers, usdRateInfo,
-  units, catalogItems, allPrices, compositeTrees,
+  units, catalogItems, allPrices, compositeTrees, onHide, onUnhide,
 }: {
   request: RequestRow;
   items: RequestItemRow[];
@@ -3237,6 +3268,10 @@ function RequestDetail({
   catalogItems: Item[];
   allPrices: Price[];
   compositeTrees: CompositeTree[];
+  // Fase 2.J (T4) — ocultar la solicitud al instante al cancelarla (optimista);
+  // si la escritura falla, se vuelve a mostrar.
+  onHide?: (id: string) => void;
+  onUnhide?: (id: string) => void;
 }) {
   // Fase 2.D.3 — particionar: request_items de componentes de un compuesto
   // (budget_item_id = un budget_item compuesto) se renderizan en el ÁRBOL
@@ -3390,9 +3425,12 @@ function RequestDetail({
   function handleCancelRequest() {
     if (!window.confirm(closeConfirm)) return;
     setErr(null);
+    // Fase 2.J (T4) — optimista: ocultar la solicitud al instante; la escritura
+    // persiste en background; si falla, se vuelve a mostrar y se avisa.
+    onHide?.(request.id);
     start(async () => {
       const r = await cancelPriceRequest(request.id);
-      if (r.error) setErr(r.error);
+      if (r.error) { onUnhide?.(request.id); setErr(r.error); }
     });
   }
   function handleCancelGroup(g: CGroup) {
