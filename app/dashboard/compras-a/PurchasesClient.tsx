@@ -2412,9 +2412,10 @@ function PriceAddForm({
   itemId: string;
   suppliers: Supplier[];
   onDone: () => void;
-  // Fase 2.J (regresión) — reflejo "solo lo que cambió": el caller actualiza al
-  // instante la fila/solicitud afectada (optimistic) en vez de recargar todo.
-  onSaved?: (catalogItemId: string) => void;
+  // Fase 2.J (regresión) — reflejo "solo lo que cambió": el caller marca al
+  // instante los price_request_items que el trigger resolvió (ids exactos), en
+  // vez de adivinar por catalog_item_id (que causaba falso resuelto + rollback).
+  onSaved?: (resolvedItemIds: string[]) => void;
   // Si el caller refleja por su cuenta (optimistic), saltea el router.refresh
   // global (que recalcula toda la página).
   skipRefresh?: boolean;
@@ -2468,13 +2469,14 @@ function PriceAddForm({
     // actualización URGENTE que se ve al instante, no queda detrás del refetch.
     (async () => {
       const r = await addSupplierPrice(fd);
-      if (r.error) { setSaving(false); setError(r.error); return; }
-      // Éxito: la escritura persistió y el trigger 029 resolvió el/los
-      // price_request_items del ítem (incluso Manual OT). Reflejar SOLO lo que
-      // cambió (onSaved → el caller marca resuelto/actualizado al instante) y
-      // cerrar el form ya. Si el caller no refleja por su cuenta, refresco de
-      // fondo (no bloqueante; el form ya cerró, no se reintenta → no duplica).
-      onSaved?.(itemId);
+      if ('error' in r && r.error) { setSaving(false); setError(r.error); return; }
+      // Éxito: la escritura persistió. El trigger 029 resolvió (match estricto:
+      // ítem + unidad + marca) un subconjunto exacto de price_request_items,
+      // devuelto en resolvedItemIds. El optimistic refleja EXACTAMENTE eso →
+      // sin falso "resuelto"+rollback (si la marca/unidad no matchea, no resuelve
+      // ninguno y la solicitud queda pendiente, consistente con la DB).
+      const resolvedIds = ('resolvedItemIds' in r ? r.resolvedItemIds : []) ?? [];
+      onSaved?.(resolvedIds);
       onDone();
       if (!skipRefresh) router.refresh();
     })();
@@ -2773,14 +2775,15 @@ function RequestsSection({
   // resincroniza con las props cuando el server revalida/navegás.
   const [itemsState, setItemsState] = useState<RequestItemRow[]>(requestItems);
   useEffect(() => { setItemsState(requestItems); }, [requestItems]);
-  // Cargar oficial para un catalog_item → el trigger 029 resuelve sus
-  // price_request_items abiertos (en TODAS las solicitudes). Lo espejamos local.
-  const markResolved = (catalogItemId: string) => {
+  // Fase 2.J (fix espejo) — marcar resuelto EXACTAMENTE los price_request_items
+  // que el trigger 029 resolvió (ids que devuelve addSupplierPrice). Antes se
+  // marcaba por catalog_item_id (de más): si la marca/unidad no matcheaba, el
+  // trigger no resolvía y el resync de props revertía → falso "resuelto"+rollback.
+  const markResolved = (resolvedItemIds: string[]) => {
+    if (resolvedItemIds.length === 0) return;
+    const idSet = new Set(resolvedItemIds);
     setItemsState((items) => items.map((it) =>
-      it.status === 'open' &&
-      (it.catalog_item_id === catalogItemId || it.derived_from_catalog_item_id === catalogItemId)
-        ? { ...it, status: 'resolved' as PriceRequestItemStatus }
-        : it,
+      idSet.has(it.id) ? { ...it, status: 'resolved' as PriceRequestItemStatus } : it,
     ));
   };
 
@@ -3305,9 +3308,9 @@ function RequestDetail({
   // si la escritura falla, se vuelve a mostrar.
   onHide?: (id: string) => void;
   onUnhide?: (id: string) => void;
-  // Fase 2.J (regresión) — marcar resuelto al instante el/los ítems del
-  // catalog_item recién cotizado (optimistic), sin recargar la página.
-  onItemResolved?: (catalogItemId: string) => void;
+  // Fase 2.J (fix espejo) — marcar resuelto al instante los price_request_items
+  // que el trigger resolvió (ids exactos), sin recargar la página.
+  onItemResolved?: (resolvedItemIds: string[]) => void;
 }) {
   // Fase 2.D.3 — particionar: request_items de componentes de un compuesto
   // (budget_item_id = un budget_item compuesto) se renderizan en el ÁRBOL
@@ -3689,9 +3692,9 @@ function RequestDetail({
                           defaultPackUnitId={formDefaults.defaultPackUnitId}
                           units={units}
                           onDone={() => setOpenItemForm(null)}
-                          // Fase 2.J (regresión) — reflejo optimista: marcar resuelto
-                          // al instante el ítem cotizado, sin recargar la página.
-                          onSaved={(cid) => onItemResolved?.(cid)}
+                          // Fase 2.J (fix espejo) — reflejo optimista de los ítems
+                          // que el trigger resolvió (ids exactos), sin recargar.
+                          onSaved={(ids) => onItemResolved?.(ids)}
                           skipRefresh
                         />
                       </td>

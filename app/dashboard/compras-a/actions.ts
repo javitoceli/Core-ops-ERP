@@ -331,12 +331,18 @@ export async function addSupplierPrice(formData: FormData) {
   //
   // fromRequestItemId queda como "hint" para devolver mensajes amistosos al
   // usuario, pero el pin no depende ya de ese parámetro.
+  // Fase 2.J (fix espejo) — ids de los price_request_items que el TRIGGER 029
+  // resolvió con este precio (match estricto: catalog_item + unidad + marca).
+  // Se devuelven al cliente para que el optimistic refleje EXACTAMENTE lo que
+  // pasó en DB (ni de más → no falso "resuelto"+rollback; ni de menos).
+  let resolvedItemIds: string[] = [];
   if (inserted?.id) {
     const { data: touched } = await supabase
       .from('price_request_items')
       .select('id, request_id, budget_item_id')
       .eq('resolved_supplier_price_id', inserted.id)
       .eq('organization_id', orgId);
+    resolvedItemIds = (touched ?? []).map((t) => t.id as string);
 
     // 1. Pin en cascada (todos los budget_items afectados).
     // V2.5 — pasamos AMBOS precios al helper para que decida por unit_symbol
@@ -387,7 +393,7 @@ export async function addSupplierPrice(formData: FormData) {
   revalidatePath(REVALIDATE);
   // Layout-level: la próxima visita a cualquier revisión OT trae datos frescos.
   revalidatePath(REVALIDATE_OT_LAYOUT, 'layout');
-  return { success: true };
+  return { success: true as const, resolvedItemIds };
 }
 
 // ── updateSupplierPrice ─────────────────────────────────────────────────────
