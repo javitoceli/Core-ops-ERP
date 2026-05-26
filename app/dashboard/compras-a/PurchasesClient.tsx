@@ -1,7 +1,6 @@
 ﻿'use client';
 
-import { useState, useTransition, useEffect, Fragment } from 'react';
-import { useRouter } from 'next/navigation';
+import { useState, useTransition, useEffect, useMemo, useCallback, useContext, createContext, Fragment } from 'react';
 import type {
   CostType, PriceSource, PriceRequestStatus, PriceRequestItemStatus, PriceRequestItemSource,
 } from '@/types';
@@ -300,10 +299,22 @@ export type CompositeInfo = {
   recipes: { id: string; name: string; isDefault: boolean }[];
 };
 
+// ── Reflejo local de mutaciones de precio (sin router.refresh global) ─────────
+// Un solo canal para que cargar/editar/borrar un precio actualice el estado local
+// de `prices` en el componente raíz. Lo consumen las superficies que mutan precios
+// (PriceAddForm, PriceEditForm, eliminar/desactivar) vía contexto, sin drillear
+// callbacks por 6 niveles. El árbol de la cascada se recalcula con getRecipeCascade
+// (1 round-trip); la lista de precios se re-deriva de este estado.
+type PriceMutation =
+  | { kind: 'add'; price: Price }
+  | { kind: 'update'; price: Price }
+  | { kind: 'remove'; id: string };
+const PriceMutationContext = createContext<(m: PriceMutation) => void>(() => {});
+
 // ── Main component ────────────────────────────────────────────────────────────
 export default function PurchasesClient({
   categories, subcategories, subfamilies, families,
-  units, items, suppliers, prices,
+  units, items: itemsProp, suppliers, prices: pricesProp,
   requests, requestItems, projects, revisions,
   compositeTrees, compositeInfoByItemId, compositeRequestMeta,
   usdRateInfo,
@@ -379,9 +390,33 @@ export default function PurchasesClient({
     if (sub && !famCatId[sf.family_id]) famCatId[sf.family_id] = sub.category_id;
   }
 
-  // Prices indexed by item
-  const pricesByItem: Record<string, Price[]> = {};
-  for (const p of prices) (pricesByItem[p.catalog_item_id] ??= []).push(p);
+  // `prices` como ESTADO local: cargar/editar/borrar un precio refleja sólo lo que
+  // cambió acá (vía PriceMutationContext), sin router.refresh global (que re-corría
+  // los 31 compuestos). Resync cuando el server manda props nuevas (navegación).
+  const [prices, setPrices] = useState<Price[]>(pricesProp);
+  useEffect(() => { setPrices(pricesProp); }, [pricesProp]);
+  const mutatePrices = useCallback((m: PriceMutation) => {
+    setPrices((prev) => {
+      if (m.kind === 'add') return prev.some((x) => x.id === m.price.id) ? prev : [m.price, ...prev];
+      if (m.kind === 'update') return prev.map((x) => (x.id === m.price.id ? m.price : x));
+      return prev.filter((x) => x.id !== m.id); // remove
+    });
+  }, []);
+
+  // Prices indexed by item (derivado del estado local).
+  const pricesByItem = useMemo(() => {
+    const m: Record<string, Price[]> = {};
+    for (const p of prices) (m[p.catalog_item_id] ??= []).push(p);
+    return m;
+  }, [prices]);
+
+  // `items` también local: crear un ítem nuevo desde "+ Nuevo ítem" lo refleja al
+  // instante (sin router.refresh global). Resync con props del server al navegar.
+  const [items, setItems] = useState<Item[]>(itemsProp);
+  useEffect(() => { setItems(itemsProp); }, [itemsProp]);
+  const addItem = useCallback((it: Item) => {
+    setItems((prev) => (prev.some((x) => x.id === it.id) ? prev : [...prev, it]));
+  }, []);
 
   const filteredFamilies = selectedCatId
     ? families.filter((f) => famCatId[f.id] === selectedCatId)
@@ -426,6 +461,7 @@ export default function PurchasesClient({
   const selectedFam = selectedFamId ? famMap[selectedFamId] : null;
 
   return (
+    <PriceMutationContext.Provider value={mutatePrices}>
     <div className="flex h-full overflow-hidden bg-white">
 
       {/* ── Left: Categories ── */}
@@ -641,6 +677,7 @@ export default function PurchasesClient({
               suppliers={suppliers}
               usdRateInfo={usdRateInfo}
               compositeInfoByItemId={compositeInfoByItemId}
+              onItemCreated={addItem}
             />
           ) : (
             <EmptySection categories={categories} />
@@ -648,6 +685,7 @@ export default function PurchasesClient({
         </div>
       </div>
     </div>
+    </PriceMutationContext.Provider>
   );
 }
 
@@ -944,7 +982,7 @@ function ItemsSection({
   items, catId, famId, unitMap, supMap, pricesByItem,
   priceViewId, priceFormId, toggleView, toggleForm,
   showQuickAdd, setShowQuickAdd, units, suppliers, usdRateInfo,
-  compositeInfoByItemId,
+  compositeInfoByItemId, onItemCreated,
 }: {
   items: Item[];
   catId: string;
@@ -962,9 +1000,9 @@ function ItemsSection({
   suppliers: Supplier[];
   usdRateInfo: UsdRateInfo;
   compositeInfoByItemId: Record<string, CompositeInfo>;
+  // Reflejo local del ítem nuevo (sin router.refresh global).
+  onItemCreated: (item: Item) => void;
 }) {
-  // Fase 2.G (B2) — refrescar la lista al crear ítems (antes requería F5).
-  const router = useRouter();
   return (
     <div className="p-4 space-y-3">
       {/* Quick-add toggle */}
@@ -989,7 +1027,8 @@ function ItemsSection({
           catId={catId}
           famId={famId}
           units={units}
-          onDone={() => { setShowQuickAdd(false); router.refresh(); }}
+          onCreated={onItemCreated}
+          onDone={() => setShowQuickAdd(false)}
         />
       )}
 
@@ -1434,12 +1473,15 @@ function CompositeCascade({
   // Fase 2.J (B) — de cuál receta existente duplicar (default = la que se ve).
   const [dupSourceId, setDupSourceId] = useState<string | null>(null);
   const [err, setErr]         = useState<string | null>(null);
-  // Fase 2.I (B5/C) — transitions separadas: estructura (rename/default/selector)
-  // vs precio (select/cargar) vs duplicar, para que no se bloqueen entre sí.
-  const [pending, start]       = useTransition();
-  const [, startPrice]         = useTransition();
-  const [dupPending, startDup] = useTransition();
-  const router = useRouter();
+  // Patrón optimista ÚNICO de la zona compuestos: estado local espejo + escritura
+  // awaiteada en background + rollback con aviso si falla + reflejo SOLO de lo que
+  // cambió. SIN useTransition y SIN router.refresh global (que re-corría los 31
+  // compuestos). `busy`/`dupBusy` deshabilitan los botones de su acción puntual
+  // (anti doble-fire); `loading` indica la carga del árbol (1 round-trip, RPC
+  // compute_composite_cascade).
+  const [busy, setBusy]       = useState(false);
+  const [dupBusy, setDupBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
 
   // Fase 2.F (B6) — receta seleccionada para ver/editar (default al abrir). Si
   // se elige otra (p.ej. una duplicada por Compras), su árbol se carga lazy.
@@ -1447,102 +1489,126 @@ function CompositeCascade({
   const [view, setView] = useState<{ recipeName: string | null; total: number; nodes: CompositeTreeNode[] }>({
     recipeName: info.recipeName, total: info.total, nodes: info.nodes,
   });
+  // Recetas del compuesto como estado local: rename/duplicar/default reflejan acá
+  // (selector + badges) sin recargar la página. Resync con props del server.
+  const [recipes, setRecipes] = useState(info.recipes ?? []);
+  useEffect(() => { setRecipes(info.recipes ?? []); }, [info.recipes]);
   const [renaming, setRenaming] = useState(false);
   const [renameVal, setRenameVal] = useState('');
 
+  // Carga el árbol de UNA receta vía la RPC (1 round-trip). MISMO camino para la
+  // default y para las alternativas: page.tsx ya NO trae el árbol eager (info.nodes
+  // siempre []), así que la default también hay que pedirla por RPC. Antes había un
+  // atajo `if (rid === info.recipeId) setView(info.nodes)` que, con info.nodes=[],
+  // dejaba la default en "Sin componentes" — bug eliminado.
   async function loadRecipe(rid: string) {
-    if (rid === info.recipeId) {
-      setView({ recipeName: info.recipeName, total: info.total, nodes: info.nodes });
-      return;
-    }
+    setLoading(true);
     const r = await getRecipeCascade(rid);
+    setLoading(false);
     if (!('error' in r)) {
       setView({ recipeName: r.recipeName, total: r.total, nodes: r.nodes as CompositeTreeNode[] });
-      onTotalChange?.(r.total); // B5 — fila externa del compuesto activo al instante
+      onTotalChange?.(r.total); // fila externa del compuesto activo al instante
+    } else {
+      // Surface del error (no dejar "Sin componentes" silencioso e irrecuperable).
+      setErr(r.error ?? 'No se pudo cargar la composición');
     }
   }
-  function onSelectRecipe(rid: string) { setSelRecipeId(rid); start(() => loadRecipe(rid)); }
+  function onSelectRecipe(rid: string) { setSelRecipeId(rid); void loadRecipe(rid); }
 
   function handleDup(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setErr(null);
+    if (dupBusy) return; // idempotencia: ya hay un duplicado en curso
     // Fase 2.J (B) — duplicar de la receta ELEGIDA (no siempre la default). La
-    // copia trae sus marcas/precios pero con las marcas desbloqueadas (en la
-    // action). Cerramos el form al instante; la copia carga en background.
+    // copia trae sus marcas/precios con las marcas desbloqueadas (en la action).
+    // Cerramos el form al instante; la copia carga en background.
     const sourceId = dupSourceId ?? selRecipeId ?? info.recipeId;
     if (!sourceId) return;
     const name = dupName;
-    setDupOpen(false); setDupName('');
-    startDup(async () => {
+    setDupOpen(false); setDupName(''); setDupBusy(true);
+    void (async () => {
       const r = await duplicateRecipeForPricing(sourceId, name);
-      if (r.error) { setErr(r.error); await loadRecipe(selRecipeId ?? info.recipeId!); return; }
-      if (r.recipeId) { setSelRecipeId(r.recipeId); await loadRecipe(r.recipeId); }
-      router.refresh();
-    });
+      setDupBusy(false);
+      if (r.error) { setErr(r.error); return; }
+      if (r.recipeId) {
+        // Reflejo local: la receta nueva entra al selector + se selecciona.
+        const newId = r.recipeId;
+        setRecipes((rs) => (rs.some((x) => x.id === newId) ? rs : [...rs, { id: newId, name, isDefault: false }]));
+        setSelRecipeId(newId);
+        await loadRecipe(newId);
+      }
+    })();
   }
   function handleRename(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setErr(null);
-    if (!selRecipeId) return;
-    start(async () => {
-      const r = await renameRecipe(selRecipeId, renameVal);
-      if (r.error) { setErr(r.error); return; }
-      setRenaming(false); setView((v) => ({ ...v, recipeName: renameVal })); router.refresh();
-    });
+    if (!selRecipeId || busy) return;
+    const rid = selRecipeId;
+    const newName = renameVal;
+    const prevName = recipes.find((r) => r.id === rid)?.name ?? view.recipeName;
+    // Optimista: aplicar el nombre ya (form se cierra), persistir en background.
+    setRenaming(false);
+    setView((v) => ({ ...v, recipeName: newName }));
+    setRecipes((rs) => rs.map((r) => (r.id === rid ? { ...r, name: newName } : r)));
+    setBusy(true);
+    void (async () => {
+      const r = await renameRecipe(rid, newName);
+      setBusy(false);
+      if (r.error) {
+        setErr(r.error);
+        // Rollback al nombre previo.
+        setView((v) => ({ ...v, recipeName: prevName }));
+        setRecipes((rs) => rs.map((x) => (x.id === rid ? { ...x, name: prevName ?? x.name } : x)));
+      }
+    })();
   }
   function handleSetDefault() {
-    if (!selRecipeId) return;
-    start(async () => {
-      const r = await setDefaultRecipe(selRecipeId);
-      if (r.error) { setErr(r.error); return; }
-      router.refresh();
-    });
+    if (!selRecipeId || busy) return;
+    const rid = selRecipeId;
+    const prev = recipes;
+    // Optimista: marcar default ya; rollback si falla.
+    setRecipes((rs) => rs.map((r) => ({ ...r, isDefault: r.id === rid })));
+    setBusy(true);
+    void (async () => {
+      const r = await setDefaultRecipe(rid);
+      setBusy(false);
+      if (r.error) { setErr(r.error); setRecipes(prev); }
+    })();
   }
 
-  // Fase 2.G (B3) — recarga autoritativa del árbol + total de la receta que se
-  // está viendo (default o duplicada). Reemplaza al router.refresh() que NO
-  // actualizaba `view` (estado local) y dejaba la cascada stale ("no aplica").
+  // Recarga autoritativa del árbol + total de la receta vista (1 round-trip, RPC
+  // compute_composite_cascade), por el MISMO camino que loadRecipe. Reemplaza al
+  // router.refresh() global.
   async function reloadView() {
     const rid = selRecipeId ?? info.recipeId;
-    if (!rid) return;
-    const r = await getRecipeCascade(rid);
-    if (!('error' in r)) {
-      setView({ recipeName: r.recipeName, total: r.total, nodes: r.nodes as CompositeTreeNode[] });
-      onTotalChange?.(r.total); // B5 — fila externa del compuesto activo al instante
-    }
+    if (rid) await loadRecipe(rid);
   }
 
-  // Fase 2.I (B5) — selección de precio: optimista al instante + recálculo
-  // autoritativo SOLO de este compuesto (getRecipeCascade), SIN router.refresh
-  // global. El total del compuesto activo (cascada + fila externa) se actualiza
-  // ya; los OTROS compuestos de la lista se reconcilian al navegar. Transition
-  // de precio propia → no deshabilita rename/default/selector.
+  // Selección de precio: optimista al instante (radio + precio de la hoja desde
+  // pricesByItem) + recálculo autoritativo SOLO de este compuesto. Sin refresh global.
   function applySelection(componentId: string, spId: string | null) {
     setView((v) => ({ ...v, nodes: setSelectedInTree(v.nodes, componentId, spId) }));
-    startPrice(async () => {
+    void (async () => {
       const r = await selectComponentPrice(componentId, spId);
-      if (r.error) { setErr(r.error); await reloadView(); return; } // revertir a verdad del server
-      await reloadView();  // total autoritativo del compuesto activo (sin recargar toda la página)
-    });
+      if (r.error) { setErr(r.error); await reloadView(); return; } // revertir a la verdad del server
+      await reloadView();
+    })();
   }
 
-  // Fase 2.I (B5) — tras cargar un precio NUEVO: el total del compuesto activo se
-  // actualiza ya (reloadView); el router.refresh trae el precio nuevo a la lista
-  // de radios, en la transition de precio (no bloquea rename/default/selector).
+  // Tras cargar un precio NUEVO en una hoja: el precio ya entró al estado local
+  // (PriceMutationContext desde PriceAddForm); reloadView refresca isOfficial/total
+  // del compuesto activo. Sin router.refresh global.
   function onAddedPrice() {
-    startPrice(async () => { await reloadView(); router.refresh(); });
+    void reloadView();
   }
 
-  // Fase 2.J (T2) — la cascada se monta al EXPANDIR. page.tsx ya no trae el
-  // árbol eager (nodes vacío), así que lo cargamos lazy acá la primera vez, sólo
-  // para el compuesto que se abre (1 getRecipeCascade), en vez de ~200 queries
-  // por cada compuesto en cada refresh.
+  // La cascada se monta al EXPANDIR: page.tsx no trae el árbol eager (nodes vacío);
+  // lo cargamos lazy la primera vez (1 round-trip).
   useEffect(() => {
     if (info.recipeId && view.nodes.length === 0) {
-      start(() => reloadView());
+      void reloadView();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const recipes = info.recipes ?? [];
   const isDefaultSel = selRecipeId === info.recipeId;
 
   return (
@@ -1560,7 +1626,7 @@ function CompositeCascade({
             ))}
           </select>
           {!isDefaultSel && (
-            <button onClick={handleSetDefault} disabled={pending} className={BTN_S}>Marcar default</button>
+            <button onClick={handleSetDefault} disabled={busy} className={BTN_S}>Marcar default</button>
           )}
           <button onClick={() => { setRenaming((v) => !v); setRenameVal(view.recipeName ?? ''); }} className={BTN_S}>
             Renombrar
@@ -1570,7 +1636,7 @@ function CompositeCascade({
       {renaming && (
         <form onSubmit={handleRename} className="flex items-end gap-2 rounded border border-gray-200 bg-gray-50 p-2">
           <input value={renameVal} onChange={(e) => setRenameVal(e.target.value)} required maxLength={120} className={IN} />
-          <button type="submit" disabled={pending || !renameVal.trim()} className={BTN}>Guardar</button>
+          <button type="submit" disabled={busy || !renameVal.trim()} className={BTN}>Guardar</button>
           <button type="button" onClick={() => setRenaming(false)} className={BTN_S}>Cancelar</button>
         </form>
       )}
@@ -1582,7 +1648,7 @@ function CompositeCascade({
       </p>
       <div className="rounded border border-blue-100 bg-white px-2">
         {view.nodes.length === 0 ? (
-          <p className="text-[11px] text-gray-400 italic px-1 py-2">{pending ? 'Cargando…' : 'Sin componentes.'}</p>
+          <p className="text-[11px] text-gray-400 italic px-1 py-2">{loading ? 'Cargando…' : 'Sin componentes.'}</p>
         ) : (
           view.nodes.map((n, idx) => (
             <CascadeNode
@@ -1629,8 +1695,8 @@ function CompositeCascade({
                   required maxLength={120} placeholder="Ej: marca alternativa" className={IN}
                 />
               </div>
-              <button type="submit" disabled={dupPending || !dupName.trim()} className={BTN}>
-                {dupPending ? 'Duplicando…' : 'Duplicar'}
+              <button type="submit" disabled={dupBusy || !dupName.trim()} className={BTN}>
+                {dupBusy ? 'Duplicando…' : 'Duplicar'}
               </button>
               <button type="button" onClick={() => { setDupOpen(false); setDupName(''); }} className={BTN_S}>
                 Cancelar
@@ -1911,12 +1977,14 @@ function freshRow(last?: QRow): QRow {
 }
 
 function QuickAddForm({
-  catId, famId, units, onDone,
+  catId, famId, units, onDone, onCreated,
 }: {
   catId: string;
   famId: string;
   units: Unit[];
   onDone: () => void;
+  // Reflejo local de cada ítem creado (sin router.refresh global).
+  onCreated: (item: Item) => void;
 }) {
   const [rows,    setRows]   = useState<QRow[]>([freshRow()]);
   const [error,   setError]  = useState<string | null>(null);
@@ -1954,7 +2022,19 @@ function QuickAddForm({
         fd.set('unit_id',     row.unit_id);
         fd.set('cost_type',   row.cost_type);
         const r = await createPurchaseItem(fd);
-        if (r.error) { setError(r.error); return; }
+        if ('error' in r && r.error) { setError(r.error); return; }
+        // Reflejo local del ítem nuevo (sin router.refresh global).
+        if ('item' in r && r.item) {
+          onCreated({
+            id: r.item.id,
+            designation: r.item.designation,
+            category_id: r.item.category_id,
+            family_id: r.item.family_id,
+            unit_id: r.item.unit_id,
+            cost_type: r.item.cost_type as CostType,
+            kind: r.item.kind,
+          });
+        }
       }
       setRows([freshRow()]);
       onDone();
@@ -2075,7 +2155,11 @@ function PriceListView({
   // V2.1 — id → symbol para resolver pack_unit_id en display.
   unitMap: Record<string, string>;
 }) {
+  // useTransition idiomático para el "pending" de eliminar/desactivar (acción
+  // puntual, no una estrategia optimista que compita): el reflejo en la lista va
+  // por PriceMutationContext (estado local), sin router.refresh global.
   const [pending, start] = useTransition();
+  const mutatePrices = useContext(PriceMutationContext);
   const [err,     setErr] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   // V2.2 — supplierId del grupo donde el usuario clickeó "+ Formato".
@@ -2100,7 +2184,9 @@ function PriceListView({
       if ('error' in r && r.error) { setErr(r.error); return; }
       if ('inUse' in r && r.inUse) {
         setInUseModal({ priceId: id, count: r.count, revisions: r.revisions ?? [] });
+        return;
       }
+      mutatePrices({ kind: 'remove', id }); // borrado → sale de la lista al instante
     });
   }
   function handleMarkNoPrice() {
@@ -2109,7 +2195,8 @@ function PriceListView({
     setInUseModal(null);
     start(async () => {
       const r = await deactivatePrice(id);
-      if (r?.error) setErr(r.error);
+      if (r?.error) { setErr(r.error); return; }
+      mutatePrices({ kind: 'remove', id }); // desactivado → sale de la lista (active-only)
     });
   }
 
@@ -2406,7 +2493,7 @@ function PriceListView({
 //   · con requestItemId: la action server-side propaga el precio al budget_item
 //     solicitante y revalida OT (ver compras-a/actions.ts addSupplierPrice).
 function PriceAddForm({
-  itemId, suppliers, onDone, onSaved, skipRefresh, requestItemId, usdRateInfo, itemUnitSymbol, units,
+  itemId, suppliers, onDone, onSaved, requestItemId, usdRateInfo, itemUnitSymbol, units,
   lockedSupplierId, lockedSupplierName, defaultPackUnitId, lockedBrand,
 }: {
   itemId: string;
@@ -2416,9 +2503,6 @@ function PriceAddForm({
   // instante los price_request_items que el trigger resolvió (ids exactos), en
   // vez de adivinar por catalog_item_id (que causaba falso resuelto + rollback).
   onSaved?: (resolvedItemIds: string[]) => void;
-  // Si el caller refleja por su cuenta (optimistic), saltea el router.refresh
-  // global (que recalcula toda la página).
-  skipRefresh?: boolean;
   requestItemId?: string;
   usdRateInfo: UsdRateInfo;
   // V2 stabilization — unidad base para clarificar labels de variante.
@@ -2451,7 +2535,7 @@ function PriceAddForm({
   // un router.refresh pesado) y el caller refleja sólo lo que cambió. El botón
   // queda deshabilitado mientras guarda → reintentar no duplica.
   const [saving,    setSaving]    = useState(false);
-  const router = useRouter();
+  const mutatePrices = useContext(PriceMutationContext);
 
   const netPrice = (parseFloat(unitPrice) || 0) * (1 - (parseFloat(discPct) || 0) / 100);
   const arsEquiv = currency === 'USD' && usdRate
@@ -2470,15 +2554,16 @@ function PriceAddForm({
     (async () => {
       const r = await addSupplierPrice(fd);
       if ('error' in r && r.error) { setSaving(false); setError(r.error); return; }
-      // Éxito: la escritura persistió. El trigger 029 resolvió (match estricto:
-      // ítem + unidad + marca) un subconjunto exacto de price_request_items,
-      // devuelto en resolvedItemIds. El optimistic refleja EXACTAMENTE eso →
-      // sin falso "resuelto"+rollback (si la marca/unidad no matchea, no resuelve
-      // ninguno y la solicitud queda pendiente, consistente con la DB).
+      // Reflejo local "solo lo que cambió" (sin router.refresh global):
+      //  · agregar el precio nuevo al estado → aparece al instante en la lista de
+      //    proveedores y en los radios de la cascada;
+      //  · marcar los price_request_items que el trigger 029 resolvió (ids exactos
+      //    devueltos por el server → sin falso "resuelto"+rollback).
+      const newPrice = ('price' in r ? r.price : null);
+      if (newPrice) mutatePrices({ kind: 'add', price: newPrice as unknown as Price });
       const resolvedIds = ('resolvedItemIds' in r ? r.resolvedItemIds : []) ?? [];
       onSaved?.(resolvedIds);
       onDone();
-      if (!skipRefresh) router.refresh();
     })();
   }
 
@@ -3694,8 +3779,8 @@ function RequestDetail({
                           onDone={() => setOpenItemForm(null)}
                           // Fase 2.J (fix espejo) — reflejo optimista de los ítems
                           // que el trigger resolvió (ids exactos), sin recargar.
+                          // El precio nuevo entra al estado local vía PriceMutationContext.
                           onSaved={(ids) => onItemResolved?.(ids)}
-                          skipRefresh
                         />
                       </td>
                     </tr>
@@ -3781,18 +3866,19 @@ function PriceEditForm({
     ? netPrice * (parseFloat(usdRate) || 0)
     : null;
 
-  const router = useRouter();
+  const mutatePrices = useContext(PriceMutationContext);
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     // Fase 2.G (B2) — optimista: cerrar el form al instante (no congelar la UI
-    // esperando el round-trip); persistir + refrescar en background. Si el
-    // server falla, el error se muestra en el banner del padre (PriceView).
+    // esperando el round-trip); persistir en background. Si el server falla, el
+    // error se muestra en el banner del padre (PriceView). El precio editado se
+    // refleja en el estado local (sin router.refresh global).
     onDone();
     void (async () => {
       const r = await updateSupplierPrice(price.id, fd);
       if (r.error) { onError?.(r.error); return; }
-      router.refresh();
+      if (r.price) mutatePrices({ kind: 'update', price: r.price as unknown as Price });
     })();
   }
 
