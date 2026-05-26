@@ -11,6 +11,19 @@ const REVALIDATE = '/dashboard/compras-a';
 // bestPrices actualizado, badge de madurez recalculado).
 const REVALIDATE_OT_LAYOUT = '/dashboard/oficina-tecnica';
 
+// Columnas del supplier_price que consume el cliente (espejo del SELECT de
+// page.tsx). add/updateSupplierPrice devuelven la fila con estas columnas para
+// que el cliente refleje el cambio en su estado local SIN router.refresh global.
+const SUPPLIER_PRICE_COLS =
+  'id, catalog_item_id, supplier_id, brand, unit_price, discount_pct, net_price, currency, usd_rate, price_date, is_min_price, notes, source, validated_at, pack_size_label, pack_quantity, pack_unit_id';
+export type SupplierPriceRow = {
+  id: string; catalog_item_id: string; supplier_id: string | null; brand: string | null;
+  unit_price: number; discount_pct: number; net_price: number | null; currency: string;
+  usd_rate: number | null; price_date: string; is_min_price: boolean; notes: string | null;
+  source: string | null; validated_at: string | null; pack_size_label: string | null;
+  pack_quantity: number | null; pack_unit_id: string | null;
+};
+
 async function getCtx() {
   const supabase = await createServerSupabaseClient();
   const { data: { user } } = await supabase.auth.getUser();
@@ -221,7 +234,7 @@ export async function createPurchaseItem(formData: FormData) {
   }
   if (!subcategory_id) return { error: 'No se pudo resolver la subcategoría interna' };
 
-  const { error } = await supabase.from('catalog_items').insert({
+  const { data: createdItem, error } = await supabase.from('catalog_items').insert({
     organization_id: orgId,
     designation,
     category_id,
@@ -230,13 +243,23 @@ export async function createPurchaseItem(formData: FormData) {
     unit_id,
     cost_type,
     status: 'sin_precio',
-  });
+  })
+    .select('id, designation, category_id, family_id, unit_id, cost_type, kind')
+    .single();
 
   if (error) return { error: error.message };
   revalidatePath(REVALIDATE);
   revalidatePath('/dashboard/catalogo');
-  return { success: true };
+  // Devolvemos la fila para que el cliente la refleje en su estado local sin
+  // router.refresh global (que re-corría los 31 compuestos).
+  return { success: true as const, item: createdItem as CreatedItemRow };
 }
+
+export type CreatedItemRow = {
+  id: string; designation: string; category_id: string;
+  family_id: string | null; unit_id: string | null;
+  cost_type: string; kind: 'simple' | 'composite';
+};
 
 export async function addSupplierPrice(formData: FormData) {
   const { supabase, user, orgId } = await getCtx();
@@ -296,6 +319,44 @@ export async function addSupplierPrice(formData: FormData) {
     return { error: 'La cotización USD es requerida para precios en dólares' };
   const usd_rate = usd_rate_raw ?? null;
 
+  // Idempotencia (anti doble-fire / reintento): si ya existe una fila idéntica
+  // activa creada en los últimos ~10s, reusamos esa en vez de insertar otra.
+  // Ventana corta → no bloquea recotizar legítimo más tarde. Defensa server-side
+  // además del guard de cliente (botón disabled mientras guarda).
+  {
+    const dedupSince = new Date(Date.now() - 10_000).toISOString();
+    const { data: recentRows } = await supabase
+      .from('supplier_prices')
+      .select(`${SUPPLIER_PRICE_COLS}, created_at`)
+      .eq('organization_id', orgId)
+      .eq('catalog_item_id', catalog_item_id)
+      .eq('active', true)
+      .gte('created_at', dedupSince);
+    const sameNorm = (a: string | null, b: string | null) =>
+      (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
+    const dupe = (recentRows ?? []).find((p) =>
+      ((p.supplier_id as string | null) ?? null) === supplier_id &&
+      sameNorm(p.brand as string | null, brand) &&
+      ((p.pack_unit_id as string | null) ?? null) === pack_unit_id &&
+      (((p.currency as string) ?? 'ARS')) === currency &&
+      Number(p.unit_price) === unit_price_raw &&
+      Number(p.discount_pct) === discount_pct &&
+      Number(p.pack_quantity ?? 0) === Number(pack_quantity ?? 0),
+    );
+    if (dupe) {
+      const { data: touchedDupe } = await supabase
+        .from('price_request_items')
+        .select('id')
+        .eq('resolved_supplier_price_id', dupe.id as string)
+        .eq('organization_id', orgId);
+      return {
+        success: true as const,
+        resolvedItemIds: (touchedDupe ?? []).map((t) => t.id as string),
+        price: dupe as unknown as SupplierPriceRow,
+      };
+    }
+  }
+
   const { data: inserted, error } = await supabase
     .from('supplier_prices')
     .insert({
@@ -313,7 +374,7 @@ export async function addSupplierPrice(formData: FormData) {
       pack_quantity,
       pack_unit_id,
     })
-    .select('id, net_price, currency, usd_rate, pack_quantity')
+    .select(SUPPLIER_PRICE_COLS)
     .single();
 
   if (error) return { error: error.message };
@@ -331,12 +392,18 @@ export async function addSupplierPrice(formData: FormData) {
   //
   // fromRequestItemId queda como "hint" para devolver mensajes amistosos al
   // usuario, pero el pin no depende ya de ese parámetro.
+  // Fase 2.J (fix espejo) — ids de los price_request_items que el TRIGGER 029
+  // resolvió con este precio (match estricto: catalog_item + unidad + marca).
+  // Se devuelven al cliente para que el optimistic refleje EXACTAMENTE lo que
+  // pasó en DB (ni de más → no falso "resuelto"+rollback; ni de menos).
+  let resolvedItemIds: string[] = [];
   if (inserted?.id) {
     const { data: touched } = await supabase
       .from('price_request_items')
       .select('id, request_id, budget_item_id')
       .eq('resolved_supplier_price_id', inserted.id)
       .eq('organization_id', orgId);
+    resolvedItemIds = (touched ?? []).map((t) => t.id as string);
 
     // 1. Pin en cascada (todos los budget_items afectados).
     // V2.5 — pasamos AMBOS precios al helper para que decida por unit_symbol
@@ -387,7 +454,7 @@ export async function addSupplierPrice(formData: FormData) {
   revalidatePath(REVALIDATE);
   // Layout-level: la próxima visita a cualquier revisión OT trae datos frescos.
   revalidatePath(REVALIDATE_OT_LAYOUT, 'layout');
-  return { success: true };
+  return { success: true as const, resolvedItemIds, price: inserted as SupplierPriceRow };
 }
 
 // ── updateSupplierPrice ─────────────────────────────────────────────────────
@@ -466,7 +533,7 @@ export async function updateSupplierPrice(priceId: string, formData: FormData) {
     ? price_date_raw
     : economicChanged ? today : existing.price_date;
 
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from('supplier_prices')
     .update({
       unit_price: unit_price_raw,
@@ -482,7 +549,9 @@ export async function updateSupplierPrice(priceId: string, formData: FormData) {
       pack_unit_id,
     })
     .eq('id', priceId)
-    .eq('organization_id', orgId);
+    .eq('organization_id', orgId)
+    .select(SUPPLIER_PRICE_COLS)
+    .single();
   if (error) return { error: error.message };
 
   // V1.2.1 — re-pin a budget_items vinculados (solo si hubo cambio económico).
@@ -521,7 +590,7 @@ export async function updateSupplierPrice(priceId: string, formData: FormData) {
 
   revalidatePath(REVALIDATE);
   revalidatePath(REVALIDATE_OT_LAYOUT, 'layout');
-  return { success: true };
+  return { success: true as const, price: updated as SupplierPriceRow };
 }
 
 // Helper interno (mismo módulo) para rollup sin volver a chequear auth.
@@ -571,6 +640,67 @@ export async function deactivatePrice(priceId: string) {
   if (error) return { error: error.message };
   revalidatePath(REVALIDATE);
   return { success: true };
+}
+
+// ── getCatalogItemUsage (Fase 2.H — B12) ────────────────────────────────────
+// Cuántas veces se usa un ítem de catálogo: en recetas (componentes) y en
+// budget_items (revisiones). Para avisar, al editar su precio/marca, que el
+// cambio impacta en todos lados (el precio vive en el catálogo, no por uso).
+export async function getCatalogItemUsage(catalogItemId: string) {
+  const { supabase, user, orgId } = await getCtx();
+  if (!user || !orgId) return { recipes: 0, budgetItems: 0 };
+  const [{ count: recipes }, { count: budgetItems }] = await Promise.all([
+    supabase.from('catalog_item_components').select('*', { count: 'exact', head: true })
+      .eq('organization_id', orgId).eq('component_item_id', catalogItemId),
+    supabase.from('budget_items').select('*', { count: 'exact', head: true })
+      .eq('organization_id', orgId).eq('catalog_item_id', catalogItemId),
+  ]);
+  return { recipes: recipes ?? 0, budgetItems: budgetItems ?? 0 };
+}
+
+// ── deletePrice (Fase 2.H — B5) ─────────────────────────────────────────────
+// Elimina DE VERDAD un supplier_price (no lo deja active=false). Todas las FK a
+// supplier_prices son ON DELETE SET NULL, así que borrar es referencialmente
+// seguro: los budget_items pinneados pierden el link (no se rompe el cómputo).
+// PERO: si el precio está pinneado en revisiones, NO se borra silenciosamente —
+// se devuelve la lista para que la UI muestre la alerta y ofrezca alternativas.
+export async function deletePrice(priceId: string, opts?: { force?: boolean }) {
+  const { supabase, user, orgId } = await getCtx();
+  if (!user || !orgId) return { error: 'No autenticado' };
+
+  const { data: pinned } = await supabase
+    .from('budget_items')
+    .select('id, typology_id')
+    .eq('organization_id', orgId)
+    .eq('supplier_price_id', priceId);
+
+  if (pinned && pinned.length > 0 && !opts?.force) {
+    // Resolver etiquetas de revisión (best-effort) para la alerta.
+    const typIds = Array.from(new Set(pinned.map((p) => p.typology_id).filter(Boolean))) as string[];
+    const { data: typs } = typIds.length
+      ? await supabase.from('budget_typologies').select('id, level_id').in('id', typIds)
+      : { data: [] as { id: string; level_id: string }[] };
+    const levelIds = Array.from(new Set((typs ?? []).map((t) => t.level_id).filter(Boolean))) as string[];
+    const { data: lvls } = levelIds.length
+      ? await supabase.from('budget_levels').select('id, revision_id').in('id', levelIds)
+      : { data: [] as { id: string; revision_id: string }[] };
+    const revIds = Array.from(new Set((lvls ?? []).map((l) => l.revision_id).filter(Boolean))) as string[];
+    const { data: revs } = revIds.length
+      ? await supabase.from('budget_revisions').select('id, revision_number, name').in('id', revIds)
+      : { data: [] as { id: string; revision_number: number; name: string | null }[] };
+    const revisions = (revs ?? []).map((r) =>
+      `Rev.${String(r.revision_number).padStart(2, '0')}${r.name ? ` · ${r.name}` : ''}`);
+    return { inUse: true as const, count: pinned.length, revisions };
+  }
+
+  const { error } = await supabase
+    .from('supplier_prices')
+    .delete()
+    .eq('id', priceId)
+    .eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  revalidatePath(REVALIDATE);
+  return { success: true as const, deleted: true as const };
 }
 
 // NOTA: la antigua action `acceptCatalogItem` fue eliminada (migración 022).
@@ -887,6 +1017,8 @@ export async function duplicateRecipeForPricing(sourceRecipeId: string, newName:
       name: trimmed,
       state: 'pendiente',
       is_default: false,
+      // Fase 2.H (B2/B8) — variante de Compras: estructura congelada + autoría.
+      created_by_role: 'compras',
     })
     .select('id')
     .single();
@@ -896,23 +1028,30 @@ export async function duplicateRecipeForPricing(sourceRecipeId: string, newName:
 
   const { data: srcComps } = await supabase
     .from('catalog_item_components')
-    .select('component_item_id, quantity, brand_text, brand_locked, supplier_locked, supplier_id, notes, display_order')
+    .select('component_item_id, quantity, brand_text, brand_locked, supplier_locked, supplier_id, notes, display_order, selected_supplier_price_id, selected_recipe_id')
     .eq('recipe_id', sourceRecipeId)
     .eq('organization_id', orgId)
     .order('display_order');
 
   if (srcComps && srcComps.length > 0) {
+    // Fase 2.J (B) — la copia trae las MISMAS marcas/precios de la receta elegida
+    // (brand_text + precio elegido + receta de anidados como valores iniciales),
+    // pero con las marcas DESBLOQUEADAS (brand_locked=false): el propósito del
+    // duplicar de Compras es cambiar marcas. La estructura sigue congelada
+    // (created_by_role='compras'); la receta original de OT no se toca.
     const rows = srcComps.map((c) => ({
       organization_id: orgId,
       recipe_id: newRec.id,
       component_item_id: c.component_item_id,
       quantity: c.quantity,
-      brand_text: c.brand_text,
-      brand_locked: c.brand_locked,
-      supplier_locked: c.supplier_locked,
+      brand_text: c.brand_text,   // valor inicial (sugerido), pero…
+      brand_locked: false,        // …editable en la copia (marca liberada)
+      supplier_locked: false,
       supplier_id: c.supplier_id,
       notes: c.notes,
       display_order: c.display_order,
+      selected_supplier_price_id: c.selected_supplier_price_id, // mismo precio elegido…
+      selected_recipe_id: c.selected_recipe_id,                 // …y receta de anidados
     }));
     const { error: e2 } = await supabase.from('catalog_item_components').insert(rows);
     if (e2) {
@@ -929,19 +1068,21 @@ export async function duplicateRecipeForPricing(sourceRecipeId: string, newName:
   return { success: true, recipeId: newRec.id };
 }
 
-// ── getRecipeCascade (Fase 2.F — B6) ────────────────────────────────────────
-// Devuelve el árbol (componentes + anidados + hojas) de UNA receta cualquiera de
-// un compuesto, más su total y madurez. Permite que la cascada de Compras muestre
-// y edite recetas alternativas (p.ej. una duplicada por Compras) sin recargar la
-// página entera. Estructura readonly; lo editable son precios/marcas/selección.
-type CascadeNodeDTO = {
+// ── getRecipeCascade ────────────────────────────────────────────────────────
+// Devuelve el árbol anotado (estructura + isOfficial por hoja simple) + total +
+// madurez de UNA receta, en UN solo round-trip vía la RPC compute_composite_cascade
+// (mig 046). Reemplaza el walk N+1 serial anterior (~32 round-trips → 1). El
+// PRECIO de display de cada hoja lo sigue calculando el cliente desde pricesByItem
+// (más barato por ARS), para mantener el comportamiento visual idéntico. La RLS de
+// la sesión (member-rw) garantiza el aislamiento por organización dentro de la RPC.
+type CascadeRpcNode = {
   catalogItemId: string;
   designation: string;
   kind: 'simple' | 'composite';
   quantity: number;
   isOfficial?: boolean;
   recipeId?: string | null;
-  children?: CascadeNodeDTO[];
+  children?: CascadeRpcNode[];
   unitId?: string | null;
   brandLocked?: boolean;
   brandText?: string | null;
@@ -949,71 +1090,24 @@ type CascadeNodeDTO = {
   selectedSupplierPriceId?: string | null;
 };
 
-async function buildCascade(
-  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
-  orgId: string, recipeId: string, depth: number, seen: Set<string>,
-): Promise<CascadeNodeDTO[]> {
-  if (depth > 5 || seen.has(recipeId)) return [];
-  seen.add(recipeId);
-  const { data: comps } = await supabase
-    .from('catalog_item_components')
-    .select('id, component_item_id, quantity, display_order, brand_locked, brand_text, selected_supplier_price_id, selected_recipe_id, catalog_items!inner(id, kind, designation, unit_id)')
-    .eq('recipe_id', recipeId)
-    .eq('organization_id', orgId)
-    .order('display_order');
-  const nodes: CascadeNodeDTO[] = [];
-  for (const c of (comps ?? []) as Array<{
-    id: string; component_item_id: string; quantity: number; brand_locked: boolean; brand_text: string | null;
-    selected_supplier_price_id: string | null; selected_recipe_id: string | null;
-    catalog_items: { id: string; kind: string; designation: string; unit_id: string | null } | { id: string; kind: string; designation: string; unit_id: string | null }[];
-  }>) {
-    const item = Array.isArray(c.catalog_items) ? c.catalog_items[0] : c.catalog_items;
-    if (!item) continue;
-    if (item.kind === 'composite') {
-      // Fase 2.G (B9) — descender por la receta elegida del anidado si está set.
-      let chosenRecipe: string | null = c.selected_recipe_id ?? null;
-      if (!chosenRecipe) {
-        const { data: def } = await supabase
-          .from('catalog_item_recipes').select('id')
-          .eq('organization_id', orgId).eq('composite_item_id', item.id).eq('is_default', true).maybeSingle();
-        chosenRecipe = def?.id ?? null;
-      }
-      const children = chosenRecipe ? await buildCascade(supabase, orgId, chosenRecipe, depth + 1, new Set(seen)) : [];
-      nodes.push({ catalogItemId: item.id, designation: item.designation, kind: 'composite', quantity: Number(c.quantity), recipeId: chosenRecipe, children });
-    } else {
-      const { data: off } = await supabase
-        .from('supplier_prices').select('id')
-        .eq('organization_id', orgId).eq('catalog_item_id', item.id).eq('source', 'oficial').eq('active', true).limit(1).maybeSingle();
-      nodes.push({
-        catalogItemId: item.id, designation: item.designation, kind: 'simple', quantity: Number(c.quantity),
-        isOfficial: !!off?.id, unitId: item.unit_id ?? null, brandLocked: !!c.brand_locked, brandText: c.brand_text ?? null,
-        componentId: c.id, selectedSupplierPriceId: c.selected_supplier_price_id ?? null,
-      });
-    }
-  }
-  return nodes;
-}
-
-const _MAT_RANK: Record<string, number> = { oficial: 0, manual_ot: 1, proyectado: 2, sugerido: 3, sin_precio: 4 };
-const _COMP_STATE_TO_MAT: Record<string, string> = { oficial: 'oficial', manual: 'manual_ot', proyectado: 'proyectado', sugerido: 'sugerido', sin_precio: 'sin_precio' };
-
 export async function getRecipeCascade(recipeId: string) {
   const { supabase, user, orgId } = await getCtx();
   if (!user || !orgId) return { error: 'No autenticado' };
-  const { data: rec } = await supabase
-    .from('catalog_item_recipes').select('id, name').eq('id', recipeId).eq('organization_id', orgId).maybeSingle();
-  if (!rec) return { error: 'Composición no encontrada' };
-  const { data: pr } = await supabase.rpc('compute_recipe_unit_price', { p_recipe_id: recipeId });
-  const row = (Array.isArray(pr) ? pr[0] : pr) as { total?: number | string; components_resolved?: unknown } | null;
-  const comps = (Array.isArray(row?.components_resolved) ? row!.components_resolved : []) as Array<{ price_state?: string; missing?: boolean }>;
-  let maturity = 'oficial';
-  if (comps.length === 0) maturity = 'sin_precio';
-  else for (const c of comps) {
-    const m = c.missing ? 'sin_precio' : (_COMP_STATE_TO_MAT[c.price_state ?? ''] ?? 'sin_precio');
-    if ((_MAT_RANK[m] ?? 4) > (_MAT_RANK[maturity] ?? 0)) maturity = m;
-  }
-  const nodes = await buildCascade(supabase, orgId, recipeId, 0, new Set());
-  return { success: true as const, recipeId: rec.id, recipeName: rec.name, total: Number(row?.total ?? 0), maturity, nodes };
+  const { data, error } = await supabase.rpc('compute_composite_cascade', { p_recipe_id: recipeId });
+  if (error) return { error: error.message };
+  const res = data as {
+    recipeId: string; recipeName: string | null; total: number | string;
+    maturity: string; nodes: CascadeRpcNode[];
+  } | null;
+  if (!res) return { error: 'Composición no encontrada' };
+  return {
+    success: true as const,
+    recipeId: res.recipeId,
+    recipeName: res.recipeName,
+    total: Number(res.total ?? 0),
+    maturity: res.maturity,
+    nodes: (res.nodes ?? []) as CascadeRpcNode[],
+  };
 }
 
 // ── selectComponentPrice (Fase 2.F — B1) ────────────────────────────────────

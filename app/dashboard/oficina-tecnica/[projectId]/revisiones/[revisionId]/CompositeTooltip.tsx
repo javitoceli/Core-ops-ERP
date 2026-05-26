@@ -48,11 +48,14 @@ function fmtArs(n: number | null | undefined): string {
 
 export function CompositeTooltip({
   recipeName,
+  authorRole,
   components,
   anchorRef,
   open,
 }: {
   recipeName: string;
+  // Fase 2.H (B8) — autoría de la receta usada por el compuesto.
+  authorRole?: 'ot' | 'compras';
   components: ComponentResolved[];
   anchorRef: React.RefObject<HTMLElement | null>;
   open: boolean;
@@ -105,6 +108,9 @@ export function CompositeTooltip({
     >
       <div className="px-3 py-1.5 border-b border-gray-800 text-[10px] uppercase tracking-wider text-gray-400">
         Compuesto · composición {recipeName}
+        <span className="ml-1 normal-case tracking-normal text-gray-500">
+          · Elaborado por {authorRole === 'compras' ? 'Compras' : 'Oficina Técnica'}
+        </span>
       </div>
       <div className="max-h-[300px] overflow-y-auto py-1">
         {components.length === 0 ? (
@@ -144,10 +150,12 @@ export function CompositeTooltip({
 // cualquier celda (cómputo, panel de análisis). Delay de 100ms al abrir.
 export function CompositeIconTooltip({
   recipeName,
+  authorRole,
   components,
   iconClassName = 'w-4 h-4 text-blue-600',
 }: {
   recipeName: string;
+  authorRole?: 'ot' | 'compras';
   components: ComponentResolved[];
   iconClassName?: string;
 }) {
@@ -177,6 +185,7 @@ export function CompositeIconTooltip({
       </span>
       <CompositeTooltip
         recipeName={recipeName}
+        authorRole={authorRole}
         components={components}
         anchorRef={anchorRef}
         open={open}
@@ -189,11 +198,13 @@ export function CompositeIconTooltip({
 export function CompositeDesignationCell({
   designation,
   recipeName,
+  authorRole,
   components,
   snapshotAt,
 }: {
   designation: string;
   recipeName: string;
+  authorRole?: 'ot' | 'compras';
   components: ComponentResolved[];
   /** Fase 2.D — si está set, la composición se lee de un snapshot congelado. */
   snapshotAt?: string | null;
@@ -204,7 +215,7 @@ export function CompositeDesignationCell({
 
   return (
     <div className="flex items-center gap-1.5 min-w-0">
-      <CompositeIconTooltip recipeName={recipeName} components={components} />
+      <CompositeIconTooltip recipeName={recipeName} authorRole={authorRole} components={components} />
       <span className="truncate">{designation}</span>
       {snapDate && (
         <span

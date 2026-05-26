@@ -1,7 +1,6 @@
 ﻿'use client';
 
-import { useState, useTransition, Fragment } from 'react';
-import { useRouter } from 'next/navigation';
+import { useState, useTransition, useEffect, useMemo, useCallback, useContext, createContext, Fragment } from 'react';
 import type {
   CostType, PriceSource, PriceRequestStatus, PriceRequestItemStatus, PriceRequestItemSource,
 } from '@/types';
@@ -12,11 +11,13 @@ import {
   addSupplierPrice,
   updateSupplierPrice,
   deactivatePrice,
+  deletePrice,
   cancelPriceRequest,
   cancelPriceRequestItem,
   duplicateRecipeForPricing,
   selectComponentPrice,
   getRecipeCascade,
+  getCatalogItemUsage,
 } from './actions';
 // Fase 2.F (B6) — renombrar / marcar default reusan las acciones de OT (org-scoped,
 // sin candado de contexto); Compras las llama desde la cascada del catálogo.
@@ -107,9 +108,11 @@ const STATUS_STYLE: Record<PriceStatus, string> = {
 };
 // Fase 2.E (B7) — madurez de un compuesto (derivada de su receta default).
 // Fase 2.F (B4) — 'oficial' se muestra "Actualizado" (capa visual unificada).
+// Fase 2.H (B9) — un compuesto con ≥1 componente sin precio se rotula
+// "Incompleto" (no "Sin precio"): el compuesto existe pero le falta cotizar algo.
 const MAT_LABEL: Record<string, string> = {
   oficial: 'Actualizado', manual_ot: 'Manual OT', proyectado: 'Proyectado',
-  sugerido: 'Sugerido', sin_precio: 'Sin precio',
+  sugerido: 'Sugerido', sin_precio: 'Incompleto',
 };
 const MAT_STYLE: Record<string, string> = {
   oficial:    'text-emerald-700 bg-emerald-50 border-emerald-200',
@@ -120,6 +123,27 @@ const MAT_STYLE: Record<string, string> = {
 };
 function fmtArsInt(n: number): string {
   return '$ ' + Math.round(n).toLocaleString('es-AR');
+}
+
+// ── Fase 2.H (B11) — búsqueda por tokens estilo Ctrl+F ────────────────────────
+// Normaliza a minúsculas y convierte cualquier signo de puntuación en espacio,
+// para que "cable cu" encuentre "Cable SUBT. CU — 16 mm²" sin importar orden
+// parcial, mayúsculas ni puntuación. Cada palabra del query debe matchear como
+// substring del haystack normalizado.
+function normSearch(s: string): string {
+  return (s ?? '')
+    .toLowerCase()
+    .replace(/[^0-9a-záéíóúñü]+/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+function searchTokens(q: string): string[] {
+  return normSearch(q).split(' ').filter(Boolean);
+}
+function matchesAllTokens(haystack: string, tokens: string[]): boolean {
+  if (tokens.length === 0) return false;
+  const h = normSearch(haystack);
+  return tokens.every((t) => h.includes(t));
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -275,10 +299,22 @@ export type CompositeInfo = {
   recipes: { id: string; name: string; isDefault: boolean }[];
 };
 
+// ── Reflejo local de mutaciones de precio (sin router.refresh global) ─────────
+// Un solo canal para que cargar/editar/borrar un precio actualice el estado local
+// de `prices` en el componente raíz. Lo consumen las superficies que mutan precios
+// (PriceAddForm, PriceEditForm, eliminar/desactivar) vía contexto, sin drillear
+// callbacks por 6 niveles. El árbol de la cascada se recalcula con getRecipeCascade
+// (1 round-trip); la lista de precios se re-deriva de este estado.
+type PriceMutation =
+  | { kind: 'add'; price: Price }
+  | { kind: 'update'; price: Price }
+  | { kind: 'remove'; id: string };
+const PriceMutationContext = createContext<(m: PriceMutation) => void>(() => {});
+
 // ── Main component ────────────────────────────────────────────────────────────
 export default function PurchasesClient({
   categories, subcategories, subfamilies, families,
-  units, items, suppliers, prices,
+  units, items: itemsProp, suppliers, prices: pricesProp,
   requests, requestItems, projects, revisions,
   compositeTrees, compositeInfoByItemId, compositeRequestMeta,
   usdRateInfo,
@@ -310,6 +346,12 @@ export default function PurchasesClient({
   const [searchQuery,   setSearchQuery]   = useState('');
   const [showSuppliers, setShowSuppliers] = useState(false);
   const [showRequests,  setShowRequests]  = useState(false);
+
+  // Fase 2.J (T1) — se eliminó el poll de 45s (B7): cada `router.refresh()`
+  // re-corría toda la página de Compras (RPC por compuesto), saturando PostgREST
+  // en background y volviendo lenta/colgada la app (incl. escrituras). El badge
+  // de "Solicitudes" se actualiza con cada mutación + al navegar; un endpoint
+  // liviano de conteo (o realtime) queda como optimización futura.
   // Fase 2.E (B8) — filtro "Compuestos" del buscador (lista todos los compuestos vivos).
   const [showCompositeFilter, setShowCompositeFilter] = useState(false);
   const [priceViewId,   setPriceViewId]   = useState<string | null>(null);
@@ -348,9 +390,33 @@ export default function PurchasesClient({
     if (sub && !famCatId[sf.family_id]) famCatId[sf.family_id] = sub.category_id;
   }
 
-  // Prices indexed by item
-  const pricesByItem: Record<string, Price[]> = {};
-  for (const p of prices) (pricesByItem[p.catalog_item_id] ??= []).push(p);
+  // `prices` como ESTADO local: cargar/editar/borrar un precio refleja sólo lo que
+  // cambió acá (vía PriceMutationContext), sin router.refresh global (que re-corría
+  // los 31 compuestos). Resync cuando el server manda props nuevas (navegación).
+  const [prices, setPrices] = useState<Price[]>(pricesProp);
+  useEffect(() => { setPrices(pricesProp); }, [pricesProp]);
+  const mutatePrices = useCallback((m: PriceMutation) => {
+    setPrices((prev) => {
+      if (m.kind === 'add') return prev.some((x) => x.id === m.price.id) ? prev : [m.price, ...prev];
+      if (m.kind === 'update') return prev.map((x) => (x.id === m.price.id ? m.price : x));
+      return prev.filter((x) => x.id !== m.id); // remove
+    });
+  }, []);
+
+  // Prices indexed by item (derivado del estado local).
+  const pricesByItem = useMemo(() => {
+    const m: Record<string, Price[]> = {};
+    for (const p of prices) (m[p.catalog_item_id] ??= []).push(p);
+    return m;
+  }, [prices]);
+
+  // `items` también local: crear un ítem nuevo desde "+ Nuevo ítem" lo refleja al
+  // instante (sin router.refresh global). Resync con props del server al navegar.
+  const [items, setItems] = useState<Item[]>(itemsProp);
+  useEffect(() => { setItems(itemsProp); }, [itemsProp]);
+  const addItem = useCallback((it: Item) => {
+    setItems((prev) => (prev.some((x) => x.id === it.id) ? prev : [...prev, it]));
+  }, []);
 
   const filteredFamilies = selectedCatId
     ? families.filter((f) => famCatId[f.id] === selectedCatId)
@@ -361,17 +427,17 @@ export default function PurchasesClient({
     : [];
 
   const q = searchQuery.trim().toLowerCase();
-  // Fase 2.G (B7) — límite de display del buscador subido de 60 → 250 (el
-  // catálogo actual —cables, bandejas— excede 60). NO es un rate limit de
-  // seguridad. Pendiente futuro (producción): rate limits reales (req/min por
-  // usuario), separado de esta paginación de display.
-  const SEARCH_LIMIT = 250;
-  const searchResults = q.length >= 2
-    ? items.filter((i) =>
-        i.designation.toLowerCase().includes(q) ||
-        (i.family_id && (famMap[i.family_id]?.name ?? '').toLowerCase().includes(q)) ||
-        (catMap[i.category_id] ?? '').toLowerCase().includes(q),
-      ).slice(0, SEARCH_LIMIT)
+  // Fase 2.H (B11) — límite de display 250 → 5000 (NO es rate limit de seguridad;
+  // pendiente futuro: rate limits reales req/min por usuario) + búsqueda por
+  // tokens (cada palabra del query matchea como substring en designación/familia/
+  // categoría, insensible a mayúsculas y puntuación).
+  const SEARCH_LIMIT = 5000;
+  const qTokens = searchTokens(searchQuery);
+  const searchResults = searchQuery.trim().length >= 2 && qTokens.length > 0
+    ? items.filter((i) => {
+        const hay = `${i.designation} ${i.family_id ? (famMap[i.family_id]?.name ?? '') : ''} ${catMap[i.category_id] ?? ''}`;
+        return matchesAllTokens(hay, qTokens);
+      }).slice(0, SEARCH_LIMIT)
     : [];
 
   function selCat(id: string) {
@@ -395,6 +461,7 @@ export default function PurchasesClient({
   const selectedFam = selectedFamId ? famMap[selectedFamId] : null;
 
   return (
+    <PriceMutationContext.Provider value={mutatePrices}>
     <div className="flex h-full overflow-hidden bg-white">
 
       {/* ── Left: Categories ── */}
@@ -610,6 +677,7 @@ export default function PurchasesClient({
               suppliers={suppliers}
               usdRateInfo={usdRateInfo}
               compositeInfoByItemId={compositeInfoByItemId}
+              onItemCreated={addItem}
             />
           ) : (
             <EmptySection categories={categories} />
@@ -617,6 +685,7 @@ export default function PurchasesClient({
         </div>
       </div>
     </div>
+    </PriceMutationContext.Provider>
   );
 }
 
@@ -913,7 +982,7 @@ function ItemsSection({
   items, catId, famId, unitMap, supMap, pricesByItem,
   priceViewId, priceFormId, toggleView, toggleForm,
   showQuickAdd, setShowQuickAdd, units, suppliers, usdRateInfo,
-  compositeInfoByItemId,
+  compositeInfoByItemId, onItemCreated,
 }: {
   items: Item[];
   catId: string;
@@ -931,9 +1000,9 @@ function ItemsSection({
   suppliers: Supplier[];
   usdRateInfo: UsdRateInfo;
   compositeInfoByItemId: Record<string, CompositeInfo>;
+  // Reflejo local del ítem nuevo (sin router.refresh global).
+  onItemCreated: (item: Item) => void;
 }) {
-  // Fase 2.G (B2) — refrescar la lista al crear ítems (antes requería F5).
-  const router = useRouter();
   return (
     <div className="p-4 space-y-3">
       {/* Quick-add toggle */}
@@ -958,7 +1027,8 @@ function ItemsSection({
           catId={catId}
           famId={famId}
           units={units}
-          onDone={() => { setShowQuickAdd(false); router.refresh(); }}
+          onCreated={onItemCreated}
+          onDone={() => setShowQuickAdd(false)}
         />
       )}
 
@@ -988,47 +1058,19 @@ function ItemsSection({
               {items.map((item) => {
                 // Fase 2.E (B4/B7) — compuesto: readonly + cascada, sin "+ Proveedor".
                 if (item.kind === 'composite') {
-                  const info = compositeInfoByItemId[item.id] ?? EMPTY_COMPOSITE_INFO;
-                  const expanded = priceViewId === item.id;
                   return (
-                    <Fragment key={item.id}>
-                      <tr className="hover:bg-gray-50/40" data-testid="composite-catalog-row">
-                        <td className="px-3 py-2 text-gray-900">
-                          <span className="inline-flex items-center gap-1.5">
-                            <Stack2Icon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                            {item.designation}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2 font-mono text-gray-500 whitespace-nowrap">
-                          {item.unit_id ? (unitMap[item.unit_id] ?? '—') : '—'}
-                        </td>
-                        <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{COST_LABEL[item.cost_type]}</td>
-                        <td className="px-3 py-2">
-                          <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${MAT_STYLE[info.maturity]}`}>
-                            {MAT_LABEL[info.maturity]}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{info.recipeName ?? '—'}</td>
-                        <td className="px-3 py-2 font-mono font-medium text-gray-900 whitespace-nowrap">{fmtArsInt(info.total)}</td>
-                        <td className="px-3 py-2 text-gray-400 whitespace-nowrap">Compuesto</td>
-                        <td className="px-3 py-2 text-gray-300">—</td>
-                        <td className="px-3 py-2 whitespace-nowrap text-right">
-                          <button onClick={() => toggleView(item.id)} className={BTN_S} data-testid="ver-editar-composiciones">
-                            {expanded ? 'Cerrar' : 'Ver/Editar composiciones'}
-                          </button>
-                        </td>
-                      </tr>
-                      {expanded && (
-                        <tr>
-                          <td colSpan={9} className="px-4 py-3 bg-blue-50/20 border-b border-blue-100">
-                            <CompositeCascade
-                              info={info} pricesByItem={pricesByItem} suppliers={suppliers}
-                              units={units} unitMap={unitMap} usdRateInfo={usdRateInfo}
-                            />
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
+                    <CompositeItemRow
+                      key={item.id}
+                      item={item}
+                      info={compositeInfoByItemId[item.id] ?? EMPTY_COMPOSITE_INFO}
+                      expanded={priceViewId === item.id}
+                      onToggle={() => toggleView(item.id)}
+                      unitMap={unitMap}
+                      pricesByItem={pricesByItem}
+                      suppliers={suppliers}
+                      units={units}
+                      usdRateInfo={usdRateInfo}
+                    />
                   );
                 }
                 const itemPrices = pricesByItem[item.id] ?? [];
@@ -1151,6 +1193,53 @@ function setSelectedInTree(
   });
 }
 
+// Fase 2.I — precios candidatos de una hoja RESPETANDO la marca fija (B1).
+// Si OT fijó marca, sólo compiten los precios de esa marca; si no hay ninguno,
+// no cae a otra marca (queda sin precio). Espeja el filtro del server.
+function brandFilteredPrices(node: CompositeTreeNode, pricesByItem: Record<string, Price[]>): Price[] {
+  const all = pricesByItem[node.catalogItemId] ?? [];
+  const lockedBrand = node.brandLocked && node.brandText ? node.brandText.trim().toLowerCase() : null;
+  return lockedBrand ? all.filter((p) => (p.brand ?? '').trim().toLowerCase() === lockedBrand) : all;
+}
+// Precio resuelto de una hoja para mostrar: el elegido si sigue vigente, si no
+// el más barato de la marca. Respeta marca fija (B1) + USD (B3, vía MoneyDual).
+function resolvedLeafPrice(node: CompositeTreeNode, pricesByItem: Record<string, Price[]>): Price | undefined {
+  const candidates = brandFilteredPrices(node, pricesByItem);
+  const chosen = node.selectedSupplierPriceId ? candidates.find((p) => p.id === node.selectedSupplierPriceId) : undefined;
+  return chosen ?? pickBestForRow(candidates, node.unitId ?? null);
+}
+// Fase 2.I (B2) — precio (ARS, por unidad) + estado de un nodo para la vista
+// compacta. Anidados agregan recursivamente sus hijos (peor estado gana).
+type NodeDisplay = { ars: number | null; state: 'official' | 'incomplete' | 'empty' };
+function nodeDisplay(node: CompositeTreeNode, pricesByItem: Record<string, Price[]>): NodeDisplay {
+  if (node.kind !== 'composite') {
+    const price = resolvedLeafPrice(node, pricesByItem);
+    const netArs = price ? comparableArs(price) : null;
+    if (price == null || netArs == null) return { ars: null, state: 'empty' };
+    const perBase = price.pack_quantity && price.pack_quantity > 0 ? netArs / price.pack_quantity : netArs;
+    return { ars: perBase, state: node.isOfficial ? 'official' : 'incomplete' };
+  }
+  const children = node.children ?? [];
+  if (children.length === 0) return { ars: null, state: 'empty' };
+  let sum = 0; let anyMissing = false; let allOfficial = true;
+  for (const ch of children) {
+    const d = nodeDisplay(ch, pricesByItem);
+    if (d.ars == null) { anyMissing = true; allOfficial = false; }
+    else { sum += ch.quantity * d.ars; if (d.state !== 'official') allOfficial = false; }
+  }
+  if (anyMissing) return { ars: sum > 0 ? sum : null, state: sum > 0 ? 'incomplete' : 'empty' };
+  return { ars: sum, state: allOfficial ? 'official' : 'incomplete' };
+}
+// Etiqueta/estilo del estado compacto de un nodo (B2/B9 — "Incompleto").
+const NODE_STATE_LABEL: Record<NodeDisplay['state'], string> = {
+  official: 'Actualizado', incomplete: 'Incompleto', empty: 'Sin precio',
+};
+const NODE_STATE_STYLE: Record<NodeDisplay['state'], string> = {
+  official:   'text-emerald-700 bg-emerald-50 border-emerald-200',
+  incomplete: 'text-amber-700 bg-amber-50 border-amber-200',
+  empty:      'text-gray-500 bg-gray-100 border-gray-200',
+};
+
 function CascadeLeafPrices({
   node, pricesByItem, suppliers, units, unitMap, usdRateInfo,
   onChoose, onAddedPrice,
@@ -1234,7 +1323,7 @@ function CascadeLeafPrices({
 
 function CascadeNode({
   node, depth, pathKey, pricesByItem, suppliers, units, unitMap, usdRateInfo,
-  onChoose, onAddedPrice,
+  onChoose, onAddedPrice, forceExpand,
 }: {
   node: CompositeTreeNode;
   depth: number;
@@ -1248,63 +1337,110 @@ function CascadeNode({
   usdRateInfo: UsdRateInfo;
   onChoose: (componentId: string, spId: string | null) => void;
   onAddedPrice: () => void;
+  // Fase 2.H (B3) — al desplegar un anidado se despliega TODO su interior de una
+  // (los hijos compuestos nacen expandidos), no nivel por nivel.
+  forceExpand?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState(!!forceExpand);
   const pad = { paddingLeft: depth * 18 + 4 };
 
+  // Fase 2.I (B6) — jerarquía visual: principal (nivel 0) vs interno (anidado).
+  const nameTone = depth === 0 ? 'font-medium text-gray-800' : 'text-gray-600';
+
   if (node.kind === 'composite') {
+    const children = node.children ?? [];
+    const disp = nodeDisplay(node, pricesByItem); // B2 — estado + precio del anidado
     return (
       <div data-testid="cascade-composite">
         <div style={pad} className="flex items-center gap-1.5 py-1 text-[11px] border-b border-gray-50">
+          {/* B6 — flecha en columna fija (no empuja el nombre). */}
+          {children.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setExpanded((e) => !e)}
+              className="shrink-0 w-4 text-gray-400 hover:text-gray-700"
+              data-testid="cascade-expand"
+              aria-label={expanded ? 'Colapsar' : 'Desplegar'}
+            >
+              {expanded ? '▾' : '▸'}
+            </button>
+          ) : (
+            <span className="w-4 shrink-0" />
+          )}
           <Stack2Icon className="w-3 h-3 text-blue-500 shrink-0" />
-          <span className="text-gray-700">{node.quantity}× {node.designation}</span>
-          <span className="text-[9px] text-gray-400">· anidado</span>
+          <span className={`flex-1 min-w-0 truncate ${nameTone}`}>
+            {node.quantity}× {node.designation}
+            <span className="ml-1 text-[9px] text-gray-400">
+              · anidado{!expanded && children.length > 0 ? ` · ${children.length} comp.` : ''}
+            </span>
+          </span>
+          {/* B2/B6 — estado + precio del anidado, en columnas fijas a la derecha. */}
+          <span className="w-24 shrink-0 text-right">
+            <span className={`text-[9px] border rounded px-1 py-0.5 ${NODE_STATE_STYLE[disp.state]}`}>
+              {NODE_STATE_LABEL[disp.state]}
+            </span>
+          </span>
+          <span className="w-28 shrink-0 text-right font-mono text-gray-600">
+            {disp.ars != null ? fmtArsInt(disp.ars) : <span className="text-gray-400">—</span>}
+          </span>
+          <span className="w-24 shrink-0" />
         </div>
-        {(node.children ?? []).map((ch, idx) => (
-          <CascadeNode
-            key={`${pathKey}/${idx}-${ch.catalogItemId}`}
-            pathKey={`${pathKey}/${idx}-${ch.catalogItemId}`}
-            node={ch} depth={depth + 1}
-            pricesByItem={pricesByItem} suppliers={suppliers} units={units}
-            unitMap={unitMap} usdRateInfo={usdRateInfo}
-            onChoose={onChoose} onAddedPrice={onAddedPrice}
-          />
-        ))}
+        {expanded && children.length > 0 && (
+          // Línea guía tipo carpeta: borde vertical que conecta los hijos del padre.
+          <div className="border-l border-gray-200" style={{ marginLeft: depth * 18 + 11 }}>
+            {children.map((ch, idx) => (
+              <CascadeNode
+                key={`${pathKey}/${idx}-${ch.catalogItemId}`}
+                pathKey={`${pathKey}/${idx}-${ch.catalogItemId}`}
+                node={ch} depth={depth + 1}
+                pricesByItem={pricesByItem} suppliers={suppliers} units={units}
+                unitMap={unitMap} usdRateInfo={usdRateInfo}
+                onChoose={onChoose} onAddedPrice={onAddedPrice}
+                forceExpand
+              />
+            ))}
+          </div>
+        )}
       </div>
     );
   }
 
-  const itemPrices = pricesByItem[node.catalogItemId] ?? [];
-  const best = pickBestForRow(itemPrices, node.unitId ?? null);
-  // Fase 2.G (B3/B5) — si hay precio elegido, la fila muestra ESE precio (no el
-  // más barato), consistente con el total recalculado por la receta.
-  const chosen = node.selectedSupplierPriceId
-    ? itemPrices.find((p) => p.id === node.selectedSupplierPriceId)
-    : undefined;
-  const shown = chosen ?? best;
+  // Fase 2.I (B1/B3) — precio resuelto RESPETANDO la marca fija. Si OT fijó marca
+  // y no hay precio de esa marca → sin precio (no cae a otra). MoneyDual muestra
+  // el indicador USD cuando corresponde, también para "más barato vigente".
+  const shown = resolvedLeafPrice(node, pricesByItem);
+  const hasPrice = !!shown;
   return (
     <div data-testid="cascade-leaf">
-      <div style={pad} className="flex items-center gap-2 py-1 text-[11px] border-b border-gray-50">
-        <span className="flex-1 min-w-0 text-gray-700 truncate">
+      <div style={pad} className="flex items-center gap-1.5 py-1 text-[11px] border-b border-gray-50">
+        <span className="w-4 shrink-0" /> {/* B6 — alinear con la flecha de los anidados. */}
+        <span className={`flex-1 min-w-0 truncate ${nameTone}`}>
           {node.quantity}× {node.designation}
           {node.brandLocked && node.brandText && (
-            <span className="ml-1 text-[9px] text-violet-700">· marca fijada: {node.brandText}</span>
+            <span className="ml-1 text-[9px] text-violet-700">· marca: {node.brandText}</span>
           )}
           {node.selectedSupplierPriceId && (
-            <span className="ml-1 text-[9px] text-indigo-600">· precio elegido</span>
+            <span className="ml-1 text-[9px] text-indigo-600">· elegido</span>
           )}
         </span>
-        <span className={`text-[9px] border rounded px-1 py-0.5 shrink-0 ${
-          node.isOfficial
-            ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
-            : 'text-amber-700 bg-amber-50 border-amber-200'
-        }`}>
-          {node.isOfficial ? 'Actualizado' : 'Sin precio'}
+        <span className="w-24 shrink-0 text-right">
+          <span className={`text-[9px] border rounded px-1 py-0.5 ${
+            hasPrice ? (node.isOfficial ? NODE_STATE_STYLE.official : NODE_STATE_STYLE.incomplete) : NODE_STATE_STYLE.empty
+          }`}>
+            {hasPrice ? (node.isOfficial ? 'Actualizado' : 'Cargado') : 'Sin precio'}
+          </span>
         </span>
-        <span className="shrink-0">{shown ? <MoneyDual p={shown} inline /> : <span className="font-mono text-gray-400">—</span>}</span>
-        <button onClick={() => setOpen((o) => !o)} className={BTN_S} data-testid="cascade-choose-price">
-          {open ? 'Cerrar' : 'Elegir precio'}
-        </button>
+        <span className="w-28 shrink-0 text-right">
+          {/* Fase 2.J (A) — USD DEBAJO del ARS (apilado), no al lado: el ARS
+              queda alineado en la columna y el (USD x) en chico abajo. */}
+          {shown ? <MoneyDual p={shown} /> : <span className="font-mono text-gray-400">—</span>}
+        </span>
+        <span className="w-24 shrink-0 text-right">
+          <button onClick={() => setOpen((o) => !o)} className={BTN_S} data-testid="cascade-choose-price">
+            {open ? 'Cerrar' : 'Elegir precio'}
+          </button>
+        </span>
       </div>
       {open && node.componentId && (
         <div style={{ paddingLeft: depth * 18 + 4 }} className="pb-2 pt-1">
@@ -1320,7 +1456,7 @@ function CascadeNode({
 }
 
 function CompositeCascade({
-  info, pricesByItem, suppliers, units, unitMap, usdRateInfo,
+  info, pricesByItem, suppliers, units, unitMap, usdRateInfo, onTotalChange,
 }: {
   info: CompositeInfo;
   pricesByItem: Record<string, Price[]>;
@@ -1328,12 +1464,24 @@ function CompositeCascade({
   units: Unit[];
   unitMap: Record<string, string>;
   usdRateInfo: UsdRateInfo;
+  // Fase 2.I (B5) — informa el total recalculado al row externo del compuesto
+  // ACTIVO para que se actualice al instante sin router.refresh global.
+  onTotalChange?: (total: number) => void;
 }) {
   const [dupOpen, setDupOpen] = useState(false);
   const [dupName, setDupName] = useState('');
+  // Fase 2.J (B) — de cuál receta existente duplicar (default = la que se ve).
+  const [dupSourceId, setDupSourceId] = useState<string | null>(null);
   const [err, setErr]         = useState<string | null>(null);
-  const [pending, start]      = useTransition();
-  const router = useRouter();
+  // Patrón optimista ÚNICO de la zona compuestos: estado local espejo + escritura
+  // awaiteada en background + rollback con aviso si falla + reflejo SOLO de lo que
+  // cambió. SIN useTransition y SIN router.refresh global (que re-corría los 31
+  // compuestos). `busy`/`dupBusy` deshabilitan los botones de su acción puntual
+  // (anti doble-fire); `loading` indica la carga del árbol (1 round-trip, RPC
+  // compute_composite_cascade).
+  const [busy, setBusy]       = useState(false);
+  const [dupBusy, setDupBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
 
   // Fase 2.F (B6) — receta seleccionada para ver/editar (default al abrir). Si
   // se elige otra (p.ej. una duplicada por Compras), su árbol se carga lazy.
@@ -1341,82 +1489,126 @@ function CompositeCascade({
   const [view, setView] = useState<{ recipeName: string | null; total: number; nodes: CompositeTreeNode[] }>({
     recipeName: info.recipeName, total: info.total, nodes: info.nodes,
   });
+  // Recetas del compuesto como estado local: rename/duplicar/default reflejan acá
+  // (selector + badges) sin recargar la página. Resync con props del server.
+  const [recipes, setRecipes] = useState(info.recipes ?? []);
+  useEffect(() => { setRecipes(info.recipes ?? []); }, [info.recipes]);
   const [renaming, setRenaming] = useState(false);
   const [renameVal, setRenameVal] = useState('');
 
+  // Carga el árbol de UNA receta vía la RPC (1 round-trip). MISMO camino para la
+  // default y para las alternativas: page.tsx ya NO trae el árbol eager (info.nodes
+  // siempre []), así que la default también hay que pedirla por RPC. Antes había un
+  // atajo `if (rid === info.recipeId) setView(info.nodes)` que, con info.nodes=[],
+  // dejaba la default en "Sin componentes" — bug eliminado.
   async function loadRecipe(rid: string) {
-    if (rid === info.recipeId) {
-      setView({ recipeName: info.recipeName, total: info.total, nodes: info.nodes });
-      return;
-    }
+    setLoading(true);
     const r = await getRecipeCascade(rid);
+    setLoading(false);
     if (!('error' in r)) {
       setView({ recipeName: r.recipeName, total: r.total, nodes: r.nodes as CompositeTreeNode[] });
+      onTotalChange?.(r.total); // fila externa del compuesto activo al instante
+    } else {
+      // Surface del error (no dejar "Sin componentes" silencioso e irrecuperable).
+      setErr(r.error ?? 'No se pudo cargar la composición');
     }
   }
-  function onSelectRecipe(rid: string) { setSelRecipeId(rid); start(() => loadRecipe(rid)); }
+  function onSelectRecipe(rid: string) { setSelRecipeId(rid); void loadRecipe(rid); }
 
   function handleDup(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setErr(null);
-    if (!info.recipeId) return;
-    start(async () => {
-      const r = await duplicateRecipeForPricing(info.recipeId!, dupName);
+    if (dupBusy) return; // idempotencia: ya hay un duplicado en curso
+    // Fase 2.J (B) — duplicar de la receta ELEGIDA (no siempre la default). La
+    // copia trae sus marcas/precios con las marcas desbloqueadas (en la action).
+    // Cerramos el form al instante; la copia carga en background.
+    const sourceId = dupSourceId ?? selRecipeId ?? info.recipeId;
+    if (!sourceId) return;
+    const name = dupName;
+    setDupOpen(false); setDupName(''); setDupBusy(true);
+    void (async () => {
+      const r = await duplicateRecipeForPricing(sourceId, name);
+      setDupBusy(false);
       if (r.error) { setErr(r.error); return; }
-      setDupOpen(false); setDupName('');
-      if (r.recipeId) { setSelRecipeId(r.recipeId); await loadRecipe(r.recipeId); }
-      router.refresh();
-    });
+      if (r.recipeId) {
+        // Reflejo local: la receta nueva entra al selector + se selecciona.
+        const newId = r.recipeId;
+        setRecipes((rs) => (rs.some((x) => x.id === newId) ? rs : [...rs, { id: newId, name, isDefault: false }]));
+        setSelRecipeId(newId);
+        await loadRecipe(newId);
+      }
+    })();
   }
   function handleRename(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setErr(null);
-    if (!selRecipeId) return;
-    start(async () => {
-      const r = await renameRecipe(selRecipeId, renameVal);
-      if (r.error) { setErr(r.error); return; }
-      setRenaming(false); setView((v) => ({ ...v, recipeName: renameVal })); router.refresh();
-    });
+    if (!selRecipeId || busy) return;
+    const rid = selRecipeId;
+    const newName = renameVal;
+    const prevName = recipes.find((r) => r.id === rid)?.name ?? view.recipeName;
+    // Optimista: aplicar el nombre ya (form se cierra), persistir en background.
+    setRenaming(false);
+    setView((v) => ({ ...v, recipeName: newName }));
+    setRecipes((rs) => rs.map((r) => (r.id === rid ? { ...r, name: newName } : r)));
+    setBusy(true);
+    void (async () => {
+      const r = await renameRecipe(rid, newName);
+      setBusy(false);
+      if (r.error) {
+        setErr(r.error);
+        // Rollback al nombre previo.
+        setView((v) => ({ ...v, recipeName: prevName }));
+        setRecipes((rs) => rs.map((x) => (x.id === rid ? { ...x, name: prevName ?? x.name } : x)));
+      }
+    })();
   }
   function handleSetDefault() {
-    if (!selRecipeId) return;
-    start(async () => {
-      const r = await setDefaultRecipe(selRecipeId);
-      if (r.error) { setErr(r.error); return; }
-      router.refresh();
-    });
+    if (!selRecipeId || busy) return;
+    const rid = selRecipeId;
+    const prev = recipes;
+    // Optimista: marcar default ya; rollback si falla.
+    setRecipes((rs) => rs.map((r) => ({ ...r, isDefault: r.id === rid })));
+    setBusy(true);
+    void (async () => {
+      const r = await setDefaultRecipe(rid);
+      setBusy(false);
+      if (r.error) { setErr(r.error); setRecipes(prev); }
+    })();
   }
 
-  // Fase 2.G (B3) — recarga autoritativa del árbol + total de la receta que se
-  // está viendo (default o duplicada). Reemplaza al router.refresh() que NO
-  // actualizaba `view` (estado local) y dejaba la cascada stale ("no aplica").
+  // Recarga autoritativa del árbol + total de la receta vista (1 round-trip, RPC
+  // compute_composite_cascade), por el MISMO camino que loadRecipe. Reemplaza al
+  // router.refresh() global.
   async function reloadView() {
     const rid = selRecipeId ?? info.recipeId;
-    if (!rid) return;
-    const r = await getRecipeCascade(rid);
-    if (!('error' in r)) {
-      setView({ recipeName: r.recipeName, total: r.total, nodes: r.nodes as CompositeTreeNode[] });
-    }
+    if (rid) await loadRecipe(rid);
   }
 
-  // Fase 2.G (B2/B3) — selección de precio de un componente: optimista al
-  // instante (sin congelar la UI) + persistencia y recálculo en background.
+  // Selección de precio: optimista al instante (radio + precio de la hoja desde
+  // pricesByItem) + recálculo autoritativo SOLO de este compuesto. Sin refresh global.
   function applySelection(componentId: string, spId: string | null) {
     setView((v) => ({ ...v, nodes: setSelectedInTree(v.nodes, componentId, spId) }));
-    start(async () => {
+    void (async () => {
       const r = await selectComponentPrice(componentId, spId);
-      if (r.error) { setErr(r.error); await reloadView(); return; } // revertir a verdad del server
-      await reloadView();  // total autoritativo del compuesto
-      router.refresh();    // sincroniza fila externa + lista de precios
-    });
+      if (r.error) { setErr(r.error); await reloadView(); return; } // revertir a la verdad del server
+      await reloadView();
+    })();
   }
 
-  // Fase 2.G (B3) — tras cargar un precio nuevo en una hoja: refrescar precios
-  // (router) + recalcular el total de la receta (view).
+  // Tras cargar un precio NUEVO en una hoja: el precio ya entró al estado local
+  // (PriceMutationContext desde PriceAddForm); reloadView refresca isOfficial/total
+  // del compuesto activo. Sin router.refresh global.
   function onAddedPrice() {
-    router.refresh();
-    start(async () => { await reloadView(); });
+    void reloadView();
   }
 
-  const recipes = info.recipes ?? [];
+  // La cascada se monta al EXPANDIR: page.tsx no trae el árbol eager (nodes vacío);
+  // lo cargamos lazy la primera vez (1 round-trip).
+  useEffect(() => {
+    if (info.recipeId && view.nodes.length === 0) {
+      void reloadView();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const isDefaultSel = selRecipeId === info.recipeId;
 
   return (
@@ -1434,7 +1626,7 @@ function CompositeCascade({
             ))}
           </select>
           {!isDefaultSel && (
-            <button onClick={handleSetDefault} disabled={pending} className={BTN_S}>Marcar default</button>
+            <button onClick={handleSetDefault} disabled={busy} className={BTN_S}>Marcar default</button>
           )}
           <button onClick={() => { setRenaming((v) => !v); setRenameVal(view.recipeName ?? ''); }} className={BTN_S}>
             Renombrar
@@ -1444,7 +1636,7 @@ function CompositeCascade({
       {renaming && (
         <form onSubmit={handleRename} className="flex items-end gap-2 rounded border border-gray-200 bg-gray-50 p-2">
           <input value={renameVal} onChange={(e) => setRenameVal(e.target.value)} required maxLength={120} className={IN} />
-          <button type="submit" disabled={pending || !renameVal.trim()} className={BTN}>Guardar</button>
+          <button type="submit" disabled={busy || !renameVal.trim()} className={BTN}>Guardar</button>
           <button type="button" onClick={() => setRenaming(false)} className={BTN_S}>Cancelar</button>
         </form>
       )}
@@ -1456,7 +1648,7 @@ function CompositeCascade({
       </p>
       <div className="rounded border border-blue-100 bg-white px-2">
         {view.nodes.length === 0 ? (
-          <p className="text-[11px] text-gray-400 italic px-1 py-2">{pending ? 'Cargando…' : 'Sin componentes.'}</p>
+          <p className="text-[11px] text-gray-400 italic px-1 py-2">{loading ? 'Cargando…' : 'Sin componentes.'}</p>
         ) : (
           view.nodes.map((n, idx) => (
             <CascadeNode
@@ -1473,11 +1665,29 @@ function CompositeCascade({
       {info.recipeId && (
         <div>
           {!dupOpen ? (
-            <button onClick={() => setDupOpen(true)} className={BTN_S} data-testid="cascade-duplicate">
+            <button
+              onClick={() => { setDupSourceId(selRecipeId ?? info.recipeId); setDupOpen(true); }}
+              className={BTN_S} data-testid="cascade-duplicate"
+            >
               + Duplicar composición (otra marca)
             </button>
           ) : (
             <form onSubmit={handleDup} className="flex items-end gap-2 flex-wrap rounded border border-gray-200 bg-gray-50 p-2">
+              {/* Fase 2.J (B) — de cuál receta existente duplicar (trae sus
+                  marcas/precios, desbloqueadas). */}
+              {recipes.length > 1 && (
+                <div className="min-w-44">
+                  <label className="block text-[10px] text-gray-500 mb-1">Duplicar de</label>
+                  <select
+                    value={dupSourceId ?? ''} onChange={(e) => setDupSourceId(e.target.value)}
+                    className={SEL} data-testid="cascade-dup-source"
+                  >
+                    {recipes.map((r) => (
+                      <option key={r.id} value={r.id}>{r.name}{r.isDefault ? ' (default)' : ''}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div className="flex-1 min-w-48">
                 <label className="block text-[10px] text-gray-500 mb-1">Nombre de la composición nueva *</label>
                 <input
@@ -1485,8 +1695,8 @@ function CompositeCascade({
                   required maxLength={120} placeholder="Ej: marca alternativa" className={IN}
                 />
               </div>
-              <button type="submit" disabled={pending || !dupName.trim()} className={BTN}>
-                {pending ? 'Duplicando…' : 'Duplicar'}
+              <button type="submit" disabled={dupBusy || !dupName.trim()} className={BTN}>
+                {dupBusy ? 'Duplicando…' : 'Duplicar'}
               </button>
               <button type="button" onClick={() => { setDupOpen(false); setDupName(''); }} className={BTN_S}>
                 Cancelar
@@ -1524,6 +1734,11 @@ function CompositeListRow({
   expanded: boolean;
   onToggle: () => void;
 }) {
+  // Fase 2.I (B5) — total del compuesto ACTIVO: se actualiza al instante cuando
+  // la cascada recalcula (onTotalChange), sin router.refresh global. Resync con
+  // props al navegar/refrescar.
+  const [localTotal, setLocalTotal] = useState(info.total);
+  useEffect(() => { setLocalTotal(info.total); }, [info.total]);
   return (
     <Fragment>
       <tr className="hover:bg-gray-50/60" data-testid="composite-catalog-row">
@@ -1548,7 +1763,7 @@ function CompositeListRow({
           </span>
         </td>
         <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{info.recipeName ?? '—'}</td>
-        <td className="px-3 py-2 font-mono font-medium text-gray-900 whitespace-nowrap">{fmtArsInt(info.total)}</td>
+        <td className="px-3 py-2 font-mono font-medium text-gray-900 whitespace-nowrap">{fmtArsInt(localTotal)}</td>
         <td className="px-3 py-2 text-gray-400 whitespace-nowrap">Compuesto</td>
         <td className="px-3 py-2 whitespace-nowrap text-right">
           <button onClick={onToggle} className={BTN_S} data-testid="ver-editar-composiciones">
@@ -1562,6 +1777,68 @@ function CompositeListRow({
             <CompositeCascade
               info={info} pricesByItem={pricesByItem} suppliers={suppliers}
               units={units} unitMap={unitMap} usdRateInfo={usdRateInfo}
+              onTotalChange={setLocalTotal}
+            />
+          </td>
+        </tr>
+      )}
+    </Fragment>
+  );
+}
+
+// Fase 2.I (B5) — fila de compuesto en ItemsSection (browse por familia). Es un
+// componente (no inline en el map) para poder mantener el total local del
+// compuesto activo y actualizarlo al instante desde la cascada (onTotalChange).
+function CompositeItemRow({
+  item, info, expanded, onToggle, unitMap, pricesByItem, suppliers, units, usdRateInfo,
+}: {
+  item: Item;
+  info: CompositeInfo;
+  expanded: boolean;
+  onToggle: () => void;
+  unitMap: Record<string, string>;
+  pricesByItem: Record<string, Price[]>;
+  suppliers: Supplier[];
+  units: Unit[];
+  usdRateInfo: UsdRateInfo;
+}) {
+  const [localTotal, setLocalTotal] = useState(info.total);
+  useEffect(() => { setLocalTotal(info.total); }, [info.total]);
+  return (
+    <Fragment>
+      <tr className="hover:bg-gray-50/40" data-testid="composite-catalog-row">
+        <td className="px-3 py-2 text-gray-900">
+          <span className="inline-flex items-center gap-1.5">
+            <Stack2Icon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            {item.designation}
+          </span>
+        </td>
+        <td className="px-3 py-2 font-mono text-gray-500 whitespace-nowrap">
+          {item.unit_id ? (unitMap[item.unit_id] ?? '—') : '—'}
+        </td>
+        <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{COST_LABEL[item.cost_type]}</td>
+        <td className="px-3 py-2">
+          <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${MAT_STYLE[info.maturity]}`}>
+            {MAT_LABEL[info.maturity]}
+          </span>
+        </td>
+        <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{info.recipeName ?? '—'}</td>
+        <td className="px-3 py-2 font-mono font-medium text-gray-900 whitespace-nowrap">{fmtArsInt(localTotal)}</td>
+        <td className="px-3 py-2 text-gray-400 whitespace-nowrap">Compuesto</td>
+        <td className="px-3 py-2 text-gray-300">—</td>
+        <td className="px-3 py-2 whitespace-nowrap text-right">
+          <button onClick={onToggle} className={BTN_S} data-testid="ver-editar-composiciones">
+            {expanded ? 'Cerrar' : 'Ver/Editar composiciones'}
+          </button>
+        </td>
+      </tr>
+      {expanded && (
+        <tr>
+          <td colSpan={9} className="px-4 py-3 bg-blue-50/20 border-b border-blue-100">
+            <CompositeCascade
+              info={info} pricesByItem={pricesByItem} suppliers={suppliers}
+              units={units} unitMap={unitMap} usdRateInfo={usdRateInfo}
+              onTotalChange={setLocalTotal}
             />
           </td>
         </tr>
@@ -1599,13 +1876,14 @@ function CompositesFilterSection({
   if (allComposites.length === 0) {
     return <div className="p-8 text-center"><p className="text-sm text-gray-400 italic">Sin compuestos en el catálogo.</p></div>;
   }
-  // Fase 2.G (B6) — filtro por texto (designación / familia / categoría).
-  const ql = q.trim().toLowerCase();
-  const composites = ql.length >= 2
+  // Fase 2.H (B11B) — filtro por tokens (designación / familia / categoría).
+  const qTokens = searchTokens(q);
+  const composites = qTokens.length > 0
     ? allComposites.filter((i) =>
-        i.designation.toLowerCase().includes(ql) ||
-        (i.family_id && (famMap[i.family_id]?.name ?? '').toLowerCase().includes(ql)) ||
-        (catMap[i.category_id] ?? '').toLowerCase().includes(ql))
+        matchesAllTokens(
+          `${i.designation} ${i.family_id ? (famMap[i.family_id]?.name ?? '') : ''} ${catMap[i.category_id] ?? ''}`,
+          qTokens,
+        ))
     : allComposites;
   if (composites.length === 0) {
     return (
@@ -1614,63 +1892,74 @@ function CompositesFilterSection({
       </div>
     );
   }
-  // Fase 2.G (B6) — agrupar por FAMILIA (subtítulo gris con su categoría), como
-  // el resto de las tablas del catálogo. Compuestos sin familia → "Sin familia".
-  type FamGroup = { key: string; famName: string; catName: string; list: Item[] };
-  const byFam = new Map<string, FamGroup>();
+  // Fase 2.H (B11C) — jerarquía CATEGORÍA > familia (no mezclar familias de
+  // distintas categorías por orden alfabético). Compuestos sin familia → "Sin familia".
+  type FamGroup = { key: string; famName: string; list: Item[] };
+  type CatGroup = { key: string; catName: string; fams: Map<string, FamGroup> };
+  const byCat = new Map<string, CatGroup>();
   for (const it of composites) {
-    const key = it.family_id ?? 'sin-familia';
-    const famName = it.family_id ? (famMap[it.family_id]?.name ?? 'Sin familia') : 'Sin familia';
     const catName = catMap[it.category_id] ?? 'Sin categoría';
-    if (!byFam.has(key)) byFam.set(key, { key, famName, catName, list: [] });
-    byFam.get(key)!.list.push(it);
+    const cg = byCat.get(it.category_id) ?? { key: it.category_id, catName, fams: new Map<string, FamGroup>() };
+    byCat.set(it.category_id, cg);
+    const famKey = it.family_id ?? 'sin-familia';
+    const famName = it.family_id ? (famMap[it.family_id]?.name ?? 'Sin familia') : 'Sin familia';
+    const fg = cg.fams.get(famKey) ?? { key: famKey, famName, list: [] };
+    cg.fams.set(famKey, fg);
+    fg.list.push(it);
   }
-  const groups = Array.from(byFam.values()).sort(
-    (a, b) => (a.catName.localeCompare(b.catName) || a.famName.localeCompare(b.famName)),
-  );
+  const catGroups = Array.from(byCat.values()).sort((a, b) => a.catName.localeCompare(b.catName));
 
   return (
-    <div className="p-4 space-y-4">
+    <div className="p-4 space-y-5">
       <p className="text-[10px] text-gray-400">
         {composites.length} compuesto{composites.length !== 1 ? 's' : ''}
-        {ql.length >= 2 ? ` para «${q.trim()}»` : ''} · estructura definida por Oficina Técnica · cargás precios de los componentes
+        {qTokens.length > 0 ? ` para «${q.trim()}»` : ''} · estructura definida por Oficina Técnica · cargás precios de los componentes
       </p>
-      {groups.map((g) => (
-        <div key={g.key} className="rounded-lg border border-gray-200 overflow-hidden bg-white">
-          <div className="bg-gray-50 px-3 py-1.5 border-b border-gray-100 flex items-center gap-1.5">
-            <Stack2Icon className="w-3.5 h-3.5 text-blue-600" />
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">{g.famName}</span>
-            <span className="text-[10px] text-gray-400">· {g.catName}</span>
-            <span className="text-[10px] text-gray-300">{g.list.length}</span>
+      {catGroups.map((cg) => {
+        const fams = Array.from(cg.fams.values()).sort((a, b) => a.famName.localeCompare(b.famName));
+        return (
+          <div key={cg.key} className="space-y-2">
+            <div className="flex items-center gap-1.5 border-b border-gray-200 pb-1">
+              <Stack2Icon className="w-4 h-4 text-blue-600" />
+              <span className="text-xs font-semibold uppercase tracking-wider text-gray-700">{cg.catName}</span>
+            </div>
+            {fams.map((fg) => (
+              <div key={fg.key} className="rounded-lg border border-gray-200 overflow-hidden bg-white">
+                <div className="bg-gray-50 px-3 py-1.5 border-b border-gray-100 flex items-center gap-1.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">{fg.famName}</span>
+                  <span className="text-[10px] text-gray-300">{fg.list.length}</span>
+                </div>
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="bg-gray-50/60 text-gray-500 text-left">
+                      <th className="px-3 py-1.5 font-medium">Designación</th>
+                      <th className="px-3 py-1.5 font-medium whitespace-nowrap">Categoría · Familia</th>
+                      <th className="px-3 py-1.5 font-medium">Un.</th>
+                      <th className="px-3 py-1.5 font-medium">Estado</th>
+                      <th className="px-3 py-1.5 font-medium">Composición</th>
+                      <th className="px-3 py-1.5 font-medium whitespace-nowrap">Precio (ARS)</th>
+                      <th className="px-3 py-1.5 font-medium"></th>
+                      <th className="px-3 py-1.5 font-medium"></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {fg.list.map((item) => (
+                      <CompositeListRow
+                        key={item.id} item={item}
+                        info={compositeInfoByItemId[item.id] ?? EMPTY_COMPOSITE_INFO}
+                        catMap={catMap} famMap={famMap} unitMap={unitMap}
+                        pricesByItem={pricesByItem} suppliers={suppliers} units={units}
+                        usdRateInfo={usdRateInfo}
+                        expanded={priceViewId === item.id} onToggle={() => toggleView(item.id)}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
           </div>
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="bg-gray-50/60 text-gray-500 text-left">
-                <th className="px-3 py-1.5 font-medium">Designación</th>
-                <th className="px-3 py-1.5 font-medium whitespace-nowrap">Categoría · Familia</th>
-                <th className="px-3 py-1.5 font-medium">Un.</th>
-                <th className="px-3 py-1.5 font-medium">Estado</th>
-                <th className="px-3 py-1.5 font-medium">Composición</th>
-                <th className="px-3 py-1.5 font-medium whitespace-nowrap">Precio (ARS)</th>
-                <th className="px-3 py-1.5 font-medium"></th>
-                <th className="px-3 py-1.5 font-medium"></th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {g.list.map((item) => (
-                <CompositeListRow
-                  key={item.id} item={item}
-                  info={compositeInfoByItemId[item.id] ?? EMPTY_COMPOSITE_INFO}
-                  catMap={catMap} famMap={famMap} unitMap={unitMap}
-                  pricesByItem={pricesByItem} suppliers={suppliers} units={units}
-                  usdRateInfo={usdRateInfo}
-                  expanded={priceViewId === item.id} onToggle={() => toggleView(item.id)}
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -1688,12 +1977,14 @@ function freshRow(last?: QRow): QRow {
 }
 
 function QuickAddForm({
-  catId, famId, units, onDone,
+  catId, famId, units, onDone, onCreated,
 }: {
   catId: string;
   famId: string;
   units: Unit[];
   onDone: () => void;
+  // Reflejo local de cada ítem creado (sin router.refresh global).
+  onCreated: (item: Item) => void;
 }) {
   const [rows,    setRows]   = useState<QRow[]>([freshRow()]);
   const [error,   setError]  = useState<string | null>(null);
@@ -1731,7 +2022,19 @@ function QuickAddForm({
         fd.set('unit_id',     row.unit_id);
         fd.set('cost_type',   row.cost_type);
         const r = await createPurchaseItem(fd);
-        if (r.error) { setError(r.error); return; }
+        if ('error' in r && r.error) { setError(r.error); return; }
+        // Reflejo local del ítem nuevo (sin router.refresh global).
+        if ('item' in r && r.item) {
+          onCreated({
+            id: r.item.id,
+            designation: r.item.designation,
+            category_id: r.item.category_id,
+            family_id: r.item.family_id,
+            unit_id: r.item.unit_id,
+            cost_type: r.item.cost_type as CostType,
+            kind: r.item.kind,
+          });
+        }
       }
       setRows([freshRow()]);
       onDone();
@@ -1852,7 +2155,11 @@ function PriceListView({
   // V2.1 — id → symbol para resolver pack_unit_id en display.
   unitMap: Record<string, string>;
 }) {
+  // useTransition idiomático para el "pending" de eliminar/desactivar (acción
+  // puntual, no una estrategia optimista que compita): el reflejo en la lista va
+  // por PriceMutationContext (estado local), sin router.refresh global.
   const [pending, start] = useTransition();
+  const mutatePrices = useContext(PriceMutationContext);
   const [err,     setErr] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   // V2.2 — supplierId del grupo donde el usuario clickeó "+ Formato".
@@ -1862,11 +2169,34 @@ function PriceListView({
   // itemId derivado de la primera fila — todas comparten catalog_item.
   const itemId = prices[0]?.catalog_item_id ?? null;
 
-  function handleDeactivate(priceId: string) {
-    if (!window.confirm('¿Desactivar este precio?')) return;
+  // Fase 2.H (B5) — "Eliminar" (no "Desactivar"): elimina de verdad si el precio
+  // no está en uso; si está pinneado en revisiones, abre una alerta con la lista
+  // y ofrece marcarlo "sin precio" (desactivar) en vez de borrarlo silenciosamente.
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [inUseModal, setInUseModal] = useState<{ priceId: string; count: number; revisions: string[] } | null>(null);
+
+  function confirmDelete() {
+    const id = confirmDeleteId;
+    if (!id) return;
+    setConfirmDeleteId(null);
     start(async () => {
-      const r = await deactivatePrice(priceId);
-      if (r?.error) setErr(r.error);
+      const r = await deletePrice(id);
+      if ('error' in r && r.error) { setErr(r.error); return; }
+      if ('inUse' in r && r.inUse) {
+        setInUseModal({ priceId: id, count: r.count, revisions: r.revisions ?? [] });
+        return;
+      }
+      mutatePrices({ kind: 'remove', id }); // borrado → sale de la lista al instante
+    });
+  }
+  function handleMarkNoPrice() {
+    const id = inUseModal?.priceId;
+    if (!id) return;
+    setInUseModal(null);
+    start(async () => {
+      const r = await deactivatePrice(id);
+      if (r?.error) { setErr(r.error); return; }
+      mutatePrices({ kind: 'remove', id }); // desactivado → sale de la lista (active-only)
     });
   }
 
@@ -2075,11 +2405,11 @@ function PriceListView({
                                   {isEditing ? 'Cerrar' : 'Editar'}
                                 </button>
                                 <button
-                                  onClick={() => handleDeactivate(p.id)}
+                                  onClick={() => setConfirmDeleteId(p.id)}
                                   disabled={pending}
                                   className="rounded border border-red-200 px-2 py-0.5 text-[10px] text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
                                 >
-                                  Desactivar
+                                  Eliminar
                                 </button>
                               </div>
                             </td>
@@ -2109,6 +2439,50 @@ function PriceListView({
           ))}
         </div>
       )}
+
+      {/* Fase 2.H (B5) — confirmación de eliminación (reemplaza window.confirm). */}
+      {confirmDeleteId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={() => setConfirmDeleteId(null)}>
+          <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-sm font-semibold text-gray-900 mb-1">Eliminar precio</h3>
+            <p className="text-xs text-gray-500 mb-3">
+              Se elimina el precio del catálogo. Si está en uso en alguna revisión, te avisamos antes.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setConfirmDeleteId(null)} className="text-xs text-gray-500 hover:text-gray-900 px-2 py-1.5">Cancelar</button>
+              <button onClick={confirmDelete} disabled={pending} className="rounded bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-40">Eliminar</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Fase 2.H (B5) — alerta de uso: el precio está pinneado en revisiones. */}
+      {inUseModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={() => setInUseModal(null)}>
+          <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-sm font-semibold text-gray-900 mb-1">Precio en uso</h3>
+            <p className="text-xs text-gray-600 mb-2">
+              Este precio se usa en {inUseModal.count} ítem{inUseModal.count !== 1 ? 's' : ''} de revisión
+              {inUseModal.revisions.length > 0 ? ':' : '.'} No se elimina silenciosamente.
+            </p>
+            {inUseModal.revisions.length > 0 && (
+              <ul className="mb-3 max-h-28 overflow-y-auto text-[11px] text-gray-500 list-disc pl-4">
+                {inUseModal.revisions.map((r) => <li key={r}>{r}</li>)}
+              </ul>
+            )}
+            <p className="text-[11px] text-gray-500 mb-3">
+              Podés marcarlo como <strong>sin precio</strong> (se desactiva; los compuestos que lo usan quedan
+              &ldquo;Incompletos&rdquo; y los técnicos lo ven al computar).
+            </p>
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setInUseModal(null)} className="text-xs text-gray-500 hover:text-gray-900 px-2 py-1.5">Cancelar</button>
+              <button onClick={handleMarkNoPrice} disabled={pending} className="rounded bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-40">
+                Marcar sin precio
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -2119,12 +2493,16 @@ function PriceListView({
 //   · con requestItemId: la action server-side propaga el precio al budget_item
 //     solicitante y revalida OT (ver compras-a/actions.ts addSupplierPrice).
 function PriceAddForm({
-  itemId, suppliers, onDone, requestItemId, usdRateInfo, itemUnitSymbol, units,
+  itemId, suppliers, onDone, onSaved, requestItemId, usdRateInfo, itemUnitSymbol, units,
   lockedSupplierId, lockedSupplierName, defaultPackUnitId, lockedBrand,
 }: {
   itemId: string;
   suppliers: Supplier[];
   onDone: () => void;
+  // Fase 2.J (regresión) — reflejo "solo lo que cambió": el caller marca al
+  // instante los price_request_items que el trigger resolvió (ids exactos), en
+  // vez de adivinar por catalog_item_id (que causaba falso resuelto + rollback).
+  onSaved?: (resolvedItemIds: string[]) => void;
   requestItemId?: string;
   usdRateInfo: UsdRateInfo;
   // V2 stabilization — unidad base para clarificar labels de variante.
@@ -2152,8 +2530,12 @@ function PriceAddForm({
     usdRateInfo.available && usdRateInfo.rate ? String(usdRateInfo.rate) : ''
   );
   const [error,     setError]     = useState<string | null>(null);
-  const [pending,   start]        = useTransition();
-  const router = useRouter();
+  // Fase 2.J (regresión) — `saving` simple (no useTransition): la escritura se
+  // awaitea; al confirmar, el form se CIERRA al instante (urgente, no detrás de
+  // un router.refresh pesado) y el caller refleja sólo lo que cambió. El botón
+  // queda deshabilitado mientras guarda → reintentar no duplica.
+  const [saving,    setSaving]    = useState(false);
+  const mutatePrices = useContext(PriceMutationContext);
 
   const netPrice = (parseFloat(unitPrice) || 0) * (1 - (parseFloat(discPct) || 0) / 100);
   const arsEquiv = currency === 'USD' && usdRate
@@ -2162,21 +2544,27 @@ function PriceAddForm({
   const today    = new Date().toISOString().slice(0, 10);
 
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault(); setError(null);
-    const f = e.currentTarget;
-    start(async () => {
-      const r = await addSupplierPrice(new FormData(f));
-      if (r.error) setError(r.error);
-      else {
-        f.reset();
-        setUnitPrice(''); setDiscPct('0');
-        setUsdRate(usdRateInfo.available && usdRateInfo.rate ? String(usdRateInfo.rate) : '');
-        // V1.2.3 — fuerza re-fetch de datos SSR (items resueltos, pin
-        // actualizado en cascada, tarjetas con estado nuevo).
-        router.refresh();
-        onDone();
-      }
-    });
+    e.preventDefault();
+    if (saving) return; // idempotencia: ya hay un guardado en curso
+    setError(null);
+    const fd = new FormData(e.currentTarget);
+    setSaving(true);
+    // Plain async (NO useTransition): así el cierre del form (onDone) es una
+    // actualización URGENTE que se ve al instante, no queda detrás del refetch.
+    (async () => {
+      const r = await addSupplierPrice(fd);
+      if ('error' in r && r.error) { setSaving(false); setError(r.error); return; }
+      // Reflejo local "solo lo que cambió" (sin router.refresh global):
+      //  · agregar el precio nuevo al estado → aparece al instante en la lista de
+      //    proveedores y en los radios de la cascada;
+      //  · marcar los price_request_items que el trigger 029 resolvió (ids exactos
+      //    devueltos por el server → sin falso "resuelto"+rollback).
+      const newPrice = ('price' in r ? r.price : null);
+      if (newPrice) mutatePrices({ kind: 'add', price: newPrice as unknown as Price });
+      const resolvedIds = ('resolvedItemIds' in r ? r.resolvedItemIds : []) ?? [];
+      onSaved?.(resolvedIds);
+      onDone();
+    })();
   }
 
   return (
@@ -2377,8 +2765,8 @@ function PriceAddForm({
 
         <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
           <div className="col-span-2 flex items-center gap-2 pt-1">
-            <button type="submit" disabled={pending} className={BTN}>
-              {pending ? 'Guardando…' : 'Guardar precio'}
+            <button type="submit" disabled={saving} className={BTN}>
+              {saving ? 'Guardando…' : 'Guardar precio'}
             </button>
             <button type="button" onClick={onDone} className={BTN_S}>
               Cancelar
@@ -2461,21 +2849,43 @@ function RequestsSection({
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [filter, setFilter] = useState<'active' | 'all'>('active');
+  // Fase 2.J (T4) — solicitudes ocultadas optimistamente al cancelar (se vuelven
+  // a mostrar si la escritura falla). Espejo inmediato sin esperar el refresh.
+  const [hiddenReqIds, setHiddenReqIds] = useState<Set<string>>(new Set());
+  const hideReq   = (id: string) => setHiddenReqIds((s) => new Set(s).add(id));
+  const unhideReq = (id: string) => setHiddenReqIds((s) => { const n = new Set(s); n.delete(id); return n; });
+
+  // Fase 2.J (regresión) — items en estado local para reflejar la resolución al
+  // INSTANTE (optimistic) al cargar un precio, sin recargar toda la página. Se
+  // resincroniza con las props cuando el server revalida/navegás.
+  const [itemsState, setItemsState] = useState<RequestItemRow[]>(requestItems);
+  useEffect(() => { setItemsState(requestItems); }, [requestItems]);
+  // Fase 2.J (fix espejo) — marcar resuelto EXACTAMENTE los price_request_items
+  // que el trigger 029 resolvió (ids que devuelve addSupplierPrice). Antes se
+  // marcaba por catalog_item_id (de más): si la marca/unidad no matcheaba, el
+  // trigger no resolvía y el resync de props revertía → falso "resuelto"+rollback.
+  const markResolved = (resolvedItemIds: string[]) => {
+    if (resolvedItemIds.length === 0) return;
+    const idSet = new Set(resolvedItemIds);
+    setItemsState((items) => items.map((it) =>
+      idSet.has(it.id) ? { ...it, status: 'resolved' as PriceRequestItemStatus } : it,
+    ));
+  };
 
   const projectMap  = Object.fromEntries(projects.map((p)  => [p.id, p]));
   const revisionMap = Object.fromEntries(revisions.map((r) => [r.id, r]));
 
-  // index items por request
+  // index items por request (desde el estado local)
   const itemsByReq: Record<string, RequestItemRow[]> = {};
-  for (const it of requestItems) (itemsByReq[it.request_id] ??= []).push(it);
+  for (const it of itemsState) (itemsByReq[it.request_id] ??= []).push(it);
 
   const visibleRequests = requests.filter((r) =>
-    filter === 'all' ? true : (r.status === 'open' || r.status === 'in_progress'),
+    !hiddenReqIds.has(r.id) && (filter === 'all' ? true : (r.status === 'open' || r.status === 'in_progress')),
   );
   // Fase 2.G (B1) — avisos de composición visibles según el mismo filtro.
   // Ordenados por fecha desc (no se agrupan por proyecto: no tienen).
   const visibleComposition = compositionRequests
-    .filter((r) => (filter === 'all' ? true : (r.status === 'open' || r.status === 'in_progress')))
+    .filter((r) => !hiddenReqIds.has(r.id) && (filter === 'all' ? true : (r.status === 'open' || r.status === 'in_progress')))
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 
   // Agrupar por proyecto + revisión, ordenados por solicitud más reciente
@@ -2616,6 +3026,9 @@ function RequestsSection({
                       catalogItems={items}
                       allPrices={prices}
                       compositeTrees={compositeTrees}
+                      onHide={hideReq}
+                      onUnhide={unhideReq}
+                      onItemResolved={markResolved}
                     />
                   )}
                 </div>
@@ -2730,6 +3143,9 @@ function RequestsSection({
                         catalogItems={items}
                         allPrices={prices}
                         compositeTrees={compositeTrees}
+                        onHide={hideReq}
+                        onUnhide={unhideReq}
+                        onItemResolved={markResolved}
                       />
                     )}
                   </div>
@@ -2962,7 +3378,7 @@ function CompositeTreeNodeRow({
 
 function RequestDetail({
   request, items, suppliers, usdRateInfo,
-  units, catalogItems, allPrices, compositeTrees,
+  units, catalogItems, allPrices, compositeTrees, onHide, onUnhide, onItemResolved,
 }: {
   request: RequestRow;
   items: RequestItemRow[];
@@ -2973,6 +3389,13 @@ function RequestDetail({
   catalogItems: Item[];
   allPrices: Price[];
   compositeTrees: CompositeTree[];
+  // Fase 2.J (T4) — ocultar la solicitud al instante al cancelarla (optimista);
+  // si la escritura falla, se vuelve a mostrar.
+  onHide?: (id: string) => void;
+  onUnhide?: (id: string) => void;
+  // Fase 2.J (fix espejo) — marcar resuelto al instante los price_request_items
+  // que el trigger resolvió (ids exactos), sin recargar la página.
+  onItemResolved?: (resolvedItemIds: string[]) => void;
 }) {
   // Fase 2.D.3 — particionar: request_items de componentes de un compuesto
   // (budget_item_id = un budget_item compuesto) se renderizan en el ÁRBOL
@@ -3126,9 +3549,12 @@ function RequestDetail({
   function handleCancelRequest() {
     if (!window.confirm(closeConfirm)) return;
     setErr(null);
+    // Fase 2.J (T4) — optimista: ocultar la solicitud al instante; la escritura
+    // persiste en background; si falla, se vuelve a mostrar y se avisa.
+    onHide?.(request.id);
     start(async () => {
       const r = await cancelPriceRequest(request.id);
-      if (r.error) setErr(r.error);
+      if (r.error) { onUnhide?.(request.id); setErr(r.error); }
     });
   }
   function handleCancelGroup(g: CGroup) {
@@ -3169,7 +3595,9 @@ function RequestDetail({
       ))}
 
       {flatItems.length > 0 && (
-      <div className="rounded-md border border-gray-200 overflow-hidden bg-white">
+      // Fase 2.H (B13) — overflow-x-auto (no overflow-hidden): la tabla ancha de
+      // ítems (estado / cargar oficial) ya no se corta; scrollea si no entra.
+      <div className="rounded-md border border-gray-200 overflow-x-auto bg-white">
         <table className="w-full text-xs">
           <thead>
             <tr className="bg-gray-50 text-gray-500 text-left">
@@ -3349,6 +3777,10 @@ function RequestDetail({
                           defaultPackUnitId={formDefaults.defaultPackUnitId}
                           units={units}
                           onDone={() => setOpenItemForm(null)}
+                          // Fase 2.J (fix espejo) — reflejo optimista de los ítems
+                          // que el trigger resolvió (ids exactos), sin recargar.
+                          // El precio nuevo entra al estado local vía PriceMutationContext.
+                          onSaved={(ids) => onItemResolved?.(ids)}
                         />
                       </td>
                     </tr>
@@ -3416,23 +3848,37 @@ function PriceEditForm({
     (parseFloat(usdRate) || 0) !== Number(price.usd_rate ?? 0);
   const effectiveDate = dateTouched ? priceDate : (economicChangedLocal ? todayStr : price.price_date);
 
+  // Fase 2.H (B12) — aviso NO bloqueante: si el ítem se usa en otros compuestos/
+  // revisiones, el cambio de precio impacta en todos (el precio vive en el
+  // catálogo). Se consulta el uso al abrir el form (una sola vez).
+  const [usage, setUsage] = useState<{ recipes: number; budgetItems: number } | null>(null);
+  useEffect(() => {
+    let active = true;
+    getCatalogItemUsage(price.catalog_item_id)
+      .then((u) => { if (active) setUsage(u); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [price.catalog_item_id]);
+  const shared = !!usage && (usage.recipes + usage.budgetItems) > 0;
+
   const netPrice = (parseFloat(unitPrice) || 0) * (1 - (parseFloat(discPct) || 0) / 100);
   const arsEquiv = currency === 'USD' && usdRate
     ? netPrice * (parseFloat(usdRate) || 0)
     : null;
 
-  const router = useRouter();
+  const mutatePrices = useContext(PriceMutationContext);
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     // Fase 2.G (B2) — optimista: cerrar el form al instante (no congelar la UI
-    // esperando el round-trip); persistir + refrescar en background. Si el
-    // server falla, el error se muestra en el banner del padre (PriceView).
+    // esperando el round-trip); persistir en background. Si el server falla, el
+    // error se muestra en el banner del padre (PriceView). El precio editado se
+    // refleja en el estado local (sin router.refresh global).
     onDone();
     void (async () => {
       const r = await updateSupplierPrice(price.id, fd);
       if (r.error) { onError?.(r.error); return; }
-      router.refresh();
+      if (r.price) mutatePrices({ kind: 'update', price: r.price as unknown as Price });
     })();
   }
 
@@ -3441,6 +3887,17 @@ function PriceEditForm({
       <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
         Editar precio
       </p>
+      {shared && usage && (
+        <p
+          className="mb-2 rounded border border-amber-200 bg-amber-50/60 px-2 py-1.5 text-[10px] text-amber-800"
+          data-testid="shared-component-warning"
+        >
+          Este ítem se usa en{usage.recipes > 0 ? ` ${usage.recipes} composición${usage.recipes !== 1 ? 'es' : ''}` : ''}
+          {usage.recipes > 0 && usage.budgetItems > 0 ? ' y' : ''}
+          {usage.budgetItems > 0 ? ` ${usage.budgetItems} ítem${usage.budgetItems !== 1 ? 's' : ''} de revisión` : ''}.
+          El cambio de precio impacta en todos.
+        </p>
+      )}
       <form onSubmit={onSubmit}>
         <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
           <div className="col-span-2">

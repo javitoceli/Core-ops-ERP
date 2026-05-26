@@ -4,94 +4,17 @@ import { fetchOfficialUsdRate } from '@/lib/usd-rate';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
 import PurchasesClient, { type CompositeTree, type CompositeTreeNode, type CompositeInfo } from './PurchasesClient';
 
-// ── Fase 2.D.3 — árbol recursivo de un compuesto para el globo de revisión ────
-// Construye el árbol recursivo de una receta (cap profundidad 5, igual que
-// mig 041). Para cada componente simple resuelve si tiene oficial vigente;
-// para cada componente compuesto baja por su receta default.
+// ── Árbol recursivo de un compuesto para el globo de revisión (Solicitudes) ───
+// Mig 046 — el árbol anotado (estructura + isOfficial por hoja) lo arma la RPC
+// compute_composite_cascade en UN round-trip (antes era un walk N+1 serial). El
+// precio de display de cada hoja lo calcula el cliente desde sus precios cargados.
 async function buildRecipeTree(
   supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
-  orgId: string,
   recipeId: string,
-  depth: number,
-  seen: Set<string>,
 ): Promise<CompositeTreeNode[]> {
-  if (depth > 5 || seen.has(recipeId)) {
-    if (depth > 5) console.warn(`buildRecipeTree: profundidad >5 en receta ${recipeId} (anidado anómalo)`);
-    return [];
-  }
-  seen.add(recipeId);
-
-  const { data: comps } = await supabase
-    .from('catalog_item_components')
-    .select('id, component_item_id, quantity, display_order, brand_locked, brand_text, selected_supplier_price_id, selected_recipe_id, catalog_items!inner(id, kind, designation, unit_id)')
-    .eq('recipe_id', recipeId)
-    .eq('organization_id', orgId)
-    .order('display_order');
-
-  const nodes: CompositeTreeNode[] = [];
-  for (const c of (comps ?? []) as Array<{
-    id: string;
-    component_item_id: string;
-    quantity: number;
-    brand_locked: boolean;
-    brand_text: string | null;
-    selected_supplier_price_id: string | null;
-    selected_recipe_id: string | null;
-    catalog_items: { id: string; kind: string; designation: string; unit_id: string | null } | { id: string; kind: string; designation: string; unit_id: string | null }[];
-  }>) {
-    const item = Array.isArray(c.catalog_items) ? c.catalog_items[0] : c.catalog_items;
-    if (!item) continue;
-
-    if (item.kind === 'composite') {
-      // Fase 2.G (B9) — descender por la receta ELEGIDA del anidado si está set
-      // (la action la valida al escribir); si no, por la is_default.
-      let chosenRecipe: string | null = c.selected_recipe_id ?? null;
-      if (!chosenRecipe) {
-        const { data: def } = await supabase
-          .from('catalog_item_recipes')
-          .select('id')
-          .eq('organization_id', orgId)
-          .eq('composite_item_id', item.id)
-          .eq('is_default', true)
-          .maybeSingle();
-        chosenRecipe = def?.id ?? null;
-      }
-      const children = chosenRecipe
-        ? await buildRecipeTree(supabase, orgId, chosenRecipe, depth + 1, new Set(seen))
-        : [];
-      nodes.push({
-        catalogItemId: item.id,
-        designation: item.designation,
-        kind: 'composite',
-        quantity: Number(c.quantity),
-        recipeId: chosenRecipe,
-        children,
-      });
-    } else {
-      const { data: off } = await supabase
-        .from('supplier_prices')
-        .select('id')
-        .eq('organization_id', orgId)
-        .eq('catalog_item_id', item.id)
-        .eq('source', 'oficial')
-        .eq('active', true)
-        .limit(1)
-        .maybeSingle();
-      nodes.push({
-        catalogItemId: item.id,
-        designation: item.designation,
-        kind: 'simple',
-        quantity: Number(c.quantity),
-        isOfficial: !!off?.id,
-        unitId: item.unit_id ?? null,
-        brandLocked: !!c.brand_locked,
-        brandText: c.brand_text ?? null,
-        componentId: c.id,
-        selectedSupplierPriceId: c.selected_supplier_price_id ?? null,
-      });
-    }
-  }
-  return nodes;
+  const { data } = await supabase.rpc('compute_composite_cascade', { p_recipe_id: recipeId });
+  const res = data as { nodes?: CompositeTreeNode[] } | null;
+  return (res?.nodes ?? []) as CompositeTreeNode[];
 }
 
 export default async function ComprasAPage() {
@@ -210,15 +133,16 @@ export default async function ComprasAPage() {
       .select('id, recipe_id, free_description')
       .in('id', budgetItemIds)
       .not('recipe_id', 'is', null);
-    for (const b of (biRows ?? []) as { id: string; recipe_id: string; free_description: string | null }[]) {
-      const tree = await buildRecipeTree(supabase, orgId, b.recipe_id, 0, new Set());
-      compositeTrees.push({
-        budgetItemId: b.id,
-        recipeId: b.recipe_id,
-        designation: b.free_description ?? 'Compuesto',
-        nodes: tree,
-      });
-    }
+    // Mig 046 — cada árbol es 1 round-trip (RPC); paralelizamos sobre los budget
+    // items para no encadenar N round-trips en serie.
+    const rows = (biRows ?? []) as { id: string; recipe_id: string; free_description: string | null }[];
+    const trees = await Promise.all(rows.map(async (b) => ({
+      budgetItemId: b.id,
+      recipeId: b.recipe_id,
+      designation: b.free_description ?? 'Compuesto',
+      nodes: await buildRecipeTree(supabase, b.recipe_id),
+    })));
+    compositeTrees.push(...trees);
   }
 
   // ── Fase 2.E (B7) — info de cada compuesto del catálogo para la lista de
@@ -272,13 +196,18 @@ export default async function ComprasAPage() {
       compositeInfoByItemId[it.id] = { recipeId: null, recipeName: null, total: 0, maturity: 'sin_precio', nodes: [], recipes: recList };
       return;
     }
+    // Fase 2.J (T2) — la LISTA sólo necesita total + madurez (1 RPC por
+    // compuesto). El ÁRBOL (nodes) NO se construye eager: era el costo grande
+    // (~200 queries recursivas para 31 compuestos) que saturaba PostgREST en
+    // cada router.refresh. Se carga al EXPANDIR la cascada (getRecipeCascade).
+    // [FUTURO opcional] mig 046: una RPC batcheada compute_composite_totals(org)
+    // colapsaría los 31 RPC en 1 — evaluar si en producción aún pesan.
     const { data: pr } = await supabase.rpc('compute_recipe_unit_price', { p_recipe_id: rec.id });
     const row = (Array.isArray(pr) ? pr[0] : pr) as { total?: number | string; components_resolved?: unknown } | null;
     const comps = (Array.isArray(row?.components_resolved) ? row!.components_resolved : []) as Array<{ price_state?: string; missing?: boolean }>;
-    const tree = await buildRecipeTree(supabase, orgId, rec.id, 0, new Set());
     compositeInfoByItemId[it.id] = {
       recipeId: rec.id, recipeName: rec.name, total: Number(row?.total ?? 0),
-      maturity: deriveMaturity(comps), nodes: tree, recipes: recList,
+      maturity: deriveMaturity(comps), nodes: [], recipes: recList,
     };
   }));
 

@@ -58,6 +58,8 @@ export type RecipeLite = {
   name: string;
   is_default: boolean;
   state: 'pendiente' | 'listo';
+  // Fase 2.H (B8) — autoría: 'compras' = variante solo-marcas hecha por Compras.
+  created_by_role?: 'ot' | 'compras';
 };
 
 // Fase 2.B — resultado pre-computado de compute_recipe_unit_price.
@@ -1497,6 +1499,7 @@ export default function SubcategoryComputeSection({
                             <CompositeDesignationCell
                               designation={item.free_description ?? '—'}
                               recipeName={pinnedRecipe?.name ?? '—'}
+                              authorRole={pinnedRecipe?.created_by_role ?? 'ot'}
                               components={recipePrice?.components_resolved ?? []}
                               snapshotAt={snapshotAt}
                             />

@@ -43,7 +43,7 @@ export default async function CompositeEditorPage({
       .maybeSingle(),
     supabase
       .from('catalog_item_recipes')
-      .select('id, name, is_default, state, created_at, updated_at')
+      .select('id, name, is_default, state, created_at, updated_at, created_by_role')
       .eq('composite_item_id', compositeId)
       .eq('organization_id', orgId)
       .order('created_at', { ascending: true }),
@@ -193,6 +193,7 @@ export default async function CompositeEditorPage({
           state: RecipeState;
           created_at: string;
           updated_at: string;
+          created_by_role: 'ot' | 'compras';
         }[]}
         components={components}
         recipePrices={recipePrices}
