@@ -1034,25 +1034,117 @@ export async function duplicateRecipeForPricing(sourceRecipeId: string, newName:
     .order('display_order');
 
   if (srcComps && srcComps.length > 0) {
-    // Fase 2.J (B) — la copia trae las MISMAS marcas/precios de la receta elegida
-    // (brand_text + precio elegido + receta de anidados como valores iniciales),
-    // pero con las marcas DESBLOQUEADAS (brand_locked=false): el propósito del
-    // duplicar de Compras es cambiar marcas. La estructura sigue congelada
-    // (created_by_role='compras'); la receta original de OT no se toca.
-    const rows = srcComps.map((c) => ({
-      organization_id: orgId,
-      recipe_id: newRec.id,
-      component_item_id: c.component_item_id,
-      quantity: c.quantity,
-      brand_text: c.brand_text,   // valor inicial (sugerido), pero…
-      brand_locked: false,        // …editable en la copia (marca liberada)
-      supplier_locked: false,
-      supplier_id: c.supplier_id,
-      notes: c.notes,
-      display_order: c.display_order,
-      selected_supplier_price_id: c.selected_supplier_price_id, // mismo precio elegido…
-      selected_recipe_id: c.selected_recipe_id,                 // …y receta de anidados
-    }));
+    // Estructura congelada (created_by_role='compras'), marcas DESBLOQUEADAS
+    // (brand_locked=false): el propósito del duplicar de Compras es cambiar marcas.
+    //
+    // Resolución al liberar el lock (regla del duplicar, por componente):
+    //   1. Brand fija CON precio en source → freezar marca + ese precio (el que
+    //      _compute estaría usando: el selected si matchea los locks, sino el más
+    //      barato de la marca).
+    //   2a. Brand fija SIN precio + otras marcas con precio → más barato overall.
+    //   2b/3. Ningún precio en absoluto → sin precio (selected null, brand limpia).
+    //   Sin lock en source → copiar tal cual.
+    //
+    // No copiar selected_supplier_price_id "ciegamente": en el source, si no
+    // matcheaba el brand_lock, _compute lo ignoraba (estaba dormido). En la copia
+    // (brand_locked=false) lo honraría → marca arbitraria. Por eso re-resolvemos.
+    //
+    // Precarga: TODOS los precios candidatos de los componentes en 1 round-trip
+    // (mismo set de sources que _compute_recipe_impl + active).
+    const componentItemIds = Array.from(new Set(srcComps.map((c) => c.component_item_id)));
+    const { data: candidatePrices } = await supabase
+      .from('supplier_prices')
+      .select('id, catalog_item_id, supplier_id, brand, source, currency, usd_rate, net_price, pack_quantity, price_date')
+      .eq('organization_id', orgId)
+      .in('catalog_item_id', componentItemIds)
+      .eq('active', true)
+      .in('source', ['oficial', 'manual_ot', 'proyectado', 'sugerido']);
+    type PriceRow = {
+      id: string; catalog_item_id: string; supplier_id: string | null; brand: string | null;
+      source: string; currency: string; usd_rate: number | null;
+      net_price: number | null; pack_quantity: number | null; price_date: string | null;
+    };
+    const pricesByItem = new Map<string, PriceRow[]>();
+    for (const p of (candidatePrices ?? []) as PriceRow[]) {
+      const arr = pricesByItem.get(p.catalog_item_id) ?? [];
+      arr.push(p);
+      pricesByItem.set(p.catalog_item_id, arr);
+    }
+    // Mismo criterio que _compute_recipe_impl: prioridad oficial > manual_ot >
+    // proyectado > sugerido, luego per-base ARS ASC, luego price_date DESC. No
+    // inventamos nada — espejamos la resolución del cálculo de precio para que el
+    // valor frozen en la copia coincida con el que computaría el server.
+    const SRC_RANK: Record<string, number> = { oficial: 1, manual_ot: 2, proyectado: 3, sugerido: 4 };
+    const perBaseArs = (p: PriceRow): number => {
+      const net = Number(p.net_price ?? 0);
+      const arsNet = p.currency === 'USD' ? net * Number(p.usd_rate ?? 1) : net;
+      const pq = Number(p.pack_quantity ?? 0);
+      return pq > 0 ? arsNet / pq : arsNet;
+    };
+    const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
+    const cheapest = (prices: PriceRow[]): PriceRow | null => {
+      if (prices.length === 0) return null;
+      return [...prices].sort((a, b) => {
+        const ra = SRC_RANK[a.source] ?? 5;
+        const rb = SRC_RANK[b.source] ?? 5;
+        if (ra !== rb) return ra - rb;
+        const pa = perBaseArs(a);
+        const pb = perBaseArs(b);
+        if (pa !== pb) return pa - pb;
+        return (b.price_date ?? '').localeCompare(a.price_date ?? '');
+      })[0];
+    };
+
+    const rows = srcComps.map((c) => {
+      const itemPrices = pricesByItem.get(c.component_item_id) ?? [];
+      const lockedBrand = c.brand_locked && c.brand_text && c.brand_text.trim()
+        ? c.brand_text
+        : null;
+      const lockedSupplier = c.supplier_locked && c.supplier_id ? c.supplier_id : null;
+
+      let copyBrandText: string | null = c.brand_text;
+      let copySelectedSpId: string | null = c.selected_supplier_price_id;
+
+      if (lockedBrand) {
+        // Source con brand fija: resolver el efectivo del source (espejo de _compute).
+        const matchesLocks = (p: PriceRow): boolean =>
+          norm(p.brand) === norm(lockedBrand) &&
+          (!lockedSupplier || p.supplier_id === lockedSupplier);
+        let effective: PriceRow | null = null;
+        if (c.selected_supplier_price_id) {
+          const sel = itemPrices.find((p) => p.id === c.selected_supplier_price_id);
+          if (sel && matchesLocks(sel)) effective = sel;
+        }
+        if (!effective) effective = cheapest(itemPrices.filter(matchesLocks));
+
+        if (effective) {
+          // Caso 1: brand fija CON precio → conservar marca + ese precio frozen.
+          copyBrandText = c.brand_text;
+          copySelectedSpId = effective.id;
+        } else {
+          // Caso 2/3: brand fija SIN precio → liberar marca + más barato overall.
+          copyBrandText = null; // la brand sugerida no aplica más
+          const overall = cheapest(itemPrices);
+          copySelectedSpId = overall ? overall.id : null;
+        }
+      }
+      // Source sin brand_locked → copiar tal cual (preserva la elección del source).
+
+      return {
+        organization_id: orgId,
+        recipe_id: newRec.id,
+        component_item_id: c.component_item_id,
+        quantity: c.quantity,
+        brand_text: copyBrandText,
+        brand_locked: false,           // siempre liberada en la copia de Compras
+        supplier_locked: false,
+        supplier_id: c.supplier_id,
+        notes: c.notes,
+        display_order: c.display_order,
+        selected_supplier_price_id: copySelectedSpId,
+        selected_recipe_id: c.selected_recipe_id, // receta de anidados se preserva
+      };
+    });
     const { error: e2 } = await supabase.from('catalog_item_components').insert(rows);
     if (e2) {
       await supabase.from('catalog_item_recipes').delete().eq('id', newRec.id).eq('organization_id', orgId);

@@ -550,7 +550,7 @@ export async function createBudgetItem(
       // 1. Buscar familia Varios para esta categoría
       const { data: variosFam } = await supabase
         .from('catalog_families')
-        .select('id')
+        .select('id, name')
         .eq('organization_id', orgId)
         .eq('category_id', subcategoryKey)
         .eq('kind', 'varios')
@@ -558,6 +558,10 @@ export async function createBudgetItem(
 
       if (variosFam) {
         const normDesc = normalizeDesignation(free_description);
+        // El ítem manual cae en la familia "Varios <categoría>": snapshoteamos su
+        // nombre en family_code para que el cómputo lo muestre. Respetamos un
+        // family_code que OT haya tipeado a mano (no lo pisamos).
+        const variosFamilyCode = (family_code && family_code.trim()) ? family_code : variosFam.name;
 
         // 2. Resolver unit_id antes del dedup para poder incluirlo en la comparación
         let unit_id_resolved: string | null = null;
@@ -586,12 +590,13 @@ export async function createBudgetItem(
         });
 
         if (match) {
-          // Reutilizar: vincular budget_item al catalog_item existente
+          // Reutilizar: vincular budget_item al catalog_item existente + snapshot
+          // de la familia Varios (reflejo optimista de "Varios <categoría>").
           await supabase
             .from('budget_items')
-            .update({ catalog_item_id: match.id })
+            .update({ catalog_item_id: match.id, family_code: variosFamilyCode })
             .eq('id', row.id);
-          row = { ...row, catalog_item_id: match.id };
+          row = { ...row, catalog_item_id: match.id, family_code: variosFamilyCode };
           // No retornar como newCatalogItem — ya está en catalogData del loader
         } else {
           // 4. Resolver subcategory_id para la familia Varios
@@ -620,12 +625,13 @@ export async function createBudgetItem(
               .single();
 
             if (createdItem) {
-              // 6. Vincular budget_item al nuevo catalog_item
+              // 6. Vincular budget_item al nuevo catalog_item + snapshot de la
+              //    familia Varios (reflejo optimista de "Varios <categoría>").
               await supabase
                 .from('budget_items')
-                .update({ catalog_item_id: createdItem.id })
+                .update({ catalog_item_id: createdItem.id, family_code: variosFamilyCode })
                 .eq('id', row.id);
-              row = { ...row, catalog_item_id: createdItem.id };
+              row = { ...row, catalog_item_id: createdItem.id, family_code: variosFamilyCode };
               newCatalogItem = createdItem;
             }
           }
@@ -1068,7 +1074,7 @@ async function collectLeafPendingComponents(
 
   const { data: comps } = await supabase
     .from('catalog_item_components')
-    .select('component_item_id, brand_locked, brand_text, supplier_locked, catalog_items!inner(id, kind, designation)')
+    .select('component_item_id, brand_locked, brand_text, supplier_locked, selected_recipe_id, catalog_items!inner(id, kind, designation)')
     .eq('recipe_id', recipeId)
     .eq('organization_id', orgId);
 
@@ -1077,36 +1083,60 @@ async function collectLeafPendingComponents(
     brand_locked: boolean;
     brand_text: string | null;
     supplier_locked: boolean;
+    selected_recipe_id: string | null;
     catalog_items: { id: string; kind: string; designation: string } | { id: string; kind: string; designation: string }[];
   }>) {
     const item = Array.isArray(c.catalog_items) ? c.catalog_items[0] : c.catalog_items;
     if (!item) continue;
 
     if (item.kind === 'composite') {
-      // Bajar por la receta default del compuesto anidado.
-      const { data: def } = await supabase
-        .from('catalog_item_recipes')
-        .select('id')
-        .eq('organization_id', orgId)
-        .eq('composite_item_id', item.id)
-        .eq('is_default', true)
-        .maybeSingle();
-      if (def?.id) await collectLeafPendingComponents(supabase, orgId, def.id, depth + 1, acc, seen);
+      // Bajar por la receta ELEGIDA (selected_recipe_id válida) ?? is_default,
+      // mismo criterio que la RPC 046 / _compute_recipe_impl. Antes ignoraba la
+      // elegida y recorría siempre la default → cotizaba un árbol distinto al que
+      // computa el precio para esa fila.
+      let chosenRecipe: string | null = null;
+      if (c.selected_recipe_id) {
+        const { data: chosen } = await supabase
+          .from('catalog_item_recipes')
+          .select('id')
+          .eq('organization_id', orgId)
+          .eq('id', c.selected_recipe_id)
+          .eq('composite_item_id', item.id)
+          .maybeSingle();
+        chosenRecipe = chosen?.id ?? null;
+      }
+      if (!chosenRecipe) {
+        const { data: def } = await supabase
+          .from('catalog_item_recipes')
+          .select('id')
+          .eq('organization_id', orgId)
+          .eq('composite_item_id', item.id)
+          .eq('is_default', true)
+          .maybeSingle();
+        chosenRecipe = def?.id ?? null;
+      }
+      if (chosenRecipe) await collectLeafPendingComponents(supabase, orgId, chosenRecipe, depth + 1, acc, seen);
       continue;
     }
 
     // Hoja simple. Si ya está en acc, saltar (dedup por componente).
     if (acc.has(item.id)) continue;
-    // ¿Ya tiene oficial vigente? Entonces no es pendiente (Compras no lo pide).
-    const { data: off } = await supabase
+    // ¿Tiene oficial vigente DE LA MARCA FIJA? Si OT fijó marca, sólo cuenta el
+    // oficial de ESA marca (mismo criterio que el trigger 029 / compute_composite
+    // _cascade). Antes la query no filtraba por marca → un componente con marca
+    // fija X sin oficial de X pero con oficial de otra marca quedaba "no pendiente"
+    // → bloqueaba la solicitud aunque legítimamente faltara el oficial de X.
+    let offQ = supabase
       .from('supplier_prices')
       .select('id')
       .eq('organization_id', orgId)
       .eq('catalog_item_id', item.id)
       .eq('source', 'oficial')
-      .eq('active', true)
-      .limit(1)
-      .maybeSingle();
+      .eq('active', true);
+    if (c.brand_locked && c.brand_text && c.brand_text.trim()) {
+      offQ = offQ.ilike('brand', c.brand_text.trim());
+    }
+    const { data: off } = await offQ.limit(1).maybeSingle();
     if (off?.id) continue;
 
     acc.set(item.id, {

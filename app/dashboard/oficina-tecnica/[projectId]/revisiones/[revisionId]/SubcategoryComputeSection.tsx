@@ -1545,10 +1545,30 @@ export default function SubcategoryComputeSection({
                                 comps.length > 0 &&
                                 comps.every((c) => c.price_state === 'oficial');
                             } else {
+                              // El estado se deriva del precio PINEADO REAL del
+                              // budget_item (supplier_price_id), no de
+                              // bestPrices[catalog_item_id] — que es undefined para
+                              // ítems derivados/manuales (catalog_item_id null) y los
+                              // dejaba en cursiva aunque Compras hubiera cargado el
+                              // oficial (CASO A). Coherente con el panel de Análisis,
+                              // que también resuelve por el pin real.
+                              //
+                              // NO usamos derived_from_supplier_price_id: un derivado
+                              // (marca/precio modificados en la precarga) es una
+                              // modificación manual → Manual OT hasta que Compras cargue
+                              // ESA marca como oficial (lo que recién ahí setea un
+                              // supplier_price_id real). Mirar derived_from lo pintaría
+                              // oficial por derivar de uno, que es justo lo que NO debe.
+                              // Fallback a bestPrices cuando no hay pin (catalogado sin
+                              // elegir opción explícita).
+                              const pinId = item.supplier_price_id ?? null;
+                              const pinnedSource = pinId ? catalogData?.supplierPriceSourceById?.[pinId] : undefined;
                               const bp = item.catalog_item_id
                                 ? catalogData?.bestPrices[item.catalog_item_id]
                                 : undefined;
-                              isOfficial = !!bp && (bp.source ?? 'oficial') === 'oficial';
+                              isOfficial = pinnedSource
+                                ? pinnedSource === 'oficial'
+                                : (!!bp && (bp.source ?? 'oficial') === 'oficial');
                             }
                             const hasPrice = item.unit_price != null;
                             const cls = !hasPrice

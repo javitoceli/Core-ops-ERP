@@ -1321,6 +1321,15 @@ function CascadeLeafPrices({
   );
 }
 
+// Helper compartido: key estable para nodos de un árbol cascada cuando el mismo
+// catalog_item puede aparecer en más de una rama. UNA sola forma para todos los
+// árboles (cascada del catálogo, árbol del pedido de revisión, futuros árboles de
+// Compras B / Gerencia). Combina idx + catalog_item_id; el path acumulado del
+// padre evita colisiones entre niveles.
+function cascadeNodeKey(parentKey: string | null, idx: number, catalogItemId: string): string {
+  return parentKey ? `${parentKey}/${idx}-${catalogItemId}` : `${idx}-${catalogItemId}`;
+}
+
 function CascadeNode({
   node, depth, pathKey, pricesByItem, suppliers, units, unitMap, usdRateInfo,
   onChoose, onAddedPrice, forceExpand,
@@ -1391,8 +1400,8 @@ function CascadeNode({
           <div className="border-l border-gray-200" style={{ marginLeft: depth * 18 + 11 }}>
             {children.map((ch, idx) => (
               <CascadeNode
-                key={`${pathKey}/${idx}-${ch.catalogItemId}`}
-                pathKey={`${pathKey}/${idx}-${ch.catalogItemId}`}
+                key={cascadeNodeKey(pathKey, idx, ch.catalogItemId)}
+                pathKey={cascadeNodeKey(pathKey, idx, ch.catalogItemId)}
                 node={ch} depth={depth + 1}
                 pricesByItem={pricesByItem} suppliers={suppliers} units={units}
                 unitMap={unitMap} usdRateInfo={usdRateInfo}
@@ -1652,8 +1661,8 @@ function CompositeCascade({
         ) : (
           view.nodes.map((n, idx) => (
             <CascadeNode
-              key={`${idx}-${n.catalogItemId}`}
-              pathKey={`${idx}-${n.catalogItemId}`}
+              key={cascadeNodeKey(null, idx, n.catalogItemId)}
+              pathKey={cascadeNodeKey(null, idx, n.catalogItemId)}
               node={n} depth={0}
               pricesByItem={pricesByItem} suppliers={suppliers} units={units}
               unitMap={unitMap} usdRateInfo={usdRateInfo}
@@ -3229,9 +3238,10 @@ function CompositeRequestCard({
         </div>
       )}
       <div className="p-2 space-y-0.5">
-        {tree.nodes.map((node) => (
+        {tree.nodes.map((node, idx) => (
           <CompositeTreeNodeRow
-            key={node.catalogItemId}
+            key={cascadeNodeKey(null, idx, node.catalogItemId)}
+            pathKey={cascadeNodeKey(null, idx, node.catalogItemId)}
             node={node}
             budgetItemId={tree.budgetItemId}
             depth={0}
@@ -3251,13 +3261,16 @@ function CompositeRequestCard({
 }
 
 function CompositeTreeNodeRow({
-  node, budgetItemId, depth, path, items, suppliers, usdRateInfo, units, catalogItems,
+  node, budgetItemId, depth, path, pathKey, items, suppliers, usdRateInfo, units, catalogItems,
   openLeaf, setOpenLeaf,
 }: {
   node: CompositeTreeNode;
   budgetItemId: string;
   depth: number;
   path: string[];
+  // Misma key compuesta que la cascada del catálogo (vía cascadeNodeKey): evita
+  // colisión cuando el mismo catalog_item aparece repetido en varias ramas.
+  pathKey: string;
   items: RequestItemRow[];
   suppliers: Supplier[];
   usdRateInfo: UsdRateInfo;
@@ -3279,9 +3292,10 @@ function CompositeTreeNodeRow({
           <span className="text-[11px] font-medium text-gray-700">{node.designation}</span>
           <span className="text-[9px] text-gray-400">· {node.quantity}×</span>
         </div>
-        {(node.children ?? []).map((child) => (
+        {(node.children ?? []).map((child, idx) => (
           <CompositeTreeNodeRow
-            key={child.catalogItemId}
+            key={cascadeNodeKey(pathKey, idx, child.catalogItemId)}
+            pathKey={cascadeNodeKey(pathKey, idx, child.catalogItemId)}
             node={child}
             budgetItemId={budgetItemId}
             depth={depth + 1}
@@ -3677,9 +3691,9 @@ function RequestDetail({
                       <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${SOURCE_REQ_STYLE[itemSrc]}`}>
                         {SOURCE_REQ_LABEL[itemSrc]}
                       </span>
-                      {rep.derived_from_catalog_item_id && (
+                      {rep.derived_from_catalog_item_id && resolvedCount > 0 && (
                         <span
-                          title="OT modificó un ítem oficial. Solo los campos resaltados fueron tipeados a mano respecto del oficial elegido."
+                          title="Compras cargó un oficial sobre una solicitud que OT había modificado respecto del oficial original. Los campos resaltados son los que OT tipeó a mano."
                           className="ml-1 inline-block text-[9px] text-violet-700 border border-violet-300 bg-violet-50 rounded px-1 py-0.5 font-medium"
                         >
                           Oficial modificado
