@@ -180,7 +180,7 @@ export default async function RevisionComputePage({
   const typologyIds = levels.flatMap((l) => l.budget_typologies.map((t) => t.id));
   let items: ManualItemRow[] = [];
   let existingRequests: { id: string; status: string }[] = [];
-  let existingRequestItems: { id: string; request_id: string; budget_item_id: string | null; status: string }[] = [];
+  let existingRequestItems: { id: string; request_id: string; budget_item_id: string | null; status: string; recipe_id_snapshot: string | null }[] = [];
   if (typologyIds.length > 0) {
     const [{ data: itemsRaw }, { data: reqRaw }] = await Promise.all([
       supabase
@@ -201,7 +201,7 @@ export default async function RevisionComputePage({
     if (existingRequests.length > 0) {
       const { data: riRaw } = await supabase
         .from('price_request_items')
-        .select('id, request_id, budget_item_id, status')
+        .select('id, request_id, budget_item_id, status, recipe_id_snapshot')
         .in('request_id', existingRequests.map((r) => r.id));
       existingRequestItems = (riRaw ?? []) as typeof existingRequestItems;
     }

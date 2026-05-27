@@ -310,6 +310,15 @@ export async function addSupplierPrice(formData: FormData) {
   //     específica gana sobre is_min_price global),
   //   · saber qué revisión necesita revalidación inmediata.
   const fromRequestItemId = (formData.get('request_item_id') as string)?.trim() || null;
+  // 2.K — Variante: Compras tildó "Asignar variante" en el form (sólo posible
+  // para solicitudes de ítems SIMPLES, no componentes de receta). El precio se
+  // carga con OTRA marca, distinta a la pedida por OT. El trigger 029 NO va a
+  // resolver el `fromRequestItemId` (la marca no matchea brand_snapshot); por
+  // eso el path variant lo resuelve manualmente + propaga a budget_items
+  // hermanos de la misma revisión que pedían la marca original.
+  const variant = (formData.get('variant') as string) === 'true';
+  if (variant && !brand) return { error: 'Marca requerida cuando asignás variante' };
+  if (variant && !fromRequestItemId) return { error: 'Variante sólo aplica a una solicitud' };
 
   // Cotización para precios USD — requerida para comparación correcta vs ARS
   const usd_rate_raw = currency === 'USD'
@@ -439,9 +448,122 @@ export async function addSupplierPrice(formData: FormData) {
       });
     }
 
-    // 2. Rollup de cabeceras (idempotente)
-    const requestIds = Array.from(new Set((touched ?? []).map((t) => t.request_id)));
-    for (const rid of requestIds) {
+    // 1.b — Variante: Compras tildó "Asignar variante" en el form. El trigger
+    // 029 NO resolvió `fromRequestItemId` (la marca nueva no matchea el
+    // brand_snapshot pedido). Lo resolvemos manualmente y propagamos el pin
+    // a los hermanos de la revisión que pedían la marca original. NO toca
+    // derived_from_*, NO toca schema, NO toca el trigger 029.
+    let variantRequestId: string | null = null;
+    if (variant && fromRequestItemId) {
+      const alreadyResolved = (touched ?? []).some((t) => t.id === fromRequestItemId);
+      if (!alreadyResolved) {
+        const { data: reqItem } = await supabase
+          .from('price_request_items')
+          .select('id, request_id, budget_item_id, designation_snapshot, brand_snapshot, status')
+          .eq('id', fromRequestItemId)
+          .eq('organization_id', orgId)
+          .maybeSingle();
+
+        if (reqItem && reqItem.status === 'open' && reqItem.budget_item_id) {
+          // 1.b.1 — Resolver el price_request_item solicitante.
+          const { error: resErr } = await supabase
+            .from('price_request_items')
+            .update({
+              status: 'resolved',
+              resolved_supplier_price_id: inserted.id,
+              resolved_at: new Date().toISOString(),
+            })
+            .eq('id', fromRequestItemId)
+            .eq('organization_id', orgId)
+            .eq('status', 'open'); // defensa: no pisar cierre concurrente
+          if (!resErr) {
+            resolvedItemIds = Array.from(new Set([...resolvedItemIds, fromRequestItemId]));
+            variantRequestId = (reqItem.request_id as string) ?? null;
+
+            // 1.b.2 — Pin al budget_item solicitante (con marca variante).
+            await pinPriceToBudgetItem(supabase, orgId, reqItem.budget_item_id as string, {
+              id:              inserted.id,
+              netArsAbsolute,
+              perBaseArs,
+              packUnitSymbol,
+              brand,
+            });
+
+            // 1.b.3 — Hermanos: misma revisión + designación normalizada igual
+            // + marca actual = brand_snapshot original. Reusa la cadena
+            // budget_item → typology → level → revision (igual que pin*).
+            const norm = (s: string | null | undefined) =>
+              (s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+            const designationNorm = norm(reqItem.designation_snapshot as string | null);
+            const brandOrigNorm = norm(reqItem.brand_snapshot as string | null);
+            if (designationNorm && brandOrigNorm) {
+              const { data: bi } = await supabase
+                .from('budget_items')
+                .select('id, typology_id')
+                .eq('id', reqItem.budget_item_id as string)
+                .eq('organization_id', orgId)
+                .maybeSingle();
+              if (bi?.typology_id) {
+                const { data: typ } = await supabase
+                  .from('budget_typologies')
+                  .select('id, level_id')
+                  .eq('id', bi.typology_id as string)
+                  .eq('organization_id', orgId)
+                  .maybeSingle();
+                if (typ?.level_id) {
+                  const { data: lvl } = await supabase
+                    .from('budget_levels')
+                    .select('id, revision_id')
+                    .eq('id', typ.level_id as string)
+                    .eq('organization_id', orgId)
+                    .maybeSingle();
+                  if (lvl?.revision_id) {
+                    // Todos los typologies de la revisión, en 1 query.
+                    const { data: levels } = await supabase
+                      .from('budget_levels')
+                      .select('id, budget_typologies(id)')
+                      .eq('revision_id', lvl.revision_id as string)
+                      .eq('organization_id', orgId);
+                    const allTypIds = (levels ?? []).flatMap(
+                      (l: { budget_typologies: { id: string }[] | null }) =>
+                        (l.budget_typologies ?? []).map((t) => t.id),
+                    );
+                    if (allTypIds.length > 0) {
+                      const { data: candidates } = await supabase
+                        .from('budget_items')
+                        .select('id, free_description, brand')
+                        .in('typology_id', allTypIds)
+                        .eq('organization_id', orgId);
+                      const siblings = (candidates ?? []).filter((c) =>
+                        c.id !== reqItem.budget_item_id &&
+                        norm(c.free_description as string | null) === designationNorm &&
+                        norm(c.brand as string | null) === brandOrigNorm,
+                      );
+                      for (const s of siblings) {
+                        await pinPriceToBudgetItem(supabase, orgId, s.id as string, {
+                          id:              inserted.id,
+                          netArsAbsolute,
+                          perBaseArs,
+                          packUnitSymbol,
+                          brand,
+                        });
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Rollup de cabeceras (idempotente). Incluye request_id del variant si lo hubo.
+    const requestIdsSet = new Set<string>(
+      (touched ?? []).map((t) => t.request_id as string).filter(Boolean),
+    );
+    if (variantRequestId) requestIdsSet.add(variantRequestId);
+    for (const rid of requestIdsSet) {
       await rollupPriceRequest(supabase, orgId, rid);
     }
   }

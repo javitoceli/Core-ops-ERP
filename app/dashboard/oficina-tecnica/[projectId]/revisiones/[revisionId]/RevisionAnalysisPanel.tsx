@@ -57,7 +57,13 @@ type TypologyRow = { id: string; name: string; multiplier: number; display_order
 type LevelRow    = { id: string; name: string; multiplier: number; display_order: number; budget_typologies: TypologyRow[] };
 
 type ExistingRequest     = { id: string; status: string };
-type ExistingRequestItem = { id: string; request_id: string; budget_item_id: string | null; status: string };
+type ExistingRequestItem = {
+  id: string; request_id: string; budget_item_id: string | null; status: string;
+  // Mig 047 — receta congelada del request_item (compuestos). null en simples y
+  // en pedidos legacy pre-047. Se usa para que el badge "Abierta" solo aparezca
+  // cuando la receta viva del budget_item matchea la que se pidió.
+  recipe_id_snapshot: string | null;
+};
 
 // Estado de solicitud previa por budget_item_id:
 //   'open'     → solicitud activa (open/in_progress) + ítem abierto
@@ -143,34 +149,54 @@ function pct(part: number, total: number) {
 
 // ── Lógica de duplicados ───────────────────────────────────────────────────────
 
+// Mig 047 — `DupBucketEntry` lleva el snapshot de la receta pedida para que el
+// caller pueda filtrar por la receta viva del budget_item. Cancelled NO se
+// agrega al bucket: para el cómputo es como si la solicitud no existiera.
+type DupBucketEntry = { recipe_id_snapshot: string | null; state: DupState };
+type DupStateBuckets = Map<string, DupBucketEntry[]>;
+
 function computeDupStates(
   existingRequests: ExistingRequest[],
   existingRequestItems: ExistingRequestItem[],
-): Record<string, DupState> {
+): DupStateBuckets {
   const reqStatusById: Record<string, string> = {};
   for (const r of existingRequests) reqStatusById[r.id] = r.status;
 
-  const result: Record<string, DupState> = {};
+  const buckets: DupStateBuckets = new Map();
   for (const ri of existingRequestItems) {
     if (!ri.budget_item_id) continue;
     const reqStatus = reqStatusById[ri.request_id] ?? 'cancelled';
-    const id = ri.budget_item_id;
 
-    let state: DupState;
-    if (ri.status === 'resolved') {
-      state = 'resolved';
-    } else if (reqStatus === 'cancelled' || ri.status === 'cancelled') {
-      state = 'cancelled';
-    } else {
-      state = 'open'; // request open/in_progress + item open
-    }
+    // Cancelled (item o request) → fila libre. Saltamos sin agregar al bucket.
+    if (reqStatus === 'cancelled' || ri.status === 'cancelled') continue;
 
-    const prev = result[id];
-    if (!prev || state === 'open' || (state === 'resolved' && prev === 'cancelled')) {
-      result[id] = state;
-    }
+    const state: DupState = ri.status === 'resolved' ? 'resolved' : 'open';
+    const list = buckets.get(ri.budget_item_id) ?? [];
+    list.push({ recipe_id_snapshot: ri.recipe_id_snapshot ?? null, state });
+    buckets.set(ri.budget_item_id, list);
   }
-  return result;
+  return buckets;
+}
+
+// Selecciona el dup_state efectivo de un miembro filtrando por receta.
+//   · snapshot null (legacy / simples) → siempre matchea (no podemos distinguir).
+//   · snapshot === recipe viva → matchea.
+//   · snapshot ≠ recipe viva → ignora (es otra receta, no toca esta fila).
+// Prioridad: open > resolved.  Cancelled no entra (ver computeDupStates).
+function dupStateForMember(
+  m: AnalysisItem,
+  buckets: DupStateBuckets,
+): DupState | undefined {
+  const list = buckets.get(m.budget_item_id);
+  if (!list || list.length === 0) return undefined;
+  const liveRecipe = m.recipe_id ?? null;
+  let sawResolved = false;
+  for (const e of list) {
+    if (e.recipe_id_snapshot !== null && e.recipe_id_snapshot !== liveRecipe) continue;
+    if (e.state === 'open') return 'open';
+    if (e.state === 'resolved') sawResolved = true;
+  }
+  return sawResolved ? 'resolved' : undefined;
 }
 
 // ── Consolidación V1.2.3 ───────────────────────────────────────────────────
@@ -189,7 +215,7 @@ function normalizeIdentity(s: string | null | undefined): string {
 
 function consolidate(
   rows: AnalysisItem[],
-  dupStates: Record<string, DupState>,
+  dupBuckets: DupStateBuckets,
 ): ConsolidatedRow[] {
   const map = new Map<string, ConsolidatedRow>();
   for (const r of rows) {
@@ -243,21 +269,20 @@ function consolidate(
     }
   }
 
-  // Dup state agregado por grupo.
+  // Mig 047 — dup state agregado por grupo, filtrado por receta viva del
+  // miembro. Cancelled ya no aparece (lo filtró computeDupStates).
   for (const g of map.values()) {
-    let anyOpen = false, anyResolved = false, anyCancelled = false, allOpen = true;
+    let anyOpen = false, anyResolved = false, allOpen = true;
     let withState = 0;
     for (const m of g.members) {
-      const ds = dupStates[m.budget_item_id];
+      const ds = dupStateForMember(m, dupBuckets);
       if (ds) withState++;
-      if (ds === 'open')      anyOpen      = true; else allOpen = false;
-      if (ds === 'resolved')  anyResolved  = true;
-      if (ds === 'cancelled') anyCancelled = true;
+      if (ds === 'open')     anyOpen     = true; else allOpen = false;
+      if (ds === 'resolved') anyResolved = true;
     }
-    if (withState === 0)         g.dup_state = undefined;
-    else if (anyOpen)            { g.dup_state = 'open';      g.all_open = allOpen && withState === g.members.length; }
-    else if (anyResolved)        g.dup_state = 'resolved';
-    else if (anyCancelled)       g.dup_state = 'cancelled';
+    if (withState === 0)   g.dup_state = undefined;
+    else if (anyOpen)      { g.dup_state = 'open';     g.all_open = allOpen && withState === g.members.length; }
+    else if (anyResolved)  g.dup_state = 'resolved';
   }
 
   return Array.from(map.values());
@@ -371,8 +396,26 @@ export default function RevisionAnalysisPanel({
   );
 
   const rows = useMemo(
-    () => buildAnalysisRows(items, multipliers, lookup),
-    [items, multipliers, lookup],
+    () => {
+      const base = buildAnalysisRows(items, multipliers, lookup);
+      // Coherencia de fila — para compuestos, "marca" en el panel es el NOMBRE
+      // de la receta seleccionada (no budget_items.brand, que queda stale al
+      // cambiar de receta vía updateBudgetItemRecipe: actualiza recipe_id +
+      // unit_price pero no brand). Derivar del lookup vivo recipeNameById
+      // mantiene marca y precio leyendo de la misma fuente: la receta efectiva.
+      // Bonus: el key de identidad en consolidate() también usa este brand →
+      // dos budget_items del mismo compuesto con recetas distintas quedan como
+      // filas separadas, no se mezclan.
+      // Simples: is_composite=false → brand intacto (marca del proveedor).
+      return base.map((r) => {
+        if (r.is_composite && r.recipe_id) {
+          const recipeName = recipeNameById[r.recipe_id];
+          if (recipeName) return { ...r, brand: recipeName };
+        }
+        return r;
+      });
+    },
+    [items, multipliers, lookup, recipeNameById],
   );
 
   // A) Cobertura por cantidad (todos los buckets)

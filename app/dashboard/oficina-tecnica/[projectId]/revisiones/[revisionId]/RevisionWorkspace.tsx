@@ -59,7 +59,7 @@ type Props = {
   computeSections: ComputeSection[];
   sectionsOrigin: 'owned' | 'legacy_fallback' | 'empty';
   existingRequests: { id: string; status: string }[];
-  existingRequestItems: { id: string; request_id: string; budget_item_id: string | null; status: string }[];
+  existingRequestItems: { id: string; request_id: string; budget_item_id: string | null; status: string; recipe_id_snapshot: string | null }[];
   /** Fase 2.B — IDs relevantes para suscripción Realtime acotada. */
   realtimeCatalogItemIds?: string[];
   realtimeRecipeIds?: string[];

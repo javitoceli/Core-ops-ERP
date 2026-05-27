@@ -86,6 +86,10 @@ type RequestItemRow = {
   change_reason?: string | null;
   derived_from_catalog_item_id: string | null;
   derived_from_supplier_price_id: string | null;
+  // Mig 047 — receta pedida congelada (compuestos). Null en pedidos legacy y
+  // en items simples (no aplica). Compras arma el árbol del pedido usando este
+  // snapshot; si OT cambia la receta del compuesto después, no afecta al pedido.
+  recipe_id_snapshot?: string | null;
 };
 type PriceStatus = 'sin_precio' | 'actualizado' | 'a_revisar' | 'vencido';
 
@@ -2503,7 +2507,7 @@ function PriceListView({
 //     solicitante y revalida OT (ver compras-a/actions.ts addSupplierPrice).
 function PriceAddForm({
   itemId, suppliers, onDone, onSaved, requestItemId, usdRateInfo, itemUnitSymbol, units,
-  lockedSupplierId, lockedSupplierName, defaultPackUnitId, lockedBrand,
+  lockedSupplierId, lockedSupplierName, defaultPackUnitId, lockedBrand, allowVariant,
 }: {
   itemId: string;
   suppliers: Supplier[];
@@ -2525,9 +2529,17 @@ function PriceAddForm({
   // V2.4 — preseleccionar formato pedido por OT cuando se abre desde
   // una solicitud con unit_symbol_snapshot que es un formato (no base).
   defaultPackUnitId?: string | null;
-  // Fase 2.E (B7) — marca fijada por OT en un componente de receta: Compras
-  // carga el precio de ESA marca y no puede cambiarla.
+  // Fase 2.E (B7) — marca fijada por OT en un componente de receta o en una
+  // solicitud de cómputo simple: Compras carga el precio de ESA marca y no
+  // puede cambiarla por defecto.
   lockedBrand?: string;
+  // 2.K — Variante: cuando el form se abre desde una solicitud de ítem SIMPLE
+  // (no componente de receta), Compras puede asignar OTRA marca. Tildar el
+  // checkbox habilita el input de marca y, al guardar, la action server-side
+  // resuelve el pedido con esa marca y la propaga a los hermanos de la revisión
+  // que pedían la marca original. Para componentes de receta: false (la marca
+  // fija del componente vive en catálogo, no se reasigna por pedido).
+  allowVariant?: boolean;
 }) {
   const [unitPrice, setUnitPrice] = useState('');
   const [discPct,   setDiscPct]   = useState('0');
@@ -2546,6 +2558,15 @@ function PriceAddForm({
   const [saving,    setSaving]    = useState(false);
   const mutatePrices = useContext(PriceMutationContext);
 
+  // 2.K — Asignar variante: solo significativo si el form está bloqueado a una
+  // marca (lockedBrand) Y el caller permite variante (allowVariant=true, p. ej.
+  // solicitudes de ítems simples). Tildado → el input "Marca" se habilita vacío
+  // y la action resuelve el pedido con la nueva marca propagando a hermanos.
+  const variantEligible = !!lockedBrand && !!allowVariant;
+  const [variantOn, setVariantOn] = useState(false);
+  // Si cambia el contexto (otro request_item, otra marca pedida): resetear.
+  useEffect(() => { setVariantOn(false); }, [requestItemId, lockedBrand]);
+
   const netPrice = (parseFloat(unitPrice) || 0) * (1 - (parseFloat(discPct) || 0) / 100);
   const arsEquiv = currency === 'USD' && usdRate
     ? netPrice * (parseFloat(usdRate) || 0)
@@ -2557,6 +2578,15 @@ function PriceAddForm({
     if (saving) return; // idempotencia: ya hay un guardado en curso
     setError(null);
     const fd = new FormData(e.currentTarget);
+    // 2.K — Validación variant: con el toggle tildado la marca DEBE venir tipeada
+    // (no podemos resolver el pedido con marca vacía + propagar a hermanos).
+    if (variantEligible && variantOn) {
+      const brandTyped = ((fd.get('brand') as string) ?? '').trim();
+      if (!brandTyped) {
+        setError('Marca requerida cuando asignás variante');
+        return;
+      }
+    }
     setSaving(true);
     // Plain async (NO useTransition): así el cierre del form (onDone) es una
     // actualización URGENTE que se ve al instante, no queda detrás del refetch.
@@ -2614,7 +2644,9 @@ function PriceAddForm({
           )}
           <div className={lockedSupplierId ? 'col-span-2' : ''}>
             <label className="block text-[10px] text-gray-500 mb-1">Marca</label>
-            {lockedBrand ? (
+            {lockedBrand && !variantOn ? (
+              // Marca pedida por OT — readonly. Si variantEligible, debajo se
+              // muestra el toggle para asignar variante.
               <>
                 <input type="hidden" name="brand" value={lockedBrand} />
                 <input
@@ -2624,9 +2656,38 @@ function PriceAddForm({
                   className={`${IN} bg-gray-100 text-gray-500 cursor-not-allowed`}
                 />
               </>
+            ) : variantEligible && variantOn ? (
+              // Variante: input habilitado, vacío y requerido. La marca pedida
+              // original viaja al server vía el flag `variant` (no como hidden).
+              <input
+                name="brand"
+                maxLength={100}
+                placeholder="Otra marca (variante)"
+                required
+                className={`${IN} border-violet-300 focus:border-violet-500`}
+                autoFocus
+              />
             ) : (
               <input name="brand" maxLength={100} placeholder="Opcional" className={IN} />
             )}
+            {variantEligible && (
+              <label className="mt-1 flex items-center gap-1.5 text-[10px] text-violet-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={variantOn}
+                  onChange={(e) => setVariantOn(e.target.checked)}
+                  className="accent-violet-600"
+                />
+                Asignar variante (otra marca)
+              </label>
+            )}
+            {variantEligible && variantOn && (
+              <p className="mt-1 text-[9px] text-violet-700">
+                Cierra el pedido con esta marca y la propaga a los ítems hermanos
+                de la revisión que pedían <span className="font-medium">{lockedBrand}</span>.
+              </p>
+            )}
+            <input type="hidden" name="variant" value={variantEligible && variantOn ? 'true' : 'false'} />
           </div>
           <div>
             <label className="block text-[10px] text-gray-500 mb-1">Moneda</label>
@@ -3382,6 +3443,12 @@ function CompositeTreeNodeRow({
             usdRateInfo={usdRateInfo}
             itemUnitSymbol={baseUnitSymbol}
             units={units}
+            // 2.K — Componente de receta con marca fija viaja como brand_snapshot
+            // del request_item (collectLeafPendingComponents). Bloqueo visual SÍ;
+            // variante NO (la marca fija de un componente vive en catálogo, no se
+            // reasigna por pedido — para cambiarla hay que editar la receta).
+            lockedBrand={reqItem?.brand_snapshot?.trim() || undefined}
+            allowVariant={false}
             onDone={() => setOpenLeaf(null)}
           />
         </div>
@@ -3414,10 +3481,26 @@ function RequestDetail({
   // Fase 2.D.3 — particionar: request_items de componentes de un compuesto
   // (budget_item_id = un budget_item compuesto) se renderizan en el ÁRBOL
   // jerárquico; el resto (ítems simples) en la tabla plana de siempre.
+  //
+  // Mig 047 — receta pedida congelada: cada request_item de compuesto se
+  // asocia al tree por (budget_item_id, recipe_id_snapshot ?? recipeId del
+  // tree). Un mismo compuesto con dos solicitudes de recetas distintas =
+  // dos trees distintos, request_items partidos por su snapshot.
   const compositeBiIds = new Set(compositeTrees.map((t) => t.budgetItemId));
+  // Helper: el request_item "pertenece" al tree si comparten budget_item_id y
+  // la receta congelada (o null = legacy, en cuyo caso el tree vivo lo absorbe).
+  const itemBelongsToTree = (
+    it: RequestItemRow,
+    t: CompositeTree,
+  ): boolean => {
+    if (it.budget_item_id !== t.budgetItemId) return false;
+    const snap = it.recipe_id_snapshot ?? null;
+    if (!snap) return true;             // legacy → cae al único tree del bi
+    return snap === t.recipeId;          // snapshot → debe matchear la receta del tree
+  };
   // Árboles que efectivamente tienen request_items vivos en ESTA solicitud.
   const treesInRequest = compositeTrees.filter((t) =>
-    items.some((it) => it.budget_item_id === t.budgetItemId),
+    items.some((it) => itemBelongsToTree(it, t)),
   );
   const flatItems = items.filter(
     (it) => !(it.budget_item_id && compositeBiIds.has(it.budget_item_id)),
@@ -3598,9 +3681,12 @@ function RequestDetail({
       {/* Fase 2.D.3 — compuestos: árbol jerárquico (cascada visible). */}
       {treesInRequest.map((tree) => (
         <CompositeRequestCard
-          key={tree.budgetItemId}
+          // Mig 047 — un mismo compuesto puede tener trees por receta distinta;
+          // key incluye recipeId para evitar colisiones de key.
+          key={`${tree.budgetItemId}::${tree.recipeId}`}
           tree={tree}
-          items={items.filter((it) => it.budget_item_id === tree.budgetItemId)}
+          // Items asociados a ESTE tree (snapshot match o legacy).
+          items={items.filter((it) => itemBelongsToTree(it, tree))}
           suppliers={suppliers}
           usdRateInfo={usdRateInfo}
           units={units}
@@ -3790,6 +3876,10 @@ function RequestDetail({
                           itemUnitSymbol={formDefaults.baseUnitSymbol}
                           defaultPackUnitId={formDefaults.defaultPackUnitId}
                           units={units}
+                          // 2.K — Marca bloqueada por OT (brand_snapshot) y
+                          // variante habilitada (ítem simple de cómputo).
+                          lockedBrand={openRep.brand_snapshot?.trim() || undefined}
+                          allowVariant={true}
                           onDone={() => setOpenItemForm(null)}
                           // Fase 2.J (fix espejo) — reflejo optimista de los ítems
                           // que el trigger resolvió (ids exactos), sin recargar.

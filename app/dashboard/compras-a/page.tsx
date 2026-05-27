@@ -94,7 +94,7 @@ export default async function ComprasAPage() {
       .order('created_at', { ascending: false }),
     supabase
       .from('price_request_items')
-      .select('id, request_id, catalog_item_id, budget_item_id, designation_snapshot, category_name_snapshot, family_code_snapshot, unit_symbol_snapshot, brand_snapshot, brand_locked_snapshot, supplier_locked_snapshot, current_source, current_price_ars, estimated_impact_ars, ot_note, status, resolved_supplier_price_id, resolved_at, superseded_at, superseded_by, cancelled_at, change_reason, derived_from_catalog_item_id, derived_from_supplier_price_id')
+      .select('id, request_id, catalog_item_id, budget_item_id, designation_snapshot, category_name_snapshot, family_code_snapshot, unit_symbol_snapshot, brand_snapshot, brand_locked_snapshot, supplier_locked_snapshot, current_source, current_price_ars, estimated_impact_ars, ot_note, status, resolved_supplier_price_id, resolved_at, superseded_at, superseded_by, cancelled_at, change_reason, derived_from_catalog_item_id, derived_from_supplier_price_id, recipe_id_snapshot')
       .eq('organization_id', orgId),
 
     supabase
@@ -119,28 +119,82 @@ export default async function ComprasAPage() {
   // de cada compuesto (receta → componentes → compuestos anidados → hojas) para
   // que Compras lo vea jerárquico en el globo de revisión y cargue el oficial
   // de cada hoja inline.
-  const budgetItemIds = Array.from(
-    new Set(
-      ((requestItemsRaw ?? []) as { budget_item_id: string | null }[])
-        .map((ri) => ri.budget_item_id)
-        .filter((x): x is string => !!x),
-    ),
-  );
+  //
+  // Mig 047 — Congelar la receta pedida: agrupamos por
+  // (budget_item_id, recipe_id_snapshot). Si el snapshot es null (pedidos
+  // legacy previos a mig 047), fallback al recipe_id VIVO del budget_item.
+  // Un mismo compuesto puede aparecer en dos pedidos con recetas distintas →
+  // dos árboles (dos tarjetas), no se mezclan.
+  type RequestItemSeed = { budget_item_id: string | null; recipe_id_snapshot: string | null };
+  const reqItemsSeeds = (requestItemsRaw ?? []) as RequestItemSeed[];
+  // Set de (budgetItemId, snapshot|null) — null queda como marker de "resolver vía vivo".
+  const seedKeys = new Set<string>();
+  for (const ri of reqItemsSeeds) {
+    if (!ri.budget_item_id) continue;
+    seedKeys.add(`${ri.budget_item_id}::${ri.recipe_id_snapshot ?? ''}`);
+  }
   const compositeTrees: CompositeTree[] = [];
-  if (budgetItemIds.length > 0) {
-    const { data: biRows } = await supabase
-      .from('budget_items')
-      .select('id, recipe_id, free_description')
-      .in('id', budgetItemIds)
-      .not('recipe_id', 'is', null);
-    // Mig 046 — cada árbol es 1 round-trip (RPC); paralelizamos sobre los budget
-    // items para no encadenar N round-trips en serie.
-    const rows = (biRows ?? []) as { id: string; recipe_id: string; free_description: string | null }[];
-    const trees = await Promise.all(rows.map(async (b) => ({
-      budgetItemId: b.id,
-      recipeId: b.recipe_id,
-      designation: b.free_description ?? 'Compuesto',
-      nodes: await buildRecipeTree(supabase, b.recipe_id),
+  if (seedKeys.size > 0) {
+    // Para los seeds sin snapshot (legacy null), traemos el recipe_id vivo del budget_item.
+    const biIdsNeedingLive = Array.from(
+      new Set(
+        Array.from(seedKeys)
+          .filter((k) => k.endsWith('::'))
+          .map((k) => k.slice(0, -2))
+          .filter(Boolean),
+      ),
+    );
+    const liveRecipeByBi = new Map<string, string>();
+    const freeDescByBi = new Map<string, string>();
+    if (biIdsNeedingLive.length > 0) {
+      const { data: biLive } = await supabase
+        .from('budget_items')
+        .select('id, recipe_id, free_description')
+        .in('id', biIdsNeedingLive)
+        .not('recipe_id', 'is', null);
+      for (const b of (biLive ?? []) as { id: string; recipe_id: string; free_description: string | null }[]) {
+        liveRecipeByBi.set(b.id, b.recipe_id);
+        if (b.free_description) freeDescByBi.set(b.id, b.free_description);
+      }
+    }
+    // Para los seeds con snapshot, igual necesitamos free_description del budget_item
+    // para la designación del header del árbol — una sola query batched.
+    const biIdsWithSnapshot = Array.from(
+      new Set(
+        Array.from(seedKeys)
+          .filter((k) => !k.endsWith('::'))
+          .map((k) => k.split('::')[0])
+          .filter((id) => id && !freeDescByBi.has(id)),
+      ),
+    );
+    if (biIdsWithSnapshot.length > 0) {
+      const { data: biDesig } = await supabase
+        .from('budget_items')
+        .select('id, free_description')
+        .in('id', biIdsWithSnapshot);
+      for (const b of (biDesig ?? []) as { id: string; free_description: string | null }[]) {
+        if (b.free_description) freeDescByBi.set(b.id, b.free_description);
+      }
+    }
+
+    // Resolver el recipeId efectivo de cada seed: snapshot si lo trae,
+    // sino el vivo (legacy). Dedup por (budgetItemId, recipeId).
+    type ResolvedSeed = { budgetItemId: string; recipeId: string };
+    const resolved = new Map<string, ResolvedSeed>();
+    for (const k of seedKeys) {
+      const [biId, snap] = k.split('::');
+      if (!biId) continue;
+      const recipeId = snap ? snap : liveRecipeByBi.get(biId);
+      if (!recipeId) continue; // budget_item sin recipe_id vivo (caso degenerado) — skip
+      resolved.set(`${biId}::${recipeId}`, { budgetItemId: biId, recipeId });
+    }
+
+    // Mig 046 — cada árbol es 1 round-trip (RPC); paralelizamos.
+    const trees = await Promise.all(Array.from(resolved.values()).map(async (s) => ({
+      budgetItemId: s.budgetItemId,
+      recipeId: s.recipeId,
+      designation: freeDescByBi.get(s.budgetItemId) ?? 'Compuesto',
+      nodes: await buildRecipeTree(supabase, s.recipeId),
     })));
     compositeTrees.push(...trees);
   }

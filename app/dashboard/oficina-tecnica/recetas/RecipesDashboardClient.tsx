@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import type { RecipeState } from '@/types';
+import { matchesQuery } from '@/lib/textSearch';
 
 // ── Props (shapes vienen de page.tsx) ──────────────────────────────────────
 
@@ -169,13 +170,20 @@ export default function RecipesDashboardClient({
     if (stateFilter !== 'todos') {
       arr = arr.filter((c) => c.state === stateFilter);
     }
-    const q = query.trim().toLowerCase();
+    const q = query.trim();
     if (q.length >= 1) {
-      arr = arr.filter((c) =>
-        c.designation.toLowerCase().includes(q) ||
-        (catName[c.category_id] ?? '').toLowerCase().includes(q) ||
-        (c.family_id && (famName[c.family_id] ?? '').toLowerCase().includes(q)),
-      );
+      // Buscador tokenizado canónico (lib/textSearch): mismo comportamiento que
+      // el cómputo de OT y el resto de buscadores — case/diacrítico/orden
+      // insensible. Haystack incluye designación + categoría + familia para
+      // que tokens partidos entre campos también matcheen.
+      arr = arr.filter((c) => {
+        const hay = [
+          c.designation,
+          catName[c.category_id] ?? '',
+          c.family_id ? (famName[c.family_id] ?? '') : '',
+        ].join(' ');
+        return matchesQuery(hay, q);
+      });
     }
     return arr;
   }, [enriched, stateFilter, query, catName, famName]);

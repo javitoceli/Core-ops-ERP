@@ -1281,6 +1281,10 @@ export async function createPriceReviewRequest(args: {
           current_source:           'sin_precio',
           ot_note:                  comp.otNote,
           status:                   'open',
+          // Mig 047 — congelar la receta pedida. Si OT cambia la receta del
+          // compuesto después de solicitar, el árbol del pedido en Compras
+          // sigue mostrando la receta original (no se mezclan estados).
+          recipe_id_snapshot:       comp.recipeId,
         }));
 
       if (rows.length === 0) { skipped += acc.size; continue; }
