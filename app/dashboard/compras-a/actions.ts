@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { REVISION_LOCKED_STATUSES } from '@/lib/constants';
+import { netPriceArs, perBasePriceArs } from '@/lib/money';
 
 const REVALIDATE = '/dashboard/compras-a';
 // Layout-level revalidate para invalidar cualquier ruta de OT.
@@ -118,37 +119,6 @@ async function pinPriceToBudgetItem(
   } catch {
     return false;
   }
-}
-
-/** Calcula precio neto en ARS desde una fila de supplier_prices.
- *  ABSOLUTO: no divide por pack_quantity. Es el precio del PACK completo. */
-function computeNetArs(
-  unitPrice: number,
-  discountPct: number,
-  currency: string,
-  usdRate: number | null,
-): number {
-  const net = unitPrice * (1 - (discountPct || 0) / 100);
-  if (currency === 'USD' && usdRate && usdRate > 0) return net * usdRate;
-  return net;
-}
-
-/**
- * V2 base — precio neto ARS dividido por pack_quantity (equivalente por
- * unidad base). Si packQuantity es null o <=0, devuelve el neto absoluto.
- * Este es el valor que va a budget_items.unit_price, porque la cantidad del
- * budget_item está expresada en unidades BASE (ej: metros), no en packs.
- */
-function computePerBaseArs(
-  unitPrice: number,
-  discountPct: number,
-  currency: string,
-  usdRate: number | null,
-  packQuantity: number | null,
-): number {
-  const absArs = computeNetArs(unitPrice, discountPct, currency, usdRate);
-  if (packQuantity && packQuantity > 0) return absArs / packQuantity;
-  return absArs;
 }
 
 /** Busca o crea la subcategoría interna de una categoría (igual que en catálogo). */
@@ -420,12 +390,14 @@ export async function addSupplierPrice(formData: FormData) {
     const effectiveCurrency = inserted.currency ?? currency;
     const effectiveUsdRate  = inserted.usd_rate != null ? Number(inserted.usd_rate) : usd_rate;
     const effectivePackQty  = inserted.pack_quantity != null ? Number(inserted.pack_quantity) : pack_quantity;
-    const netArsAbsolute = computeNetArs(
-      unit_price_raw, discount_pct, effectiveCurrency, effectiveUsdRate,
-    );
-    const perBaseArs = computePerBaseArs(
-      unit_price_raw, discount_pct, effectiveCurrency, effectiveUsdRate, effectivePackQty,
-    );
+    const netArsAbsolute = netPriceArs({
+      unitPrice: unit_price_raw, discountPct: discount_pct,
+      currency: effectiveCurrency, usdRate: effectiveUsdRate,
+    });
+    const perBaseArs = perBasePriceArs({
+      unitPrice: unit_price_raw, discountPct: discount_pct,
+      currency: effectiveCurrency, usdRate: effectiveUsdRate, packQuantity: effectivePackQty,
+    });
     // packUnitSymbol del nuevo precio (si tiene pack_unit_id).
     let packUnitSymbol: string | null = null;
     if (pack_unit_id) {
@@ -686,8 +658,8 @@ export async function updateSupplierPrice(priceId: string, formData: FormData) {
       .eq('supplier_price_id', priceId);
 
     if (pinned && pinned.length > 0) {
-      const netArsAbsolute = computeNetArs(unit_price_raw, discount_pct, currency, usd_rate);
-      const perBaseArs     = computePerBaseArs(unit_price_raw, discount_pct, currency, usd_rate, pack_quantity);
+      const netArsAbsolute = netPriceArs({ unitPrice: unit_price_raw, discountPct: discount_pct, currency, usdRate: usd_rate });
+      const perBaseArs     = perBasePriceArs({ unitPrice: unit_price_raw, discountPct: discount_pct, currency, usdRate: usd_rate, packQuantity: pack_quantity });
       let packUnitSymbol: string | null = null;
       if (pack_unit_id) {
         const { data: u } = await supabase
