@@ -1,0 +1,281 @@
+# MASTER PLAN — Core Ops ERP
+
+> **Documento vivo y normativo.** Define el criterio transversal que toda la
+> aplicación debe respetar, con independencia de que cada módulo (Catálogo,
+> Compras A, Oficina Técnica, Gerencia, Compras B y módulos futuros) tenga
+> funciones y herramientas propias. Su objetivo es garantizar coherencia de
+> criterio entre módulos: un mismo problema se resuelve con un mismo patrón en
+> toda la app, salvo excepción declarada.
+>
+> **Versión:** v1 · **Última edición:** 2026-05-28
+
+---
+
+## 1. Propósito y régimen de uso
+
+La aplicación creció por módulos. Sin un criterio común, cada módulo tiende a
+resolver internamente bien pero a divergir del resto (motores de búsqueda
+distintos para la misma necesidad, fórmulas duplicadas, etiquetas de estado
+paralelas, etc.). Este documento es la fuente de criterio que unifica el
+comportamiento transversal de la aplicación.
+
+**Régimen de lectura obligatoria.** Antes de modificar código, se debe leer este
+documento e identificar qué sección aplica al cambio. Si existe un patrón ya
+resuelto en la aplicación que cubre la necesidad, se reutiliza. Si el cambio
+solicitado no encaja en ninguna sección vigente, **no se improvisa criterio
+nuevo**: se plantea la duda y se acuerda el criterio antes de implementar.
+
+**Alcance.** Este documento fija criterio general, no detalles cosméticos
+puntuales. Las excepciones a una regla son legítimas y esperables; el único
+requisito es que se **declaren explícitamente** en el código y/o en este
+documento, en lugar de introducirse de forma implícita.
+
+**Evolución.** Es un documento vivo. Se incorpora una regla nueva cuando aparece
+un patrón destinado a repetirse en más de un punto de la aplicación (una nueva
+etiqueta de estado, un criterio nuevo de algún módulo). No se incorporan
+decisiones puntuales de un único uso.
+
+---
+
+## 2. Principios rectores
+
+**Identidad viva del ítem.** Un ítem posee una única identidad y un único estado
+vigente. Cualquier modificación de sus atributos (unidad, marca, denominación,
+etc.) es una modificación del ítem mismo y debe reflejarse en todos los puntos de
+la aplicación donde el ítem aparezca. No se duplica ni se generan copias
+desactualizadas que apunten a un estado previo. Este es el comportamiento que
+distingue a la aplicación de una planilla de cálculo: el dato tiene una sola
+fuente de verdad y se propaga, no se replica manualmente.
+
+**El snapshot es un estado congelado, no un ítem.** Un snapshot es una captura
+inmutable del ítem en un instante de su línea de tiempo. La línea de tiempo del
+ítem es viva; el snapshot es un punto fijo de esa línea. Es inmodificable por
+diseño y constituye la **única excepción legítima** a la identidad viva. Su uso
+canónico es la congelación de cotizaciones comprometidas con el cliente y de
+solicitudes en el estado en que fueron pedidas. Todo snapshot debe estar declarado
+como tal (ver sección 8).
+
+**Simplicidad sobre completitud.** Ante la disyuntiva, se prioriza la solución
+simple y efectivamente usable por sobre la solución completa que añade fricción.
+No se sobrediseña.
+
+**Eliminación de código muerto.** Lo que se descarta se elimina; no se conserva
+"por las dudas". Funcionalidad, campos o etiquetas que no cumplen ninguna función
+prevista y cuya ausencia no afecta procesos existentes deben removerse. Si en el
+futuro vuelve a requerirse, se reimplementa. El código residual sin uso es una
+fuente recurrente de defectos por referencias a estados obsoletos.
+
+**Calidad de implementación por defecto.** No basta con que una funcionalidad
+opere: debe estar correctamente resuelta en su capa de procesamiento. Las
+decisiones de implementación deben minimizar el trabajo innecesario del servidor
+(p. ej., una mutación puntual debe recalcular y recargar únicamente lo afectado,
+no la totalidad de un conjunto). Esta optimización es responsabilidad del
+implementador por defecto, sin necesidad de que sea solicitada explícitamente.
+
+---
+
+## 3. Identidad del ítem y trazabilidad
+
+**Unicidad.** El ítem se da de alta en una familia del catálogo y conserva su
+identidad a lo largo de todo el flujo operativo: cómputo en Oficina Técnica →
+análisis de revisión → solicitud de precio a Compras → retorno con precio →
+catálogo → cotización en Gerencia → Compras B → módulos futuros (stock, obra,
+entrega). En todo el recorrido es el mismo ítem y se presenta siempre completo y
+coherente: denominación, marca, unidad, precio y estado provienen de una fuente
+consistente.
+
+**Variantes.** Un ítem admite múltiples variantes internas (por proveedor, marca,
+formato de venta, precio, descuento) para evitar la proliferación de ítems
+equivalentes. Cada variante tiene identificador propio, pero el ítem es único.
+Seleccionar una variante distinta no equivale a cambiar de ítem: es elegir otra
+variante del mismo ítem. Las variantes no comparten estado entre sí ni se
+sobrescriben mutuamente.
+
+**Lectura desde la fuente viva.** Toda representación de un ítem, en cualquier
+módulo, debe derivar la totalidad de sus campos de una misma fuente viva
+(catálogo, receta seleccionada, variante seleccionada). Está prohibido renderizar
+una fila que combine campos provenientes de fuentes distintas (p. ej., marca de
+una fuente, precio de otra, estado de una tercera). La única fuente que congela
+información es un snapshot declarado (sección 8).
+
+**Prohibición de estados ambiguos.** Ningún campo puede quedar en condición
+intermedia entre "vivo" y "congelado". La regla técnica que lo gobierna está en la
+sección 8.
+
+---
+
+## 4. Búsqueda de texto
+
+**Motor único.** Todo buscador de texto de la aplicación utiliza el mismo motor de
+búsqueda canónico, con el siguiente comportamiento: insensible a mayúsculas,
+diacríticos y símbolos; tokeniza la consulta y admite coincidencia por términos
+parciales en cualquier orden. Aplica a cualquier buscador, con independencia de su
+tamaño o ubicación (catálogo, familias, compras, recetas, módulos futuros).
+
+**Excepción declarada.** Buscadores cuyo dominio exige coincidencia exacta —por
+ejemplo, búsqueda por código o identificador numérico— utilizan match estricto. En
+esos casos la desviación del motor canónico se declara explícitamente como
+intencional.
+
+---
+
+## 5. Catálogo canónico de etiquetas de estado
+
+Todas las etiquetas de estado de la aplicación se definen en este catálogo único.
+Cada etiqueta tiene un único significado. Cuando una funcionalidad requiere una
+etiqueta, la consume de esta lista. Si requiere una etiqueta inexistente, esta se
+incorpora primero al catálogo (con justificación de su recurrencia) y luego se
+utiliza. Está prohibido definir etiquetas de estado de forma local en un
+componente.
+
+| Etiqueta | Significado | Estado de implementación |
+|---|---|---|
+| **Actualizado** | Precio cargado o confirmado por Compras mediante consulta a un proveedor real. Vigente desde su carga y durante el período de vigencia definido. | Vigente |
+| **Proyectado** | Transcurrido el período de vigencia, el precio se recalcula automáticamente a partir de variables económicas (inflación, cotización del dólar, índice CAC) para mantenerse como referencia confiable. | Pendiente de implementar |
+| **Sugerido** | Precio estimado obtenido por scraping de fuentes públicas (marketplaces, sitios de proveedores). Uso exclusivo para estimaciones rápidas; no apto como base de compra. | Pendiente de implementar |
+| **Sin precio** | El ítem carece de dato de precio. | Vigente |
+| **Manual OT** | Precio ingresado manualmente por Oficina Técnica. Constituye una señal de revisión para Compras. | Vigente |
+| **Incompleto** | Ítem compuesto con componentes parcialmente valorizados (algunos con precio, otros sin precio). | A recuperar |
+
+**Naturaleza de "Actualizado".** Es un estado único, no dos. La carga del precio
+produce el estado "Actualizado", que se mantiene durante todo el período de
+vigencia (actualmente un mes); transcurrido ese período, transiciona a
+"Proyectado". No debe existir ni crearse una segunda etiqueta que represente
+"vigente" o "fresco" como estado separado. Si la capa de implementación necesita
+distinguir el instante de carga del transcurso de la vigencia, es una distinción
+interna no expuesta al usuario.
+
+**Etiqueta eliminada.** Se elimina la etiqueta combinada "Manual OT modificado
+oficial". Cuando Compras valida un precio Manual OT mediante consulta a proveedor
+real, el ítem transiciona a "Actualizado" sin conservar rastro de la combinación.
+
+**Convención visual.** Los estados que requieren atención (precio no confirmado o
+de confiabilidad reducida) se señalizan de forma sutil y consistente en toda la
+aplicación. La definición visual fina corresponde a la etapa de UX/UI; la regla
+normativa es: **un mismo estado se representa con la misma señal visual en toda la
+aplicación**.
+
+---
+
+## 6. Optimistic UI
+
+**Obligatorio y transversal.** Toda interacción de usuario que implique carga,
+edición, selección o manipulación de datos debe implementar Optimistic UI: la
+interfaz refleja el cambio de inmediato y el servidor confirma de forma
+asíncrona. Aplica a la totalidad de los módulos —Catálogo, Compras A, Oficina
+Técnica, Gerencia, Compras B— y a todos los módulos futuros (stock, logística,
+obra). No es una decisión por módulo: es un requisito transversal.
+
+**Criterio único de implementación.** El patrón de Optimistic UI debe ser
+homogéneo y de calidad equivalente en toda la aplicación. Dentro de un mismo flujo
+de trabajo no pueden coexistir interacciones con y sin Optimistic UI (p. ej., carga
+de precio optimista junto a una selección no optimista que interrumpe el flujo).
+La continuidad de la interacción es un requisito de usabilidad en flujos de trabajo
+intensivos.
+
+**Exclusión.** La navegación entre secciones (cambio de módulo o de vista, carga
+inicial de una pantalla) no requiere Optimistic UI; un tiempo de carga en la
+transición entre secciones es aceptable y esperable. El Optimistic UI aplica al
+trabajo dentro de una sección, no al desplazamiento entre secciones.
+
+**Capa de procesamiento.** El Optimistic UI requiere una implementación de servidor
+correctamente optimizada para sostenerlo. Reglas: el reflejo en interfaz debe ser
+exacto respecto de lo que el servidor efectivamente ejecuta (no se muestran datos
+no confirmados ni inventados); la base de datos es la única fuente de verdad; y el
+procesamiento del servidor debe acotarse a lo afectado por la mutación, de modo que
+el impacto sea de segundos. Una implementación no optimizada produce los síntomas
+conocidos: duplicación de registros, colisión de datos y reversión de cambios.
+
+---
+
+## 7. Lógica compartida (biblioteca central)
+
+**Fuente única por función.** Toda lógica utilizada en más de un punto de la
+aplicación reside en la biblioteca central de utilidades (`lib/`) y se importa
+desde allí. Está prohibido duplicar o reimplementar una misma función en módulos
+distintos.
+
+**Procedimiento.** Ante una necesidad, se verifica primero si la biblioteca ya
+provee una solución aplicable. Si existe y es adecuada, se reutiliza (parametrizando
+si una variante puntual lo requiere, en lugar de duplicar). Si no existe solución
+aplicable, se implementa y se incorpora a la biblioteca para su reutilización
+posterior.
+
+**Dominios prioritarios.** La regla aplica con especial rigor a: cálculo monetario
+(precio neto, descuentos, conversión de divisa), búsqueda de texto y normalización
+de denominación/identidad. Estas operaciones deben existir una única vez y ser
+consumidas por todos los módulos, de modo que no puedan producir resultados
+divergentes para una misma entrada. El cálculo monetario es crítico por su impacto
+económico.
+
+---
+
+## 8. Datos vivos, snapshots y caché
+
+Un dato presentado en interfaz debe corresponder a una de tres categorías
+explícitas. Ninguna fila puede contener datos de categoría ambigua.
+
+1. **Vivo (regla general).** El dato se lee directamente de su fuente de origen
+   (catálogo, receta, variante) en cada render. Si el origen cambia, la interfaz
+   refleja el cambio. Corresponde a la mayoría de los casos, por el principio de
+   identidad viva.
+
+2. **Snapshot (excepción intencional).** Captura inmutable que no se actualiza por
+   diseño. Debe nombrarse con el sufijo `_snapshot` o residir en una tabla
+   `*_snapshots`, de modo que su naturaleza congelada sea inequívoca. Uso
+   exclusivo: congelación intencional (cotizaciones comprometidas con el cliente,
+   solicitudes congeladas en su estado de pedido).
+
+3. **Caché (solo por rendimiento demostrado).** Copia que se mantiene actualizada
+   automáticamente mediante un mecanismo declarado. Se emplea únicamente cuando se
+   demuestra que la lectura desde la fuente viva es insuficiente en rendimiento
+   para un caso concreto. De existir, debe documentarse el proceso que la mantiene
+   sincronizada.
+
+**Regla.** Ningún campo puede ser una copia de datos que no sea ni snapshot
+declarado ni caché con mecanismo de sincronización documentado. La condición
+intermedia ("limbo") es la causa raíz de las incoherencias entre atributos de un
+mismo ítem. Los campos que actualmente replican información del catálogo a nivel de
+línea de presupuesto deben resolverse según el principio de identidad viva: leer
+desde el catálogo vivo y dejar de ser copia. El uso de caché se reserva a casos con
+problema de rendimiento medido.
+
+---
+
+## 9. Convenciones de código vigentes
+
+Convenciones ya consolidadas en la base de código, registradas como criterio
+establecido a mantener.
+
+- **Nomenclatura de columnas de base de datos:** `is_*` (booleanos), `*_id`
+  (claves foráneas), `*_at` (marcas temporales), `*_snapshot` (datos congelados),
+  `derived_from_*` (trazabilidad de variantes derivadas).
+- **Migraciones:** aditivas y reversibles, numeradas secuencialmente y con nombre
+  descriptivo, con documentación interna del problema que resuelven y de su
+  procedimiento de reversión. Sin operaciones bloqueantes.
+- **Componentes y acciones:** nomenclatura consistente por tipo; acciones de
+  servidor con patrón verbo + sustantivo; utilidades con nombre descriptivo.
+- **Estructura por módulo:** patrón uniforme (componente de servidor que obtiene
+  datos + componente cliente interactivo + acciones de servidor co-localizadas).
+  La lógica genuinamente compartida reside en las carpetas comunes.
+
+---
+
+## 10. Pruebas automatizadas (E2E)
+
+**Cadencia por tanda.** Las pruebas E2E se ejecutan al cierre de un bloque de
+trabajo (un módulo completo o un conjunto de funcionalidades acumuladas), no tras
+cada cambio individual. Se favorece su ejecución en ventanas de no trabajo para no
+interrumpir el avance. No se establece la regla de bloqueo de integración por
+ausencia de prueba; se establece que toda tanda cerrada quede cubierta.
+
+**Las pruebas validan la aplicación, no su propia fragilidad.** Una prueba que
+falla por no localizar un elemento de interfaz (por estar mal especificada) no
+constituye un defecto de la aplicación, sino una prueba frágil. Las pruebas deben
+ser robustas y orientarse al comportamiento real del usuario, de modo que un fallo
+señale un defecto efectivo del sistema.
+
+---
+
+*Documento vivo. Se actualiza ante la aparición de criterios nuevos de carácter
+recurrente.*

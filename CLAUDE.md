@@ -15,19 +15,23 @@ Core Ops ERP es una aplicación web modular para presupuestos de obras eléctric
 - SVG inline para iconos puntuales. No hay librería de iconos instalada.
 - No usar `window.prompt`, `window.confirm` ni `alert` nativos. Usar modales in-app siguiendo el patrón del proyecto.
 
-## 1. Planificar antes de ejecutar (para tareas no triviales)
+## 1. Lectura obligatoria del Master Plan
+
+Antes de modificar código, leer `docs/MASTER_PLAN.md` e identificar qué sección aplica al cambio solicitado. Si la aplicación ya resuelve ese patrón, reutilizar el patrón existente. Si el cambio no encaja en ninguna sección vigente, no improvisar criterio: plantear la duda y acordar el criterio antes de implementar. Las excepciones a una regla del Master Plan son válidas pero deben declararse explícitamente.
+
+## 2. Planificar antes de ejecutar (para tareas no triviales)
 
 Si la tarea tiene más de 3 pasos o implica decisiones arquitectónicas, describí brevemente el plan antes de tocar archivos. El usuario lo aprueba (o lo corrige), y recién ahí ejecutás. Para tareas triviales (un fix puntual, un cambio de texto), ejecutá directo.
 
 Si a mitad de la implementación aparece ambigüedad real, frená y preguntá. No improvises asumiendo lo que el usuario "habrá querido".
 
-## 2. Respetá los patrones existentes del proyecto
+## 3. Respetá los patrones existentes del proyecto
 
 Antes de implementar algo nuevo, mirá cómo se hizo algo equivalente en otra parte del proyecto. Si el resto de la app usa Optimistic UI, este feature también. Si el resto de la app usa un combobox jerárquico para elegir ítems, este feature también. Consistencia > criterio personal.
 
 Si encontrás dos patrones distintos para lo mismo, frená y preguntá cuál seguir.
 
-### 2.1 Optimistic UI obligatorio (inserts, updates y cálculos derivados)
+### 3.1 Optimistic UI obligatorio (inserts, updates y cálculos derivados)
 
 Toda mutación del usuario (insert, update, cálculo derivado) debe usar Optimistic UI: la UI refleja el cambio al instante en estado local y propaga al servidor en background. Nunca renderizar valores stale mientras se espera confirmación del server. Aplica a: subtotales, totales, contadores de tab, badges de estado, listas.
 
@@ -35,13 +39,13 @@ El server sigue siendo source of truth (para persistir y para resolver estados d
 
 **Regla dura (sin excepciones).** Optimistic UI obligatorio en TODA mutación de usuario: seleccionar marca/precio en un dropdown o radio, cargar/editar un precio, agregar/quitar un ítem, cambiar una cantidad, togglear un estado o filtro. Todo debe reflejarse en la UI de forma inmediata (latencia percibida cero), como si fuera local; el server impacta en background. NUNCA congelar, deshabilitar masivamente ni poner en gris la UI esperando al server (un `useTransition` que bloquea toda la fila/panel mientras corre la action es exactamente lo prohibido). Si el server falla, revertir el cambio optimista y avisar inline. Aplica a toda la app sin excepción — Oficina Técnica, Compras A/B, Gerencia y Catálogo por igual.
 
-## 3. Componentes base reutilizables
+## 4. Componentes base reutilizables
 
 Cuando construyas UI, usá componentes reutilizables (`<Button>`, `<Modal>`, `<Tooltip>`, `<Combobox>`, etc.) aunque tengan estilos provisorios. Evitá inline styles repetidos por toda la app. Cuando llegue la fase de diseño visual final, queremos cambiar el componente una vez y que afecte a toda la app, no recorrer pantalla por pantalla.
 
 Si no existe un componente base para lo que necesitás, creálo. Si existe, usalo aunque no esté perfecto.
 
-## 4. Validar antes de declarar tarea terminada
+## 5. Validar antes de declarar tarea terminada
 
 No reportes una tarea como terminada sin:
 
@@ -52,32 +56,32 @@ No reportes una tarea como terminada sin:
 
 Si algo no se puede verificar automáticamente, decilo explícito en el reporte en vez de afirmar que funciona.
 
-## 5. Soluciones elegantes, sin sobreingeniería
+## 6. Soluciones elegantes, sin sobreingeniería
 
 Cuando enfrentes un cambio, preguntate brevemente si hay una forma más limpia de resolverlo. Si la hay y no agrega complejidad estructural, elegila. Si suena bonita pero te obliga a reestructurar más de lo necesario, descartala.
 
 Una solución elegante usa los componentes y patrones existentes, no inventa nuevos. Cuando dudes entre dos caminos, mencioná los dos brevemente y procedé con el que tenga menos partes móviles, salvo que el usuario diga otra cosa.
 
-## 6. Mantener el alcance del pedido
+## 7. Mantener el alcance del pedido
 
 Si el pedido es Oficina Técnica, no modifiques Compras A, Compras B ni Gerencia salvo necesidad clara. Si tocás algo fuera del alcance, decilo en el reporte.
 
 No agregues features que no se pidieron. Si ves algo que claramente está mal en código adyacente, anotalo en el reporte para que el usuario decida, no lo arregles solo.
 
-## 7. Bucle de aprendizaje
+## 8. Bucle de aprendizaje
 
 Mantené un archivo `docs/lessons_claude_code.md`. Cada vez que el usuario corrija una decisión de implementación tuya (ej: "el buscador plano no sirve, usá jerárquico"), agregá una entrada al archivo con fecha, contexto y la lección aprendida.
 
 Al inicio de cada sesión nueva, leelo. No repitas errores ya documentados.
 
-## 8. Comunicación directa
+## 9. Comunicación directa
 
 - Sin halagos al usuario ("excelente pregunta", "perfecto", etc.). Directo al trabajo.
 - Sin preámbulos repitiendo lo que el usuario dijo.
 - Reportes técnicos pueden ser largos cuando el alcance lo requiere, pero sin relleno.
 - Si discrepás con algo, decilo en una oración y procedé con lo que pidió el usuario. Salvo riesgo real de seguridad o pérdida de datos, ahí sí parar.
 
-## 9. Eficiencia operativa
+## 10. Eficiencia operativa
 
 - No releer archivos ya leídos en la misma sesión.
 - Paralelizar tool calls cuando son independientes (leer 3 archivos en un mensaje, no en 3).
@@ -85,23 +89,23 @@ Al inicio de cada sesión nueva, leelo. No repitas errores ya documentados.
 - Si ya editaste un archivo, no copies su contenido completo en la respuesta. El usuario ve el diff.
 - Para buscar algo específico, usá Grep/Read directo. No invoques Agent salvo búsquedas amplias o tareas complejas.
 
-## 10. Trabajo sensible
+## 11. Trabajo sensible
 
 No tocar sin pedido explícito: schema de DB, migraciones aplicadas, RLS policies, snapshots comerciales, lógica de precios o de dinero, transiciones de estado de revisión.
 
 Si una corrección requiere tocar algo de esta lista, frená y avisá antes.
 
-## 11. Causa raíz vs parche pragmático
+## 12. Causa raíz vs parche pragmático
 
 En esta fase del proyecto (construcción de features iniciales, módulos sin terminar), los parches pragmáticos son válidos cuando la causa raíz toca módulos que todavía no están construidos. No abras refactors profundos sin pedido explícito.
 
 Cuando el proyecto entre en beta y los módulos principales estén funcionando, cambia el criterio: ahí sí causa raíz.
 
-## 12. Limitación conocida de PostgREST
+## 13. Limitación conocida de PostgREST
 
 PostgREST en Supabase tiene un cap server-side de 1000 filas por query que ignora `.range()` con límites mayores. Para queries de listado que pueden exceder 1000 filas, usar el helper `fetchAllRows` de `lib/supabaseHelpers.ts` (paginación real con múltiples queries de 1000). Excepciones: `.single()`, `.maybeSingle()` o filtros que acoten naturalmente a <1000 filas.
 
-## 13. Atribución en commits
+## 14. Atribución en commits
 
 Los mensajes de commit deben describir solo el cambio técnico, sin atribución a Claude, Anthropic o cualquier herramienta de IA.
 
@@ -120,7 +124,7 @@ Descripción opcional del cambio si aplica.
 
 Sin firmas, sin footer de atribución, sin nada más. La aplicación es propiedad del usuario y los commits reflejan solo su autoría.
 
-## 14. Cierre de tarea: resumen breve, no reporte
+## 15. Cierre de tarea: resumen breve, no reporte
 
 Al terminar cualquier tarea, no escribir un reporte técnico extenso. Cerrar con un resumen de un párrafo breve, en tono natural, que el usuario pueda copiar a otro chat sin filtrar.
 
@@ -128,7 +132,7 @@ Formato: [qué se hizo en términos de producto], [archivos o áreas clave], [es
 
 La investigación y el detalle técnico van en commits y docs, no en el chat con el usuario.
 
-## 15. E2E corre contra build precompilado
+## 16. E2E corre contra build precompilado
 
 La suite E2E (`npm run test:e2e`) DEBE correrse contra `npm run build && npm run start`, no contra `npm run dev`. El dev mode introduce flakiness por JIT compilation e hidratación (race conditions en clicks de UI). La config de Playwright (`playwright.config.ts`) ya levanta el server de producción automáticamente vía `webServer`.
 
