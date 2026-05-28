@@ -5,6 +5,7 @@ import { createServerSupabaseClient } from '@/lib/supabase/server';
 import type { CostType } from '@/types';
 import { COST_TYPES, REVISION_LOCKED_STATUSES } from '@/lib/constants';
 import { perfStart } from '@/lib/perf';
+import { normalizeIdentity } from '@/lib/textSearch';
 
 // ── Helpers privados para promoción a Varios family ──────────────────────────
 
@@ -26,9 +27,7 @@ function normalizeDesignation(s: string): string {
  * (typo, espacio extra, mayúscula) disparen la derivación de un oficial.
  */
 function normEq(a: string | null | undefined, b: string | null | undefined): boolean {
-  const na = (a ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
-  const nb = (b ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
-  return na === nb;
+  return normalizeIdentity(a) === normalizeIdentity(b);
 }
 
 // ── syncManualOtPrice ─────────────────────────────────────────────────────

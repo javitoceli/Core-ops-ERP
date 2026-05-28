@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { REVISION_LOCKED_STATUSES } from '@/lib/constants';
 import { netPriceArs, perBasePriceArs } from '@/lib/money';
+import { normalizeIdentity } from '@/lib/textSearch';
 
 const REVALIDATE = '/dashboard/compras-a';
 // Layout-level revalidate para invalidar cualquier ruta de OT.
@@ -464,10 +465,8 @@ export async function addSupplierPrice(formData: FormData) {
             // 1.b.3 — Hermanos: misma revisión + designación normalizada igual
             // + marca actual = brand_snapshot original. Reusa la cadena
             // budget_item → typology → level → revision (igual que pin*).
-            const norm = (s: string | null | undefined) =>
-              (s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
-            const designationNorm = norm(reqItem.designation_snapshot as string | null);
-            const brandOrigNorm = norm(reqItem.brand_snapshot as string | null);
+            const designationNorm = normalizeIdentity(reqItem.designation_snapshot as string | null);
+            const brandOrigNorm = normalizeIdentity(reqItem.brand_snapshot as string | null);
             if (designationNorm && brandOrigNorm) {
               const { data: bi } = await supabase
                 .from('budget_items')
@@ -508,8 +507,8 @@ export async function addSupplierPrice(formData: FormData) {
                         .eq('organization_id', orgId);
                       const siblings = (candidates ?? []).filter((c) =>
                         c.id !== reqItem.budget_item_id &&
-                        norm(c.free_description as string | null) === designationNorm &&
-                        norm(c.brand as string | null) === brandOrigNorm,
+                        normalizeIdentity(c.free_description as string | null) === designationNorm &&
+                        normalizeIdentity(c.brand as string | null) === brandOrigNorm,
                       );
                       for (const s of siblings) {
                         await pinPriceToBudgetItem(supabase, orgId, s.id as string, {

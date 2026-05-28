@@ -22,7 +22,7 @@ import {
 // Fase 2.F (B6) — renombrar / marcar default reusan las acciones de OT (org-scoped,
 // sin candado de contexto); Compras las llama desde la cascada del catálogo.
 import { renameRecipe, setDefaultRecipe } from '@/app/dashboard/oficina-tecnica/recetas/actions';
-import { matchesQuery, normalizeForSearch } from '@/lib/textSearch';
+import { matchesQuery, normalizeForSearch, normalizeIdentity } from '@/lib/textSearch';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type Cat      = { id: string; name: string; active: boolean };
@@ -3490,9 +3490,6 @@ function RequestDetail({
   for (const p of allPrices) priceMap[p.id] = p;
   const unitSymById: Record<string, string> = {};
   for (const u of units) unitSymById[u.id] = u.symbol;
-  const norm = (s: string | null | undefined) =>
-    (s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
-
   function computeArs(p: Price | undefined): number | null {
     if (!p || p.net_price == null) return null;
     if (p.currency === 'USD' && p.usd_rate) return Number(p.net_price) * Number(p.usd_rate);
@@ -3513,10 +3510,10 @@ function RequestDetail({
   function consolidateKey(it: RequestItemRow): string {
     const eff = it.catalog_item_id ?? it.derived_from_catalog_item_id ?? null;
     return [
-      eff ?? `libre:${norm(it.designation_snapshot)}`,
-      norm(it.designation_snapshot),
-      norm(it.unit_symbol_snapshot),
-      norm(it.brand_snapshot),
+      eff ?? `libre:${normalizeIdentity(it.designation_snapshot)}`,
+      normalizeIdentity(it.designation_snapshot),
+      normalizeIdentity(it.unit_symbol_snapshot),
+      normalizeIdentity(it.brand_snapshot),
       it.current_source ?? 'sin_precio',
     ].join('|');
   }
@@ -3574,9 +3571,9 @@ function RequestDetail({
     }
 
     return {
-      designation: !!origItem && norm(rep.designation_snapshot) !== norm(origItem.designation),
-      unit:        !!origUnitSym && norm(rep.unit_symbol_snapshot) !== norm(origUnitSym),
-      brand:       origBrand !== null && norm(rep.brand_snapshot) !== norm(origBrand),
+      designation: !!origItem && normalizeIdentity(rep.designation_snapshot) !== normalizeIdentity(origItem.designation),
+      unit:        !!origUnitSym && normalizeIdentity(rep.unit_symbol_snapshot) !== normalizeIdentity(origUnitSym),
+      brand:       origBrand !== null && normalizeIdentity(rep.brand_snapshot) !== normalizeIdentity(origBrand),
       price:       origPerBaseArs !== null && rep.current_price_ars != null
                     && Math.abs(Number(rep.current_price_ars) - origPerBaseArs) > 0.01,
     };
@@ -3593,11 +3590,11 @@ function RequestDetail({
     const baseUnitSymbol = baseUnitId ? (unitSymById[baseUnitId] ?? null) : null;
     // Si snapshot.unit_symbol no es la unidad base, lo tratamos como formato
     // de venta pedido por OT → preseleccionar pack_unit_id matcheando.
-    const snap = norm(rep.unit_symbol_snapshot);
-    if (!snap || snap === norm(baseUnitSymbol)) {
+    const snap = normalizeIdentity(rep.unit_symbol_snapshot);
+    if (!snap || snap === normalizeIdentity(baseUnitSymbol)) {
       return { baseUnitSymbol, defaultPackUnitId: null };
     }
-    const found = units.find((u) => norm(u.symbol) === snap);
+    const found = units.find((u) => normalizeIdentity(u.symbol) === snap);
     return { baseUnitSymbol, defaultPackUnitId: found?.id ?? null };
   }
 
