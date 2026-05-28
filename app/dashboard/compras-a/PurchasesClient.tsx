@@ -22,6 +22,7 @@ import {
 // Fase 2.F (B6) — renombrar / marcar default reusan las acciones de OT (org-scoped,
 // sin candado de contexto); Compras las llama desde la cascada del catálogo.
 import { renameRecipe, setDefaultRecipe } from '@/app/dashboard/oficina-tecnica/recetas/actions';
+import { matchesQuery, normalizeForSearch } from '@/lib/textSearch';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type Cat      = { id: string; name: string; active: boolean };
@@ -127,27 +128,6 @@ const MAT_STYLE: Record<string, string> = {
 };
 function fmtArsInt(n: number): string {
   return '$ ' + Math.round(n).toLocaleString('es-AR');
-}
-
-// ── Fase 2.H (B11) — búsqueda por tokens estilo Ctrl+F ────────────────────────
-// Normaliza a minúsculas y convierte cualquier signo de puntuación en espacio,
-// para que "cable cu" encuentre "Cable SUBT. CU — 16 mm²" sin importar orden
-// parcial, mayúsculas ni puntuación. Cada palabra del query debe matchear como
-// substring del haystack normalizado.
-function normSearch(s: string): string {
-  return (s ?? '')
-    .toLowerCase()
-    .replace(/[^0-9a-záéíóúñü]+/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-function searchTokens(q: string): string[] {
-  return normSearch(q).split(' ').filter(Boolean);
-}
-function matchesAllTokens(haystack: string, tokens: string[]): boolean {
-  if (tokens.length === 0) return false;
-  const h = normSearch(haystack);
-  return tokens.every((t) => h.includes(t));
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -433,14 +413,13 @@ export default function PurchasesClient({
   const q = searchQuery.trim().toLowerCase();
   // Fase 2.H (B11) — límite de display 250 → 5000 (NO es rate limit de seguridad;
   // pendiente futuro: rate limits reales req/min por usuario) + búsqueda por
-  // tokens (cada palabra del query matchea como substring en designación/familia/
-  // categoría, insensible a mayúsculas y puntuación).
+  // tokens tolerante (motor único lib/textSearch: NFD + prefijos) sobre
+  // designación / familia / categoría.
   const SEARCH_LIMIT = 5000;
-  const qTokens = searchTokens(searchQuery);
-  const searchResults = searchQuery.trim().length >= 2 && qTokens.length > 0
+  const searchResults = searchQuery.trim().length >= 2 && normalizeForSearch(searchQuery).length > 0
     ? items.filter((i) => {
         const hay = `${i.designation} ${i.family_id ? (famMap[i.family_id]?.name ?? '') : ''} ${catMap[i.category_id] ?? ''}`;
-        return matchesAllTokens(hay, qTokens);
+        return matchesQuery(hay, searchQuery);
       }).slice(0, SEARCH_LIMIT)
     : [];
 
@@ -1890,14 +1869,12 @@ function CompositesFilterSection({
     return <div className="p-8 text-center"><p className="text-sm text-gray-400 italic">Sin compuestos en el catálogo.</p></div>;
   }
   // Fase 2.H (B11B) — filtro por tokens (designación / familia / categoría).
-  const qTokens = searchTokens(q);
-  const composites = qTokens.length > 0
-    ? allComposites.filter((i) =>
-        matchesAllTokens(
-          `${i.designation} ${i.family_id ? (famMap[i.family_id]?.name ?? '') : ''} ${catMap[i.category_id] ?? ''}`,
-          qTokens,
-        ))
-    : allComposites;
+  // Motor único lib/textSearch (matchesQuery): query vacío → matchea todo.
+  const composites = allComposites.filter((i) =>
+    matchesQuery(
+      `${i.designation} ${i.family_id ? (famMap[i.family_id]?.name ?? '') : ''} ${catMap[i.category_id] ?? ''}`,
+      q,
+    ));
   if (composites.length === 0) {
     return (
       <div className="p-8 text-center">
@@ -1926,7 +1903,7 @@ function CompositesFilterSection({
     <div className="p-4 space-y-5">
       <p className="text-[10px] text-gray-400">
         {composites.length} compuesto{composites.length !== 1 ? 's' : ''}
-        {qTokens.length > 0 ? ` para «${q.trim()}»` : ''} · estructura definida por Oficina Técnica · cargás precios de los componentes
+        {normalizeForSearch(q).length > 0 ? ` para «${q.trim()}»` : ''} · estructura definida por Oficina Técnica · cargás precios de los componentes
       </p>
       {catGroups.map((cg) => {
         const fams = Array.from(cg.fams.values()).sort((a, b) => a.famName.localeCompare(b.famName));
