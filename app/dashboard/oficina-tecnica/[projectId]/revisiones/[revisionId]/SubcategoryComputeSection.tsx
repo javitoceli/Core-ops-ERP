@@ -1489,10 +1489,19 @@ export default function SubcategoryComputeSection({
                     const snapshotAt = item.recipe_id
                       ? catalogData?.snapshotMetaByRecipe?.[item.recipe_id]?.snapshotted_at ?? null
                       : null;
+                    // §8 (campos vivos) — family_code en vivo para ítems vinculados
+                    // al catálogo: catalog_item_id → family_id → families.name. La
+                    // copia en budget_items.family_code queda solo como fallback para
+                    // ítems libres (sin catalog_item_id). Coherente con
+                    // buildAnalysisRows / panel de Análisis.
+                    const liveFamilyName = catalogItemForRow?.family_id
+                      ? (catalogData?.families.find((f) => f.id === catalogItemForRow.family_id)?.name ?? null)
+                      : null;
+                    const displayFamilyCode = liveFamilyName ?? item.family_code;
                     return (
                       <tr key={item.id} className={rowCls}>
                         <td className="px-3 py-2 text-gray-700 whitespace-nowrap">
-                          {item.family_code || '—'}
+                          {displayFamilyCode || '—'}
                         </td>
                         <td className="px-3 py-2 text-gray-900">
                           {isComposite ? (

@@ -15,6 +15,7 @@ import { Fragment, useMemo, useState, useTransition } from 'react';
 import {
   buildAnalysisRows, summarizeAnalysis,
   MATURITY_LABEL, MATURITY_TONE,
+  TONE_DOT_CLASS, TONE_TEXT_CLASS, TONE_BADGE_CLASS,
   type PriceMaturity, type AnalysisCatalogLookup,
   type TypologyMultiplierMap, type AnalysisItem,
 } from '@/lib/priceMaturity';
@@ -119,18 +120,7 @@ type Props = {
 
 // ── UI helpers ─────────────────────────────────────────────────────────────────
 
-const TONE_BG: Record<string, string> = {
-  good: 'bg-emerald-500', warn: 'bg-amber-500', bad: 'bg-red-500', info: 'bg-sky-500',
-};
-const TONE_TEXT: Record<string, string> = {
-  good: 'text-emerald-700', warn: 'text-amber-700', bad: 'text-red-700', info: 'text-sky-700',
-};
-const TONE_BADGE: Record<string, string> = {
-  good: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  warn: 'bg-amber-50  text-amber-700  border-amber-200',
-  bad:  'bg-red-50    text-red-700    border-red-200',
-  info: 'bg-sky-50    text-sky-700    border-sky-200',
-};
+// Tono → clases: fuente única en lib/priceMaturity (TONE_DOT/TEXT/BADGE_CLASS).
 
 const DUP_BADGE: Record<DupState, { label: string; cls: string }> = {
   open:      { label: 'Abierta',      cls: 'bg-amber-50  text-amber-700  border-amber-200' },
@@ -663,7 +653,7 @@ export default function RevisionAnalysisPanel({
           <td className="px-3 py-1.5 text-gray-500 whitespace-nowrap">{g.brand || '—'}</td>
           <td className="px-3 py-1.5">
             <div className="flex items-center gap-1 flex-wrap">
-              <span className={`text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE[tone]}`}>
+              <span className={`text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[tone]}`}>
                 {MATURITY_LABEL[g.source]}
               </span>
               {dup && (
@@ -751,8 +741,8 @@ export default function RevisionAnalysisPanel({
                     const tone = MATURITY_TONE[b];
                     return (
                       <div key={b} className="flex items-center gap-2">
-                        <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${TONE_BG[tone]}`} />
-                        <span className={`flex-1 ${TONE_TEXT[tone]}`}>{MATURITY_LABEL[b]}</span>
+                        <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${TONE_DOT_CLASS[tone]}`} />
+                        <span className={`flex-1 ${TONE_TEXT_CLASS[tone]}`}>{MATURITY_LABEL[b]}</span>
                         <span className="font-mono text-gray-800 tabular-nums">
                           {bucket.count} ítem{bucket.count !== 1 ? 's' : ''}
                         </span>
@@ -782,7 +772,7 @@ export default function RevisionAnalysisPanel({
                         <div
                           key={b}
                           title={`${MATURITY_LABEL[b]}: ${fmtCurrency(w)}`}
-                          className={`h-full ${TONE_BG[MATURITY_TONE[b]]}`}
+                          className={`h-full ${TONE_DOT_CLASS[MATURITY_TONE[b]]}`}
                           style={{ width: `${(w / knownBreakdown.totalWeight) * 100}%` }}
                         />
                       );
@@ -795,8 +785,8 @@ export default function RevisionAnalysisPanel({
                       const tone = MATURITY_TONE[b];
                       return (
                         <div key={b} className="flex items-center gap-2">
-                          <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${TONE_BG[tone]}`} />
-                          <span className={`flex-1 ${TONE_TEXT[tone]}`}>{MATURITY_LABEL[b]}</span>
+                          <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${TONE_DOT_CLASS[tone]}`} />
+                          <span className={`flex-1 ${TONE_TEXT_CLASS[tone]}`}>{MATURITY_LABEL[b]}</span>
                           <span className="font-mono text-gray-800 tabular-nums">{fmtCurrency(bucket.weight)}</span>
                           <span className="text-gray-400 w-8 text-right tabular-nums">
                             {pct(bucket.weight, knownBreakdown.totalWeight)}
@@ -875,7 +865,7 @@ export default function RevisionAnalysisPanel({
                     onClick={() => setFilterSrc((c) => c === b ? 'all' : b)}
                     className={`text-[10px] border rounded px-2 py-0.5 transition-colors ${
                       active
-                        ? TONE_BADGE[tone] + ' ring-1 ring-offset-1 ring-gray-300'
+                        ? TONE_BADGE_CLASS[tone] + ' ring-1 ring-offset-1 ring-gray-300'
                         : 'border-gray-200 text-gray-600 hover:bg-gray-50'
                     }`}
                   >
