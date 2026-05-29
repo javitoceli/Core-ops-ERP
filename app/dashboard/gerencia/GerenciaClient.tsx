@@ -1,9 +1,10 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import ProjectDashboard from './ProjectDashboard';
 import ComprasBApprovalDashboard from './ComprasBApprovalDashboard';
+import { getCaseData } from '@/app/dashboard/compras-b/actions';
 import type {
   ProjectRow, RevisionRow, LevelRow, TypologyRow,
   ItemRow, SectionRow, CategoryRow,
@@ -56,13 +57,40 @@ export default function GerenciaClient(props: {
 }) {
   const {
     projects, revisions, levels, typologies, items, sections, categories,
-    purchaseCases, quoteOptions, selections, approved, usdRateInfo,
+    usdRateInfo,
   } = props;
 
   const [area, setArea]               = useState<AreaId>('inicio');
   const [projectId, setProjectId]     = useState<string | null>(null);
   const [revisionId, setRevisionId]   = useState<string | null>(null);
   const [focus, setFocus]             = useState(false);
+
+  // Tanda C — Optimistic UI: las colecciones que mutan desde la aprobación de
+  // estrategia viven en estado local (espejo de props). Las acciones de Gerencia
+  // reflejan al instante y reconcilian con getCaseData (reload acotado del caso),
+  // sin revalidatePath global. Resync con props al navegar/revalidar.
+  const [purchaseCases, setPurchaseCases] = useState(props.purchaseCases);
+  const [quoteOptions, setQuoteOptions]   = useState(props.quoteOptions);
+  const [selections, setSelections]       = useState(props.selections);
+  const [approved, setApproved]           = useState(props.approved);
+  useEffect(() => { setPurchaseCases(props.purchaseCases); }, [props.purchaseCases]);
+  useEffect(() => { setQuoteOptions(props.quoteOptions); }, [props.quoteOptions]);
+  useEffect(() => { setSelections(props.selections); }, [props.selections]);
+  useEffect(() => { setApproved(props.approved); }, [props.approved]);
+
+  const patchCase = useCallback((caseId: string, patch: Partial<PurchaseCaseRow>) => {
+    setPurchaseCases((prev) => prev.map((c) => (c.id === caseId ? { ...c, ...patch } : c)));
+  }, []);
+
+  const reloadCase = useCallback(async (caseId: string) => {
+    const r = await getCaseData(caseId);
+    if ('error' in r) return;
+    const d = r.data;
+    if (d.case) setPurchaseCases((prev) => prev.map((c) => (c.id === caseId ? d.case! : c)));
+    setQuoteOptions((prev) => [...prev.filter((o) => o.case_id !== caseId), ...d.options]);
+    setSelections((prev) => [...prev.filter((s) => s.case_id !== caseId), ...d.selections]);
+    setApproved((prev) => [...prev.filter((a) => a.case_id !== caseId), ...d.approved]);
+  }, []);
 
   // ── Última revisión por proyecto ──────────────────────────────────────────
   const latestRevByProject = useMemo(() => {
@@ -192,6 +220,8 @@ export default function GerenciaClient(props: {
               selections={selections.filter((s) => s.case_id === selectedCase.id)}
               approved={approved.filter((a) => a.case_id === selectedCase.id)}
               usdRateInfo={usdRateInfo}
+              onPatchCase={patchCase}
+              onReloadCase={reloadCase}
             />
           ) : (
             <ProjectDashboard
@@ -354,6 +384,8 @@ export default function GerenciaClient(props: {
                   selections={selections.filter((s) => s.case_id === selectedCase.id)}
                   approved={approved.filter((a) => a.case_id === selectedCase.id)}
                   usdRateInfo={usdRateInfo}
+                  onPatchCase={patchCase}
+                  onReloadCase={reloadCase}
                 />
               ) : (
                 <ProjectDashboard
