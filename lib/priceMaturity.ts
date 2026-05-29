@@ -42,13 +42,57 @@ export const MATURITY_LABEL: Record<PriceMaturity, string> = {
   sin_precio: 'Sin precio',
 };
 
+/** Semántica de tono visual única para toda la app. */
+export type MaturityTone = 'good' | 'warn' | 'bad' | 'info';
+
 /** Color/estado visual sugerido para UI (verde/amarillo/rojo según riesgo). */
-export const MATURITY_TONE: Record<PriceMaturity, 'good' | 'warn' | 'bad' | 'info'> = {
+export const MATURITY_TONE: Record<PriceMaturity, MaturityTone> = {
   oficial:    'good',
   proyectado: 'info',
   manual_ot:  'warn',
   sugerido:   'warn',
   sin_precio: 'bad',
+};
+
+/** Etiqueta de un compuesto parcialmente valorizado (≥1 componente sin precio).
+ *  No es un bucket de madurez propio: es la cara visible de `sin_precio` cuando
+ *  el ítem es COMPUESTO (existe, pero le falta cotizar algo). Convención de
+ *  Compras A (B9); el panel de OT muestra "Sin precio" como cualquier otro. */
+export const INCOMPLETE_LABEL = 'Incompleto';
+/** Tono de "Incompleto": warn (ámbar) — necesita atención, no es un error rojo
+ *  ni un estado neutro. Unifica el doble criterio previo de Compras A (gris en
+ *  el badge del compuesto vs ámbar en el árbol de la cascada). */
+export const INCOMPLETE_TONE: MaturityTone = 'warn';
+
+/** Etiqueta visible de un ítem según su madurez. Para compuestos, `sin_precio`
+ *  se muestra como "Incompleto" (ver INCOMPLETE_LABEL). */
+export function maturityLabel(m: PriceMaturity, opts?: { isComposite?: boolean }): string {
+  if (m === 'sin_precio' && opts?.isComposite) return INCOMPLETE_LABEL;
+  return MATURITY_LABEL[m];
+}
+/** Tono visible de un ítem según su madurez (misma convención de compuestos). */
+export function maturityTone(m: PriceMaturity, opts?: { isComposite?: boolean }): MaturityTone {
+  if (m === 'sin_precio' && opts?.isComposite) return INCOMPLETE_TONE;
+  return MATURITY_TONE[m];
+}
+
+// ── Tono → clases Tailwind (capa visual única) ────────────────────────────────
+// Antes duplicado en RevisionAnalysisPanel (TONE_BG/TONE_TEXT/TONE_BADGE) y en
+// Compras A (MAT_STYLE/STATUS_STYLE/NODE_STATE_STYLE). Fuente única acá.
+/** Relleno sólido (dot indicador, barra de proporción). */
+export const TONE_DOT_CLASS: Record<MaturityTone, string> = {
+  good: 'bg-emerald-500', warn: 'bg-amber-500', bad: 'bg-red-500', info: 'bg-sky-500',
+};
+/** Texto coloreado (sin fondo). */
+export const TONE_TEXT_CLASS: Record<MaturityTone, string> = {
+  good: 'text-emerald-700', warn: 'text-amber-700', bad: 'text-red-700', info: 'text-sky-700',
+};
+/** Badge: texto + fondo claro + borde. */
+export const TONE_BADGE_CLASS: Record<MaturityTone, string> = {
+  good: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  warn: 'bg-amber-50 text-amber-700 border-amber-200',
+  bad:  'bg-red-50 text-red-700 border-red-200',
+  info: 'bg-sky-50 text-sky-700 border-sky-200',
 };
 
 // ── Tipos de input flexibles ────────────────────────────────────────────────

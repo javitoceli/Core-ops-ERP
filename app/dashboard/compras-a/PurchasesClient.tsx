@@ -22,6 +22,12 @@ import {
 // Fase 2.F (B6) — renombrar / marcar default reusan las acciones de OT (org-scoped,
 // sin candado de contexto); Compras las llama desde la cascada del catálogo.
 import { renameRecipe, setDefaultRecipe } from '@/app/dashboard/oficina-tecnica/recetas/actions';
+// Tanda B (Sección 5) — catálogo canónico de etiquetas/tonos de madurez de precio.
+// Compras A ya no define sus propias tablas de label/estilo: las deriva de acá.
+import {
+  MATURITY_TONE, TONE_BADGE_CLASS, maturityLabel, maturityTone,
+  type PriceMaturity,
+} from '@/lib/priceMaturity';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type Cat      = { id: string; name: string; active: boolean };
@@ -98,33 +104,41 @@ const COST_LABEL: Record<CostType, string> = {
   material: 'Material', labor: 'Mano de Obra', service: 'Servicio',
   equipment: 'Equipo', subcontract: 'Subcontrato',
 };
-const STATUS_LABEL: Record<PriceStatus, string> = {
-  sin_precio: 'Sin precio', actualizado: 'Actualizado',
-  // B5 (2.E): la etiqueta visible de 'vencido' pasa a "Proyectado" (solo UI;
-  // la lógica de cómo/cuándo se calcula el estado no cambia).
-  a_revisar: 'A revisar', vencido: 'Proyectado',
+// Tanda B (Sección 5) — el estado de frescura del precio simple (calcStatus) se
+// proyecta sobre el catálogo canónico de madurez. La banda intermedia "A revisar"
+// (30-60d) se colapsa a "Proyectado": >30d ya no es "Actualizado" (decisión Q1).
+// La lógica interna de calcStatus no cambia; sólo el mapeo a la etiqueta visible.
+const STATUS_TO_MATURITY: Record<PriceStatus, PriceMaturity> = {
+  sin_precio:  'sin_precio',
+  actualizado: 'oficial',
+  a_revisar:   'proyectado',
+  vencido:     'proyectado',
 };
-const STATUS_STYLE: Record<PriceStatus, string> = {
-  sin_precio:  'text-gray-500 bg-gray-100 border-gray-200',
-  actualizado: 'text-emerald-700 bg-emerald-50 border-emerald-200',
-  a_revisar:   'text-amber-700 bg-amber-50 border-amber-200',
-  vencido:     'text-red-700 bg-red-50 border-red-200',
+
+// ── Estados de WORKFLOW de una solicitud (eje aparte de la madurez) ───────────
+// OJO: esto NO es una etiqueta de madurez del ítem. Describe la relación OT↔
+// Compras sobre un pedido (pendiente / resuelto / etc.). El ítem lleva su
+// etiqueta de madurez del catálogo canónico (Actualizado/Proyectado/…); cuando
+// la solicitud se resuelve, el precio queda "Actualizado" — no se le encima un
+// "Pendiente/Resuelto". A futuro esto va a un dashboard de solicitudes, no como
+// badge sobre el ítem. Por eso vive en sus propias constantes, separado de
+// lib/priceMaturity (que es el catálogo de madurez, no de workflow).
+type LeafRequestState = 'already_official' | 'resolved' | 'superseded' | 'pending' | 'none';
+const REQUEST_STATUS_LABEL: Record<LeafRequestState, string> = {
+  already_official: 'Ya oficial',
+  resolved:         'Resuelto',
+  superseded:       'versión anterior',
+  pending:          'Pendiente',
+  none:             '—',
 };
-// Fase 2.E (B7) — madurez de un compuesto (derivada de su receta default).
-// Fase 2.F (B4) — 'oficial' se muestra "Actualizado" (capa visual unificada).
-// Fase 2.H (B9) — un compuesto con ≥1 componente sin precio se rotula
-// "Incompleto" (no "Sin precio"): el compuesto existe pero le falta cotizar algo.
-const MAT_LABEL: Record<string, string> = {
-  oficial: 'Actualizado', manual_ot: 'Manual OT', proyectado: 'Proyectado',
-  sugerido: 'Sugerido', sin_precio: 'Incompleto',
+const REQUEST_STATUS_STYLE: Record<LeafRequestState, string> = {
+  already_official: 'border border-emerald-200 bg-emerald-50 text-emerald-700 rounded px-1.5 py-0.5 font-medium',
+  resolved:         'border border-emerald-200 bg-emerald-50 text-emerald-700 rounded px-1.5 py-0.5 font-medium',
+  superseded:       'text-gray-400 line-through',
+  pending:          'border border-amber-300 bg-amber-50 text-amber-700 rounded px-1.5 py-0.5 font-medium',
+  none:             'text-gray-400',
 };
-const MAT_STYLE: Record<string, string> = {
-  oficial:    'text-emerald-700 bg-emerald-50 border-emerald-200',
-  manual_ot:  'text-amber-700 bg-amber-50 border-amber-200',
-  proyectado: 'text-blue-700 bg-blue-50 border-blue-200',
-  sugerido:   'text-violet-700 bg-violet-50 border-violet-200',
-  sin_precio: 'text-gray-500 bg-gray-100 border-gray-200',
-};
+
 function fmtArsInt(n: number): string {
   return '$ ' + Math.round(n).toLocaleString('es-AR');
 }
@@ -908,8 +922,8 @@ function SearchSection({
                       {item.unit_id ? (unitMap[item.unit_id] ?? '—') : '—'}
                     </td>
                     <td className="px-3 py-2">
-                      <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${STATUS_STYLE[status]}`}>
-                        {STATUS_LABEL[status]}
+                      <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[MATURITY_TONE[STATUS_TO_MATURITY[status]]]}`}>
+                        {maturityLabel(STATUS_TO_MATURITY[status])}
                       </span>
                     </td>
                     <td className="px-3 py-2 text-gray-400 whitespace-nowrap">
@@ -1091,8 +1105,8 @@ function ItemsSection({
                         {COST_LABEL[item.cost_type]}
                       </td>
                       <td className="px-3 py-2">
-                        <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${STATUS_STYLE[status]}`}>
-                          {STATUS_LABEL[status]}
+                        <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[MATURITY_TONE[STATUS_TO_MATURITY[status]]]}`}>
+                          {maturityLabel(STATUS_TO_MATURITY[status])}
                         </span>
                       </td>
                       <td className="px-3 py-2 text-gray-400 whitespace-nowrap">
@@ -1235,13 +1249,14 @@ function nodeDisplay(node: CompositeTreeNode, pricesByItem: Record<string, Price
   return { ars: sum, state: allOfficial ? 'official' : 'incomplete' };
 }
 // Etiqueta/estilo del estado compacto de un nodo (B2/B9 — "Incompleto").
-const NODE_STATE_LABEL: Record<NodeDisplay['state'], string> = {
-  official: 'Actualizado', incomplete: 'Incompleto', empty: 'Sin precio',
-};
-const NODE_STATE_STYLE: Record<NodeDisplay['state'], string> = {
-  official:   'text-emerald-700 bg-emerald-50 border-emerald-200',
-  incomplete: 'text-amber-700 bg-amber-50 border-amber-200',
-  empty:      'text-gray-500 bg-gray-100 border-gray-200',
+// Estado compacto de un nodo (B2/B9) proyectado sobre el catálogo canónico:
+//   official   ↔ oficial               → "Actualizado" (good)
+//   incomplete ↔ sin_precio de COMPUESTO → "Incompleto" (warn)
+//   empty      ↔ sin_precio (simple)    → "Sin precio"  (bad)
+const NODE_STATE_TO_MATURITY: Record<NodeDisplay['state'], { m: PriceMaturity; composite: boolean }> = {
+  official:   { m: 'oficial',    composite: false },
+  incomplete: { m: 'sin_precio', composite: true  },
+  empty:      { m: 'sin_precio', composite: false },
 };
 
 function CascadeLeafPrices({
@@ -1390,9 +1405,14 @@ function CascadeNode({
           </span>
           {/* B2/B6 — estado + precio del anidado, en columnas fijas a la derecha. */}
           <span className="w-24 shrink-0 text-right">
-            <span className={`text-[9px] border rounded px-1 py-0.5 ${NODE_STATE_STYLE[disp.state]}`}>
-              {NODE_STATE_LABEL[disp.state]}
-            </span>
+            {(() => {
+              const ns = NODE_STATE_TO_MATURITY[disp.state];
+              return (
+                <span className={`text-[9px] border rounded px-1 py-0.5 ${TONE_BADGE_CLASS[maturityTone(ns.m, { isComposite: ns.composite })]}`}>
+                  {maturityLabel(ns.m, { isComposite: ns.composite })}
+                </span>
+              );
+            })()}
           </span>
           <span className="w-28 shrink-0 text-right font-mono text-gray-600">
             {disp.ars != null ? fmtArsInt(disp.ars) : <span className="text-gray-400">—</span>}
@@ -1423,7 +1443,13 @@ function CascadeNode({
   // y no hay precio de esa marca → sin precio (no cae a otra). MoneyDual muestra
   // el indicador USD cuando corresponde, también para "más barato vigente".
   const shown = resolvedLeafPrice(node, pricesByItem);
-  const hasPrice = !!shown;
+  // Tanda B (Q2) — la etiqueta de la hoja deriva del SOURCE real del precio
+  // resuelto (no un genérico "Cargado"): oficial→"Actualizado", manual_ot→
+  // "Manual OT", proyectado→"Proyectado", sugerido→"Sugerido". Sin precio →
+  // "Sin precio". Fallback por node.isOfficial si el precio no trae source.
+  const leafMaturity: PriceMaturity = shown
+    ? (shown.source ?? (node.isOfficial ? 'oficial' : 'manual_ot'))
+    : 'sin_precio';
   return (
     <div data-testid="cascade-leaf">
       <div style={pad} className="flex items-center gap-1.5 py-1 text-[11px] border-b border-gray-50">
@@ -1438,10 +1464,8 @@ function CascadeNode({
           )}
         </span>
         <span className="w-24 shrink-0 text-right">
-          <span className={`text-[9px] border rounded px-1 py-0.5 ${
-            hasPrice ? (node.isOfficial ? NODE_STATE_STYLE.official : NODE_STATE_STYLE.incomplete) : NODE_STATE_STYLE.empty
-          }`}>
-            {hasPrice ? (node.isOfficial ? 'Actualizado' : 'Cargado') : 'Sin precio'}
+          <span className={`text-[9px] border rounded px-1 py-0.5 ${TONE_BADGE_CLASS[maturityTone(leafMaturity)]}`}>
+            {maturityLabel(leafMaturity)}
           </span>
         </span>
         <span className="w-28 shrink-0 text-right">
@@ -1771,8 +1795,8 @@ function CompositeListRow({
           {item.unit_id ? (unitMap[item.unit_id] ?? '—') : '—'}
         </td>
         <td className="px-3 py-2">
-          <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${MAT_STYLE[info.maturity]}`}>
-            {MAT_LABEL[info.maturity]}
+          <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[maturityTone(info.maturity, { isComposite: true })]}`}>
+            {maturityLabel(info.maturity, { isComposite: true })}
           </span>
         </td>
         <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{info.recipeName ?? '—'}</td>
@@ -1831,8 +1855,8 @@ function CompositeItemRow({
         </td>
         <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{COST_LABEL[item.cost_type]}</td>
         <td className="px-3 py-2">
-          <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${MAT_STYLE[info.maturity]}`}>
-            {MAT_LABEL[info.maturity]}
+          <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[maturityTone(info.maturity, { isComposite: true })]}`}>
+            {maturityLabel(info.maturity, { isComposite: true })}
           </span>
         </td>
         <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{info.recipeName ?? '—'}</td>
@@ -3393,6 +3417,16 @@ function CompositeTreeNodeRow({
   // Cargar: hoja pendiente con request_item abierto.
   const canLoad = !!reqItem && reqItem.status === 'open';
 
+  // Estado de WORKFLOW de la hoja (eje aparte de la madurez — ver
+  // REQUEST_STATUS_LABEL). Prioridad: ya oficial > resuelto > versión anterior
+  // (superseded sin pedido vivo) > pendiente (pedido vivo) > sin estado.
+  const leafState: LeafRequestState =
+    node.isOfficial ? 'already_official'
+    : isResolved ? 'resolved'
+    : supersededItem && !reqItem ? 'superseded'
+    : reqItem ? 'pending'
+    : 'none';
+
   return (
     <div data-testid="composite-leaf" data-leaf-official={node.isOfficial ? '1' : '0'}>
       <div
@@ -3403,23 +3437,12 @@ function CompositeTreeNodeRow({
           {node.designation}
           <span className="ml-1 text-[9px] text-gray-400">{node.quantity}×</span>
         </span>
-        {node.isOfficial ? (
-          <span data-testid="leaf-already-official" className="text-[9px] text-emerald-700 border border-emerald-200 bg-emerald-50 rounded px-1.5 py-0.5 font-medium">
-            Ya oficial
-          </span>
-        ) : isResolved ? (
-          <span className="text-[9px] text-emerald-700 border border-emerald-200 bg-emerald-50 rounded px-1.5 py-0.5 font-medium">
-            Resuelto
-          </span>
-        ) : supersededItem && !reqItem ? (
-          <span className="text-[9px] text-gray-400 line-through">versión anterior</span>
-        ) : reqItem ? (
-          <span className="text-[9px] text-amber-700 border border-amber-300 bg-amber-50 rounded px-1.5 py-0.5 font-medium">
-            Pendiente
-          </span>
-        ) : (
-          <span className="text-[9px] text-gray-400">—</span>
-        )}
+        <span
+          data-testid={leafState === 'already_official' ? 'leaf-already-official' : undefined}
+          className={`text-[9px] ${REQUEST_STATUS_STYLE[leafState]}`}
+        >
+          {REQUEST_STATUS_LABEL[leafState]}
+        </span>
         {(canLoad || canReQuote) && (
           <button
             onClick={() => setOpenLeaf(formOpen ? null : leafKey)}
