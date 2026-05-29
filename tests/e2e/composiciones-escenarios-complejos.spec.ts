@@ -630,8 +630,8 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
       await openAnalysisPanel(page, pin.projectId, pin.revisionId);
       const designation = `[E2E pin] ${nested.rootCompositeId.slice(0, 8)}`;
       await expect(page.getByText(designation), 'oficial: excluido por defecto').toHaveCount(0);
-      await page.getByRole('button', { name: /^Oficial \(/ }).click();
-      await expect(page.getByText(designation), 'oficial: visible en filtro Oficial').toBeVisible({ timeout: 15_000 });
+      await page.getByRole('button', { name: /^Actualizado \(/ }).click();
+      await expect(page.getByText(designation), 'oficial: visible en filtro Actualizado').toBeVisible({ timeout: 15_000 });
     } finally {
       await cleanup(sb, fx);
     }

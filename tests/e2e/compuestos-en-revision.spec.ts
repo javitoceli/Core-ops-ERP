@@ -233,7 +233,7 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
       // Por defecto (oficiales excluidos): no aparece.
       await expect(page.getByText(designation)).toHaveCount(0);
       // Filtro Oficial: aparece.
-      await page.getByRole('button', { name: /^Oficial \(/ }).click();
+      await page.getByRole('button', { name: /^Actualizado \(/ }).click();
       await expect(page.getByText(designation)).toBeVisible({ timeout: 15000 });
     } finally {
       await cleanup(sb, fx);
