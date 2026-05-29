@@ -6,7 +6,7 @@
 // error explícito y el spec que las invoca puede skipearse.
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { REVISION_LOCKED_STATUSES } from '@/lib/constants';
+import { REVISION_LOCKED_STATUSES, COMPRAS_B_ENABLED_STATUSES } from '@/lib/constants';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? '';
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY ?? '';
@@ -534,4 +534,135 @@ export async function pickCategoryAndFamilyForRevision(opts: {
     }
   }
   return null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Compras B / Gerencia — fixtures (Tanda E2E modernizada).
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Busca una revisión habilitada para Compras B (status aceptada_cliente/aceptado)
+// en un proyecto ACTIVO. Devuelve datos para navegar la UI. null si no hay.
+export async function findComprasBReadyRevision(orgId: string): Promise<{
+  projectId: string;
+  projectName: string;
+  revisionId: string;
+  operatingArea: string;
+  status: string;
+} | null> {
+  const sb = getServiceClient();
+  const { data: revs } = await sb
+    .from('budget_revisions')
+    .select('id, project_id, status, projects(id, name, status, operating_area)')
+    .eq('organization_id', orgId)
+    .in('status', COMPRAS_B_ENABLED_STATUSES as unknown as string[])
+    .order('created_at', { ascending: false })
+    .limit(50);
+
+  type ProjLite = { id?: string; name?: string; status?: string; operating_area?: string };
+  type RevLite = { id: string; project_id: string; status: string; projects?: unknown };
+
+  for (const raw of (revs ?? []) as unknown as RevLite[]) {
+    const p = pickFirst(raw.projects) as ProjLite | undefined;
+    if (!p || p.status !== 'activo') continue;
+    // Debe ser la ÚLTIMA revisión del proyecto: Compras B la lista igual, y
+    // Gerencia (área Compras B) sólo muestra el caso de la última revisión.
+    const { data: latest } = await sb
+      .from('budget_revisions')
+      .select('id')
+      .eq('project_id', raw.project_id)
+      .order('revision_number', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (latest?.id !== raw.id) continue;
+    return {
+      projectId: raw.project_id,
+      projectName: p.name ?? '',
+      revisionId: raw.id,
+      operatingArea: p.operating_area ?? '',
+      status: raw.status,
+    };
+  }
+  return null;
+}
+
+// Asegura un purchase_case para una revisión. Si YA existe uno (dato real), lo
+// devuelve sin cleanup destructivo (created=false). Si lo crea el fixture, el
+// cleanup lo borra. Permite fijar el status inicial (ej. 'strategy_review' para
+// probar el flujo de Gerencia).
+export async function ensurePurchaseCaseFixture(opts: {
+  orgId: string;
+  projectId: string;
+  revisionId: string;
+  status?: string;
+}): Promise<{ caseId: string; created: boolean; cleanup: () => Promise<void> }> {
+  const sb = getServiceClient();
+  const { data: existing } = await sb
+    .from('purchase_cases')
+    .select('id')
+    .eq('revision_id', opts.revisionId)
+    .maybeSingle();
+  if (existing) {
+    return { caseId: existing.id as string, created: false, cleanup: async () => {} };
+  }
+
+  const { data: mem } = await sb
+    .from('organization_members')
+    .select('user_id')
+    .eq('organization_id', opts.orgId)
+    .limit(1)
+    .maybeSingle();
+
+  const { data: created, error } = await sb
+    .from('purchase_cases')
+    .insert({
+      organization_id: opts.orgId,
+      project_id: opts.projectId,
+      revision_id: opts.revisionId,
+      status: opts.status ?? 'pending_pricing',
+      created_by: (mem?.user_id as string) ?? null,
+    })
+    .select('id')
+    .single();
+  if (error || !created) throw error ?? new Error('No se pudo crear purchase_case fixture');
+  const caseId = created.id as string;
+  return {
+    caseId,
+    created: true,
+    cleanup: async () => {
+      // Borrar dependencias creadas por el flujo antes del caso (FK).
+      await sb.from('purchase_quote_options').delete().eq('case_id', caseId);
+      await sb.from('purchase_item_selections').delete().eq('case_id', caseId);
+      await sb.from('purchase_cases').delete().eq('id', caseId);
+    },
+  };
+}
+
+// Devuelve el primer budget_item MATERIAL (no labor) de una revisión, para
+// asertar que la grilla de Compras B lista ítems. null si no hay.
+export async function findMaterialItemInRevision(opts: {
+  orgId: string;
+  revisionId: string;
+}): Promise<{ budgetItemId: string; designation: string } | null> {
+  const sb = getServiceClient();
+  const { data: levels } = await sb
+    .from('budget_levels')
+    .select('id')
+    .eq('revision_id', opts.revisionId);
+  const levelIds = (levels ?? []).map((l) => l.id as string);
+  if (levelIds.length === 0) return null;
+  const { data: typs } = await sb
+    .from('budget_typologies')
+    .select('id')
+    .in('level_id', levelIds);
+  const typIds = (typs ?? []).map((t) => t.id as string);
+  if (typIds.length === 0) return null;
+  const { data: items } = await sb
+    .from('budget_items')
+    .select('id, free_description')
+    .eq('organization_id', opts.orgId)
+    .in('typology_id', typIds)
+    .limit(1);
+  const it = (items ?? [])[0] as { id: string; free_description: string | null } | undefined;
+  if (!it) return null;
+  return { budgetItemId: it.id, designation: it.free_description ?? '' };
 }
