@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, useTransition } from 'react';
+import { useMemo, useState, useContext, createContext } from 'react';
 import type {
   ProjectRow, RevisionRow, CaseRow, EnrichedItem, SupplierLite,
   QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
@@ -86,6 +86,40 @@ const REASON_LABEL: Record<string, string> = {
   otro:                'Otro',
 };
 
+// ── Optimistic UI (Tanda C) ──────────────────────────────────────────────────
+// runAction: refleja la mutación al instante (optimistic) y la corre en
+// background; cuando vuelve, reconcilia con reloadCase (reload acotado del caso),
+// y si falla revierte recargando la verdad del server. Sin freeze de la UI ni
+// refresh global. Mismo criterio que Compras A (PriceMutationContext + reloadView).
+export type RunAction = <T>(
+  fn: () => Promise<T & { error?: string }>,
+  optimistic?: () => void,
+) => void;
+
+// API de mutación optimista del caso (la implementa ComprasBClient sobre su
+// estado local espejo; CasePanel la distribuye por contexto a los sub-paneles).
+export type CaseMutateApi = {
+  upsertSelections: (rows: SelectionRow[]) => void;
+  upsertOptions: (rows: QuoteOptionRow[]) => void;
+  removeOptions: (pred: (o: QuoteOptionRow) => boolean) => void;
+  patchCase: (caseId: string, patch: Partial<CaseRow>) => void;
+  addConsultation: (c: ConsultationRow) => void;
+  patchConsultation: (id: string, patch: Partial<ConsultationRow>) => void;
+  addBatch: (b: ExecutionBatchRow) => void;
+  removeBatch: (id: string) => void;
+  patchBatch: (id: string, patch: Partial<ExecutionBatchRow>) => void;
+  patchBatchItem: (id: string, patch: Partial<ExecutionBatchItemRow>) => void;
+  reloadCase: (caseId: string) => Promise<void>;
+};
+
+const noopMutate: CaseMutateApi = {
+  upsertSelections: () => {}, upsertOptions: () => {}, removeOptions: () => {},
+  patchCase: () => {}, addConsultation: () => {}, patchConsultation: () => {},
+  addBatch: () => {}, removeBatch: () => {}, patchBatch: () => {}, patchBatchItem: () => {},
+  reloadCase: async () => {},
+};
+const CaseMutateContext = createContext<CaseMutateApi>(noopMutate);
+
 // ── Component ────────────────────────────────────────────────────────────────
 
 type Stage = 'pricing' | 'strategy' | 'tracking';
@@ -107,18 +141,23 @@ type Props = {
   usdRateInfo: UsdRateInfo;
   execBatches: ExecutionBatchRow[];
   execBatchItems: ExecutionBatchItemRow[];
+  caseMutate: CaseMutateApi;
 };
 
 export default function CasePanel(props: Props) {
   const {
     project, revision, purchaseCase, suppliers, items, sectionByCat, catNameMap,
     options, selections, approved, consultations, focusMode, onToggleFocus,
-    usdRateInfo, execBatches, execBatchItems,
+    usdRateInfo, execBatches, execBatchItems, caseMutate,
   } = props;
 
   const [stage, setStage] = useState<Stage>('pricing');
   const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  // Tanda C — Optimistic UI: ya no hay startTransition que congele el panel.
+  // Las mutaciones reflejan al instante y reconcilian con reloadCase. isPending
+  // queda en false (los bloqueos reales por estado del caso usan lockedCase/
+  // isApproved, no un pending transitorio).
+  const isPending = false;
   const [activeStrategy, setActiveStrategy] = useState<'min_price' | 'min_lead' | 'equilibrio' | null>(null);
   const [equilibrioThreshold, setEquilibrioThreshold] = useState<number>(2);
 
@@ -302,18 +341,28 @@ export default function CasePanel(props: Props) {
       .slice(0, 5);
   }, [rows, selByItem]);
 
-  function runAction<T>(fn: () => Promise<T & { error?: string }>) {
+  // runAction: optimismo inmediato + acción en background + reconciliación
+  // acotada al caso. Si la acción falla, reloadCase revierte a la verdad del
+  // server. Nunca congela la UI ni dispara refresh global.
+  const runAction: RunAction = (fn, optimistic) => {
     setError(null);
-    startTransition(async () => {
+    optimistic?.();
+    void (async () => {
       const r = await fn();
-      if (r && 'error' in r && r.error) setError(r.error as string);
-    });
-  }
+      if (r && 'error' in r && r.error) {
+        setError(r.error as string);
+        await caseMutate.reloadCase(purchaseCase.id);
+        return;
+      }
+      await caseMutate.reloadCase(purchaseCase.id);
+    })();
+  };
 
   const isSuperseded = (purchaseCase.status as string) === 'superseded';
   const isReplacement = !!revision.replaces_revision_id;
 
   return (
+    <CaseMutateContext.Provider value={caseMutate}>
     <div className="px-6 py-5">
       {isSuperseded && (
         <div className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-800">
@@ -469,6 +518,7 @@ export default function CasePanel(props: Props) {
         />
       )}
     </div>
+    </CaseMutateContext.Provider>
   );
 }
 
@@ -485,7 +535,7 @@ function PricingStage(props: {
   optsByItem: Map<string, QuoteOptionRow[]>;
   selByItem: Map<string, SelectionRow>;
   isPending: boolean;
-  onAction: <T>(fn: () => Promise<T & { error?: string }>) => void;
+  onAction: RunAction;
   criticalPending: (EnrichedItem & { categoryName: string; subtotal: number })[];
   stats: { manualFixCount: number };
   activeStrategy: 'min_price' | 'min_lead' | 'equilibrio' | null;
@@ -557,7 +607,7 @@ function CategoryGrid(props: {
   suppliers: SupplierLite[];
   purchaseCase: CaseRow;
   isPending: boolean;
-  onAction: <T>(fn: () => Promise<T & { error?: string }>) => void;
+  onAction: RunAction;
   activeStrategy: 'min_price' | 'min_lead' | 'equilibrio' | null;
   caseId: string;
   globalUsdRate: number | null;
@@ -568,7 +618,7 @@ function CategoryGrid(props: {
   const [editing, setEditing] = useState<{ itemId: string; slot: number } | null>(null);
 
   // After each save/delete, re-apply active strategy (skips fixed_manually items)
-  function onSaveOrDelete<T>(fn: () => Promise<T & { error?: string }>) {
+  function onSaveOrDelete<T>(fn: () => Promise<T & { error?: string }>, optimistic?: () => void) {
     onAction(async () => {
       const r = await fn();
       if (!(r && 'error' in r && r.error) && activeStrategy) {
@@ -579,7 +629,7 @@ function CategoryGrid(props: {
         }
       }
       return r;
-    });
+    }, optimistic);
   }
   const catTotal = items.reduce((s, i) => s + i.subtotal, 0);
   const lockedCase = purchaseCase.status === 'closed' || purchaseCase.status === 'strategy_approved' || purchaseCase.status === 'tracking' || (purchaseCase.status as string) === 'superseded';
@@ -667,12 +717,13 @@ function ItemGridRow(props: {
   purchaseCase: CaseRow;
   isPending: boolean;
   lockedCase: boolean;
-  onAction: <T>(fn: () => Promise<T & { error?: string }>) => void;
-  onSaveOrDelete: <T>(fn: () => Promise<T & { error?: string }>) => void;
+  onAction: RunAction;
+  onSaveOrDelete: <T>(fn: () => Promise<T & { error?: string }>, optimistic?: () => void) => void;
   globalUsdRate: number | null;
   globalUsdMode: 'auto' | 'manual';
 }) {
   const { item, options, selOpt, selection, minNet, editing, onEdit, onCloseEdit, suppliers, purchaseCase, isPending, lockedCase, onAction, onSaveOrDelete, globalUsdRate, globalUsdMode } = props;
+  const mut = useContext(CaseMutateContext);
 
   // Badge 1: prices count (independent of selection)
   const priceBadge = (() => {
@@ -827,7 +878,14 @@ function ItemGridRow(props: {
                 caseId: purchaseCase.id, budgetItemId: item.id,
                 optionId: null, fixedManually: false, reason: null, reasonText: null,
                 siblingItemIds: item.sibling_item_ids,
-              }))}
+              }), () => {
+                const ids = [item.id, ...(item.sibling_item_ids ?? [])];
+                mut.upsertSelections(ids.map((bid) => ({
+                  id: selection?.budget_item_id === bid ? selection.id : `tmp-${bid}`,
+                  case_id: purchaseCase.id, budget_item_id: bid,
+                  selected_option_id: null, fixed_manually: false, reason: null, reason_text: null,
+                })));
+              })}
               className="block mt-1 text-[9px] text-gray-400 hover:text-red-600 underline"
               title="Limpiar selección y fijación"
             >
@@ -860,7 +918,16 @@ function ItemGridRow(props: {
                   reason: reason ?? null,
                   reasonText: reasonText ?? null,
                   siblingItemIds: item.sibling_item_ids,
-                }));
+                }), () => {
+                  // Reflejo exacto del ítem primario; los siblings los resuelve
+                  // el server (matchea por slot) y los trae reloadCase.
+                  mut.upsertSelections([{
+                    id: selection?.id ?? `tmp-${item.id}`,
+                    case_id: purchaseCase.id, budget_item_id: item.id,
+                    selected_option_id: opt?.id ?? null, fixed_manually: fixed,
+                    reason: reason ?? null, reason_text: reasonText ?? null,
+                  }]);
+                });
               }}
               onSave={(payload) => onSaveOrDelete(() => saveQuoteOption({
                 caseId: purchaseCase.id,
@@ -869,7 +936,12 @@ function ItemGridRow(props: {
                 ...payload,
                 siblingItemIds: item.sibling_item_ids,
               }))}
-              onDelete={(id) => onSaveOrDelete(() => deleteQuoteOption(id, item.sibling_item_ids))}
+              onDelete={(id) => onSaveOrDelete(
+                () => deleteQuoteOption(id, item.sibling_item_ids),
+                () => mut.removeOptions((o) =>
+                  o.id === id ||
+                  (!!item.sibling_item_ids?.includes(o.budget_item_id) && o.slot === editing)),
+              )}
               currentSelection={selection}
               onClose={onCloseEdit}
               globalUsdRate={globalUsdRate}
@@ -1230,7 +1302,7 @@ function StrategyStage(props: {
   selByItem: Map<string, SelectionRow>;
   consultations: ConsultationRow[];
   isPending: boolean;
-  onAction: <T>(fn: () => Promise<T & { error?: string }>) => void;
+  onAction: RunAction;
   activeStrategy: 'min_price' | 'min_lead' | 'equilibrio' | null;
   onSetStrategy: (s: 'min_price' | 'min_lead' | 'equilibrio' | null) => void;
   globalUsdRate: number | null;
@@ -1244,6 +1316,7 @@ function StrategyStage(props: {
     activeStrategy, onSetStrategy, globalUsdRate, equilibrioThreshold, onSetEquilibrioThreshold,
     isApproved, approved,
   } = props;
+  const mut = useContext(CaseMutateContext);
 
   const [consTarget, setConsTarget] = useState<'gerencia' | 'oficina_tecnica'>('gerencia');
   const [consType, setConsType] = useState('');
@@ -1534,7 +1607,7 @@ function StrategyStage(props: {
                     onSetStrategy(null);
                   }
                   return r;
-                })}
+                }, () => mut.patchCase(purchaseCase.id, { status: 'strategy_review', approved_at: null }))}
                 className="rounded bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-[11px] font-medium px-3 py-1"
               >
                 Confirmar reapertura
@@ -1706,7 +1779,18 @@ function StrategyStage(props: {
                 });
                 if (!('error' in r) || !r.error) { setConsMessage(''); setConsType(''); }
                 return r;
-              })}
+              }, () => mut.addConsultation({
+                id: `tmp-${crypto.randomUUID()}`,
+                case_id: purchaseCase.id,
+                target: consTarget,
+                consultation_type: consType.trim() || null,
+                message: consMessage.trim(),
+                budget_item_ids: [],
+                status: 'abierta',
+                response: null,
+                created_at: new Date().toISOString(),
+                resolved_at: null,
+              }))}
               className="w-full rounded bg-gray-800 hover:bg-gray-700 text-white text-[11px] font-medium px-2.5 py-1 disabled:opacity-50"
             >
               Enviar consulta
@@ -1741,9 +1825,9 @@ function StrategyStage(props: {
                     {c.status !== 'cerrada' && (
                       <>
                         {c.status === 'abierta' && (
-                          <button onClick={() => onAction(() => updateConsultationStatus(c.id, 'respondida'))} className="text-[10px] text-blue-600 hover:underline">Marcar respondida</button>
+                          <button onClick={() => onAction(() => updateConsultationStatus(c.id, 'respondida'), () => mut.patchConsultation(c.id, { status: 'respondida' }))} className="text-[10px] text-blue-600 hover:underline">Marcar respondida</button>
                         )}
-                        <button onClick={() => onAction(() => updateConsultationStatus(c.id, 'cerrada'))} className="text-[10px] text-gray-500 hover:underline">Cerrar</button>
+                        <button onClick={() => onAction(() => updateConsultationStatus(c.id, 'cerrada'), () => mut.patchConsultation(c.id, { status: 'cerrada' }))} className="text-[10px] text-gray-500 hover:underline">Cerrar</button>
                       </>
                     )}
                   </div>
@@ -1882,10 +1966,11 @@ function ApprovedSnapshotTable({
 function FlowPanel(props: {
   purchaseCase: CaseRow;
   isPending: boolean;
-  onAction: <T>(fn: () => Promise<T & { error?: string }>) => void;
+  onAction: RunAction;
   globalUsdRate: number | null;
 }) {
   const { purchaseCase, isPending, onAction, globalUsdRate } = props;
+  const mut = useContext(CaseMutateContext);
   const [showUrgent, setShowUrgent] = useState(false);
   const [urgentNote, setUrgentNote] = useState('');
   const [showAdminActions, setShowAdminActions] = useState(false);
@@ -1922,7 +2007,7 @@ function FlowPanel(props: {
             <button
               type="button"
               disabled={isPending || inFlight || approved}
-              onClick={() => onAction(() => requestStrategyReview(purchaseCase.id))}
+              onClick={() => onAction(() => requestStrategyReview(purchaseCase.id), () => mut.patchCase(purchaseCase.id, { status: 'strategy_review' }))}
               className="rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-[11px] font-medium px-2.5 py-1"
               title={inFlight ? 'Pendiente de revisión Gerencia' : 'Solicita OK formal de Gerencia sobre la estrategia'}
             >
@@ -1980,7 +2065,7 @@ function FlowPanel(props: {
             <button
               type="button"
               disabled={isPending || !urgentNote.trim()}
-              onClick={() => { onAction(() => setUrgentAuthorization(purchaseCase.id, urgentNote)); setShowUrgent(false); setUrgentNote(''); }}
+              onClick={() => { const note = urgentNote.trim() || null; onAction(() => setUrgentAuthorization(purchaseCase.id, urgentNote), () => mut.patchCase(purchaseCase.id, { urgent_authorization_at: new Date().toISOString(), urgent_authorization_note: note })); setShowUrgent(false); setUrgentNote(''); }}
               className="rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-medium px-2.5 py-1 disabled:opacity-50"
             >
               Registrar
@@ -2017,7 +2102,7 @@ function ExecutionStage(props: {
   batchItems: ExecutionBatchItemRow[];
   suppliers: SupplierLite[];
   isPending: boolean;
-  onAction: <T>(fn: () => Promise<T & { error?: string }>) => void;
+  onAction: RunAction;
 }) {
   const { purchaseCase, approved, batches, batchItems, suppliers, isPending, onAction } = props;
 
@@ -2201,8 +2286,9 @@ function NewBatchButton({ caseId, suppliers, isPending, onAction }: {
   caseId: string;
   suppliers: SupplierLite[];
   isPending: boolean;
-  onAction: <T>(fn: () => Promise<T & { error?: string }>) => void;
+  onAction: RunAction;
 }) {
+  const mut = useContext(CaseMutateContext);
   const [show, setShow] = useState(false);
   const [supId, setSupId] = useState('');
   const [supName, setSupName] = useState('');
@@ -2242,7 +2328,23 @@ function NewBatchButton({ caseId, suppliers, isPending, onAction }: {
         type="button"
         disabled={isPending || !supName.trim()}
         onClick={() => {
-          onAction(() => createExecutionBatch({ caseId, supplierId: supId || null, supplierName: supName }));
+          const sname = supName.trim() || 'Sin proveedor';
+          const now = new Date().toISOString();
+          onAction(
+            () => createExecutionBatch({ caseId, supplierId: supId || null, supplierName: supName }),
+            () => mut.addBatch({
+              id: `tmp-${crypto.randomUUID()}`,
+              organization_id: '', purchase_case_id: caseId,
+              supplier_id: supId || null, supplier_name: sname,
+              approved_supplier_name: null, title: `Compra — ${sname}`,
+              status: 'draft', planned_total_ars: 0, actual_total_ars: 0,
+              difference_total_ars: 0, difference_pct: 0, difference_level: null,
+              difference_reason: null, gerencia_alert_required: false,
+              purchase_date: null, eta_date: null, invoice_number: null,
+              remito_number: null, attachment_url: null, notes: null,
+              created_at: now, updated_at: now,
+            }),
+          );
           setShow(false); setSupId(''); setSupName('');
         }}
         className="rounded bg-blue-600 text-white text-[10px] px-2 py-1 disabled:opacity-50"
@@ -2261,9 +2363,10 @@ function BatchCard(props: {
   items: ExecutionBatchItemRow[];
   suppliers: SupplierLite[];
   isPending: boolean;
-  onAction: <T>(fn: () => Promise<T & { error?: string }>) => void;
+  onAction: RunAction;
 }) {
   const { batch, items, suppliers, isPending, onAction } = props;
+  const mut = useContext(CaseMutateContext);
   const [open, setOpen] = useState(false);
   const [editMeta, setEditMeta] = useState(false);
 
@@ -2298,6 +2401,16 @@ function BatchCard(props: {
       attachmentUrl: attachUrl || null,
       notes: notes || null,
       differenceReason: diffReason || null,
+    }), () => mut.patchBatch(batch.id, {
+      supplier_name: supplierName.trim() || batch.supplier_name,
+      status: batchStatus,
+      purchase_date: purchaseDate || null,
+      eta_date: etaDate || null,
+      invoice_number: invoice || null,
+      remito_number: remito || null,
+      attachment_url: attachUrl || null,
+      notes: notes || null,
+      difference_reason: diffReason || null,
     }));
     setEditMeta(false);
   }
@@ -2354,7 +2467,7 @@ function BatchCard(props: {
             <button
               onClick={() => {
                 if (confirm(`Eliminar bloque "${batch.title}"? Los ítems aprobados quedan en pendientes.`)) {
-                  onAction(() => deleteExecutionBatch(batch.id));
+                  onAction(() => deleteExecutionBatch(batch.id), () => mut.removeBatch(batch.id));
                 }
               }}
               className="text-[10px] text-red-500 hover:text-red-700"
@@ -2477,8 +2590,9 @@ function BatchCard(props: {
 function BatchItemRow({ item, isPending, onAction }: {
   item: ExecutionBatchItemRow;
   isPending: boolean;
-  onAction: <T>(fn: () => Promise<T & { error?: string }>) => void;
+  onAction: RunAction;
 }) {
+  const mut = useContext(CaseMutateContext);
   const [editing, setEditing] = useState(false);
   const [planned, setPlanned] = useState(String(item.planned_quantity ?? 0));
   const [bought, setBought]   = useState(String(item.purchased_quantity ?? 0));
@@ -2492,11 +2606,21 @@ function BatchItemRow({ item, isPending, onAction }: {
                   : Math.abs(diffPct) > DIFF_MINOR_PCT ? 'text-amber-700' : 'text-gray-500';
 
   function save() {
+    const plannedN = parseFloat(planned) || 0;
+    const boughtN = parseFloat(bought) || 0;
+    const realN = realUp ? (parseFloat(realUp) || 0) : null;
     onAction(() => updateExecutionBatchItem({
       itemId: item.id,
-      plannedQuantity: parseFloat(planned) || 0,
-      purchasedQuantity: parseFloat(bought) || 0,
-      realUnitPriceArs: realUp ? parseFloat(realUp) : null,
+      plannedQuantity: plannedN,
+      purchasedQuantity: boughtN,
+      realUnitPriceArs: realN,
+      status,
+      notes: notes || null,
+    }), () => mut.patchBatchItem(item.id, {
+      planned_quantity: plannedN,
+      purchased_quantity: boughtN,
+      real_unit_price_ars: realN,
+      real_subtotal_ars: realN != null ? Math.round(realN * boughtN * 100) / 100 : null,
       status,
       notes: notes || null,
     }));

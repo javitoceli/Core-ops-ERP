@@ -1,10 +1,17 @@
 'use server';
 
-import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { classifyDiff } from './execution-constants';
+import type {
+  CaseRow, QuoteOptionRow, SelectionRow, ApprovedItemRow,
+  ConsultationRow, ExecutionBatchRow, ExecutionBatchItemRow,
+} from './types';
 
-const PATH = '/dashboard/compras-b';
+// Tanda C — Optimistic UI: las mutaciones ya NO hacen revalidatePath global
+// (re-corría toda la página de Compras B, 16 tablas). El cliente refleja la
+// mutación de forma optimista y reconcilia con getCaseData() (reload acotado al
+// caso afectado), mismo criterio que Compras A (reloadView). La DB sigue siendo
+// la única fuente de verdad: el optimista refleja, getCaseData confirma.
 
 async function getCtx() {
   const supabase = await createServerSupabaseClient();
@@ -42,9 +49,7 @@ export async function ensurePurchaseCase(projectId: string, revisionId: string) 
   // ¿Existe ya?
   const { data: existing } = await supabase
     .from('purchase_cases').select('id').eq('revision_id', revisionId).maybeSingle();
-  if (existing) {
-    revalidatePath(PATH);
-    return { success: true, caseId: existing.id };
+  if (existing) {    return { success: true, caseId: existing.id };
   }
 
   const { data: created, error } = await supabase
@@ -58,7 +63,6 @@ export async function ensurePurchaseCase(projectId: string, revisionId: string) 
     })
     .select('id').single();
   if (error) return { error: error.message };
-  revalidatePath(PATH);
   return { success: true, caseId: created.id };
 }
 
@@ -74,7 +78,6 @@ export async function setUrgentAuthorization(caseId: string, note: string) {
     })
     .eq('id', caseId).eq('organization_id', orgId);
   if (error) return { error: error.message };
-  revalidatePath(PATH);
   return { success: true };
 }
 
@@ -86,7 +89,6 @@ export async function requestStrategyReview(caseId: string) {
     .update({ status: 'strategy_review' })
     .eq('id', caseId).eq('organization_id', orgId);
   if (error) return { error: error.message };
-  revalidatePath(PATH);
   return { success: true };
 }
 
@@ -163,8 +165,6 @@ export async function saveQuoteOption(input: SaveOptionInput) {
         .upsert({ ...payload, budget_item_id: sid }, { onConflict: 'case_id,budget_item_id,slot' });
     }
   }
-
-  revalidatePath(PATH);
   return { success: true };
 }
 
@@ -189,7 +189,6 @@ export async function deleteQuoteOption(optionId: string, siblingItemIds?: strin
       .eq('slot', opt.slot)
       .in('budget_item_id', siblingItemIds);
   }
-  revalidatePath(PATH);
   return { success: true };
 }
 
@@ -264,8 +263,6 @@ export async function setItemSelection(input: {
       }
     }
   }
-
-  revalidatePath(PATH);
   return { success: true };
 }
 
@@ -338,7 +335,6 @@ export async function applyAutoRule(
       }, { onConflict: 'case_id,budget_item_id' });
     if (!error) updated++;
   }
-  revalidatePath(PATH);
   return { success: true, updated };
 }
 
@@ -408,7 +404,6 @@ export async function applyEquilibrioRule(
       }, { onConflict: 'case_id,budget_item_id' });
     if (!error) updated++;
   }
-  revalidatePath(PATH);
   return { success: true, updated };
 }
 
@@ -527,8 +522,6 @@ export async function approveStrategy(caseId: string, globalUsdRate?: number | n
     .update({ status: 'strategy_approved', approved_at: new Date().toISOString(), approved_by: user.id })
     .eq('id', caseId);
   if (updErr) return { error: updErr.message };
-
-  revalidatePath(PATH);
   return { success: true, count: rows.length };
 }
 
@@ -561,7 +554,6 @@ export async function returnToCompras(caseId: string, comment: string) {
     .update({ status: 'pending_pricing', notes: newNotes })
     .eq('id', caseId).eq('organization_id', orgId);
   if (error) return { error: error.message };
-  revalidatePath(PATH);
   return { success: true };
 }
 
@@ -632,8 +624,6 @@ export async function reopenStrategy(caseId: string, reason: string) {
     // Ignorar error: la traza primaria está en case.notes
     await supabase.from('purchase_tracking_events').insert(events);
   }
-
-  revalidatePath(PATH);
   return { success: true, status: 'strategy_review' };
 }
 
@@ -708,8 +698,6 @@ export async function updateTracking(input: {
   if (pc.status === 'strategy_approved' && (input.trackingStatus || input.purchaseDate || input.invoiceNumber)) {
     await supabase.from('purchase_cases').update({ status: 'tracking' }).eq('id', ai.case_id);
   }
-
-  revalidatePath(PATH);
   return { success: true };
 }
 
@@ -736,7 +724,6 @@ export async function createConsultation(input: {
     created_by: user.id,
   });
   if (error) return { error: error.message };
-  revalidatePath(PATH);
   return { success: true };
 }
 
@@ -752,7 +739,6 @@ export async function updateConsultationStatus(id: string, status: 'abierta' | '
   const { error } = await supabase.from('purchase_consultations')
     .update(updates).eq('id', id).eq('organization_id', orgId);
   if (error) return { error: error.message };
-  revalidatePath(PATH);
   return { success: true };
 }
 
@@ -850,8 +836,6 @@ export async function ensureExecutionBatches(caseId: string) {
     if (e2) return { error: e2.message };
     created += 1;
   }
-
-  revalidatePath(PATH);
   return { success: true, created };
 }
 
@@ -876,7 +860,6 @@ export async function createExecutionBatch(input: {
     created_by: user.id,
   });
   if (error) return { error: error.message };
-  revalidatePath(PATH);
   return { success: true };
 }
 
@@ -972,8 +955,6 @@ export async function updateExecutionBatch(input: {
     .from('purchase_execution_batches')
     .update(updates).eq('id', input.batchId).eq('organization_id', orgId);
   if (error) return { error: error.message };
-
-  revalidatePath(PATH);
   return { success: true };
 }
 
@@ -1026,8 +1007,6 @@ export async function updateExecutionBatchItem(input: {
   if (error) return { error: error.message };
 
   await recomputeBatchTotals(supabase, cur.batch_id, orgId);
-
-  revalidatePath(PATH);
   return { success: true };
 }
 
@@ -1038,6 +1017,74 @@ export async function deleteExecutionBatch(batchId: string) {
     .from('purchase_execution_batches')
     .delete().eq('id', batchId).eq('organization_id', orgId);
   if (error) return { error: error.message };
-  revalidatePath(PATH);
   return { success: true };
+}
+
+// ── Reload acotado del caso (Tanda C) ──────────────────────────────────────
+// Devuelve TODO lo scoped a un caso para que el cliente reconcilie su espejo
+// local tras una mutación, sin recargar la página completa (reemplaza al
+// revalidatePath global). Mismas columnas que page.tsx → las filas matchean los
+// tipos del cliente. Equivalente al reloadView() de Compras A.
+export type CaseDataBundle = {
+  case: CaseRow | null;
+  options: QuoteOptionRow[];
+  selections: SelectionRow[];
+  approved: ApprovedItemRow[];
+  consultations: ConsultationRow[];
+  execBatches: ExecutionBatchRow[];
+  execBatchItems: ExecutionBatchItemRow[];
+};
+
+export async function getCaseData(
+  caseId: string,
+): Promise<{ error: string } | { success: true; data: CaseDataBundle }> {
+  const ctx = await getCtx();
+  if ('error' in ctx) return { error: ctx.error as string };
+  const { supabase, orgId } = ctx;
+
+  const [
+    { data: caseRow },
+    { data: options },
+    { data: selections },
+    { data: approved },
+    { data: consultations },
+    { data: execBatches },
+    { data: execBatchItems },
+  ] = await Promise.all([
+    supabase.from('purchase_cases')
+      .select('id, project_id, revision_id, status, urgent_authorization_at, urgent_authorization_note, approved_at, notes')
+      .eq('id', caseId).eq('organization_id', orgId).maybeSingle(),
+    supabase.from('purchase_quote_options')
+      .select('id, case_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
+      .eq('organization_id', orgId).eq('case_id', caseId),
+    supabase.from('purchase_item_selections')
+      .select('id, case_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text')
+      .eq('organization_id', orgId).eq('case_id', caseId),
+    supabase.from('purchase_approved_items')
+      .select('id, case_id, budget_item_id, designation_snapshot, family_code_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, supplier_name_snapshot, brand_snapshot, currency, unit_price_approved, discount_pct_approved, net_price_ars_approved, usd_rate_used, lead_time_days_approved, approved_at, reason, reason_text, tracking_status, purchase_date, invoice_number, invoiced_price_ars, eta_date, tracking_notes, stage_label, purchase_kind')
+      .eq('organization_id', orgId).eq('case_id', caseId)
+      .order('approved_at', { ascending: false }),
+    supabase.from('purchase_consultations')
+      .select('id, case_id, target, consultation_type, message, budget_item_ids, status, response, created_at, resolved_at')
+      .eq('organization_id', orgId).eq('case_id', caseId)
+      .order('created_at', { ascending: false }),
+    supabase.from('purchase_execution_batches')
+      .select('id, organization_id, purchase_case_id, supplier_id, supplier_name, approved_supplier_name, title, status, planned_total_ars, actual_total_ars, difference_total_ars, difference_pct, difference_level, difference_reason, gerencia_alert_required, purchase_date, eta_date, invoice_number, remito_number, attachment_url, notes, created_at, updated_at')
+      .eq('organization_id', orgId).eq('purchase_case_id', caseId)
+      .order('created_at', { ascending: true }),
+    supabase.from('purchase_execution_batch_items')
+      .select('id, organization_id, batch_id, purchase_case_id, approved_item_id, designation_snapshot, category_snapshot, unit_snapshot, supplier_snapshot, approved_quantity, approved_unit_price_ars, approved_subtotal_ars, planned_quantity, purchased_quantity, real_unit_price_ars, real_subtotal_ars, status, notes, created_at, updated_at')
+      .eq('organization_id', orgId).eq('purchase_case_id', caseId),
+  ]);
+
+  const data: CaseDataBundle = {
+    case: (caseRow ?? null) as CaseRow | null,
+    options: (options ?? []) as QuoteOptionRow[],
+    selections: (selections ?? []) as SelectionRow[],
+    approved: (approved ?? []) as ApprovedItemRow[],
+    consultations: (consultations ?? []) as ConsultationRow[],
+    execBatches: (execBatches ?? []) as ExecutionBatchRow[],
+    execBatchItems: (execBatchItems ?? []) as ExecutionBatchItemRow[],
+  };
+  return { success: true as const, data };
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, useTransition } from 'react';
+import { useMemo, useState, useEffect, useCallback } from 'react';
 import type {
   ProjectRow, RevisionRow, CaseRow, BudgetItemRow, LevelLite, TypologyLite,
   CategoryLite, ComputeSectionRow, SupplierLite, QuoteOptionRow, SelectionRow,
@@ -8,8 +8,8 @@ import type {
   ExecutionBatchRow, ExecutionBatchItemRow,
 } from './types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
-import { ensurePurchaseCase } from './actions';
-import CasePanel from './CasePanel';
+import { ensurePurchaseCase, getCaseData } from './actions';
+import CasePanel, { type CaseMutateApi } from './CasePanel';
 
 // ── Filtros laterales (columna izquierda) ────────────────────────────────────
 
@@ -113,16 +113,34 @@ type Props = {
 
 export default function ComprasBClient(props: Props) {
   const {
-    revisions, projects, cases, suppliers, categories, levels, typologies,
-    items, sections, options, selections, approved, consultations, quotedPrices,
-    usdRateInfo, execBatches, execBatchItems,
+    revisions, projects, suppliers, categories, levels, typologies,
+    items, sections, quotedPrices, usdRateInfo,
   } = props;
 
   const [area, setArea]               = useState<AreaId>('ot_privada');
   const [activeRevId, setActiveRevId] = useState<string | null>(null);
   const [error, setError]             = useState<string | null>(null);
   const [focusMode, setFocusMode]     = useState(false);
-  const [isPending, startTransition]  = useTransition();
+  const [opening, setOpening]         = useState(false);
+
+  // Tanda C — Optimistic UI: las 7 colecciones scoped al caso viven en estado
+  // local (espejo de props). Las mutaciones las patchean al instante (caseMutate)
+  // y se reconcilian con getCaseData (reloadCase = reload acotado del caso, en
+  // vez de revalidatePath global). Resync con props al navegar/revalidar.
+  const [cases, setCases]                   = useState(props.cases);
+  const [options, setOptions]               = useState(props.options);
+  const [selections, setSelections]         = useState(props.selections);
+  const [approved, setApproved]             = useState(props.approved);
+  const [consultations, setConsultations]   = useState(props.consultations);
+  const [execBatches, setExecBatches]       = useState(props.execBatches);
+  const [execBatchItems, setExecBatchItems] = useState(props.execBatchItems);
+  useEffect(() => { setCases(props.cases); }, [props.cases]);
+  useEffect(() => { setOptions(props.options); }, [props.options]);
+  useEffect(() => { setSelections(props.selections); }, [props.selections]);
+  useEffect(() => { setApproved(props.approved); }, [props.approved]);
+  useEffect(() => { setConsultations(props.consultations); }, [props.consultations]);
+  useEffect(() => { setExecBatches(props.execBatches); }, [props.execBatches]);
+  useEffect(() => { setExecBatchItems(props.execBatchItems); }, [props.execBatchItems]);
 
   // ── Lookup maps ───────────────────────────────────────────────────────────
   const projMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
@@ -271,6 +289,48 @@ export default function ComprasBClient(props: Props) {
   const activeCase = activeRev ? caseByRevision.get(activeRev.id) ?? null : null;
   const activeProject = activeRev ? projMap.get(activeRev.project_id) ?? null : null;
 
+  // Reload acotado: trae del server TODO lo scoped al caso y reemplaza su slice
+  // en cada colección local. Equivalente al reloadView() de Compras A; sustituye
+  // al revalidatePath global. Reconcilia el optimista con la verdad de la DB.
+  const reloadCase = useCallback(async (caseId: string) => {
+    const r = await getCaseData(caseId);
+    if ('error' in r) { setError(r.error); return; }
+    const d = r.data;
+    if (d.case) setCases((prev) => prev.map((c) => (c.id === caseId ? d.case! : c)));
+    setOptions((prev) => [...prev.filter((o) => o.case_id !== caseId), ...d.options]);
+    setSelections((prev) => [...prev.filter((s) => s.case_id !== caseId), ...d.selections]);
+    setApproved((prev) => [...prev.filter((a) => a.case_id !== caseId), ...d.approved]);
+    setConsultations((prev) => [...prev.filter((c) => c.case_id !== caseId), ...d.consultations]);
+    setExecBatches((prev) => [...prev.filter((b) => b.purchase_case_id !== caseId), ...d.execBatches]);
+    setExecBatchItems((prev) => [...prev.filter((bi) => bi.purchase_case_id !== caseId), ...d.execBatchItems]);
+  }, []);
+
+  // API de mutación optimista que consume CasePanel (vía contexto). Cada patch
+  // refleja EXACTO lo que el server va a escribir; lo computado (net, totales,
+  // snapshot) lo trae reloadCase. La DB es la única fuente de verdad.
+  const caseMutate = useMemo<CaseMutateApi>(() => ({
+    upsertSelections: (rows) => setSelections((prev) => {
+      const keys = new Set(rows.map((r) => r.case_id + '|' + r.budget_item_id));
+      return [...prev.filter((s) => !keys.has(s.case_id + '|' + s.budget_item_id)), ...rows];
+    }),
+    upsertOptions: (rows) => setOptions((prev) => {
+      const keys = new Set(rows.map((r) => r.case_id + '|' + r.budget_item_id + '|' + r.slot));
+      return [...prev.filter((o) => !keys.has(o.case_id + '|' + o.budget_item_id + '|' + o.slot)), ...rows];
+    }),
+    removeOptions: (pred) => setOptions((prev) => prev.filter((o) => !pred(o))),
+    patchCase: (caseId, patch) => setCases((prev) => prev.map((c) => (c.id === caseId ? { ...c, ...patch } : c))),
+    addConsultation: (c) => setConsultations((prev) => [c, ...prev]),
+    patchConsultation: (id, patch) => setConsultations((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c))),
+    addBatch: (b) => setExecBatches((prev) => [...prev, b]),
+    removeBatch: (id) => {
+      setExecBatches((prev) => prev.filter((b) => b.id !== id));
+      setExecBatchItems((prev) => prev.filter((bi) => bi.batch_id !== id));
+    },
+    patchBatch: (id, patch) => setExecBatches((prev) => prev.map((b) => (b.id === id ? { ...b, ...patch } : b))),
+    patchBatchItem: (id, patch) => setExecBatchItems((prev) => prev.map((bi) => (bi.id === id ? { ...bi, ...patch } : bi))),
+    reloadCase,
+  }), [reloadCase]);
+
   function handleOpenCase(revId: string) {
     setActiveRevId(revId);
     setError(null);
@@ -282,10 +342,23 @@ export default function ComprasBClient(props: Props) {
     // Preview (aprobada_para_enviar/enviada_cliente) sólo lectura.
     const operative = rev.status === 'aceptada_cliente' || rev.status === 'aceptado';
     if (!operative) return;
-    startTransition(async () => {
+    setOpening(true);
+    void (async () => {
       const result = await ensurePurchaseCase(rev.project_id, rev.id);
-      if ('error' in result && result.error) setError(result.error);
-    });
+      setOpening(false);
+      if ('error' in result && result.error) { setError(result.error); return; }
+      // Reflejar el caso nuevo (o existente) en el espejo local sin refresh global.
+      if ('caseId' in result && result.caseId) {
+        const newId = result.caseId;
+        setCases((prev) => (prev.some((c) => c.id === newId)
+          ? prev
+          : [...prev, {
+              id: newId, project_id: rev.project_id, revision_id: rev.id,
+              status: 'pending_pricing', urgent_authorization_at: null,
+              urgent_authorization_note: null, approved_at: null, notes: null,
+            }]));
+      }
+    })();
   }
 
   // Datos del caso activo, filtrados/computados (items enriquecidos + secciones)
@@ -441,7 +514,7 @@ export default function ComprasBClient(props: Props) {
           ) : !activeCase ? (
             <div className="h-full flex items-center justify-center px-8 py-20">
               <p className="text-[11px] text-gray-500 italic">
-                {isPending ? 'Abriendo caso de compra…' : 'Seleccionando…'}
+                {opening ? 'Abriendo caso de compra…' : 'Seleccionando…'}
               </p>
             </div>
           ) : activeData && (
@@ -462,6 +535,7 @@ export default function ComprasBClient(props: Props) {
               usdRateInfo={usdRateInfo}
               execBatches={execBatches.filter((b) => b.purchase_case_id === activeCase.id)}
               execBatchItems={execBatchItems.filter((bi) => bi.purchase_case_id === activeCase.id)}
+              caseMutate={caseMutate}
             />
           )}
         </main>
