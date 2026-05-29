@@ -21,6 +21,7 @@ import {
 import { createPriceReviewRequest } from './actions';
 import type { ManualItemRow, CatalogData, ComponentResolved } from './SubcategoryComputeSection';
 import { CompositeIconTooltip } from './CompositeTooltip';
+import { normalizeIdentity } from '@/lib/textSearch';
 
 // Fase 2.D.4 — madurez derivada de un compuesto a partir de sus componentes
 // resueltos. El estado del compuesto es el PEOR estado entre sus componentes,
@@ -208,10 +209,6 @@ function dupStateForMember(
 // Identidad = (catalog_item efectivo | designación normalizada | unidad |
 //              marca | source). Diferencias en source o brand crean filas
 // distintas (ej: Techin vs Ruby, oficial vs manual_ot).
-
-function normalizeIdentity(s: string | null | undefined): string {
-  return (s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
-}
 
 function consolidate(
   rows: AnalysisItem[],

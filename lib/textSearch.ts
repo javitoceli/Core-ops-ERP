@@ -20,6 +20,18 @@
  * que cubre los casos prácticos del ERP sin dependencias externas.
  */
 
+/**
+ * Normalización de identidad/denominación: trim + minúsculas + colapso de
+ * espacios internos. Para comparar designaciones/marcas/unidades textuales
+ * donde diferencias cosméticas de espaciado o caja no deben generar divergencia.
+ *
+ * Distinta de `normalizeForSearch`: NO quita diacríticos ni puntuación, solo
+ * normaliza espacios y caja. Es la comparación de identidad conservadora.
+ */
+export function normalizeIdentity(s: string | null | undefined): string {
+  return (s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
 export function normalizeForSearch(s: string): string {
   return s
     .toLowerCase()

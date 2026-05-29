@@ -22,6 +22,7 @@ import {
 // Fase 2.F (B6) — renombrar / marcar default reusan las acciones de OT (org-scoped,
 // sin candado de contexto); Compras las llama desde la cascada del catálogo.
 import { renameRecipe, setDefaultRecipe } from '@/app/dashboard/oficina-tecnica/recetas/actions';
+import { matchesQuery, normalizeForSearch, normalizeIdentity } from '@/lib/textSearch';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type Cat      = { id: string; name: string; active: boolean };
@@ -127,27 +128,6 @@ const MAT_STYLE: Record<string, string> = {
 };
 function fmtArsInt(n: number): string {
   return '$ ' + Math.round(n).toLocaleString('es-AR');
-}
-
-// ── Fase 2.H (B11) — búsqueda por tokens estilo Ctrl+F ────────────────────────
-// Normaliza a minúsculas y convierte cualquier signo de puntuación en espacio,
-// para que "cable cu" encuentre "Cable SUBT. CU — 16 mm²" sin importar orden
-// parcial, mayúsculas ni puntuación. Cada palabra del query debe matchear como
-// substring del haystack normalizado.
-function normSearch(s: string): string {
-  return (s ?? '')
-    .toLowerCase()
-    .replace(/[^0-9a-záéíóúñü]+/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-function searchTokens(q: string): string[] {
-  return normSearch(q).split(' ').filter(Boolean);
-}
-function matchesAllTokens(haystack: string, tokens: string[]): boolean {
-  if (tokens.length === 0) return false;
-  const h = normSearch(haystack);
-  return tokens.every((t) => h.includes(t));
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -433,14 +413,13 @@ export default function PurchasesClient({
   const q = searchQuery.trim().toLowerCase();
   // Fase 2.H (B11) — límite de display 250 → 5000 (NO es rate limit de seguridad;
   // pendiente futuro: rate limits reales req/min por usuario) + búsqueda por
-  // tokens (cada palabra del query matchea como substring en designación/familia/
-  // categoría, insensible a mayúsculas y puntuación).
+  // tokens tolerante (motor único lib/textSearch: NFD + prefijos) sobre
+  // designación / familia / categoría.
   const SEARCH_LIMIT = 5000;
-  const qTokens = searchTokens(searchQuery);
-  const searchResults = searchQuery.trim().length >= 2 && qTokens.length > 0
+  const searchResults = searchQuery.trim().length >= 2 && normalizeForSearch(searchQuery).length > 0
     ? items.filter((i) => {
         const hay = `${i.designation} ${i.family_id ? (famMap[i.family_id]?.name ?? '') : ''} ${catMap[i.category_id] ?? ''}`;
-        return matchesAllTokens(hay, qTokens);
+        return matchesQuery(hay, searchQuery);
       }).slice(0, SEARCH_LIMIT)
     : [];
 
@@ -1890,14 +1869,12 @@ function CompositesFilterSection({
     return <div className="p-8 text-center"><p className="text-sm text-gray-400 italic">Sin compuestos en el catálogo.</p></div>;
   }
   // Fase 2.H (B11B) — filtro por tokens (designación / familia / categoría).
-  const qTokens = searchTokens(q);
-  const composites = qTokens.length > 0
-    ? allComposites.filter((i) =>
-        matchesAllTokens(
-          `${i.designation} ${i.family_id ? (famMap[i.family_id]?.name ?? '') : ''} ${catMap[i.category_id] ?? ''}`,
-          qTokens,
-        ))
-    : allComposites;
+  // Motor único lib/textSearch (matchesQuery): query vacío → matchea todo.
+  const composites = allComposites.filter((i) =>
+    matchesQuery(
+      `${i.designation} ${i.family_id ? (famMap[i.family_id]?.name ?? '') : ''} ${catMap[i.category_id] ?? ''}`,
+      q,
+    ));
   if (composites.length === 0) {
     return (
       <div className="p-8 text-center">
@@ -1926,7 +1903,7 @@ function CompositesFilterSection({
     <div className="p-4 space-y-5">
       <p className="text-[10px] text-gray-400">
         {composites.length} compuesto{composites.length !== 1 ? 's' : ''}
-        {qTokens.length > 0 ? ` para «${q.trim()}»` : ''} · estructura definida por Oficina Técnica · cargás precios de los componentes
+        {normalizeForSearch(q).length > 0 ? ` para «${q.trim()}»` : ''} · estructura definida por Oficina Técnica · cargás precios de los componentes
       </p>
       {catGroups.map((cg) => {
         const fams = Array.from(cg.fams.values()).sort((a, b) => a.famName.localeCompare(b.famName));
@@ -3513,9 +3490,6 @@ function RequestDetail({
   for (const p of allPrices) priceMap[p.id] = p;
   const unitSymById: Record<string, string> = {};
   for (const u of units) unitSymById[u.id] = u.symbol;
-  const norm = (s: string | null | undefined) =>
-    (s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
-
   function computeArs(p: Price | undefined): number | null {
     if (!p || p.net_price == null) return null;
     if (p.currency === 'USD' && p.usd_rate) return Number(p.net_price) * Number(p.usd_rate);
@@ -3536,10 +3510,10 @@ function RequestDetail({
   function consolidateKey(it: RequestItemRow): string {
     const eff = it.catalog_item_id ?? it.derived_from_catalog_item_id ?? null;
     return [
-      eff ?? `libre:${norm(it.designation_snapshot)}`,
-      norm(it.designation_snapshot),
-      norm(it.unit_symbol_snapshot),
-      norm(it.brand_snapshot),
+      eff ?? `libre:${normalizeIdentity(it.designation_snapshot)}`,
+      normalizeIdentity(it.designation_snapshot),
+      normalizeIdentity(it.unit_symbol_snapshot),
+      normalizeIdentity(it.brand_snapshot),
       it.current_source ?? 'sin_precio',
     ].join('|');
   }
@@ -3597,9 +3571,9 @@ function RequestDetail({
     }
 
     return {
-      designation: !!origItem && norm(rep.designation_snapshot) !== norm(origItem.designation),
-      unit:        !!origUnitSym && norm(rep.unit_symbol_snapshot) !== norm(origUnitSym),
-      brand:       origBrand !== null && norm(rep.brand_snapshot) !== norm(origBrand),
+      designation: !!origItem && normalizeIdentity(rep.designation_snapshot) !== normalizeIdentity(origItem.designation),
+      unit:        !!origUnitSym && normalizeIdentity(rep.unit_symbol_snapshot) !== normalizeIdentity(origUnitSym),
+      brand:       origBrand !== null && normalizeIdentity(rep.brand_snapshot) !== normalizeIdentity(origBrand),
       price:       origPerBaseArs !== null && rep.current_price_ars != null
                     && Math.abs(Number(rep.current_price_ars) - origPerBaseArs) > 0.01,
     };
@@ -3616,11 +3590,11 @@ function RequestDetail({
     const baseUnitSymbol = baseUnitId ? (unitSymById[baseUnitId] ?? null) : null;
     // Si snapshot.unit_symbol no es la unidad base, lo tratamos como formato
     // de venta pedido por OT → preseleccionar pack_unit_id matcheando.
-    const snap = norm(rep.unit_symbol_snapshot);
-    if (!snap || snap === norm(baseUnitSymbol)) {
+    const snap = normalizeIdentity(rep.unit_symbol_snapshot);
+    if (!snap || snap === normalizeIdentity(baseUnitSymbol)) {
       return { baseUnitSymbol, defaultPackUnitId: null };
     }
-    const found = units.find((u) => norm(u.symbol) === snap);
+    const found = units.find((u) => normalizeIdentity(u.symbol) === snap);
     return { baseUnitSymbol, defaultPackUnitId: found?.id ?? null };
   }
 

@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { classifyDiff } from './execution-constants';
+import { netPriceArs } from '@/lib/money';
 
 const PATH = '/dashboard/compras-b';
 
@@ -114,11 +115,6 @@ type SaveOptionInput = {
   siblingItemIds?: string[];
 };
 
-function calcNetArs(currency: 'ARS' | 'USD', unitPrice: number, discountPct: number, usdRate: number | null | undefined): number {
-  const gross = unitPrice * (currency === 'USD' && usdRate ? usdRate : 1);
-  return Math.round(gross * (1 - (discountPct || 0) / 100) * 100) / 100;
-}
-
 export async function saveQuoteOption(input: SaveOptionInput) {
   const ctx = await getCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
@@ -126,7 +122,7 @@ export async function saveQuoteOption(input: SaveOptionInput) {
   if (input.slot < 1 || input.slot > 3) return { error: 'slot inválido (1-3)' };
 
   const usdRate = input.currency === 'USD' ? (input.usdRate ?? null) : null;
-  const netArs  = calcNetArs(input.currency, input.unitPrice, input.discountPct, usdRate);
+  const netArs  = netPriceArs({ currency: input.currency, unitPrice: input.unitPrice, discountPct: input.discountPct, usdRate });
 
   const payload = {
     organization_id: orgId,
