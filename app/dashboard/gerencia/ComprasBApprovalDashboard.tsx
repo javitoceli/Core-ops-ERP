@@ -7,7 +7,7 @@
 // existentes de Compras B (approveStrategy, applyAutoRule, applyEquilibrioRule,
 // returnToCompras, createConsultation).
 
-import { useMemo, useState, useTransition } from 'react';
+import { useMemo, useState } from 'react';
 import {
   approveStrategy, applyAutoRule, applyEquilibrioRule,
   returnToCompras, createConsultation,
@@ -53,13 +53,17 @@ type Props = {
   selections: SelectionRow[];    // sólo del caso activo
   approved: ApprovedItemRow[];   // sólo del caso activo
   usdRateInfo: UsdRateInfo;
+  // Tanda C — Optimistic UI: el dueño del estado (GerenciaClient) refleja el
+  // cambio de caso al instante (patchCase) y reconcilia con reloadCase.
+  onPatchCase: (caseId: string, patch: Partial<PurchaseCaseRow>) => void;
+  onReloadCase: (caseId: string) => Promise<void>;
 };
 
 export default function ComprasBApprovalDashboard(props: Props) {
   const {
     project, revision, purchaseCase,
     levels, typologies, items, sections, categories,
-    options, selections, approved, usdRateInfo,
+    options, selections, approved, usdRateInfo, onPatchCase, onReloadCase,
   } = props;
 
   const [strategy, setStrategy] = useState<StrategyKind>('proposal');
@@ -70,7 +74,11 @@ export default function ComprasBApprovalDashboard(props: Props) {
   const [showAsk, setShowAsk] = useState<boolean>(false);
   const [askComment, setAskComment] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  // Tanda C — sin freeze por useTransition. `busy` es un guard localizado solo
+  // para la aprobación (multi-paso, pesada, sin reflejo optimista posible porque
+  // el snapshot lo computa el server). El resto refleja optimista + reload.
+  const isPending = false;
+  const [busy, setBusy] = useState(false);
 
   // Snapshot aprobado: si el caso ya está aprobado, ese estado predomina.
   const isApproved = ['strategy_approved', 'tracking', 'closed'].includes(purchaseCase.status);
@@ -233,29 +241,42 @@ export default function ComprasBApprovalDashboard(props: Props) {
     return out;
   }, [itemAgg, active, selections, globalUsdRate]);
 
-  function runAction<T>(fn: () => Promise<T & { error?: string }>) {
+  // Optimismo + acción en background + reconciliación acotada al caso (sin freeze
+  // ni revalidatePath global). El reflejo exacto del cambio de estado del caso lo
+  // hace el optimistic callback; los valores computados los trae reloadCase.
+  function runAction<T>(fn: () => Promise<T & { error?: string }>, optimistic?: () => void) {
     setError(null);
-    startTransition(async () => {
+    optimistic?.();
+    void (async () => {
       const r = await fn();
       if (r && 'error' in r && r.error) setError(r.error as string);
-    });
+      await onReloadCase(purchaseCase.id);
+    })();
   }
 
   function handleApprove() {
     setError(null);
-    startTransition(async () => {
-      // Si la estrategia seleccionada no es la propuesta, primero aplicar la regla
-      // (sobrescribe selections respetando fijados), luego snapshotear.
-      if (strategy === 'min_price' || strategy === 'min_lead') {
-        const r1 = await applyAutoRule(purchaseCase.id, strategy, globalUsdRate);
-        if (r1 && 'error' in r1 && r1.error) { setError(r1.error); return; }
-      } else if (strategy === 'equilibrio') {
-        const r1 = await applyEquilibrioRule(purchaseCase.id, thresholdDays, globalUsdRate);
-        if (r1 && 'error' in r1 && r1.error) { setError(r1.error); return; }
+    setBusy(true);
+    void (async () => {
+      try {
+        // Si la estrategia seleccionada no es la propuesta, primero aplicar la regla
+        // (sobrescribe selections respetando fijados), luego snapshotear.
+        if (strategy === 'min_price' || strategy === 'min_lead') {
+          const r1 = await applyAutoRule(purchaseCase.id, strategy, globalUsdRate);
+          if (r1 && 'error' in r1 && r1.error) { setError(r1.error); return; }
+        } else if (strategy === 'equilibrio') {
+          const r1 = await applyEquilibrioRule(purchaseCase.id, thresholdDays, globalUsdRate);
+          if (r1 && 'error' in r1 && r1.error) { setError(r1.error); return; }
+        }
+        const r2 = await approveStrategy(purchaseCase.id, globalUsdRate);
+        if (r2 && 'error' in r2 && r2.error) { setError(r2.error); return; }
+      } finally {
+        setBusy(false);
+        // El snapshot (estado aprobado + approved items) lo computa el server;
+        // lo traemos por reload para no mostrar números no confirmados.
+        await onReloadCase(purchaseCase.id);
       }
-      const r2 = await approveStrategy(purchaseCase.id, globalUsdRate);
-      if (r2 && 'error' in r2 && r2.error) setError(r2.error);
-    });
+    })();
   }
 
   // ── Render ──────────────────────────────────────────────────────────────
@@ -385,14 +406,14 @@ export default function ComprasBApprovalDashboard(props: Props) {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={isPending || active.itemsWithoutSelection > 0}
+              disabled={busy || active.itemsWithoutSelection > 0}
               onClick={handleApprove}
               className="rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[12px] font-semibold px-4 py-2"
               title={active.itemsWithoutSelection > 0
                 ? 'Hay ítems sin opción válida — devolver a Compras o esperar carga'
                 : `Aprueba la estrategia "${strategyLabel(strategy, thresholdDays)}" y genera snapshot inmutable`}
             >
-              ✓ Aprobar estrategia
+              {busy ? 'Aprobando…' : '✓ Aprobar estrategia'}
             </button>
             <button
               type="button"
@@ -443,7 +464,7 @@ export default function ComprasBApprovalDashboard(props: Props) {
                     const r = await returnToCompras(purchaseCase.id, returnComment);
                     if (!('error' in r) || !r.error) { setShowReturn(false); setReturnComment(''); }
                     return r;
-                  })}
+                  }, () => onPatchCase(purchaseCase.id, { status: 'pending_pricing' }))}
                   className="rounded bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-[11px] font-medium px-3 py-1"
                 >
                   Confirmar devolución
