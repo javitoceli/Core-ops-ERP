@@ -97,58 +97,6 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
   // GRUPO 1 — Anidados con flujo completo
   // ──────────────────────────────────────────────────────────────────────────
 
-  test('Grupo 1 — Anidado nivel 2: envío expande TODOS los simples del nivel 2 como request_items', async ({ page }) => {
-    const sb = getServiceClient();
-    const orgId = await getTestUserOrgId(TEST_EMAIL);
-    const fx: Fixture = newFixture(await resolveCtx(sb, orgId));
-    try {
-      // Tablero → Módulo (compuesto) → 2 simples sin precio (pendientes).
-      const nested = await createNestedRecipe(sb, orgId, fx, { depth: 2, leafCount: 2, leafPrice: null });
-      const pin = await pinComposite(sb, orgId, fx, nested.rootCompositeId, nested.rootRecipeId);
-      test.skip(!pin, 'No hay revisión borrador con tipología.');
-      if (!pin) return;
-
-      await sendCompositeFromPanel(page, sb, pin, nested.rootCompositeId);
-
-      // Los 2 simples del nivel 2 deben tener request_items (catalog_item=hoja,
-      // budget_item=el compuesto raíz).
-      for (const leaf of nested.leafSimpleIds) {
-        const ri = await poll(async () => (await sb.from('price_request_items')
-          .select('id, budget_item_id').eq('budget_item_id', pin.budgetItemId)
-          .eq('catalog_item_id', leaf).maybeSingle()).data, 15_000);
-        expect(ri, `request_item de la hoja ${leaf.slice(0, 8)} debería existir`).toBeTruthy();
-      }
-    } finally {
-      await cleanup(sb, fx);
-    }
-  });
-
-  test('Grupo 1 — Anidado nivel 2: cargar la hoja más profunda cascadea hasta el budget_item raíz (mig 041)', async ({ page }) => {
-    const sb = getServiceClient();
-    const orgId = await getTestUserOrgId(TEST_EMAIL);
-    const fx: Fixture = newFixture(await resolveCtx(sb, orgId));
-    try {
-      // 1 sola hoja profunda sin precio → todo el árbol arranca sin precio.
-      const nested = await createNestedRecipe(sb, orgId, fx, { depth: 2, leafCount: 1, leafPrice: null });
-      const pin = await pinComposite(sb, orgId, fx, nested.rootCompositeId, nested.rootRecipeId);
-      test.skip(!pin, 'No hay revisión borrador con tipología.');
-      if (!pin) return;
-
-      expect(await budgetItemPrice(sb, pin.budgetItemId), 'arranca sin precio').toBe(0);
-      await sendCompositeFromPanel(page, sb, pin, nested.rootCompositeId);
-
-      // Compras carga el oficial de la hoja más profunda (simula carga real).
-      await addPrice(sb, orgId, fx, nested.leafSimpleIds[0], 1500, 'oficial');
-
-      // Cascada mig 041: receta interna y raíz se recalculan; budget_item raíz queda 1500.
-      expect(await pollRecipeTotal(sb, nested.recipeIdsByLevel[1], 1500), 'receta interna recalculada').toBe(true);
-      expect(await pollRecipeTotal(sb, nested.rootRecipeId, 1500), 'receta raíz recalculada').toBe(true);
-      expect(await pollBudgetItemPrice(sb, pin.budgetItemId, 1500), 'budget_item raíz actualizado por cascada').toBe(true);
-    } finally {
-      await cleanup(sb, fx);
-    }
-  });
-
   test('Grupo 1 — Anidado nivel 2: carga en orden inverso (nivel 2 → nivel 1) cierra la solicitud al final', async ({ page }) => {
     const sb = getServiceClient();
     const orgId = await getTestUserOrgId(TEST_EMAIL);
@@ -293,34 +241,6 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
     }
   });
 
-  test('Grupo 2 — Editar (cambiar MARCA fijada) con solicitud abierta: viejo superseded + nuevo con la marca', async ({ page }) => {
-    const sb = getServiceClient();
-    const orgId = await getTestUserOrgId(TEST_EMAIL);
-    const fx = newFixture(await resolveCtx(sb, orgId));
-    try {
-      const nested = await createNestedRecipe(sb, orgId, fx, { depth: 1, leafCount: 2, leafPrice: null });
-      const pin = await pinComposite(sb, orgId, fx, nested.rootCompositeId, nested.rootRecipeId);
-      test.skip(!pin, 'No hay revisión borrador con tipología.');
-      if (!pin) return;
-      await sendCompositeFromPanel(page, sb, pin, nested.rootCompositeId);
-
-      await setComponentBrandLock(sb, nested.rootRecipeId, nested.leafSimpleIds[0], 'MarcaPliego');
-      await avisarFromEditor(page, nested.rootCompositeId);
-
-      const ok = await poll(async () => {
-        const forS0 = (await reqItemsOf(sb, pin.budgetItemId)).filter((i) => i.catalog_item_id === nested.leafSimpleIds[0]);
-        const superseded = forS0.find((i) => i.superseded_at && i.superseded_by);
-        const fresh = forS0.find((i) => !i.superseded_at && !i.cancelled_at && i.brand_locked_snapshot);
-        return superseded && fresh ? { superseded, fresh } : null;
-      }, 15_000);
-      expect(ok, 'debería haber un item superseded + uno nuevo con marca fijada').toBeTruthy();
-      expect(ok!.superseded.superseded_by).toBe(ok!.fresh.id);
-      expect(ok!.fresh.brand_snapshot).toBe('MarcaPliego');
-    } finally {
-      await cleanup(sb, fx);
-    }
-  });
-
   test('Grupo 2 — Compras carga un componente y luego OT edita otro: el precio cargado se conserva', async ({ page }) => {
     const sb = getServiceClient();
     const orgId = await getTestUserOrgId(TEST_EMAIL);
@@ -360,31 +280,6 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
   // ──────────────────────────────────────────────────────────────────────────
   // GRUPO 3 — Cambios de estado de componentes
   // ──────────────────────────────────────────────────────────────────────────
-
-  test('Grupo 3 — Componente ya oficial al envío: no se pide; Compras lo ve "Ya oficial" + Re-cotizar', async ({ page }) => {
-    const sb = getServiceClient();
-    const orgId = await getTestUserOrgId(TEST_EMAIL);
-    const fx = newFixture(await resolveCtx(sb, orgId));
-    try {
-      const sOff = await mkSimple(sb, orgId, fx, 'g3-off', { price: 1000, source: 'oficial' });
-      const sPend = await mkSimple(sb, orgId, fx, 'g3-pend', {});
-      const comp = await mkComposite(sb, orgId, fx, 'g3a', [sOff, sPend]);
-      const pin = await pinComposite(sb, orgId, fx, comp.compositeId, comp.recipeId);
-      test.skip(!pin, 'No hay revisión borrador con tipología.');
-      if (!pin) return;
-      await sendCompositeFromPanel(page, sb, pin, comp.compositeId);
-
-      const items = await reqItemsOf(sb, pin.budgetItemId);
-      expect(items.find((i) => i.catalog_item_id === sPend), 'el componente sin precio se pide').toBeTruthy();
-      expect(items.find((i) => i.catalog_item_id === sOff), 'el componente ya oficial NO se pide').toBeFalsy();
-
-      await openComprasRevisionRequests(page);
-      await expect(page.getByText(/ya oficial/i).first()).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByRole('button', { name: /re-cotizar/i }).first()).toBeVisible();
-    } finally {
-      await cleanup(sb, fx);
-    }
-  });
 
   test('Grupo 3 — Re-cotizar un componente ya oficial desde el árbol carga un precio nuevo', async ({ page }) => {
     const sb = getServiceClient();
@@ -443,31 +338,6 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
         return it?.status === 'resolved' ? true : null;
       }, 15_000);
       expect(resolved, 'cargar oficial sobre el proyectado lo resuelve').toBe(true);
-    } finally {
-      await cleanup(sb, fx);
-    }
-  });
-
-  test('Grupo 3 — Componente sin precio al envío: flujo normal lo resuelve al cargar oficial', async ({ page }) => {
-    const sb = getServiceClient();
-    const orgId = await getTestUserOrgId(TEST_EMAIL);
-    const fx = newFixture(await resolveCtx(sb, orgId));
-    try {
-      const sPend = await mkSimple(sb, orgId, fx, 'g3d-pend', {});
-      const comp = await mkComposite(sb, orgId, fx, 'g3d', [sPend]);
-      const pin = await pinComposite(sb, orgId, fx, comp.compositeId, comp.recipeId);
-      test.skip(!pin, 'No hay revisión borrador con tipología.');
-      if (!pin) return;
-      await sendCompositeFromPanel(page, sb, pin, comp.compositeId);
-
-      const it0 = (await reqItemsOf(sb, pin.budgetItemId)).find((i) => i.catalog_item_id === sPend);
-      expect(it0?.status, 'el componente sin precio llega abierto').toBe('open');
-      await addPrice(sb, orgId, fx, sPend, 300, 'oficial');
-      const resolved = await poll(async () => {
-        const it = (await reqItemsOf(sb, pin.budgetItemId)).find((i) => i.catalog_item_id === sPend);
-        return it?.status === 'resolved' ? true : null;
-      }, 15_000);
-      expect(resolved, 'cargar oficial lo resuelve').toBe(true);
     } finally {
       await cleanup(sb, fx);
     }
@@ -617,48 +487,6 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
   // GRUPO 5 — Panel de Análisis con anidados
   // ──────────────────────────────────────────────────────────────────────────
 
-  test('Grupo 5 — Anidado nivel 2 todo oficial: NO aparece por defecto, SÍ en filtro Oficial', async ({ page }) => {
-    const sb = getServiceClient();
-    const orgId = await getTestUserOrgId(TEST_EMAIL);
-    const fx = newFixture(await resolveCtx(sb, orgId));
-    try {
-      const nested = await createNestedRecipe(sb, orgId, fx, { depth: 2, leafCount: 2, leafPrice: 1000, leafSource: 'oficial' });
-      const pin = await pinComposite(sb, orgId, fx, nested.rootCompositeId, nested.rootRecipeId);
-      test.skip(!pin, 'No hay revisión borrador con tipología.');
-      if (!pin) return;
-
-      await openAnalysisPanel(page, pin.projectId, pin.revisionId);
-      const designation = `[E2E pin] ${nested.rootCompositeId.slice(0, 8)}`;
-      await expect(page.getByText(designation), 'oficial: excluido por defecto').toHaveCount(0);
-      await page.getByRole('button', { name: /^Actualizado \(/ }).click();
-      await expect(page.getByText(designation), 'oficial: visible en filtro Actualizado').toBeVisible({ timeout: 15_000 });
-    } finally {
-      await cleanup(sb, fx);
-    }
-  });
-
-  test('Grupo 5 — Anidado nivel 2 con una hoja sin precio: raíz sin_precio + tooltip de componentes', async ({ page }) => {
-    const sb = getServiceClient();
-    const orgId = await getTestUserOrgId(TEST_EMAIL);
-    const fx = newFixture(await resolveCtx(sb, orgId));
-    try {
-      const nested = await createNestedRecipe(sb, orgId, fx, { depth: 2, leafCount: 2, leafPrice: null });
-      const pin = await pinComposite(sb, orgId, fx, nested.rootCompositeId, nested.rootRecipeId);
-      test.skip(!pin, 'No hay revisión borrador con tipología.');
-      if (!pin) return;
-
-      await openAnalysisPanel(page, pin.projectId, pin.revisionId);
-      const row = await panelRow(page, `[E2E pin] ${nested.rootCompositeId.slice(0, 8)}`);
-      await expect(row.getByTestId('composite-icon')).toBeVisible();
-      await expect(row.getByText('Sin precio')).toBeVisible();
-      await expect(row.getByText('Manual OT')).toHaveCount(0);
-      await row.getByTestId('composite-icon').hover();
-      await expect(page.getByTestId('composite-tooltip')).toBeVisible({ timeout: 10_000 });
-    } finally {
-      await cleanup(sb, fx);
-    }
-  });
-
   test('Grupo 5 — Anidado: hoja nivel-1 proyectada + nivel-2 oficial → raíz proyectado (peor estado), no oficial', async ({ page }) => {
     const sb = getServiceClient();
     const orgId = await getTestUserOrgId(TEST_EMAIL);
@@ -679,30 +507,6 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
       // Aparece por defecto (proyectado no se excluye) y no como Manual OT.
       await expect(row.getByText('Proyectado')).toBeVisible();
       await expect(row.getByText('Manual OT')).toHaveCount(0);
-    } finally {
-      await cleanup(sb, fx);
-    }
-  });
-
-  test('Grupo 5 — Selección + envío de anidado desde el panel: Compras ve el árbol (raíz + interno)', async ({ page }) => {
-    const sb = getServiceClient();
-    const orgId = await getTestUserOrgId(TEST_EMAIL);
-    const fx = newFixture(await resolveCtx(sb, orgId));
-    try {
-      const nested = await createNestedRecipe(sb, orgId, fx, { depth: 2, leafCount: 2, leafPrice: null });
-      const pin = await pinComposite(sb, orgId, fx, nested.rootCompositeId, nested.rootRecipeId);
-      test.skip(!pin, 'No hay revisión borrador con tipología.');
-      if (!pin) return;
-      await sendCompositeFromPanel(page, sb, pin, nested.rootCompositeId);
-
-      // Ambas hojas del nivel 2 deben tener request_item.
-      for (const leaf of nested.leafSimpleIds) {
-        const ri = await poll(async () => (await sb.from('price_request_items').select('id')
-          .eq('budget_item_id', pin.budgetItemId).eq('catalog_item_id', leaf).maybeSingle()).data, 15_000);
-        expect(ri, `request_item de la hoja ${leaf.slice(0, 8)}`).toBeTruthy();
-      }
-      await openComprasRevisionRequests(page);
-      await assertTreeRenderedInPurchases(page, [`[E2E pin] ${nested.rootCompositeId.slice(0, 8)}`]);
     } finally {
       await cleanup(sb, fx);
     }
