@@ -1,4 +1,4 @@
-# IEC-ERP — Estado Actual (foto técnica, 2026-05-27)
+# IEC-ERP — Estado Actual (foto técnica, 2026-05-30)
 
 > **Propósito de este documento.** Foto de referencia técnica de la aplicación
 > HOY, pensada para que un chat nuevo (sin el historial de esta sesión) pueda
@@ -15,18 +15,24 @@
 - **Mutaciones**: Server Actions + `revalidatePath` (nivel ruta). **Sin `router.refresh` global en Compras A** (eliminado en 2.J/mig 046 — reflejo local vía estado + `PriceMutationContext`). RPC PL/pgSQL para operaciones atómicas y cálculo de precios.
 - **Optimistic UI obligatorio** en TODA mutación de usuario (regla dura §2.1 de `CLAUDE.md`). Patrón: estado local espejo de props, resync vía `useEffect([prop])`. **Única fuente de verdad = la DB; el optimistic refleja exactamente lo que hizo el server, no inventa.**
 - **Migraciones**: `scripts/db/apply_migration.py` (psycopg2 + `DATABASE_URL` de `.env.local`).
-- **E2E**: Playwright en build-mode (`npm run test:e2e` levanta `build && start`). Pre-hook `scripts/check-no-dev-server.cjs` aborta si :3000 está ocupado. NUNCA correr `npm run build` con `npm run dev` activo (corrompe `.next`).
+- **E2E**: Playwright en build-mode (`npm run test:e2e` levanta `build && start`). Pre-hook `scripts/check-no-dev-server.cjs` aborta si :3000 está ocupado. NUNCA correr `npm run build` con `npm run dev` activo (corrompe `.next`). `globalTeardown` barre los datos de test al cerrar la suite (§17 de `CLAUDE.md`).
+- **MASTER_PLAN normativo**: `docs/MASTER_PLAN.md` es el documento de criterio del producto. **Lectura obligatoria antes de tocar código** (`CLAUDE.md` Regla 1): si la app ya resuelve un patrón se reutiliza; las excepciones se declaran explícitas. No improvisar criterio fuera de él.
+- **Helpers compartidos (fuente única)**: `lib/money.ts` (`netPriceArs`/`perBasePriceArs` — cálculo monetario ARS), `lib/textSearch.ts` (`matchesQuery`/`normalizeForSearch`/`normalizeIdentity` — búsqueda y normalización de identidad), `lib/priceMaturity.ts` (catálogo canónico de etiquetas/tonos de estado + `compositeState`). Antes cada vista tenía sus propias tablas/normalizadores locales.
 
 ---
 
 ## 1. Estado de la branch
 
-**`main` al día con `origin/main`. HEAD = `53a9476`.** Push completado tras la Tanda 2; sin branch feature pendiente.
+**`main` en HEAD = `5e2f159` (19 commits adelante de `origin/main`; push pendiente).** Árbol de trabajo limpio. Sin branch feature pendiente: Tandas A/B/C y la modernización E2E ya están integradas a `main`.
 
 ### Tandas recientes (más nueva primero)
 
 | Commit | Tag | Qué trae |
 |--------|-----|----------|
+| `5e2f159` | **E2E + limpieza** | Suite E2E modernizada y recortada (scale-suite 26→18), cobertura nueva de Catálogo / Compras A / Compras B / Gerencia. Auto-limpieza de datos de test: `globalTeardown` + `scripts/clean-e2e-data.mjs` (barrido idempotente por marcador, FK-safe) + regla `CLAUDE.md` §17. Borró 133 `catalog_items [E2E]` huérfanos acumulados. |
+| `6df8a04` | **Madurez compuesto = 3 estados** | `compositeState` en `lib/priceMaturity`: un compuesto es **Actualizado** (todos oficiales) / **Sin precio** (todos sin precio) / **Incompleto** (cualquier mezcla, incl. *todos con precio pero alguno no oficial*). Fuente única; aplica en todas las vistas (incl. cascada de catálogo de Compras A). MASTER_PLAN §5. |
+| `880b961`→`948dc27` | **Etiquetas de estado unificadas** | La columna Estado del ítem muestra **SOLO la madurez canónica** (`lib/priceMaturity`) en toda la app (panel OT, árbol de Solicitudes). El workflow de la solicitud (pendiente/resuelto, "Cargar oficial", contadores) sale de la columna Estado (gating `all_open` conservado; vista de workflow diferida). |
+| `265fd8a`→`21786e7` | **Tandas A · B · C** (merge a `main`) | **A** — helpers unificados (`lib/money.ts`, `lib/textSearch` con `normalizeIdentity`). **B** — estado de precio unificado contra el catálogo canónico de `lib/priceMaturity`; `family_code` vivo en grilla OT. **C** — optimistic UI en **Compras B** y **Gerencia** (espejo local + reload acotado, sin `revalidatePath`/`router.refresh` global). |
 | `53a9476` | **Tanda 2** | Marca bloqueada + variante (sin migración), mig **047** (`recipe_id_snapshot` + congelamiento del árbol del pedido), fix badge "Abierta" filtrado por receta del miembro, fix marca de compuesto coherente con receta viva, S1 (buscador de recetas OT → `matchesQuery`). |
 | `3b0b567` | **Tanda correctivos** | CASO A (fuente real del precio en cómputo OT), CASO B (familia Varios en una pasada), Tema 5 (re-resolución de marca/precio al duplicar), Tema 4 (badge "Oficial modificado" gobernado por `resolvedCount > 0`), solicitar revisión con marca fija anidada, helper compartido `cascadeNodeKey`, default-recipe hang. |
 | `5d1c7c1` | Merge `feat/compuestos-roles-y-pulido-catalogo` | Roles OT/Compras (mig 045), performance de cascada (mig **046** + reescritura del optimistic), 2.H/2.I/2.J completos. |
@@ -37,7 +43,7 @@
 
 ## 2. Migraciones aplicadas (032 → 047)
 
-Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructivos. Las **relevantes para compuestos** en negrita.
+Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructivos. Las **relevantes para compuestos** en negrita. **Migración vigente más alta: 047.** Este ciclo (Tandas A/B/C, etiquetas unificadas, madurez 3-estados, E2E + limpieza) **no agregó migraciones**: los cambios fueron sólo en app, helpers, tests y docs.
 
 | # | Qué hace |
 |---|----------|
@@ -75,8 +81,21 @@ Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructi
 ### 3.2 Cálculo de precio — `_compute_recipe_impl` (RPC `compute_recipe_unit_price`)
 Función PL/pgSQL **recursiva** (cap depth 5). Por componente: simple → `selected_supplier_price_id` si vigente + matchea brand/supplier lock, si no más barato per-base con prioridad de source. Composite anidado → recursa a `selected_recipe_id ?? is_default`. Devuelve `(total, components_resolved jsonb, missing_count, is_ready)`. Cada entrada con `price_state` (`oficial`/`manual`/`proyectado`/`sugerido`/`sin_precio`) y `missing`.
 
-### 3.3 Madurez / estados visibles del compuesto
-La **madurez = el peor estado entre componentes**. Ranking: `oficial(0) > manual_ot(1) > proyectado(2) > sugerido(3) > sin_precio(4)`. Etiquetas en UI (`lib/priceMaturity.ts`): `oficial`→"Actualizado", `manual`→"Manual OT", `proyectado`→"Proyectado", `sin_precio`→"Incompleto" (compuesto-only).
+### 3.3 Madurez / estados visibles del ítem (catálogo canónico)
+**Fuente única**: `lib/priceMaturity.ts`. Antes cada vista tenía sus propias tablas de etiqueta/estilo; hoy todas derivan de acá (panel OT, Compras A, Compras B, Gerencia, Catálogo).
+
+**Ítem simple** → madurez directa: `oficial`→"Actualizado", `manual_ot`→"Manual OT", `proyectado`→"Proyectado", `sugerido`→"Sugerido", `sin_precio`→"Sin precio". Tonos `good/warn/bad/info`.
+
+**Ítem compuesto** → **3 estados canónicos** vía `compositeState(componentMaturities[])` (recursivo sobre TODAS las hojas):
+- **Actualizado** — TODOS los componentes oficiales, sin excepción.
+- **Sin precio** — TODOS los componentes sin precio.
+- **Incompleto** — cualquier otra mezcla, **incluido "todos con precio pero alguno NO oficial"** (proyectado/sugerido/manual_ot). La única forma de NO ser Incompleto es la homogeneidad.
+
+`compositeLabel(state)`/`compositeTone(state)` derivan etiqueta y tono de ese estado. Rige en TODAS las vistas: panel de Análisis OT, lista y cascada de Compras A (incl. la **cascada de catálogo**, que antes usaba un binario oficial/no-oficial), árbol de Solicitudes, Compras B y Gerencia. Normado en MASTER_PLAN §5.
+
+**Breakdown interno** (buckets del pop-up, peso económico): conserva el **peor estado entre componentes** — ranking `oficial(0) > manual_ot(1) > proyectado(2) > sugerido(3) > sin_precio(4)` —, que NO se muestra como etiqueta.
+
+**Etiqueta de estado = SOLO madurez canónica.** El workflow de la solicitud (pendiente/resuelto, "Cargar oficial", contador X/Y) quedó FUERA de la columna Estado del panel OT y del árbol de Solicitudes. El gating de selección (`all_open`) se conserva; la vista del workflow de solicitudes se diseñará por separado en otra tanda.
 
 ### 3.4 Modelo de roles OT / Compras (mig 045)
 - **ESTRUCTURA** (componentes, cantidades, anidados) → solo OT.
@@ -226,7 +245,11 @@ Helper único para keys React en árboles de cascada (`cascadeNodeKey(parentKey,
 - **31 compuestos** activos.
 
 ## Apéndice C — Tests E2E
-Suite Playwright build-mode: `compuestos.spec.ts` (6), `composiciones-flujo-completo.spec.ts` (4), `compuestos-en-revision.spec.ts` (9), `composiciones-escenarios-complejos.spec.ts` (26), `avisos-compuestos-solicitudes.spec.ts`, `smoke.spec.ts`. Total estable ~52 passed / 2 skipped. **No re-corrida en tanda correctivos ni en Tanda 2** (validación liviana tsc+lint+build). Helpers en `tests/e2e/helpers/`.
+Suite Playwright en build-mode (`npm run test:e2e` → `build && start`). **Modernizada y recortada** este ciclo:
+- **Cobertura nueva** (antes inexistente): `catalogo.spec.ts`, `compras-a.spec.ts`, `compras-b.spec.ts`, `gerencia.spec.ts`.
+- **Compuestos**: `compuestos.spec.ts` (6), `composiciones-flujo-completo.spec.ts` (4), `compuestos-en-revision.spec.ts` (9), `composiciones-escenarios-complejos.spec.ts` (**recortada 26→18**; redundancia documentada en `RECORTE-scale-suite.md`), `avisos-compuestos-solicitudes.spec.ts`, `smoke.spec.ts`.
+- **Auto-limpieza obligatoria** (`CLAUDE.md` §17): cada test borra lo que crea; red de seguridad vía `globalTeardown` (`tests/e2e/global-teardown.ts` → `scripts/clean-e2e-data.mjs`, barrido idempotente por marcador `[E2E…]` / `E2E-PROV-…`, orden FK-safe). La base queda como antes de correr. Mantenimiento manual: `npm run clean:e2e` / `clean:e2e:dry`.
+- Corrida diagnóstica registrada en `DIAGNOSTICO-e2e.md` (el full-run mostró límite de heap del `next start` único; diagnosticado como ambiental, no de tests/app). Helpers en `tests/e2e/helpers/`.
 
 ## Apéndice D — Variables de entorno
 ```
