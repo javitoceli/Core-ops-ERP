@@ -2868,20 +2868,10 @@ const STATUS_REQ_STYLE: Record<PriceRequestStatus, string> = {
   resolved:    'text-emerald-700 bg-emerald-50 border-emerald-200',
   cancelled:   'text-gray-500 bg-gray-100 border-gray-200',
 };
-const SOURCE_REQ_LABEL: Record<PriceRequestItemSource, string> = {
-  oficial:    'Oficial',
-  manual_ot:  'Manual OT',
-  proyectado: 'Proyectado',
-  sugerido:   'Sugerido',
-  sin_precio: 'Sin precio',
-};
-const SOURCE_REQ_STYLE: Record<PriceRequestItemSource, string> = {
-  oficial:    'text-emerald-700 bg-emerald-50 border-emerald-200',
-  manual_ot:  'text-amber-700  bg-amber-50  border-amber-200',
-  proyectado: 'text-sky-700    bg-sky-50    border-sky-200',
-  sugerido:   'text-violet-700 bg-violet-50 border-violet-200',
-  sin_precio: 'text-red-600    bg-red-50    border-red-200',
-};
+// §5 — la madurez del precio de un request_item (oficial/manual_ot/proyectado/
+// sugerido/sin_precio) se rotula y colorea desde el catálogo canónico
+// (maturityLabel + MATURITY_TONE/TONE_BADGE_CLASS). Antes un mapa local mostraba
+// "Oficial" en vez del canónico "Actualizado". PriceRequestItemSource ≡ PriceMaturity.
 
 // ── Fase 2.C — Composiciones ────────────────────────────────────────────────
 // SVG inline (tabler ti-stack-2), mismo patrón "sin lib de íconos".
@@ -3414,12 +3404,22 @@ function CompositeTreeNodeRow({
           {node.designation}
           <span className="ml-1 text-[9px] text-gray-400">{node.quantity}×</span>
         </span>
-        <span
-          data-testid={leafState === 'already_official' ? 'leaf-already-official' : undefined}
-          className={`text-[9px] ${REQUEST_STATUS_STYLE[leafState]}`}
-        >
-          {REQUEST_STATUS_LABEL[leafState]}
-        </span>
+        {leafState === 'already_official' ? (
+          // §5 — un componente con precio oficial muestra su MADUREZ canónica
+          // ("Actualizado"), no una etiqueta propia. El badge de workflow queda
+          // reservado para el progreso real de la solicitud (pendiente/resuelto/
+          // versión anterior); "Ya oficial" era estado de ítem disfrazado.
+          <span
+            data-testid="leaf-already-official"
+            className={`text-[9px] border rounded px-1.5 py-0.5 ${TONE_BADGE_CLASS[MATURITY_TONE.oficial]}`}
+          >
+            {maturityLabel('oficial')}
+          </span>
+        ) : (
+          <span className={`text-[9px] ${REQUEST_STATUS_STYLE[leafState]}`}>
+            {REQUEST_STATUS_LABEL[leafState]}
+          </span>
+        )}
         {(canLoad || canReQuote) && (
           <button
             onClick={() => setOpenLeaf(formOpen ? null : leafKey)}
@@ -3771,8 +3771,8 @@ function RequestDetail({
                       {rep.brand_snapshot || <span className="text-gray-300">—</span>}
                     </td>
                     <td className="px-3 py-2">
-                      <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${SOURCE_REQ_STYLE[itemSrc]}`}>
-                        {SOURCE_REQ_LABEL[itemSrc]}
+                      <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[MATURITY_TONE[itemSrc]]}`}>
+                        {maturityLabel(itemSrc)}
                       </span>
                       {rep.derived_from_catalog_item_id && resolvedCount > 0 && (
                         <span

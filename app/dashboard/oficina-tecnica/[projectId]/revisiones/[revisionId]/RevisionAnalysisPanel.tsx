@@ -14,7 +14,7 @@
 import { Fragment, useMemo, useState, useTransition } from 'react';
 import {
   buildAnalysisRows, summarizeAnalysis,
-  MATURITY_LABEL, MATURITY_TONE,
+  MATURITY_LABEL, MATURITY_TONE, maturityLabel, maturityTone,
   TONE_DOT_CLASS, TONE_TEXT_CLASS, TONE_BADGE_CLASS,
   type PriceMaturity, type AnalysisCatalogLookup,
   type TypologyMultiplierMap, type AnalysisItem,
@@ -605,7 +605,10 @@ export default function RevisionAnalysisPanel({
   // ── Render de fila (compartido entre modo flat y por categoría) ────────────────
 
   function renderRow(g: ConsolidatedRow) {
-    const tone        = MATURITY_TONE[g.source];
+    // §5 — etiqueta canónica: un compuesto cuyo peor estado es sin_precio se
+    // muestra "Incompleto" (no "Sin precio"), igual que en Compras A. La variante
+    // isComposite sólo cambia la etiqueta/tono; el filtro sigue usando g.source.
+    const tone        = maturityTone(g.source, { isComposite: g.is_composite });
     const checked     = selected.has(g.key);
     const dup         = g.dup_state;
     const canSel      = g.hasLink && !g.all_open;
@@ -654,7 +657,7 @@ export default function RevisionAnalysisPanel({
           <td className="px-3 py-1.5">
             <div className="flex items-center gap-1 flex-wrap">
               <span className={`text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[tone]}`}>
-                {MATURITY_LABEL[g.source]}
+                {maturityLabel(g.source, { isComposite: g.is_composite })}
               </span>
               {dup && (
                 <span className={`text-[10px] border rounded px-1.5 py-0.5 ${DUP_BADGE[dup].cls}`}>

@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ComponentResolved } from './SubcategoryComputeSection';
+import { maturityLabel, type PriceMaturity } from '@/lib/priceMaturity';
 
 // SVG inline (patrón "sin lib de íconos" del proyecto).
 export function Stack2Icon({ className = 'w-4 h-4' }: { className?: string }) {
@@ -24,12 +25,15 @@ export function Stack2Icon({ className = 'w-4 h-4' }: { className?: string }) {
 
 // Fase 2.F (B4) — capa visual unificada: 'oficial' → "Actualizado", 'manual'
 // (manual_ot) → "Manual OT". Jerga interna sin cambios.
-const STATE_LABEL: Record<ComponentResolved['price_state'], string> = {
-  oficial:    'Actualizado',
-  manual:     'Manual OT',
-  proyectado: 'Proyectado',
-  sugerido:   'Sugerido',
-  sin_precio: 'Sin precio',
+// §5 — la madurez del componente se rotula desde el catálogo canónico
+// (lib/priceMaturity). price_state usa 'manual' (jerga interna del cálculo de
+// receta) → 'manual_ot'. Antes había un mapa local que duplicaba las etiquetas.
+const PRICE_STATE_TO_MATURITY: Record<ComponentResolved['price_state'], PriceMaturity> = {
+  oficial:    'oficial',
+  manual:     'manual_ot',
+  proyectado: 'proyectado',
+  sugerido:   'sugerido',
+  sin_precio: 'sin_precio',
 };
 const STATE_PILL_CLASS: Record<ComponentResolved['price_state'], string> = {
   oficial:    'bg-emerald-500/20 text-emerald-200',
@@ -134,7 +138,7 @@ export function CompositeTooltip({
                   'text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded shrink-0',
                   STATE_PILL_CLASS[c.price_state],
                 ].join(' ')}>
-                  {STATE_LABEL[c.price_state]}
+                  {maturityLabel(PRICE_STATE_TO_MATURITY[c.price_state])}
                 </span>
               </div>
             );

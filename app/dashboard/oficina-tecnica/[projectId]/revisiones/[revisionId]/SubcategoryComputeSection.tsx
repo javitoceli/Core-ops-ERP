@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState, useTransition } from '
 import { createPortal } from 'react-dom';
 import { updateSectionVariosPct } from './actions';
 import { matchesQuery } from '@/lib/textSearch';
+import { maturityLabel, type PriceMaturity } from '@/lib/priceMaturity';
 // Fase 2.D.3 — Stack2Icon + tooltip de componentes extraídos a un módulo
 // compartido para reuso en el Panel de Análisis de revisión.
 import { Stack2Icon, CompositeDesignationCell } from './CompositeTooltip';
@@ -117,12 +118,13 @@ export type OfficialOption = {
 
 type PriceStatus = 'sin_precio' | 'actualizado' | 'a_revisar' | 'vencido' | 'manual_ot';
 
-const STATUS_LABEL: Record<PriceStatus, string> = {
-  sin_precio: 'Sin precio', actualizado: 'Actualizado',
-  a_revisar: 'A revisar', vencido: 'Proyectado', // B5 (2.E): label visual; lógica de estado sin cambios
-  // Etiqueta corta para cuando solo hay precio manual de OT (no validado).
-  // OT puede usarlo para avanzar; queda explícito que no es oficial.
-  manual_ot: 'Manual OT',
+// §5 — las bandas de antigüedad (a_revisar/vencido) son lógica interna de
+// calcPriceStatus; para MOSTRAR el estado se mapean al catálogo canónico de
+// madurez (igual que Compras A, Tanda B): >30d se comunica "Proyectado". Sólo
+// cambia la etiqueta, la lógica de bandas no se toca.
+const STATUS_TO_MATURITY: Record<PriceStatus, PriceMaturity> = {
+  sin_precio: 'sin_precio', actualizado: 'oficial',
+  a_revisar: 'proyectado', vencido: 'proyectado', manual_ot: 'manual_ot',
 };
 
 function comparableArs(p: BestPriceEntry | undefined): number | null {
@@ -1919,7 +1921,7 @@ export default function SubcategoryComputeSection({
                         <div className={`text-[9px] mt-0.5 ${
                           rowStatus === 'sin_precio' ? 'text-gray-400' : 'text-amber-600'
                         }`}>
-                          {STATUS_LABEL[rowStatus]}
+                          {maturityLabel(STATUS_TO_MATURITY[rowStatus])}
                         </div>
                       )}
                     </td>
