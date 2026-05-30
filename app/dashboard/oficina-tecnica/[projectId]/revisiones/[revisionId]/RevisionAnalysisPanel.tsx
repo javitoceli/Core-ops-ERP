@@ -14,7 +14,7 @@
 import { Fragment, useMemo, useState, useTransition } from 'react';
 import {
   buildAnalysisRows, summarizeAnalysis,
-  MATURITY_LABEL, MATURITY_TONE, maturityLabel, maturityTone,
+  MATURITY_LABEL, MATURITY_TONE, maturityLabel, maturityTone, compositeLabel, compositeTone,
   TONE_DOT_CLASS, TONE_TEXT_CLASS, TONE_BADGE_CLASS,
   type PriceMaturity, type AnalysisCatalogLookup,
   type TypologyMultiplierMap, type AnalysisItem,
@@ -43,14 +43,18 @@ const COMPONENT_STATE_TO_MATURITY: Record<ComponentResolved['price_state'], Pric
 const MATURITY_RANK: Record<PriceMaturity, number> = {
   oficial: 0, manual_ot: 1, proyectado: 2, sugerido: 3, sin_precio: 4,
 };
-function deriveCompositeMaturity(components: ComponentResolved[]): PriceMaturity {
-  if (components.length === 0) return 'sin_precio';
+// §5 — peor estado entre componentes (alimenta el breakdown) + si hay alguno con
+// precio (mezcla). Con ambos, compositeLabel decide Incompleto vs Sin precio.
+function deriveCompositeMaturity(components: ComponentResolved[]): { worst: PriceMaturity; anyPriced: boolean } {
+  if (components.length === 0) return { worst: 'sin_precio', anyPriced: false };
   let worst: PriceMaturity = 'oficial';
+  let anyPriced = false;
   for (const c of components) {
     const m = c.missing ? 'sin_precio' : COMPONENT_STATE_TO_MATURITY[c.price_state];
+    if (m !== 'sin_precio') anyPriced = true;
     if (MATURITY_RANK[m] > MATURITY_RANK[worst]) worst = m;
   }
-  return worst;
+  return { worst, anyPriced };
 }
 
 // ── Tipos locales ───────────────────────────────────────────────────────────────
@@ -100,6 +104,9 @@ type ConsolidatedRow = {
   // Fase 2.D.3 — identidad de compuesto (ícono Stack2 + tooltip de componentes).
   is_composite: boolean;
   recipe_id: string | null;
+  // §5 — ¿el compuesto tiene algún componente con precio? (mezcla vs todos sin
+  // precio). Con source distingue "Incompleto" de "Sin precio".
+  any_priced: boolean;
 };
 
 type CategoryConsolGroup = { name: string; rows: ConsolidatedRow[]; totalImpact: number };
@@ -244,6 +251,7 @@ function consolidate(
         members:                       [r],
         is_composite:                  r.is_composite,
         recipe_id:                     r.recipe_id,
+        any_priced:                    r.composite_any_priced,
       });
     }
   }
@@ -334,15 +342,18 @@ export default function RevisionAnalysisPanel({
     // borrador/aprobada, snapshot para enviada/aceptada (ambos vienen en
     // recipePricesById desde page.tsx).
     const recipeMaturityById: Record<string, PriceMaturity> = {};
+    const recipeAnyPricedById: Record<string, boolean> = {};
     if (catalogData?.recipePricesById) {
       for (const [rid, rp] of Object.entries(catalogData.recipePricesById)) {
-        recipeMaturityById[rid] = deriveCompositeMaturity(rp.components_resolved ?? []);
+        const { worst, anyPriced } = deriveCompositeMaturity(rp.components_resolved ?? []);
+        recipeMaturityById[rid] = worst;
+        recipeAnyPricedById[rid] = anyPriced;
       }
     }
     return {
       categoriesById, familyNameById, unitSymbolById,
       catalogItemsById, bestPriceSourceById, supplierPriceSourceById,
-      recipeMaturityById,
+      recipeMaturityById, recipeAnyPricedById,
     };
   }, [catalogData]);
 
@@ -597,10 +608,10 @@ export default function RevisionAnalysisPanel({
   // ── Render de fila (compartido entre modo flat y por categoría) ────────────────
 
   function renderRow(g: ConsolidatedRow) {
-    // §5 — etiqueta canónica: un compuesto cuyo peor estado es sin_precio se
-    // muestra "Incompleto" (no "Sin precio"), igual que en Compras A. La variante
-    // isComposite sólo cambia la etiqueta/tono; el filtro sigue usando g.source.
-    const tone        = maturityTone(g.source, { isComposite: g.is_composite });
+    // §5 — etiqueta de estado del ítem desde el catálogo canónico. Compuestos:
+    // compositeLabel/Tone(peor estado, ¿algún componente con precio?) → mezcla =
+    // "Incompleto", todos sin precio = "Sin precio". El filtro sigue por g.source.
+    const tone        = g.is_composite ? compositeTone(g.source, g.any_priced) : maturityTone(g.source);
     const checked     = selected.has(g.key);
     const canSel      = g.hasLink && !g.all_open;
     const disabledMsg = !g.hasLink
@@ -647,7 +658,7 @@ export default function RevisionAnalysisPanel({
           <td className="px-3 py-1.5 text-gray-500 whitespace-nowrap">{g.brand || '—'}</td>
           <td className="px-3 py-1.5">
             <span className={`text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[tone]}`}>
-              {maturityLabel(g.source, { isComposite: g.is_composite })}
+              {g.is_composite ? compositeLabel(g.source, g.any_priced) : maturityLabel(g.source)}
             </span>
           </td>
           <td className="px-3 py-1.5 font-mono text-gray-700 text-right whitespace-nowrap">

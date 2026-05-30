@@ -206,14 +206,18 @@ export default async function ComprasAPage() {
   // supplier_price simple sobre el compuesto.
   const MATURITY_RANK: Record<string, number> = { oficial: 0, manual_ot: 1, proyectado: 2, sugerido: 3, sin_precio: 4 };
   const COMP_STATE_TO_MAT: Record<string, string> = { oficial: 'oficial', manual: 'manual_ot', proyectado: 'proyectado', sugerido: 'sugerido', sin_precio: 'sin_precio' };
-  function deriveMaturity(comps: Array<{ price_state?: string; missing?: boolean }>): CompositeInfo['maturity'] {
-    if (!comps.length) return 'sin_precio';
+  // §5 — peor estado entre componentes + si alguno tiene precio (mezcla). Con
+  // ambos, compositeLabel decide Incompleto (mezcla) vs Sin precio (todos sin).
+  function deriveMaturity(comps: Array<{ price_state?: string; missing?: boolean }>): { worst: CompositeInfo['maturity']; anyPriced: boolean } {
+    if (!comps.length) return { worst: 'sin_precio', anyPriced: false };
     let worst = 'oficial';
+    let anyPriced = false;
     for (const c of comps) {
       const m = c.missing ? 'sin_precio' : (COMP_STATE_TO_MAT[c.price_state ?? ''] ?? 'sin_precio');
+      if (m !== 'sin_precio') anyPriced = true;
       if ((MATURITY_RANK[m] ?? 4) > (MATURITY_RANK[worst] ?? 0)) worst = m;
     }
-    return worst as CompositeInfo['maturity'];
+    return { worst: worst as CompositeInfo['maturity'], anyPriced };
   }
 
   const defaultRecipeByComposite = new Map<string, { id: string; name: string }>();
@@ -247,7 +251,7 @@ export default async function ComprasAPage() {
     const recList = recipesByComposite.get(it.id) ?? [];
     const rec = defaultRecipeByComposite.get(it.id);
     if (!rec) {
-      compositeInfoByItemId[it.id] = { recipeId: null, recipeName: null, total: 0, maturity: 'sin_precio', nodes: [], recipes: recList };
+      compositeInfoByItemId[it.id] = { recipeId: null, recipeName: null, total: 0, maturity: 'sin_precio', anyPriced: false, nodes: [], recipes: recList };
       return;
     }
     // Fase 2.J (T2) — la LISTA sólo necesita total + madurez (1 RPC por
@@ -259,9 +263,10 @@ export default async function ComprasAPage() {
     const { data: pr } = await supabase.rpc('compute_recipe_unit_price', { p_recipe_id: rec.id });
     const row = (Array.isArray(pr) ? pr[0] : pr) as { total?: number | string; components_resolved?: unknown } | null;
     const comps = (Array.isArray(row?.components_resolved) ? row!.components_resolved : []) as Array<{ price_state?: string; missing?: boolean }>;
+    const { worst, anyPriced } = deriveMaturity(comps);
     compositeInfoByItemId[it.id] = {
       recipeId: rec.id, recipeName: rec.name, total: Number(row?.total ?? 0),
-      maturity: deriveMaturity(comps), nodes: [], recipes: recList,
+      maturity: worst, anyPriced, nodes: [], recipes: recList,
     };
   }));
 

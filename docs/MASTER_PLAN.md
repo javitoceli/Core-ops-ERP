@@ -149,6 +149,14 @@ interna no expuesta al usuario.
 oficial". Cuando Compras valida un precio Manual OT mediante consulta a proveedor
 real, el ítem transiciona a "Actualizado" sin conservar rastro de la combinación.
 
+**Definición de "Incompleto" (compuestos).** Un ítem compuesto es "Incompleto"
+SÓLO cuando tiene **mezcla**: algunos componentes con precio y otros sin precio.
+Corolarios: si **todos** sus componentes están sin precio, el compuesto es "Sin
+precio" (no "Incompleto"); si **todos** tienen precio, toma la etiqueta de madurez
+que corresponda (el peor estado entre ellos — p. ej. "Actualizado" si todos están
+actualizados). "Incompleto" no es un estado de madurez propio sino la cara visible
+de un compuesto parcialmente valorizado.
+
 **Convención visual.** Los estados que requieren atención (precio no confirmado o
 de confiabilidad reducida) se señalizan de forma sutil y consistente en toda la
 aplicación. La definición visual fina corresponde a la etapa de UX/UI; la regla
