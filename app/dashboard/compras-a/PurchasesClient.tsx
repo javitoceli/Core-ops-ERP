@@ -116,29 +116,11 @@ const STATUS_TO_MATURITY: Record<PriceStatus, PriceMaturity> = {
   vencido:     'proyectado',
 };
 
-// ── Estados de WORKFLOW de una solicitud (eje aparte de la madurez) ───────────
-// OJO: esto NO es una etiqueta de madurez del ítem. Describe la relación OT↔
-// Compras sobre un pedido (pendiente / resuelto / etc.). El ítem lleva su
-// etiqueta de madurez del catálogo canónico (Actualizado/Proyectado/…); cuando
-// la solicitud se resuelve, el precio queda "Actualizado" — no se le encima un
-// "Pendiente/Resuelto". A futuro esto va a un dashboard de solicitudes, no como
-// badge sobre el ítem. Por eso vive en sus propias constantes, separado de
-// lib/priceMaturity (que es el catálogo de madurez, no de workflow).
-type LeafRequestState = 'already_official' | 'resolved' | 'superseded' | 'pending' | 'none';
-const REQUEST_STATUS_LABEL: Record<LeafRequestState, string> = {
-  already_official: 'Ya oficial',
-  resolved:         'Resuelto',
-  superseded:       'versión anterior',
-  pending:          'Pendiente',
-  none:             '—',
-};
-const REQUEST_STATUS_STYLE: Record<LeafRequestState, string> = {
-  already_official: 'border border-emerald-200 bg-emerald-50 text-emerald-700 rounded px-1.5 py-0.5 font-medium',
-  resolved:         'border border-emerald-200 bg-emerald-50 text-emerald-700 rounded px-1.5 py-0.5 font-medium',
-  superseded:       'text-gray-400 line-through',
-  pending:          'border border-amber-300 bg-amber-50 text-amber-700 rounded px-1.5 py-0.5 font-medium',
-  none:             'text-gray-400',
-};
+// §5 — el estado de un ítem/componente es SIEMPRE su madurez canónica de precio
+// (lib/priceMaturity). El avance de la solicitud (pendiente/resuelto) NO se rotula
+// como etiqueta sobre el ítem: vive en las ACCIONES de la hoja (Cargar oficial /
+// Re-cotizar) y en el avance global de la solicitud. Por eso se eliminó el mapa
+// de "estados de workflow por hoja" que antes se mostraba como badge del ítem.
 
 function fmtArsInt(n: number): string {
   return '$ ' + Math.round(n).toLocaleString('es-AR');
@@ -3241,6 +3223,31 @@ function collectLeaves(nodes: CompositeTreeNode[]): CompositeTreeNode[] {
   return out;
 }
 
+// §5 — madurez de precio CANÓNICA de un nodo del árbol de Solicitudes. Es el
+// ÚNICO eje de "estado del ítem": NO es el avance de la solicitud (pendiente/
+// resuelto), que vive en las acciones (Cargar/Re-cotizar) y en el avance global.
+// Hoja: oficial si tiene precio oficial vigente; si no, la fuente que capturó OT
+// (current_source) o sin_precio. Compuesto: el PEOR estado entre sus hojas
+// (sin_precio se rotula "Incompleto" vía la variante isComposite).
+const MATURITY_RANK: Record<PriceMaturity, number> = {
+  oficial: 0, manual_ot: 1, proyectado: 2, sugerido: 3, sin_precio: 4,
+};
+function treeLeafMaturity(node: CompositeTreeNode, items: RequestItemRow[]): PriceMaturity {
+  if (node.isOfficial) return 'oficial';
+  const live = items.find((it) => it.catalog_item_id === node.catalogItemId && !it.superseded_at && !it.cancelled_at);
+  const sup  = items.find((it) => it.catalog_item_id === node.catalogItemId && it.superseded_at);
+  return live?.current_source ?? sup?.current_source ?? 'sin_precio';
+}
+function treeNodeMaturity(node: CompositeTreeNode, items: RequestItemRow[]): PriceMaturity {
+  if (node.kind !== 'composite') return treeLeafMaturity(node, items);
+  let worst: PriceMaturity = 'oficial';
+  for (const leaf of collectLeaves(node.children ?? [])) {
+    const m = treeLeafMaturity(leaf, items);
+    if (MATURITY_RANK[m] > MATURITY_RANK[worst]) worst = m;
+  }
+  return worst;
+}
+
 function CompositeRequestCard({
   tree, items, suppliers, usdRateInfo, units, catalogItems,
 }: {
@@ -3343,6 +3350,14 @@ function CompositeTreeNodeRow({
           <span className="text-blue-600"><Stack2Mini /></span>
           <span className="text-[11px] font-medium text-gray-700">{node.designation}</span>
           <span className="text-[9px] text-gray-400">· {node.quantity}×</span>
+          {(() => {
+            const m = treeNodeMaturity(node, items);
+            return (
+              <span className={`text-[9px] border rounded px-1.5 py-0.5 ${TONE_BADGE_CLASS[maturityTone(m, { isComposite: true })]}`}>
+                {maturityLabel(m, { isComposite: true })}
+              </span>
+            );
+          })()}
         </div>
         {(node.children ?? []).map((child, idx) => (
           <CompositeTreeNodeRow
@@ -3369,10 +3384,6 @@ function CompositeTreeNodeRow({
   const reqItem = items.find(
     (it) => it.catalog_item_id === node.catalogItemId && !it.superseded_at && !it.cancelled_at,
   );
-  const supersededItem = items.find(
-    (it) => it.catalog_item_id === node.catalogItemId && it.superseded_at,
-  );
-  const isResolved = reqItem?.status === 'resolved';
   const leafKey = `${budgetItemId}|${node.catalogItemId}`;
   const formOpen = openLeaf === leafKey;
 
@@ -3384,15 +3395,10 @@ function CompositeTreeNodeRow({
   // Cargar: hoja pendiente con request_item abierto.
   const canLoad = !!reqItem && reqItem.status === 'open';
 
-  // Estado de WORKFLOW de la hoja (eje aparte de la madurez — ver
-  // REQUEST_STATUS_LABEL). Prioridad: ya oficial > resuelto > versión anterior
-  // (superseded sin pedido vivo) > pendiente (pedido vivo) > sin estado.
-  const leafState: LeafRequestState =
-    node.isOfficial ? 'already_official'
-    : isResolved ? 'resolved'
-    : supersededItem && !reqItem ? 'superseded'
-    : reqItem ? 'pending'
-    : 'none';
+  // Estado del ítem = madurez de precio canónica (eje único). El avance de la
+  // solicitud (pendiente/resuelto) NO va como etiqueta de estado: vive en las
+  // acciones de abajo (Cargar oficial / Re-cotizar) y en el avance global.
+  const leafMat = treeLeafMaturity(node, items);
 
   return (
     <div data-testid="composite-leaf" data-leaf-official={node.isOfficial ? '1' : '0'}>
@@ -3404,22 +3410,12 @@ function CompositeTreeNodeRow({
           {node.designation}
           <span className="ml-1 text-[9px] text-gray-400">{node.quantity}×</span>
         </span>
-        {leafState === 'already_official' ? (
-          // §5 — un componente con precio oficial muestra su MADUREZ canónica
-          // ("Actualizado"), no una etiqueta propia. El badge de workflow queda
-          // reservado para el progreso real de la solicitud (pendiente/resuelto/
-          // versión anterior); "Ya oficial" era estado de ítem disfrazado.
-          <span
-            data-testid="leaf-already-official"
-            className={`text-[9px] border rounded px-1.5 py-0.5 ${TONE_BADGE_CLASS[MATURITY_TONE.oficial]}`}
-          >
-            {maturityLabel('oficial')}
-          </span>
-        ) : (
-          <span className={`text-[9px] ${REQUEST_STATUS_STYLE[leafState]}`}>
-            {REQUEST_STATUS_LABEL[leafState]}
-          </span>
-        )}
+        <span
+          data-testid={node.isOfficial ? 'leaf-already-official' : undefined}
+          className={`text-[9px] border rounded px-1.5 py-0.5 ${TONE_BADGE_CLASS[maturityTone(leafMat)]}`}
+        >
+          {maturityLabel(leafMat)}
+        </span>
         {(canLoad || canReQuote) && (
           <button
             onClick={() => setOpenLeaf(formOpen ? null : leafKey)}
