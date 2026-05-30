@@ -135,7 +135,7 @@ componente.
 | **Sugerido** | Precio estimado obtenido por scraping de fuentes públicas (marketplaces, sitios de proveedores). Uso exclusivo para estimaciones rápidas; no apto como base de compra. | Pendiente de implementar |
 | **Sin precio** | El ítem carece de dato de precio. | Vigente |
 | **Manual OT** | Precio ingresado manualmente por Oficina Técnica. Constituye una señal de revisión para Compras. | Vigente |
-| **Incompleto** | Ítem compuesto con componentes parcialmente valorizados (algunos con precio, otros sin precio). | A recuperar |
+| **Incompleto** | Ítem compuesto cuya madurez NO es homogénea: cualquier caso que no sea "todos los componentes Actualizado" ni "todos Sin precio" (ver regla de 3 estados abajo). | Vigente |
 
 **Naturaleza de "Actualizado".** Es un estado único, no dos. La carga del precio
 produce el estado "Actualizado", que se mantiene durante todo el período de
@@ -149,13 +149,34 @@ interna no expuesta al usuario.
 oficial". Cuando Compras valida un precio Manual OT mediante consulta a proveedor
 real, el ítem transiciona a "Actualizado" sin conservar rastro de la combinación.
 
-**Definición de "Incompleto" (compuestos).** Un ítem compuesto es "Incompleto"
-SÓLO cuando tiene **mezcla**: algunos componentes con precio y otros sin precio.
-Corolarios: si **todos** sus componentes están sin precio, el compuesto es "Sin
-precio" (no "Incompleto"); si **todos** tienen precio, toma la etiqueta de madurez
-que corresponda (el peor estado entre ellos — p. ej. "Actualizado" si todos están
-actualizados). "Incompleto" no es un estado de madurez propio sino la cara visible
-de un compuesto parcialmente valorizado.
+**Madurez de un ítem compuesto — regla de 3 estados (canónica).** Un compuesto
+tiene **SÓLO 3 estados posibles**, decididos a partir de la madurez de **TODOS**
+sus componentes (recursivo en anidados):
+
+- **Actualizado** → TODOS los componentes están en "Actualizado" (oficial). Sin
+  ninguna excepción.
+- **Sin precio** → TODOS los componentes están en "Sin precio".
+- **Incompleto** → **CUALQUIER OTRO CASO** (toda mezcla). Incluye explícitamente:
+  algunos con precio y otros sin precio; todos sin precio salvo uno; y —caso
+  clave— **todos los componentes con precio pero alguno NO oficial**
+  (proyectado/sugerido/manual_ot) ⇒ "Incompleto", **no** "Actualizado".
+
+La única forma de NO ser "Incompleto" es la **homogeneidad**: o todos oficiales, o
+todos sin precio. "Incompleto" no es un bucket de madurez propio sino la cara
+visible de un compuesto heterogéneo.
+
+Corolarios:
+- Esta regla rige en **TODAS** las vistas sin excepción: panel de Análisis de OT,
+  lista y cascada de composiciones de Compras A (incl. la cascada de catálogo, que
+  antes usaba un modelo binario oficial/no-oficial), árbol de Solicitudes,
+  Compras B y Gerencia.
+- Sólo cambia **qué etiqueta se muestra**. No toca la lógica de precios ni el
+  *breakdown* interno del compuesto, que sigue mostrando el detalle real
+  componente por componente en el pop-up (y usa el **peor estado** entre
+  componentes para los buckets de madurez).
+- Implementación: helper único `compositeState(componentMaturities[])` en
+  `lib/priceMaturity.ts` (devuelve `'actualizado' | 'incompleto' | 'sin_precio'`),
+  con `compositeLabel`/`compositeTone` derivando etiqueta y tono desde ese estado.
 
 **Convención visual.** Los estados que requieren atención (precio no confirmado o
 de confiabilidad reducida) se señalizan de forma sutil y consistente en toda la

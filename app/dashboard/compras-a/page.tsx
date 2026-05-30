@@ -3,6 +3,7 @@ import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/se
 import { fetchOfficialUsdRate } from '@/lib/usd-rate';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
 import PurchasesClient, { type CompositeTree, type CompositeTreeNode, type CompositeInfo } from './PurchasesClient';
+import { compositeState, type CompositeState, type PriceMaturity } from '@/lib/priceMaturity';
 
 // ── Árbol recursivo de un compuesto para el globo de revisión (Solicitudes) ───
 // Mig 046 — el árbol anotado (estructura + isOfficial por hoja) lo arma la RPC
@@ -206,18 +207,18 @@ export default async function ComprasAPage() {
   // supplier_price simple sobre el compuesto.
   const MATURITY_RANK: Record<string, number> = { oficial: 0, manual_ot: 1, proyectado: 2, sugerido: 3, sin_precio: 4 };
   const COMP_STATE_TO_MAT: Record<string, string> = { oficial: 'oficial', manual: 'manual_ot', proyectado: 'proyectado', sugerido: 'sugerido', sin_precio: 'sin_precio' };
-  // §5 — peor estado entre componentes + si alguno tiene precio (mezcla). Con
-  // ambos, compositeLabel decide Incompleto (mezcla) vs Sin precio (todos sin).
-  function deriveMaturity(comps: Array<{ price_state?: string; missing?: boolean }>): { worst: CompositeInfo['maturity']; anyPriced: boolean } {
-    if (!comps.length) return { worst: 'sin_precio', anyPriced: false };
+  // §5 — peor estado entre componentes (breakdown) + estado canónico de 3
+  // valores del compuesto (display) vía compositeState (fuente única en lib).
+  function deriveMaturity(comps: Array<{ price_state?: string; missing?: boolean }>): { worst: CompositeInfo['maturity']; state: CompositeState } {
+    if (!comps.length) return { worst: 'sin_precio', state: 'sin_precio' };
     let worst = 'oficial';
-    let anyPriced = false;
+    const maturities: string[] = [];
     for (const c of comps) {
       const m = c.missing ? 'sin_precio' : (COMP_STATE_TO_MAT[c.price_state ?? ''] ?? 'sin_precio');
-      if (m !== 'sin_precio') anyPriced = true;
+      maturities.push(m);
       if ((MATURITY_RANK[m] ?? 4) > (MATURITY_RANK[worst] ?? 0)) worst = m;
     }
-    return { worst: worst as CompositeInfo['maturity'], anyPriced };
+    return { worst: worst as CompositeInfo['maturity'], state: compositeState(maturities as PriceMaturity[]) };
   }
 
   const defaultRecipeByComposite = new Map<string, { id: string; name: string }>();
@@ -251,7 +252,7 @@ export default async function ComprasAPage() {
     const recList = recipesByComposite.get(it.id) ?? [];
     const rec = defaultRecipeByComposite.get(it.id);
     if (!rec) {
-      compositeInfoByItemId[it.id] = { recipeId: null, recipeName: null, total: 0, maturity: 'sin_precio', anyPriced: false, nodes: [], recipes: recList };
+      compositeInfoByItemId[it.id] = { recipeId: null, recipeName: null, total: 0, maturity: 'sin_precio', compositeState: 'sin_precio', nodes: [], recipes: recList };
       return;
     }
     // Fase 2.J (T2) — la LISTA sólo necesita total + madurez (1 RPC por
@@ -263,10 +264,10 @@ export default async function ComprasAPage() {
     const { data: pr } = await supabase.rpc('compute_recipe_unit_price', { p_recipe_id: rec.id });
     const row = (Array.isArray(pr) ? pr[0] : pr) as { total?: number | string; components_resolved?: unknown } | null;
     const comps = (Array.isArray(row?.components_resolved) ? row!.components_resolved : []) as Array<{ price_state?: string; missing?: boolean }>;
-    const { worst, anyPriced } = deriveMaturity(comps);
+    const { worst, state } = deriveMaturity(comps);
     compositeInfoByItemId[it.id] = {
       recipeId: rec.id, recipeName: rec.name, total: Number(row?.total ?? 0),
-      maturity: worst, anyPriced, nodes: [], recipes: recList,
+      maturity: worst, compositeState: state, nodes: [], recipes: recList,
     };
   }));
 

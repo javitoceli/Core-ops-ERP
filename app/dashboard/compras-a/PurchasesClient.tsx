@@ -27,8 +27,8 @@ import { matchesQuery, normalizeForSearch, normalizeIdentity } from '@/lib/textS
 // Compras A ya no define sus propias tablas de label/estilo: las deriva de acá.
 import {
   MATURITY_TONE, TONE_BADGE_CLASS, maturityLabel, maturityTone,
-  compositeLabel, compositeTone,
-  type PriceMaturity,
+  compositeState, compositeLabel, compositeTone,
+  type PriceMaturity, type CompositeState,
 } from '@/lib/priceMaturity';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -273,10 +273,12 @@ export type CompositeInfo = {
   recipeId: string | null;
   recipeName: string | null;
   total: number;
+  // maturity = PEOR estado entre componentes (alimenta el breakdown interno).
   maturity: 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido' | 'sin_precio';
-  // §5 — ¿algún componente con precio? Con maturity distingue "Incompleto"
-  // (mezcla) de "Sin precio" (todos sin precio).
-  anyPriced: boolean;
+  // §5 — estado canónico de 3 valores del compuesto (lo único que se muestra como
+  // etiqueta): 'actualizado' (todos oficiales) · 'sin_precio' (todos sin precio) ·
+  // 'incompleto' (cualquier otra mezcla, incl. todos con precio pero no oficiales).
+  compositeState: CompositeState;
   nodes: CompositeTreeNode[];
   // Fase 2.F (B6) — todas las recetas publicadas del compuesto (para que Compras
   // pueda ver/editar/duplicar recetas alternativas desde la cascada).
@@ -1213,15 +1215,15 @@ function nodeDisplay(node: CompositeTreeNode, pricesByItem: Record<string, Price
   if (anyMissing) return { ars: sum > 0 ? sum : null, state: sum > 0 ? 'incomplete' : 'empty' };
   return { ars: sum, state: allOfficial ? 'official' : 'incomplete' };
 }
-// Etiqueta/estilo del estado compacto de un nodo (B2/B9 — "Incompleto").
-// Estado compacto de un nodo (B2/B9) proyectado sobre el catálogo canónico:
-//   official   ↔ oficial               → "Actualizado" (good)
-//   incomplete ↔ sin_precio de COMPUESTO → "Incompleto" (warn)
-//   empty      ↔ sin_precio (simple)    → "Sin precio"  (bad)
-const NODE_STATE_TO_MATURITY: Record<NodeDisplay['state'], { m: PriceMaturity; composite: boolean }> = {
-  official:   { m: 'oficial',    composite: false },
-  incomplete: { m: 'sin_precio', composite: true  },
-  empty:      { m: 'sin_precio', composite: false },
+// §5 — estado compacto de un nodo (B2/B9) proyectado sobre los 3 estados canónicos
+// del compuesto. El cálculo de nodeDisplay ya es homogéneo con la regla de 3 estados:
+//   official   → 'actualizado' (todas las hojas oficiales)
+//   incomplete → 'incompleto'  (cualquier mezcla / con precio no-oficial)
+//   empty      → 'sin_precio'  (sin ninguna hoja con precio)
+const NODE_STATE_TO_COMPOSITE: Record<NodeDisplay['state'], CompositeState> = {
+  official:   'actualizado',
+  incomplete: 'incompleto',
+  empty:      'sin_precio',
 };
 
 function CascadeLeafPrices({
@@ -1371,12 +1373,11 @@ function CascadeNode({
           {/* B2/B6 — estado + precio del anidado, en columnas fijas a la derecha. */}
           <span className="w-24 shrink-0 text-right">
             {(() => {
-              // disp.state ya distingue mezcla ('incomplete', con precio parcial)
-              // de todo-sin-precio ('empty'); ns.composite=true sólo en 'incomplete'.
-              const ns = NODE_STATE_TO_MATURITY[disp.state];
+              // disp.state → estado canónico de 3 valores del compuesto anidado.
+              const cs = NODE_STATE_TO_COMPOSITE[disp.state];
               return (
-                <span className={`text-[9px] border rounded px-1 py-0.5 ${TONE_BADGE_CLASS[ns.composite ? compositeTone(ns.m, true) : maturityTone(ns.m)]}`}>
-                  {ns.composite ? compositeLabel(ns.m, true) : maturityLabel(ns.m)}
+                <span className={`text-[9px] border rounded px-1 py-0.5 ${TONE_BADGE_CLASS[compositeTone(cs)]}`}>
+                  {compositeLabel(cs)}
                 </span>
               );
             })()}
@@ -1762,8 +1763,8 @@ function CompositeListRow({
           {item.unit_id ? (unitMap[item.unit_id] ?? '—') : '—'}
         </td>
         <td className="px-3 py-2">
-          <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[compositeTone(info.maturity, info.anyPriced)]}`}>
-            {compositeLabel(info.maturity, info.anyPriced)}
+          <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[compositeTone(info.compositeState)]}`}>
+            {compositeLabel(info.compositeState)}
           </span>
         </td>
         <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{info.recipeName ?? '—'}</td>
@@ -1822,8 +1823,8 @@ function CompositeItemRow({
         </td>
         <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{COST_LABEL[item.cost_type]}</td>
         <td className="px-3 py-2">
-          <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[compositeTone(info.maturity, info.anyPriced)]}`}>
-            {compositeLabel(info.maturity, info.anyPriced)}
+          <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[compositeTone(info.compositeState)]}`}>
+            {compositeLabel(info.compositeState)}
           </span>
         </td>
         <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{info.recipeName ?? '—'}</td>
@@ -1851,7 +1852,7 @@ function CompositeItemRow({
   );
 }
 
-const EMPTY_COMPOSITE_INFO: CompositeInfo = { recipeId: null, recipeName: null, total: 0, maturity: 'sin_precio', anyPriced: false, nodes: [], recipes: [] };
+const EMPTY_COMPOSITE_INFO: CompositeInfo = { recipeId: null, recipeName: null, total: 0, maturity: 'sin_precio', compositeState: 'sin_precio', nodes: [], recipes: [] };
 
 // ── CompositesFilterSection (Fase 2.E — B8) ───────────────────────────────────
 // Vista "Compuestos" del buscador: lista TODOS los compuestos vivos del catálogo
@@ -3233,31 +3234,20 @@ function collectLeaves(nodes: CompositeTreeNode[]): CompositeTreeNode[] {
 // ÚNICO eje de "estado del ítem": NO es el avance de la solicitud (pendiente/
 // resuelto), que vive en las acciones (Cargar/Re-cotizar) y en el avance global.
 // Hoja: oficial si tiene precio oficial vigente; si no, la fuente que capturó OT
-// (current_source) o sin_precio. Compuesto: el PEOR estado entre sus hojas +
-// treeNodeAnyPriced; compositeLabel decide Incompleto (mezcla) vs Sin precio.
-const MATURITY_RANK: Record<PriceMaturity, number> = {
-  oficial: 0, manual_ot: 1, proyectado: 2, sugerido: 3, sin_precio: 4,
-};
+// (current_source) o sin_precio. Compuesto: estado canónico de 3 valores vía
+// treeNodeState (todas oficiales → Actualizado · todas sin precio → Sin precio ·
+// cualquier otra mezcla → Incompleto).
 function treeLeafMaturity(node: CompositeTreeNode, items: RequestItemRow[]): PriceMaturity {
   if (node.isOfficial) return 'oficial';
   const live = items.find((it) => it.catalog_item_id === node.catalogItemId && !it.superseded_at && !it.cancelled_at);
   const sup  = items.find((it) => it.catalog_item_id === node.catalogItemId && it.superseded_at);
   return live?.current_source ?? sup?.current_source ?? 'sin_precio';
 }
-function treeNodeMaturity(node: CompositeTreeNode, items: RequestItemRow[]): PriceMaturity {
-  if (node.kind !== 'composite') return treeLeafMaturity(node, items);
-  let worst: PriceMaturity = 'oficial';
-  for (const leaf of collectLeaves(node.children ?? [])) {
-    const m = treeLeafMaturity(leaf, items);
-    if (MATURITY_RANK[m] > MATURITY_RANK[worst]) worst = m;
-  }
-  return worst;
-}
-// §5 — ¿el sub-compuesto tiene alguna hoja con precio? (mezcla vs todas sin
-// precio). Con treeNodeMaturity, compositeLabel decide Incompleto vs Sin precio.
-function treeNodeAnyPriced(node: CompositeTreeNode, items: RequestItemRow[]): boolean {
+// §5 — estado canónico de 3 valores del sub-compuesto, derivado de la madurez de
+// sus hojas (fuente única: compositeState en lib/priceMaturity).
+function treeNodeState(node: CompositeTreeNode, items: RequestItemRow[]): CompositeState {
   const leaves = node.kind === 'composite' ? collectLeaves(node.children ?? []) : [node];
-  return leaves.some((l) => treeLeafMaturity(l, items) !== 'sin_precio');
+  return compositeState(leaves.map((l) => treeLeafMaturity(l, items)));
 }
 
 function CompositeRequestCard({
@@ -3363,11 +3353,10 @@ function CompositeTreeNodeRow({
           <span className="text-[11px] font-medium text-gray-700">{node.designation}</span>
           <span className="text-[9px] text-gray-400">· {node.quantity}×</span>
           {(() => {
-            const m = treeNodeMaturity(node, items);
-            const anyP = treeNodeAnyPriced(node, items);
+            const cs = treeNodeState(node, items);
             return (
-              <span className={`text-[9px] border rounded px-1.5 py-0.5 ${TONE_BADGE_CLASS[compositeTone(m, anyP)]}`}>
-                {compositeLabel(m, anyP)}
+              <span className={`text-[9px] border rounded px-1.5 py-0.5 ${TONE_BADGE_CLASS[compositeTone(cs)]}`}>
+                {compositeLabel(cs)}
               </span>
             );
           })()}

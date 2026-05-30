@@ -54,17 +54,16 @@ export const MATURITY_TONE: Record<PriceMaturity, MaturityTone> = {
   sin_precio: 'bad',
 };
 
-/** §5 — "Incompleto": un COMPUESTO está incompleto SÓLO si tiene MEZCLA: algunos
- *  componentes con precio y otros sin precio. Si TODOS sus componentes están sin
- *  precio → "Sin precio". Si TODOS tienen precio → su madurez (peor estado). No es
- *  un bucket de madurez propio: es la cara visible de un compuesto parcial. */
+/** §5 — "Incompleto": estado de un COMPUESTO con madurez heterogénea. No es un
+ *  bucket de madurez propio: es la cara visible de un compuesto que no es ni
+ *  "todo Actualizado" ni "todo Sin precio". */
 export const INCOMPLETE_LABEL = 'Incompleto';
 /** Tono de "Incompleto": warn (ámbar) — necesita atención, no es un error rojo
  *  ni un estado neutro. */
 export const INCOMPLETE_TONE: MaturityTone = 'warn';
 
 /** Etiqueta visible de un ítem SIMPLE según su madurez. Para COMPUESTOS usar
- *  compositeLabel (necesita saber si hay mezcla). */
+ *  compositeLabel (3 estados, ver compositeState). */
 export function maturityLabel(m: PriceMaturity): string {
   return MATURITY_LABEL[m];
 }
@@ -73,20 +72,31 @@ export function maturityTone(m: PriceMaturity): MaturityTone {
   return MATURITY_TONE[m];
 }
 
-/** Etiqueta de un COMPUESTO según el catálogo canónico (§5).
- *  @param worst      peor estado entre sus componentes (sin_precio si falta ≥1).
- *  @param anyPriced  ¿algún componente tiene precio? (estado != sin_precio).
- *  worst != sin_precio → todos con precio → su madurez. worst == sin_precio:
- *  con anyPriced → MEZCLA → "Incompleto"; sin anyPriced → todos sin precio →
- *  "Sin precio". */
-export function compositeLabel(worst: PriceMaturity, anyPriced: boolean): string {
-  if (worst === 'sin_precio') return anyPriced ? INCOMPLETE_LABEL : MATURITY_LABEL.sin_precio;
-  return MATURITY_LABEL[worst];
+/** §5 — madurez CANÓNICA de un COMPUESTO: SÓLO 3 estados, según los estados de
+ *  TODOS sus componentes (recursivo en anidados):
+ *   · 'actualizado' → TODOS los componentes están Actualizado (oficial).
+ *   · 'sin_precio'  → TODOS los componentes están Sin precio.
+ *   · 'incompleto'  → CUALQUIER OTRO CASO (toda mezcla; incluye "todos con
+ *      precio pero alguno no oficial"). La única forma de NO ser incompleto es
+ *      que los componentes sean homogéneos. */
+export type CompositeState = 'actualizado' | 'incompleto' | 'sin_precio';
+/** Decide el estado de un compuesto a partir de la madurez de sus componentes
+ *  (hojas, ya resueltas recursivamente). Sin componentes → 'sin_precio'. */
+export function compositeState(componentMaturities: PriceMaturity[]): CompositeState {
+  if (componentMaturities.length === 0) return 'sin_precio';
+  if (componentMaturities.every((m) => m === 'oficial')) return 'actualizado';
+  if (componentMaturities.every((m) => m === 'sin_precio')) return 'sin_precio';
+  return 'incompleto';
 }
-/** Tono de un COMPUESTO (misma regla que compositeLabel). */
-export function compositeTone(worst: PriceMaturity, anyPriced: boolean): MaturityTone {
-  if (worst === 'sin_precio') return anyPriced ? INCOMPLETE_TONE : MATURITY_TONE.sin_precio;
-  return MATURITY_TONE[worst];
+/** Etiqueta visible de un COMPUESTO según su estado de 3 valores. */
+export function compositeLabel(s: CompositeState): string {
+  if (s === 'incompleto') return INCOMPLETE_LABEL;
+  return s === 'actualizado' ? MATURITY_LABEL.oficial : MATURITY_LABEL.sin_precio;
+}
+/** Tono visible de un COMPUESTO según su estado de 3 valores. */
+export function compositeTone(s: CompositeState): MaturityTone {
+  if (s === 'incompleto') return INCOMPLETE_TONE;
+  return s === 'actualizado' ? MATURITY_TONE.oficial : MATURITY_TONE.sin_precio;
 }
 
 // ── Tono → clases Tailwind (capa visual única) ────────────────────────────────
@@ -185,9 +195,10 @@ export type AnalysisItem = {
   //   ser manual_ot cuando _compute_recipe_impl cayó a ese fallback.
   recipe_id: string | null;
   is_composite: boolean;
-  // §5 — para compuestos: ¿algún componente tiene precio? Con is_composite +
-  // source distingue "Incompleto" (mezcla) de "Sin precio" (todos sin precio).
-  composite_any_priced: boolean;
+  // §5 — estado canónico del compuesto (3 valores: actualizado/incompleto/
+  // sin_precio) según la madurez de TODOS sus componentes. Sólo para display;
+  // el breakdown sigue usando `source` (peor estado).
+  composite_state: CompositeState;
   // Fuente del precio resuelta a nivel revisión:
   //   · compuesto (recipe_id) → derivada de los componentes (recipeMaturityById).
   //   · si el item tiene catalog_item_id Y existe bestPrices → su source.
@@ -240,10 +251,10 @@ export type AnalysisCatalogLookup = {
    * fuerza a sin_precio).
    */
   recipeMaturityById?: Record<string, PriceMaturity>;
-  /** §5 — recipe_id → ¿algún componente del compuesto tiene precio? Permite
-   *  distinguir "Incompleto" (mezcla) de "Sin precio" (todos sin precio) sin
-   *  perder el peor estado (recipeMaturityById) que alimenta el breakdown. */
-  recipeAnyPricedById?: Record<string, boolean>;
+  /** §5 — recipe_id → estado canónico del compuesto (3 valores). Lo calcula el
+   *  caller con compositeState(madurez de componentes). Independiente de
+   *  recipeMaturityById (peor estado), que sigue alimentando el breakdown. */
+  recipeCompositeStateById?: Record<string, CompositeState>;
 };
 
 export type AnalysisInputItem = {
@@ -324,14 +335,16 @@ export function buildAnalysisRows(
       source = 'manual_ot';
     }
 
-    // §5 — ¿el compuesto tiene algún componente con precio? (mezcla vs todos sin
-    // precio). Sin lookup de receta lo aproximamos: source != sin_precio ⇒ hay
-    // precio. Sólo informa el display; no afecta el breakdown (que usa source).
-    const compositeAnyPriced = isComposite
+    // §5 — estado de 3 valores del compuesto (display). Lo provee el caller por
+    // recipeCompositeStateById (compositeState de los componentes). Sin lookup
+    // (edge) lo aproximamos por source. No afecta el breakdown (que usa source).
+    const fallbackState: CompositeState =
+      source === 'oficial' ? 'actualizado' : source === 'sin_precio' ? 'sin_precio' : 'incompleto';
+    const compositeStateValue: CompositeState = isComposite
       ? (it.recipe_id != null
-          ? (lookup.recipeAnyPricedById?.[it.recipe_id] ?? source !== 'sin_precio')
-          : source !== 'sin_precio')
-      : false;
+          ? (lookup.recipeCompositeStateById?.[it.recipe_id] ?? fallbackState)
+          : fallbackState)
+      : 'sin_precio';
 
     out.push({
       id: it.id,
@@ -348,7 +361,7 @@ export function buildAnalysisRows(
       quantity_base: it.quantity_base,
       recipe_id: it.recipe_id ?? null,
       is_composite: isComposite,
-      composite_any_priced: compositeAnyPriced,
+      composite_state: compositeStateValue,
       source,
       impactArs,
       baseArs,
