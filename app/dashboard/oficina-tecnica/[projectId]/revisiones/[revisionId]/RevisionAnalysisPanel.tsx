@@ -95,7 +95,6 @@ type ConsolidatedRow = {
   has_derived: boolean;
   derived_from_catalog_item_id: string | null;
   derived_from_supplier_price_id: string | null;
-  dup_state: DupState | undefined;
   all_open: boolean;                // todos los miembros tienen solicitud abierta
   members: AnalysisItem[];          // budget_items expandidos para submit
   // Fase 2.D.3 — identidad de compuesto (ícono Stack2 + tooltip de componentes).
@@ -121,12 +120,6 @@ type Props = {
 // ── UI helpers ─────────────────────────────────────────────────────────────────
 
 // Tono → clases: fuente única en lib/priceMaturity (TONE_DOT/TEXT/BADGE_CLASS).
-
-const DUP_BADGE: Record<DupState, { label: string; cls: string }> = {
-  open:      { label: 'Abierta',      cls: 'bg-amber-50  text-amber-700  border-amber-200' },
-  resolved:  { label: 'Resuelta',     cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  cancelled: { label: 'S/precio',     cls: 'bg-gray-100  text-gray-500   border-gray-200' },
-};
 
 const MATURITY_ORDER: PriceMaturity[] = ['oficial', 'proyectado', 'manual_ot', 'sugerido', 'sin_precio'];
 
@@ -247,7 +240,6 @@ function consolidate(
         has_derived:                   isDerived,
         derived_from_catalog_item_id:  r.derived_from_catalog_item_id,
         derived_from_supplier_price_id:r.derived_from_supplier_price_id,
-        dup_state:                     undefined,
         all_open:                      false,
         members:                       [r],
         is_composite:                  r.is_composite,
@@ -256,20 +248,20 @@ function consolidate(
     }
   }
 
-  // Mig 047 — dup state agregado por grupo, filtrado por receta viva del
-  // miembro. Cancelled ya no aparece (lo filtró computeDupStates).
+  // Mig 047 — `all_open`: todos los miembros del grupo ya tienen solicitud
+  // abierta → gating de selección (no se puede re-solicitar). El estado de la
+  // solicitud (abierta/resuelta) NO se muestra como etiqueta del ítem: la
+  // columna Estado lleva SÓLO la madurez canónica (§5). La vista del workflow de
+  // solicitudes queda para otra tanda; por eso acá sólo se computa el gating.
   for (const g of map.values()) {
-    let anyOpen = false, anyResolved = false, allOpen = true;
+    let anyOpen = false, allOpen = true;
     let withState = 0;
     for (const m of g.members) {
       const ds = dupStateForMember(m, dupBuckets);
       if (ds) withState++;
-      if (ds === 'open')     anyOpen     = true; else allOpen = false;
-      if (ds === 'resolved') anyResolved = true;
+      if (ds === 'open') anyOpen = true; else allOpen = false;
     }
-    if (withState === 0)   g.dup_state = undefined;
-    else if (anyOpen)      { g.dup_state = 'open';     g.all_open = allOpen && withState === g.members.length; }
-    else if (anyResolved)  g.dup_state = 'resolved';
+    if (anyOpen) g.all_open = allOpen && withState === g.members.length;
   }
 
   return Array.from(map.values());
@@ -610,7 +602,6 @@ export default function RevisionAnalysisPanel({
     // isComposite sólo cambia la etiqueta/tono; el filtro sigue usando g.source.
     const tone        = maturityTone(g.source, { isComposite: g.is_composite });
     const checked     = selected.has(g.key);
-    const dup         = g.dup_state;
     const canSel      = g.hasLink && !g.all_open;
     const disabledMsg = !g.hasLink
       ? 'Sin link al catálogo — no se puede solicitar'
@@ -655,16 +646,9 @@ export default function RevisionAnalysisPanel({
           <td className="px-3 py-1.5 font-mono text-gray-500 whitespace-nowrap">{g.unit_symbol || '—'}</td>
           <td className="px-3 py-1.5 text-gray-500 whitespace-nowrap">{g.brand || '—'}</td>
           <td className="px-3 py-1.5">
-            <div className="flex items-center gap-1 flex-wrap">
-              <span className={`text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[tone]}`}>
-                {maturityLabel(g.source, { isComposite: g.is_composite })}
-              </span>
-              {dup && (
-                <span className={`text-[10px] border rounded px-1.5 py-0.5 ${DUP_BADGE[dup].cls}`}>
-                  {DUP_BADGE[dup].label}
-                </span>
-              )}
-            </div>
+            <span className={`text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[tone]}`}>
+              {maturityLabel(g.source, { isComposite: g.is_composite })}
+            </span>
           </td>
           <td className="px-3 py-1.5 font-mono text-gray-700 text-right whitespace-nowrap">
             {g.unit_price != null ? fmtCurrency(g.unit_price) : '—'}
