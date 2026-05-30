@@ -51,6 +51,10 @@ if (fs.existsSync(testEnvPath)) {
  */
 export default defineConfig({
   testDir: './tests/e2e',
+  // Red de seguridad: al cerrar la suite, barre TODOS los datos de test marcados
+  // (mismos marcadores que los fixtures) aunque algún test haya crasheado sin
+  // limpiar. La base queda como antes de correr. Ver tests/e2e/global-teardown.ts.
+  globalTeardown: './tests/e2e/global-teardown.ts',
   timeout: 30_000,          // smoke tests; scale tests hacen test.setTimeout(120_000) inline
   fullyParallel: false,
   forbidOnly: !!process.env.CI,

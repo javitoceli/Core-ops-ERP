@@ -13,7 +13,9 @@
     "pretest:e2e": "node scripts/check-no-dev-server.cjs",
     "test:e2e": "playwright test",
     "test:e2e:dev": "playwright test --config=playwright.dev.config.ts",
-    "test:e2e:ui": "playwright test --ui --config=playwright.dev.config.ts"
+    "test:e2e:ui": "playwright test --ui --config=playwright.dev.config.ts",
+    "clean:e2e": "node scripts/clean-e2e-data.mjs",
+    "clean:e2e:dry": "node scripts/clean-e2e-data.mjs --dry-run"
   },
   "dependencies": {
     "@supabase/ssr": "^0.10.2",

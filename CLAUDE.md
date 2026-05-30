@@ -143,3 +143,13 @@ ANTES de correr cualquier test o build:
 - Si está activo, detenerlo (Ctrl+C). El pre-hook `scripts/check-no-dev-server.cjs` (enganchado a `prebuild` y `pretest:e2e`) aborta con mensaje claro si el puerto 3000 está ocupado.
 
 CRÍTICO: nunca correr `npm run build` con dev server activo. Corrompe `.next` y rompe tanto build como E2E.
+
+## 17. E2E no deja datos residuales (auto-limpieza obligatoria)
+
+Todo test E2E limpia los datos que creó al finalizar (teardown). La suite no debe dejar datos residuales en la base: después de correrla, la base queda tan limpia como antes.
+
+- Cada test/fixture que inserta datos debe borrarlos en su `cleanup`/`finally`, de forma no destructiva para datos reales.
+- Los datos de test se marcan SIEMPRE con un marcador reconocible (convención `[E2E …]` en `catalog_items.designation` y `budget_items.free_description`; `E2E extra…` en recetas; `E2E-PROV-…` en opciones de proveedor). Un dato sin marcador no es identificable como test: nunca borrar por heurística.
+- Red de seguridad: `globalTeardown` (`tests/e2e/global-teardown.ts`) corre al cerrar la suite y barre TODO lo marcado, aunque un test haya crasheado antes de su cleanup. La lógica vive en `scripts/clean-e2e-data.mjs` (fuente única; idempotente; sólo borra lo marcado).
+- Mantenimiento manual: `npm run clean:e2e` (barrido real) y `npm run clean:e2e:dry` (inventario sin borrar).
+- Regla dura: borrar EXCLUSIVAMENTE registros con marcador de test. Ante cualquier duda sobre si un registro es real o de test, NO borrar y reportar.
