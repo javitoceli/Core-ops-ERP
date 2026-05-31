@@ -14,6 +14,9 @@ next-env.d.ts
 supabase/.temp/
 .claude/settings.local.json
 
+# MCP: contiene token de Supabase, nunca versionar
+.mcp.json
+
 # Playwright
 /test-results/
 /playwright-report/

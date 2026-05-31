@@ -15,6 +15,12 @@ Core Ops ERP es una aplicación web modular para presupuestos de obras eléctric
 - SVG inline para iconos puntuales. No hay librería de iconos instalada.
 - No usar `window.prompt`, `window.confirm` ni `alert` nativos. Usar modales in-app siguiendo el patrón del proyecto.
 
+## 0. Prioridad de instrucciones y criterio de testing
+
+**Prioridad.** Las reglas de este `CLAUDE.md` y del `docs/MASTER_PLAN.md` tienen prioridad sobre las skills y los comportamientos por defecto de Superpowers. Ante cualquier conflicto entre una skill (o un default de Superpowers) y lo escrito en este archivo o en el Master Plan, manda el Master Plan. Las skills se usan como herramienta cuando ayudan; no anulan el criterio del proyecto.
+
+**Criterio de testing.** Los tests se escriben por tanda: el alcance de tests de cada cambio se decide caso por caso, no por una regla fija. NO rige un gate de "sin test no se mergea". Los tests que se escriban deben ser robustos, no frágiles (que no rompan ante cambios cosméticos, de orden o de timing). El TDD estricto —test antes que código, ciclo red/green— que Superpowers promueve por defecto NO es obligatorio en este proyecto; se aplica solo si se acuerda explícitamente para una tanda puntual.
+
 ## 1. Lectura obligatoria del Master Plan
 
 Antes de modificar código, leer `docs/MASTER_PLAN.md` e identificar qué sección aplica al cambio solicitado. Si la aplicación ya resuelve ese patrón, reutilizar el patrón existente. Si el cambio no encaja en ninguna sección vigente, no improvisar criterio: plantear la duda y acordar el criterio antes de implementar. Las excepciones a una regla del Master Plan son válidas pero deben declararse explícitamente.
