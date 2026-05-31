@@ -19,6 +19,8 @@ Core Ops ERP es una aplicación web modular para presupuestos de obras eléctric
 
 **Prioridad.** Las reglas de este `CLAUDE.md` y del `docs/MASTER_PLAN.md` tienen prioridad sobre las skills y los comportamientos por defecto de Superpowers. Ante cualquier conflicto entre una skill (o un default de Superpowers) y lo escrito en este archivo o en el Master Plan, manda el Master Plan. Las skills se usan como herramienta cuando ayudan; no anulan el criterio del proyecto.
 
+**Skills instaladas (asesoras).** Las skills de usuario instaladas (`frontend-design`, `react-best-practices`, `api-design-principles`, `error-handling-patterns`, `supabase-postgres-best-practices`) son ASESORAS: aportan recomendaciones, no autoridad. Se autodescubren y se disparan por su descripción, pero ante cualquier conflicto entre una recomendación de una skill y el `docs/MASTER_PLAN.md`, este `CLAUDE.md` o las fuentes canónicas del proyecto (`lib/priceMaturity`, `lib/money`, `lib/textSearch`, `lib/priceRequests`, la RPC `compute_composite_cascade`, el Optimistic UI sin `router.refresh` global, etc.), prevalecen estos últimos. Una skill nunca introduce patrones que contradigan decisiones ya tomadas ni reintroduce algo que se removió explícitamente. Si una recomendación de skill choca con el criterio canónico, se descarta esa parte y, si hace falta, se plantea la duda antes de implementar.
+
 **Criterio de testing.** Los tests se escriben por tanda: el alcance de tests de cada cambio se decide caso por caso, no por una regla fija. NO rige un gate de "sin test no se mergea". Los tests que se escriban deben ser robustos, no frágiles (que no rompan ante cambios cosméticos, de orden o de timing). El TDD estricto —test antes que código, ciclo red/green— que Superpowers promueve por defecto NO es obligatorio en este proyecto; se aplica solo si se acuerda explícitamente para una tanda puntual.
 
 ## 1. Lectura obligatoria del Master Plan
@@ -100,6 +102,10 @@ Al inicio de cada sesión nueva, leelo. No repitas errores ya documentados.
 No tocar sin pedido explícito: schema de DB, migraciones aplicadas, RLS policies, snapshots comerciales, lógica de precios o de dinero, transiciones de estado de revisión.
 
 Si una corrección requiere tocar algo de esta lista, frená y avisá antes.
+
+### 11.1 Skills de base de datos y flujo de migraciones
+
+La skill `supabase-postgres-best-practices` puede asesorar sobre queries, índices, RLS y diseño de datos, pero NO autoriza cambios de schema, estados o precios fuera del flujo de migraciones. Todo cambio estructural en la DB sigue pasando por una migración aditiva versionada (§11 + `scripts/db/apply_migration.py`): la skill aconseja; nunca saltea el proceso de migración. Una recomendación de la skill no es, por sí sola, autorización para tocar nada de la lista de Trabajo sensible de §11.
 
 ## 12. Causa raíz vs parche pragmático
 
