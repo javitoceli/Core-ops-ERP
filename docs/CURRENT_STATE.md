@@ -1,4 +1,4 @@
-# IEC-ERP — Estado Actual (foto técnica, 2026-05-30)
+# IEC-ERP — Estado Actual (foto técnica, 2026-05-31)
 
 > **Propósito de este documento.** Foto de referencia técnica de la aplicación
 > HOY, pensada para que un chat nuevo (sin el historial de esta sesión) pueda
@@ -23,12 +23,14 @@
 
 ## 1. Estado de la branch
 
-**`main` en HEAD = `5e2f159` (19 commits adelante de `origin/main`; push pendiente).** Árbol de trabajo limpio. Sin branch feature pendiente: Tandas A/B/C y la modernización E2E ya están integradas a `main`.
+**`main` en HEAD = `03e1324`, sincronizado con `origin/main` (push al día).** Árbol de trabajo limpio. Tandas A/B/C, modernización E2E, madurez 3-estados, la feature **Solicitudes (OT⇄Compras)** y la mejora del resaltado violeta de Compras A están todas integradas a `main`.
 
 ### Tandas recientes (más nueva primero)
 
 | Commit | Tag | Qué trae |
 |--------|-----|----------|
+| `03e1324` | **Resaltado violeta — campos manuales** | `diffsForGroup` (Compras A) resalta marca/unidad/precio que OT cargó a mano (`current_source='manual_ot'`), además del delta existente sobre un oficial derivado (intacto). Cubre el ítem manual sobre un `catalog_item` normal, que antes no marcaba ningún campo. No pinta designación/categoría ni la fila entera. |
+| `2c5cb5d` | **Feature Solicitudes (OT⇄Compras)** | Pestaña "Solicitudes" en el panel de Análisis de OT: ítems enviados a Compras agrupados en **globos** (uno por `price_review_request`), con estado de workflow canónico, fecha de envío / `target_date` y compuestos agrupados por receta. Sólo lectura + cancelar (solicitud / ítem) con Optimistic UI. Etiquetas unificadas OT⇄Compras en `lib/priceRequests.ts`. **Cero migración**: reusa `price_review_requests`/`price_request_items`. E2E `solicitudes-ot.spec.ts`, spec en `docs/specs/`. |
 | `5e2f159` | **E2E + limpieza** | Suite E2E modernizada y recortada (scale-suite 26→18), cobertura nueva de Catálogo / Compras A / Compras B / Gerencia. Auto-limpieza de datos de test: `globalTeardown` + `scripts/clean-e2e-data.mjs` (barrido idempotente por marcador, FK-safe) + regla `CLAUDE.md` §17. Borró 133 `catalog_items [E2E]` huérfanos acumulados. |
 | `6df8a04` | **Madurez compuesto = 3 estados** | `compositeState` en `lib/priceMaturity`: un compuesto es **Actualizado** (todos oficiales) / **Sin precio** (todos sin precio) / **Incompleto** (cualquier mezcla, incl. *todos con precio pero alguno no oficial*). Fuente única; aplica en todas las vistas (incl. cascada de catálogo de Compras A). MASTER_PLAN §5. |
 | `880b961`→`948dc27` | **Etiquetas de estado unificadas** | La columna Estado del ítem muestra **SOLO la madurez canónica** (`lib/priceMaturity`) en toda la app (panel OT, árbol de Solicitudes). El workflow de la solicitud (pendiente/resuelto, "Cargar oficial", contadores) sale de la columna Estado (gating `all_open` conservado; vista de workflow diferida). |
@@ -37,7 +39,7 @@
 | `3b0b567` | **Tanda correctivos** | CASO A (fuente real del precio en cómputo OT), CASO B (familia Varios en una pasada), Tema 5 (re-resolución de marca/precio al duplicar), Tema 4 (badge "Oficial modificado" gobernado por `resolvedCount > 0`), solicitar revisión con marca fija anidada, helper compartido `cascadeNodeKey`, default-recipe hang. |
 | `5d1c7c1` | Merge `feat/compuestos-roles-y-pulido-catalogo` | Roles OT/Compras (mig 045), performance de cascada (mig **046** + reescritura del optimistic), 2.H/2.I/2.J completos. |
 
-**Estado de validación:** tsc + lint + build limpios en `main`. Árbol de trabajo limpio.
+**Estado de validación:** tsc + lint limpios. El build de producción se corre al cierre de cada tanda con el dev server bajado (Regla 16). Árbol de trabajo limpio.
 
 ---
 
@@ -95,7 +97,7 @@ Función PL/pgSQL **recursiva** (cap depth 5). Por componente: simple → `selec
 
 **Breakdown interno** (buckets del pop-up, peso económico): conserva el **peor estado entre componentes** — ranking `oficial(0) > manual_ot(1) > proyectado(2) > sugerido(3) > sin_precio(4)` —, que NO se muestra como etiqueta.
 
-**Etiqueta de estado = SOLO madurez canónica.** El workflow de la solicitud (pendiente/resuelto, "Cargar oficial", contador X/Y) quedó FUERA de la columna Estado del panel OT y del árbol de Solicitudes. El gating de selección (`all_open`) se conserva; la vista del workflow de solicitudes se diseñará por separado en otra tanda.
+**Etiqueta de estado = SOLO madurez canónica.** El workflow de la solicitud (pendiente/resuelto, "Cargar oficial", contador X/Y) quedó FUERA de la columna Estado del panel OT y del árbol de Solicitudes. El gating de selección (`all_open`) se conserva; la vista del workflow de solicitudes se construyó en la feature **Solicitudes** (pestaña del panel OT — ver §4.5).
 
 ### 3.4 Modelo de roles OT / Compras (mig 045)
 - **ESTRUCTURA** (componentes, cantidades, anidados) → solo OT.
@@ -155,6 +157,12 @@ Cuando `variant=true && fromRequestItemId`, `addSupplierPrice`:
 
 **Una sola fuente de verdad: la DB. El optimistic marca exactamente lo que el trigger / la action resolvieron.**
 
+### 4.5 Vista de Solicitudes en OT — globos (feature Solicitudes, cero migración)
+`RevisionRequestsTab.tsx` (pestaña "Solicitudes" del panel de Análisis): los ítems que OT envió a Compras, agrupados en **globos** (un globo = un `price_review_request`). Cada globo lleva fecha de envío, `target_date` (con aviso de atraso), estado de workflow canónico (Pendiente / En proceso / Realizado / Cancelada) y contadores de ítems (pendientes / resueltos / de baja / fuera de cotización). Activas arriba; realizadas atenuadas (línea de tiempo para reclamar demoras, no se disuelven); canceladas bajo toggle. Compuestos: los ítems-componente se agrupan bajo su compuesto por `recipe_id_snapshot` + designación viva del budget_item. **Sólo lectura + cancelar** (solicitud completa o ítem suelto) con Optimistic UI (reversión ante error del server + `router.refresh` de reconciliación). Etiquetas de estado unificadas OT⇄Compras en **`lib/priceRequests.ts`** (fuente única). La verdad vive en la DB: acá se LEE el rollup server-side.
+
+### 4.6 Resaltado de campos manuales en Compras A (`diffsForGroup`)
+En la tabla de ítems del pedido (Compras A), el violeta "Modificado por OT" marca los campos accionables que OT cargó/modificó a mano y que Compras debe conseguir/verificar: **marca, unidad y precio**. Dos señales que se SUMAN: (1) **delta sobre un oficial derivado** — el snapshot difiere del oficial elegido como base (variantes `derived_from_*`, comportamiento previo intacto); (2) **carga manual** — `current_source = 'manual_ot'`, que cubre el ítem cargado a mano sobre un `catalog_item` normal aunque NO haya oficial de base. Designación/categoría NO se pintan en el caso manual (para "ítem todo manual" está el cartel "Manual OT"); nunca se tiñe la fila entera. Criterio en un solo lugar (`diffsForGroup`, §7 lógica compartida).
+
 ---
 
 ## 5. ✅ RESUELTO — el árbol de cascada lento (mig 046, histórico)
@@ -195,7 +203,7 @@ Helper único para keys React en árboles de cascada (`cascadeNodeKey(parentKey,
 > - Los lookups que filtran "tiene oficial" / "pendiente" siempre respetan `brand_locked + brand_text` y `selected_recipe_id ?? is_default`.
 > - Tipos canónicos: un `AnalysisRow` debería traer su brand/categoría/familia ya resueltos desde el lookup vivo, no campos opcionales que cada componente reinterpreta.
 >
-> Tras invariantes, orden tentativo: (2) Superpowers + subagentes (workflow tooling). (3) Diseño visual / UX/UI. (4) Extensión de variante a compuestos (hoy `allowVariant=false`).
+> Tras invariantes, orden tentativo: (2) Superpowers + subagentes (workflow tooling). (3) **Definir un "Master Plan de UX"** + diseño visual / UX/UI (componentizar y unificar antes de la capa visual final). (4) Próximas features de producto: **precios proyectados/sugeridos** y el módulo **Gerencia**. (5) Extensión de variante a compuestos (hoy `allowVariant=false`).
 
 ---
 
@@ -205,6 +213,8 @@ Helper único para keys React en árboles de cascada (`cascadeNodeKey(parentKey,
 2. **Punto ámbar que no pasa a oficial**: hay casos donde un componente/compuesto sigue mostrando estado no-oficial pese a tener oficial — sin diagnóstico de raíz cerrado. **Probablemente cubierto por el plan de invariantes (sección 7).**
 3. **Ítem manual sin familia prolija**: ítems creados por OT que caen a "Varios <cat>". CASO B cerró la promoción en una pasada, pero falta reclasificación posterior.
 4. **Variante para compuestos** (diferido): hoy `allowVariant=false` en árboles de pedidos. Extensión post-invariantes.
+5. **Pulidos menores de Solicitudes**: ajustes finos de la pestaña de globos (UX, copy, edge cases) tras uso real.
+6. **Compras B — archivo grande a dividir**: `app/dashboard/compras-b/CasePanel.tsx` creció demasiado; revisar y partir en componentes más chicos.
 
 ### Archivado / feature futura (explícitamente diferido)
 - **Editor de cómputo OT — swap por ítem de la misma familia** (cambiar 100mm por 150mm desde un desplegable).
@@ -248,6 +258,7 @@ Helper único para keys React en árboles de cascada (`cascadeNodeKey(parentKey,
 Suite Playwright en build-mode (`npm run test:e2e` → `build && start`). **Modernizada y recortada** este ciclo:
 - **Cobertura nueva** (antes inexistente): `catalogo.spec.ts`, `compras-a.spec.ts`, `compras-b.spec.ts`, `gerencia.spec.ts`.
 - **Compuestos**: `compuestos.spec.ts` (6), `composiciones-flujo-completo.spec.ts` (4), `compuestos-en-revision.spec.ts` (9), `composiciones-escenarios-complejos.spec.ts` (**recortada 26→18**; redundancia documentada en `RECORTE-scale-suite.md`), `avisos-compuestos-solicitudes.spec.ts`, `smoke.spec.ts`.
+- **Solicitudes**: `solicitudes-ot.spec.ts` — feature OT⇄Compras (escrito este ciclo).
 - **Auto-limpieza obligatoria** (`CLAUDE.md` §17): cada test borra lo que crea; red de seguridad vía `globalTeardown` (`tests/e2e/global-teardown.ts` → `scripts/clean-e2e-data.mjs`, barrido idempotente por marcador `[E2E…]` / `E2E-PROV-…`, orden FK-safe). La base queda como antes de correr. Mantenimiento manual: `npm run clean:e2e` / `clean:e2e:dry`.
 - Corrida diagnóstica registrada en `DIAGNOSTICO-e2e.md` (el full-run mostró límite de heap del `next start` único; diagnosticado como ambiental, no de tests/app). Helpers en `tests/e2e/helpers/`.
 
