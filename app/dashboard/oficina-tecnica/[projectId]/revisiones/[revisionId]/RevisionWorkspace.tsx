@@ -12,7 +12,7 @@ import TypologyComputeBlock from './TypologyComputeBlock';
 import EditLevelInline from './EditLevelInline';
 import EditTypologyInline from './EditTypologyInline';
 import RevisionFlowControls from './RevisionFlowControls';
-import RevisionAnalysisPanel from './RevisionAnalysisPanel';
+import RevisionAnalysisPanel, { type OtRequestRow, type OtRequestItemRow } from './RevisionAnalysisPanel';
 import type {
   ManualItemRow,
   CatalogData,
@@ -58,8 +58,8 @@ type Props = {
   catalogData: CatalogData | null;
   computeSections: ComputeSection[];
   sectionsOrigin: 'owned' | 'legacy_fallback' | 'empty';
-  existingRequests: { id: string; status: string }[];
-  existingRequestItems: { id: string; request_id: string; budget_item_id: string | null; status: string; recipe_id_snapshot: string | null }[];
+  existingRequests: OtRequestRow[];
+  existingRequestItems: OtRequestItemRow[];
   /** Fase 2.B — IDs relevantes para suscripción Realtime acotada. */
   realtimeCatalogItemIds?: string[];
   realtimeRecipeIds?: string[];

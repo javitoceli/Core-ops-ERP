@@ -30,6 +30,13 @@ import {
   compositeState, compositeLabel, compositeTone,
   type PriceMaturity, type CompositeState,
 } from '@/lib/priceMaturity';
+// Sección 5 / Tanda 1 (Solicitudes) — etiquetas/estilos canónicos del estado de
+// workflow de una solicitud. Fuente única compartida con Oficina Técnica
+// (vocabulario unificado: Pendiente / En proceso / Realizado / Cancelada).
+import {
+  REQUEST_STATUS_LABEL as STATUS_REQ_LABEL,
+  REQUEST_STATUS_STYLE as STATUS_REQ_STYLE,
+} from '@/lib/priceRequests';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type Cat      = { id: string; name: string; active: boolean };
@@ -2847,16 +2854,6 @@ function PriceAddForm({
 //
 // Filtros: por defecto mostramos abiertas + en progreso. Resueltas quedan
 // visibles con badge para auditoría rápida.
-const STATUS_REQ_LABEL: Record<PriceRequestStatus, string> = {
-  open: 'Abierta', in_progress: 'En curso',
-  resolved: 'Resuelta', cancelled: 'Cancelada',
-};
-const STATUS_REQ_STYLE: Record<PriceRequestStatus, string> = {
-  open:        'text-indigo-700 bg-indigo-50 border-indigo-200',
-  in_progress: 'text-amber-700  bg-amber-50  border-amber-200',
-  resolved:    'text-emerald-700 bg-emerald-50 border-emerald-200',
-  cancelled:   'text-gray-500 bg-gray-100 border-gray-200',
-};
 // §5 — la madurez del precio de un request_item (oficial/manual_ot/proyectado/
 // sugerido/sin_precio) se rotula y colorea desde el catálogo canónico
 // (maturityLabel + MATURITY_TONE/TONE_BADGE_CLASS). Antes un mapa local mostraba

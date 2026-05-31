@@ -6,6 +6,14 @@ import type { CostType } from '@/types';
 import { COST_TYPES, REVISION_LOCKED_STATUSES } from '@/lib/constants';
 import { perfStart } from '@/lib/perf';
 import { normalizeIdentity } from '@/lib/textSearch';
+// Tanda 4 (Solicitudes) — cancelar globo/ítem desde la vista de OT reusa la
+// lógica de Compras A (DB ops + rollup de cabecera + RLS member-all). §7 lógica
+// compartida: no se duplica el rollup; sólo se agrega revalidate del path de OT.
+import {
+  cancelPriceRequest,
+  cancelPriceRequestItem,
+  refreshPriceRequestStatus,
+} from '@/app/dashboard/compras-a/actions';
 
 // ── Helpers privados para promoción a Varios family ──────────────────────────
 
@@ -1304,4 +1312,37 @@ export async function createPriceReviewRequest(args: {
   revalidatePath(`/dashboard/oficina-tecnica/${args.projectId}/revisiones/${args.revisionId}`);
   revalidatePath('/dashboard/compras-a');
   return { success: true, requestId, inserted, skipped };
+}
+
+// ── cancelRevisionRequest / cancelRevisionRequestItem (Tanda 4) ───────────────
+// Cancelar desde la pestaña "Solicitudes" de OT. Wrappers finos sobre las
+// actions de Compras A (fuente única del rollup y del control de acceso por
+// organización). Sólo agregan el revalidate del path de OT para que la próxima
+// visita server-side de la revisión traiga el estado fresco. El ítem cancelado
+// vuelve al dashboard de Análisis (cancelled = fila libre en computeDupStates).
+
+export async function cancelRevisionRequest(
+  projectId: string,
+  revisionId: string,
+  requestId: string,
+) {
+  const res = await cancelPriceRequest(requestId);
+  if ('error' in res) return res;
+  revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
+  return res;
+}
+
+export async function cancelRevisionRequestItem(
+  projectId: string,
+  revisionId: string,
+  requestId: string,
+  itemId: string,
+) {
+  const res = await cancelPriceRequestItem(itemId);
+  if ('error' in res) return res;
+  // cancelPriceRequestItem no recomputa la cabecera; el rollup la deja coherente
+  // (p. ej. si era el último ítem abierto → la solicitud pasa a Realizada/Cancelada).
+  await refreshPriceRequestStatus(requestId);
+  revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
+  return res;
 }

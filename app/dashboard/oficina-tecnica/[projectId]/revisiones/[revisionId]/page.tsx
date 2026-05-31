@@ -6,6 +6,7 @@ import { fetchAllRows } from '@/lib/supabaseHelpers';
 import { perfStart } from '@/lib/perf';
 import RevisionWorkspace from './RevisionWorkspace';
 import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
+import type { OtRequestRow, OtRequestItemRow } from './RevisionAnalysisPanel';
 
 // ── Tipos locales (shape esperada de Supabase) ────────────────────────────────
 
@@ -179,8 +180,15 @@ export default async function RevisionComputePage({
   // Items manuales + solicitudes existentes para esta revisión (para detección de duplicados en Panel)
   const typologyIds = levels.flatMap((l) => l.budget_typologies.map((t) => t.id));
   let items: ManualItemRow[] = [];
-  let existingRequests: { id: string; status: string }[] = [];
-  let existingRequestItems: { id: string; request_id: string; budget_item_id: string | null; status: string; recipe_id_snapshot: string | null }[] = [];
+  // Tanda 1 (Solicitudes) — cabecera del globo: además del gating de duplicados,
+  // alimenta la pestaña "Solicitudes" del panel (fecha/hora, estado, nota,
+  // target_date, línea de tiempo). Sin filtro de status → incluye resueltas y
+  // canceladas (histórico atenuado). Query acotada a una revisión (no fetchAllRows).
+  let existingRequests: OtRequestRow[] = [];
+  // Ítems del globo: snapshots (identidad congelada al pedir, Master Plan §8) +
+  // estado + impacto, para render de los globos. budget_item_id null = el ítem
+  // ya no está en la cotización (on delete set null).
+  let existingRequestItems: OtRequestItemRow[] = [];
   if (typologyIds.length > 0) {
     const [{ data: itemsRaw }, { data: reqRaw }] = await Promise.all([
       supabase
@@ -192,16 +200,17 @@ export default async function RevisionComputePage({
         .order('display_order', { ascending: true }),
       supabase
         .from('price_review_requests')
-        .select('id, status')
+        .select('id, status, created_at, note, target_date, resolved_at, requested_by')
         .eq('organization_id', orgId)
-        .eq('revision_id', revisionId),
+        .eq('revision_id', revisionId)
+        .order('created_at', { ascending: false }),
     ]);
     items = (itemsRaw as ManualItemRow[] | null) ?? [];
     existingRequests = (reqRaw ?? []) as typeof existingRequests;
     if (existingRequests.length > 0) {
       const { data: riRaw } = await supabase
         .from('price_request_items')
-        .select('id, request_id, budget_item_id, status, recipe_id_snapshot')
+        .select('id, request_id, budget_item_id, status, recipe_id_snapshot, designation_snapshot, category_name_snapshot, estimated_impact_ars, current_source, current_price_ars, resolved_at, superseded_at, cancelled_at')
         .in('request_id', existingRequests.map((r) => r.id));
       existingRequestItems = (riRaw ?? []) as typeof existingRequestItems;
     }

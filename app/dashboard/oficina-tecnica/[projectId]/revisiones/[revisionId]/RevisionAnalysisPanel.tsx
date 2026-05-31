@@ -11,7 +11,8 @@
 //   · Detección de solicitudes duplicadas por budget_item_id → badge visual.
 //   · Botón "Enviar todo" con aviso no bloqueante.
 
-import { Fragment, useMemo, useState, useTransition } from 'react';
+import { Fragment, useEffect, useMemo, useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   buildAnalysisRows, summarizeAnalysis,
   MATURITY_LABEL, MATURITY_TONE, maturityLabel, maturityTone,
@@ -20,9 +21,13 @@ import {
   type PriceMaturity, type AnalysisCatalogLookup,
   type TypologyMultiplierMap, type AnalysisItem,
 } from '@/lib/priceMaturity';
-import { createPriceReviewRequest } from './actions';
+import type {
+  PriceRequestStatus, PriceRequestItemStatus, PriceRequestItemSource,
+} from '@/types';
+import { createPriceReviewRequest, cancelRevisionRequest, cancelRevisionRequestItem } from './actions';
 import type { ManualItemRow, CatalogData, ComponentResolved } from './SubcategoryComputeSection';
 import { CompositeIconTooltip } from './CompositeTooltip';
+import RevisionRequestsTab from './RevisionRequestsTab';
 import { normalizeIdentity } from '@/lib/textSearch';
 
 // Fase 2.D.4 — madurez derivada de un compuesto a partir de sus componentes
@@ -64,13 +69,34 @@ function deriveCompositeMaturity(components: ComponentResolved[]): { worst: Pric
 type TypologyRow = { id: string; name: string; multiplier: number; display_order: number };
 type LevelRow    = { id: string; name: string; multiplier: number; display_order: number; budget_typologies: TypologyRow[] };
 
-type ExistingRequest     = { id: string; status: string };
-type ExistingRequestItem = {
-  id: string; request_id: string; budget_item_id: string | null; status: string;
+// Tanda 1 (Solicitudes) — tipos compartidos del globo (cabecera + ítem),
+// consumidos por el loader (page.tsx) y RevisionWorkspace. Fuente única acá.
+export type OtRequestRow = {
+  id: string;
+  status: PriceRequestStatus;
+  created_at: string;
+  note: string | null;
+  target_date: string | null;
+  resolved_at: string | null;
+  requested_by: string | null;
+};
+export type OtRequestItemRow = {
+  id: string;
+  request_id: string;
+  budget_item_id: string | null;
+  status: PriceRequestItemStatus;
   // Mig 047 — receta congelada del request_item (compuestos). null en simples y
-  // en pedidos legacy pre-047. Se usa para que el badge "Abierta" solo aparezca
+  // en pedidos legacy pre-047. Se usa para que el gating "abierta" solo aplique
   // cuando la receta viva del budget_item matchea la que se pidió.
   recipe_id_snapshot: string | null;
+  designation_snapshot: string;
+  category_name_snapshot: string | null;
+  estimated_impact_ars: number | null;
+  current_source: PriceRequestItemSource;
+  current_price_ars: number | null;
+  resolved_at: string | null;
+  superseded_at: string | null;
+  cancelled_at: string | null;
 };
 
 // Estado de solicitud previa por budget_item_id:
@@ -102,6 +128,7 @@ type ConsolidatedRow = {
   derived_from_catalog_item_id: string | null;
   derived_from_supplier_price_id: string | null;
   all_open: boolean;                // todos los miembros tienen solicitud abierta
+  open_member_count: number;        // miembros con solicitud abierta (parciales → "N en solicitud")
   members: AnalysisItem[];          // budget_items expandidos para submit
   // Fase 2.D.3 — identidad de compuesto (ícono Stack2 + tooltip de componentes).
   is_composite: boolean;
@@ -122,8 +149,8 @@ type Props = {
   items: ManualItemRow[];
   levels: LevelRow[];
   catalogData: CatalogData | null;
-  existingRequests: ExistingRequest[];
-  existingRequestItems: ExistingRequestItem[];
+  existingRequests: OtRequestRow[];
+  existingRequestItems: OtRequestItemRow[];
 };
 
 // ── UI helpers ─────────────────────────────────────────────────────────────────
@@ -149,8 +176,8 @@ type DupBucketEntry = { recipe_id_snapshot: string | null; state: DupState };
 type DupStateBuckets = Map<string, DupBucketEntry[]>;
 
 function computeDupStates(
-  existingRequests: ExistingRequest[],
-  existingRequestItems: ExistingRequestItem[],
+  existingRequests: OtRequestRow[],
+  existingRequestItems: OtRequestItemRow[],
 ): DupStateBuckets {
   const reqStatusById: Record<string, string> = {};
   for (const r of existingRequests) reqStatusById[r.id] = r.status;
@@ -250,6 +277,7 @@ function consolidate(
         derived_from_catalog_item_id:  r.derived_from_catalog_item_id,
         derived_from_supplier_price_id:r.derived_from_supplier_price_id,
         all_open:                      false,
+        open_member_count:             0,
         members:                       [r],
         is_composite:                  r.is_composite,
         recipe_id:                     r.recipe_id,
@@ -258,20 +286,25 @@ function consolidate(
     }
   }
 
-  // Mig 047 — `all_open`: todos los miembros del grupo ya tienen solicitud
-  // abierta → gating de selección (no se puede re-solicitar). El estado de la
-  // solicitud (abierta/resuelta) NO se muestra como etiqueta del ítem: la
-  // columna Estado lleva SÓLO la madurez canónica (§5). La vista del workflow de
-  // solicitudes queda para otra tanda; por eso acá sólo se computa el gating.
+  // `all_open`: todos los miembros del grupo ya tienen solicitud abierta. La
+  // columna Estado lleva SÓLO la madurez canónica (§5); el estado de la solicitud
+  // es otra dimensión y vive en la pestaña Solicitudes. Tanda 2: all_open saca la
+  // fila del operativo (vive en Solicitudes); open_member_count alimenta el
+  // indicador "N en solicitud" de las filas parciales.
   for (const g of map.values()) {
-    let anyOpen = false, allOpen = true;
+    let allOpen = true;
+    let openCount = 0;
     let withState = 0;
     for (const m of g.members) {
       const ds = dupStateForMember(m, dupBuckets);
       if (ds) withState++;
-      if (ds === 'open') anyOpen = true; else allOpen = false;
+      if (ds === 'open') openCount++; else allOpen = false;
     }
-    if (anyOpen) g.all_open = allOpen && withState === g.members.length;
+    g.open_member_count = openCount;
+    // all_open = TODOS los miembros con solicitud abierta → sale del operativo
+    // (vive en la pestaña Solicitudes). open_member_count > 0 sin all_open =
+    // fila parcial: queda con un indicador "N en solicitud".
+    if (openCount > 0) g.all_open = allOpen && withState === g.members.length;
   }
 
   return Array.from(map.values());
@@ -302,6 +335,7 @@ export default function RevisionAnalysisPanel({
   items, levels, catalogData,
   existingRequests, existingRequestItems,
 }: Props) {
+  const router = useRouter();
   const [selected, setSelected]             = useState<Set<string>>(new Set());
   const [otNotes, setOtNotes]               = useState<Record<string, string>>({});
   const [filterSrc, setFilterSrc]           = useState<PriceMaturity | 'all'>('all');
@@ -311,6 +345,18 @@ export default function RevisionAnalysisPanel({
   const [showSendAllWarn, setShowSendAllWarn] = useState(false);
   const [pending, start]                    = useTransition();
   const [feedback, setFeedback]             = useState<{ kind: 'ok' | 'err'; msg: string } | null>(null);
+  // Tanda 3 — pestaña activa del panel: dashboard de Análisis vs. globos de Solicitudes.
+  const [activeTab, setActiveTab]           = useState<'analysis' | 'requests'>('analysis');
+
+  // ── Estado local de solicitudes (Optimistic UI, Master Plan §6) ──────────────
+  // Espejo de las props del loader, mutado al instante al enviar/cancelar y
+  // reconciliado por router.refresh() + resync de props (useEffect). Alimenta a
+  // la vez: (a) el gating/exclusión del dashboard (computeDupStates) y (b) los
+  // globos de la pestaña Solicitudes. Única fuente de verdad sigue siendo la DB.
+  const [requestsState, setRequestsState]         = useState<OtRequestRow[]>(existingRequests);
+  const [requestItemsState, setRequestItemsState] = useState<OtRequestItemRow[]>(existingRequestItems);
+  useEffect(() => { setRequestsState(existingRequests); }, [existingRequests]);
+  useEffect(() => { setRequestItemsState(existingRequestItems); }, [existingRequestItems]);
 
   // ── Lookups ──────────────────────────────────────────────────────────────────
 
@@ -437,8 +483,8 @@ export default function RevisionAnalysisPanel({
   }, [rows]);
 
   const dupStates = useMemo(
-    () => computeDupStates(existingRequests, existingRequestItems),
-    [existingRequests, existingRequestItems],
+    () => computeDupStates(requestsState, requestItemsState),
+    [requestsState, requestItemsState],
   );
 
   // V1.2.3 — consolidación: 1 fila por identidad efectiva.
@@ -453,6 +499,10 @@ export default function RevisionAnalysisPanel({
   //     en los KPIs de cobertura/confiabilidad.
   //   · Si el usuario clickea el bucket 'oficial' explícitamente, los muestra.
   //   · Otros buckets: filtra ese source.
+  //   · Tanda 2 — además EXCLUYE las filas ya enviadas (all_open): viven en la
+  //     pestaña Solicitudes. Los KPIs A/B (countBreakdown/knownBreakdown) NO se
+  //     tocan: siguen contando toda la revisión. El filtro "sin precio" no cambia
+  //     de significado; sólo se le agrega la exclusión "enviado".
   const filteredRows = useMemo(() => {
     let r: ConsolidatedRow[];
     if (filterSrc === 'all') {
@@ -460,6 +510,7 @@ export default function RevisionAnalysisPanel({
     } else {
       r = consolidatedRows.filter((g) => g.source === filterSrc);
     }
+    r = r.filter((g) => !g.all_open);
     return [...r].sort((a, b) => b.impact_ars_sum - a.impact_ars_sum);
   }, [consolidatedRows, filterSrc]);
 
@@ -476,6 +527,20 @@ export default function RevisionAnalysisPanel({
     ),
     [filteredRows],
   );
+
+  // Tanda 3 — cantidad de solicitudes activas (Pendiente / En proceso) para el
+  // badge de la pestaña Solicitudes. Lee del estado local (refleja el optimismo).
+  const activeRequestCount = useMemo(
+    () => requestsState.filter((r) => r.status === 'open' || r.status === 'in_progress').length,
+    [requestsState],
+  );
+  // budget_item_id → designación viva del compuesto, para agrupar los ítems-
+  // componente de un globo bajo su compuesto en la pestaña Solicitudes.
+  const liveDesignationByBudgetItem = useMemo<Record<string, string>>(() => {
+    const out: Record<string, string> = {};
+    for (const it of items) if (it.free_description) out[it.id] = it.free_description;
+    return out;
+  }, [items]);
 
   if (!open) return null;
 
@@ -582,14 +647,61 @@ export default function RevisionAnalysisPanel({
         isComposite:                m.is_composite,
       }));
     });
+    // ── Optimistic UI (Master Plan §6) ──────────────────────────────────────
+    // Construimos un globo optimista (estado Pendiente, fecha = ahora) y sus
+    // ítems para los miembros REALMENTE nuevos (no los ya enviados antes). Esto
+    // saca las filas del operativo y las muestra en la pestaña Solicitudes al
+    // instante, sin bloquear el panel. router.refresh() reconcilia con la DB
+    // (ids reales + expansión de componentes de compuestos). Si falla, revertimos.
+    const tempReqId = `temp-req-${
+      typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)
+    }`;
+    const nowIso = new Date().toISOString();
+    const optimisticReq: OtRequestRow = {
+      id: tempReqId, status: 'open', created_at: nowIso,
+      note: requestNote.trim() || null, target_date: targetDate || null,
+      resolved_at: null, requested_by: null,
+    };
+    const optimisticItems: OtRequestItemRow[] = [];
+    for (const g of selectedGroups) {
+      for (const m of g.members) {
+        if (dupStateForMember(m, dupStates) === 'open') continue; // ya enviado antes
+        optimisticItems.push({
+          id: `temp-ri-${m.budget_item_id}-${tempReqId}`,
+          request_id:             tempReqId,
+          budget_item_id:         m.budget_item_id,
+          status:                 'open',
+          recipe_id_snapshot:     m.is_composite ? m.recipe_id : null,
+          designation_snapshot:   m.designation,
+          category_name_snapshot: m.category_name,
+          estimated_impact_ars:   m.impactArs,
+          current_source:         m.source,
+          current_price_ars:      m.unit_price ?? null,
+          resolved_at: null, superseded_at: null, cancelled_at: null,
+        });
+      }
+    }
+    const noteWas = requestNote;
+    const dateWas = targetDate;
+    setRequestsState((prev) => [optimisticReq, ...prev]);
+    setRequestItemsState((prev) => [...prev, ...optimisticItems]);
+    clearSelection();
+    setRequestNote('');
+    setTargetDate('');
+
     start(async () => {
       const result = await createPriceReviewRequest({
         projectId, revisionId,
-        note:       requestNote.trim() || null,
-        targetDate: targetDate || null,
+        note:       noteWas.trim() || null,
+        targetDate: dateWas || null,
         items:      itemsPayload,
       });
       if (result.error) {
+        // Revertir el optimismo y restaurar nota/fecha.
+        setRequestsState((prev) => prev.filter((r) => r.id !== tempReqId));
+        setRequestItemsState((prev) => prev.filter((ri) => ri.request_id !== tempReqId));
+        setRequestNote(noteWas);
+        setTargetDate(dateWas);
         setFeedback({ kind: 'err', msg: result.error });
       } else {
         // RPC devuelve inserted/skipped. Si la guard de dedup omitió items,
@@ -600,9 +712,58 @@ export default function RevisionAnalysisPanel({
           ? `Solicitud enviada (${ins} ítems). ${skp} omitido${skp !== 1 ? 's' : ''} por solicitud abierta previa.`
           : `Solicitud enviada (${ins} ítems).`;
         setFeedback({ kind: 'ok', msg });
-        clearSelection();
-        setRequestNote('');
-        setTargetDate('');
+        // Reconciliar con la DB: trae el globo real (ids, expansión de compuestos
+        // a componentes hoja, estado de cabecera). El resync de props reemplaza
+        // el optimismo temporal.
+        router.refresh();
+      }
+    });
+  }
+
+  // ── Cancelar desde Solicitudes (Tanda 4) ──────────────────────────────────────
+  // Optimistic: marcamos cancelado en el estado local (el ítem cancelado vuelve
+  // al dashboard, porque computeDupStates trata 'cancelled' como fila libre) y
+  // disparamos la action; si falla, revertimos al snapshot. router.refresh()
+  // reconcilia el estado de cabecera (rollup server-side).
+  function handleCancelRequest(requestId: string) {
+    const reqSnap = requestsState;
+    const itemsSnap = requestItemsState;
+    const cancelledAt = new Date().toISOString();
+    setRequestsState((prev) => prev.map((r) =>
+      r.id === requestId ? { ...r, status: 'cancelled', resolved_at: cancelledAt } : r,
+    ));
+    setRequestItemsState((prev) => prev.map((ri) =>
+      ri.request_id === requestId && ri.status === 'open'
+        ? { ...ri, status: 'cancelled', cancelled_at: cancelledAt }
+        : ri,
+    ));
+    start(async () => {
+      const res = await cancelRevisionRequest(projectId, revisionId, requestId);
+      if ('error' in res && res.error) {
+        setRequestsState(reqSnap);
+        setRequestItemsState(itemsSnap);
+        setFeedback({ kind: 'err', msg: res.error });
+      } else {
+        router.refresh();
+      }
+    });
+  }
+
+  function handleCancelRequestItem(requestId: string, itemId: string) {
+    const reqSnap = requestsState;
+    const itemsSnap = requestItemsState;
+    const cancelledAt = new Date().toISOString();
+    setRequestItemsState((prev) => prev.map((ri) =>
+      ri.id === itemId ? { ...ri, status: 'cancelled', cancelled_at: cancelledAt } : ri,
+    ));
+    start(async () => {
+      const res = await cancelRevisionRequestItem(projectId, revisionId, requestId, itemId);
+      if ('error' in res && res.error) {
+        setRequestsState(reqSnap);
+        setRequestItemsState(itemsSnap);
+        setFeedback({ kind: 'err', msg: res.error });
+      } else {
+        router.refresh();
       }
     });
   }
@@ -651,6 +812,14 @@ export default function RevisionAnalysisPanel({
             )}
             {memberCount > 1 && (
               <span className="ml-1.5 text-[9px] text-gray-400">×{memberCount}</span>
+            )}
+            {/* Tanda 2 — fila parcial: algunos miembros ya enviados a Compras
+               (el resto sigue enviable). Indicador discreto; el detalle vive en
+               la pestaña Solicitudes. */}
+            {g.open_member_count > 0 && (
+              <span className="ml-1.5 text-[9px] text-indigo-600">
+                {g.open_member_count} en solicitud
+              </span>
             )}
           </td>
           <td className="px-3 py-1.5 text-gray-500 whitespace-nowrap">
@@ -721,6 +890,28 @@ export default function RevisionAnalysisPanel({
           </button>
         </div>
 
+        {/* Tabs (Tanda 3) — Análisis (dashboard, solo lo no enviado) vs.
+            Solicitudes (globos enviados a Compras + línea de tiempo). */}
+        <div className="flex items-center gap-1 px-5 pt-2 border-b border-gray-100 shrink-0">
+          {([
+            ['analysis', 'Análisis'] as const,
+            ['requests', `Solicitudes${activeRequestCount > 0 ? ` (${activeRequestCount})` : ''}`] as const,
+          ]).map(([tab, label]) => (
+            <button
+              key={tab} type="button" onClick={() => setActiveTab(tab)}
+              className={`text-xs px-3 py-1.5 -mb-px border-b-2 transition-colors ${
+                activeTab === tab
+                  ? 'border-indigo-600 text-indigo-700 font-medium'
+                  : 'border-transparent text-gray-500 hover:text-gray-700'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+      {activeTab === 'analysis' ? (
+        <>
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-5 py-5 space-y-4 text-xs">
 
@@ -1022,6 +1213,17 @@ export default function RevisionAnalysisPanel({
             Al enviar, los ítems quedan registrados en Compras A. Al cargar precio oficial, se cierran automáticamente.
           </p>
         </div>
+        </>
+      ) : (
+        <RevisionRequestsTab
+          requests={requestsState}
+          requestItems={requestItemsState}
+          liveDesignationByBudgetItem={liveDesignationByBudgetItem}
+          onCancelRequest={handleCancelRequest}
+          onCancelItem={handleCancelRequestItem}
+          busy={pending}
+        />
+      )}
       </div>
     </div>
   );
