@@ -3550,35 +3550,48 @@ function RequestDetail({
     return Array.from(map.values());
   })();
 
-  // V2.4 — diff visual: ahora compara contra derived_from_supplier_price
-  // (la opción oficial que OT había elegido como base de la derivación), no
-  // contra el catalog_item base. Así si OT eligió rollo100 oficial y solo
-  // tipeó marca, unidad/precio NO se marcan como modificados.
+  // Resaltado violeta "Modificado por OT" = campos ACCIONABLES que OT cargó o
+  // modificó a mano y que Compras debe conseguir/verificar: marca, unidad y precio.
+  // El criterio de "campo manual" vive SÓLO acá (única fuente — §7).
+  //
+  // Dos señales que se SUMAN (OR); nunca pintan la fila entera:
+  //   1) Delta sobre un oficial elegido (comportamiento existente, INTACTO): OT
+  //      derivó de un oficial (derived_from_*) y el snapshot DIFIERE de él → se
+  //      marca el campo cambiado. Si eligió rollo100 oficial y sólo tipeó marca,
+  //      unidad/precio NO se marcan por esta vía.
+  //   2) Carga manual de OT (current_source === 'manual_ot'): OT tipeó el precio a
+  //      mano (con o sin oficial de base) → se marcan marca/unidad/precio con valor.
+  //      Cubre el ítem 100% manual sobre un catalog_item normal (sin derivación),
+  //      que antes no marcaba ningún campo.
+  // Designación/categoría NO se pintan en el caso manual (para "todo el ítem es
+  // manual" ya está el cartel "Manual OT"); designación sólo se marca como delta
+  // sobre el oficial derivado.
   function diffsForGroup(g: CGroup): {
     designation: boolean; unit: boolean; brand: boolean; price: boolean;
   } {
-    const empty = { designation: false, unit: false, brand: false, price: false };
     const rep = g.representative;
-    if (!rep.derived_from_catalog_item_id) return empty;
-    const origItem = catalogItemMap[rep.derived_from_catalog_item_id];
+    const otManual = rep.current_source === 'manual_ot';
+    const hasText = (s: string | null | undefined) => !!(s && s.trim() !== '');
+
+    // Baseline del delta sobre oficial: sólo existe para variantes derivadas de un
+    // oficial (derived_from_*). Para un catalog_item normal no hay baseline → el
+    // resaltado lo decide la carga manual (otManual).
+    const origItem = rep.derived_from_catalog_item_id
+      ? catalogItemMap[rep.derived_from_catalog_item_id]
+      : undefined;
     const origPrice = rep.derived_from_supplier_price_id
       ? priceMap[rep.derived_from_supplier_price_id]
       : undefined;
 
-    // Unidad: si el supplier_price original tenía pack_unit_id, ESA es la
-    // unidad/formato que OT seleccionó como base. Si no, cae a la unidad base
-    // del catalog_item. Comparar contra eso, NO contra catalog_item.unit_id
-    // siempre (porque si OT eligió rollo100 oficial, su unidad esperada es
-    // rollo100, no "metro" base).
+    // Unidad esperada del oficial: pack_unit_id del supplier_price elegido; si no,
+    // la unidad base del catalog_item derivado.
     let origUnitSym: string | null = null;
     if (origPrice?.pack_unit_id) origUnitSym = unitSymById[origPrice.pack_unit_id] ?? null;
     else if (origItem?.unit_id)  origUnitSym = unitSymById[origItem.unit_id]       ?? null;
 
     const origBrand = origPrice?.brand ?? null;
 
-    // Precio: el oficial elegido tenía un per-base-ars (net_price_ars / pack_qty).
-    // El snapshot.current_price_ars también es per-base (V2 base lo persiste así).
-    // Comparar contra el per-base del oficial original.
+    // Precio per-base del oficial elegido (net_price_ars / pack_qty), para el delta.
     let origPerBaseArs: number | null = null;
     if (origPrice) {
       const netArs = computeArs(origPrice);
@@ -3588,12 +3601,19 @@ function RequestDetail({
       }
     }
 
+    // (1) Delta sobre oficial — intacto.
+    const unitDelta  = !!origUnitSym && normalizeIdentity(rep.unit_symbol_snapshot) !== normalizeIdentity(origUnitSym);
+    const brandDelta = origBrand !== null && normalizeIdentity(rep.brand_snapshot) !== normalizeIdentity(origBrand);
+    const priceDelta = origPerBaseArs !== null && rep.current_price_ars != null
+      && Math.abs(Number(rep.current_price_ars) - origPerBaseArs) > 0.01;
+
     return {
+      // Designación: sólo delta sobre el oficial derivado (no se pinta en manual).
       designation: !!origItem && normalizeIdentity(rep.designation_snapshot) !== normalizeIdentity(origItem.designation),
-      unit:        !!origUnitSym && normalizeIdentity(rep.unit_symbol_snapshot) !== normalizeIdentity(origUnitSym),
-      brand:       origBrand !== null && normalizeIdentity(rep.brand_snapshot) !== normalizeIdentity(origBrand),
-      price:       origPerBaseArs !== null && rep.current_price_ars != null
-                    && Math.abs(Number(rep.current_price_ars) - origPerBaseArs) > 0.01,
+      // Accionables: delta sobre oficial  ||  cargado a mano por OT (con valor).
+      unit:  unitDelta  || (otManual && hasText(rep.unit_symbol_snapshot)),
+      brand: brandDelta || (otManual && hasText(rep.brand_snapshot)),
+      price: priceDelta || (otManual && rep.current_price_ars != null),
     };
   }
 
