@@ -1,0 +1,181 @@
+'use client';
+
+import type { CostType } from '@/types';
+import type { PriceMaturity } from '@/lib/priceMaturity';
+import type { Price, PriceStatus, CompositeInfo } from './types';
+
+// ── Display constants ─────────────────────────────────────────────────────────
+export const COST_LABEL: Record<CostType, string> = {
+  material: 'Material', labor: 'Mano de Obra', service: 'Servicio',
+  equipment: 'Equipo', subcontract: 'Subcontrato',
+};
+// Tanda B (Sección 5) — el estado de frescura del precio simple (calcStatus) se
+// proyecta sobre el catálogo canónico de madurez. La banda intermedia "A revisar"
+// (30-60d) se colapsa a "Proyectado": >30d ya no es "Actualizado" (decisión Q1).
+// La lógica interna de calcStatus no cambia; sólo el mapeo a la etiqueta visible.
+export const STATUS_TO_MATURITY: Record<PriceStatus, PriceMaturity> = {
+  sin_precio:  'sin_precio',
+  actualizado: 'oficial',
+  a_revisar:   'proyectado',
+  vencido:     'proyectado',
+};
+
+// §5 — el estado de un ítem/componente es SIEMPRE su madurez canónica de precio
+// (lib/priceMaturity). El avance de la solicitud (pendiente/resuelto) NO se rotula
+// como etiqueta sobre el ítem: vive en las ACCIONES de la hoja (Cargar oficial /
+// Re-cotizar) y en el avance global de la solicitud. Por eso se eliminó el mapa
+// de "estados de workflow por hoja" que antes se mostraba como badge del ítem.
+
+export function fmtArsInt(n: number): string {
+  return '$ ' + Math.round(n).toLocaleString('es-AR');
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+export function calcStatus(prices: Price[]): PriceStatus {
+  if (prices.length === 0) return 'sin_precio';
+  const best = prices.find((p) => p.is_min_price) ?? prices[0];
+  const days = Math.floor(
+    (Date.now() - new Date(best.price_date).getTime()) / 86_400_000,
+  );
+  if (days <= 30) return 'actualizado';
+  if (days <= 60) return 'a_revisar';
+  return 'vencido';
+}
+
+export function fmtPrice(n: number | null, currency = 'ARS'): string {
+  if (n === null) return '—';
+  const rounded = Math.round(n);
+  if (currency === 'ARS') return `$ ${rounded.toLocaleString('es-AR')}`;
+  return `${currency} ${rounded.toLocaleString('es-AR')}`;
+}
+
+export function fmtDate(d: string): string {
+  return new Date(d + 'T12:00:00').toLocaleDateString('es-AR', {
+    day: '2-digit', month: '2-digit', year: '2-digit',
+  });
+}
+
+/** Precio comparable en ARS para ordenar/mostrar. USD sin cotización → null. */
+export function comparableArs(p: Price): number | null {
+  if (p.currency === 'ARS') return p.net_price;
+  if (p.currency === 'USD' && p.usd_rate && p.net_price !== null)
+    return p.net_price * p.usd_rate;
+  return null;
+}
+
+/**
+ * V2.2 — selección del "mejor precio principal" para la fila del ítem.
+ *
+ * Regla: SOLO compiten variantes cuya unidad de venta es la unidad BASE del
+ * ítem. No mezclamos rollos/bobinas/cajas con el precio principal — esos
+ * formatos quedan visibles dentro de su proveedor pero no se ofrecen como
+ * precio principal del ítem.
+ *
+ * Criterio "es base unit":
+ *   · pack_quantity <= 1 (o null), Y
+ *   · pack_unit_id == itemUnitId (o ambos null/legacy sin pack), Y
+ *   · pack_size_label vacío (legacy) o pack_unit_id explícito = itemUnitId.
+ *
+ * Si no hay variantes base, devolvemos undefined → la fila muestra "—"
+ * (el ítem aún no tiene precio en su unidad base, hay solo packs).
+ * is_min_price del trigger se conserva como ★ pero solo informa.
+ */
+export function isBaseUnitVariant(p: Price, itemUnitId: string | null): boolean {
+  const packQty = p.pack_quantity ?? 0;
+  if (packQty > 1) return false; // pack con > 1 base → no compite directo
+  // Si pack_unit_id explícito, debe ser igual a la unidad base.
+  if (p.pack_unit_id) return p.pack_unit_id === itemUnitId;
+  // Sin pack_unit_id: legacy. Si pack_size_label set, asumimos pack legacy
+  // (no podemos verificar unidad) → excluir.
+  if (p.pack_size_label && p.pack_size_label.trim() !== '') return false;
+  // Variante simple sin pack info → unidad base.
+  return true;
+}
+
+export function pickBestForRow(prices: Price[], itemUnitId: string | null): Price | undefined {
+  if (prices.length === 0) return undefined;
+  const base = prices.filter((p) => isBaseUnitVariant(p, itemUnitId));
+  if (base.length === 0) return undefined;
+  return [...base].sort((a, b) => {
+    const aA = a.currency === 'USD' && a.usd_rate && a.net_price != null
+      ? a.net_price * a.usd_rate : (a.net_price ?? Infinity);
+    const bA = b.currency === 'USD' && b.usd_rate && b.net_price != null
+      ? b.net_price * b.usd_rate : (b.net_price ?? Infinity);
+    return aA - bA;
+  })[0];
+}
+
+// ── Fase 2.G (B5) — display de moneda consistente en toda la app ──────────────
+// El número GRANDE siempre en ARS (convertido al dólar oficial si el origen es
+// USD). Si el precio se cotiza en USD, se muestra el origen en chico: inline
+// "(USD 25,66)" para superficies compactas; apilado debajo en gris para tablas.
+// NUNCA presentar un número en USD como si fuera ARS sin indicarlo.
+export function fmtUsdAmount(net: number): string {
+  return 'USD ' + net.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+export function MoneyDual({ p, inline = false }: { p: Price | undefined; inline?: boolean }) {
+  if (!p) return <span className="font-mono text-gray-400">—</span>;
+  const net = p.net_price ?? p.unit_price ?? null;
+  if (p.currency === 'USD') {
+    const ars = comparableArs(p);
+    const arsStr = ars !== null ? '$ ' + Math.round(ars).toLocaleString('es-AR') : '—';
+    const usdStr = net !== null ? fmtUsdAmount(net) : null;
+    if (inline) {
+      return (
+        <span className="font-mono text-gray-700" data-currency="usd">
+          {arsStr}{usdStr && <span className="ml-1 text-[9px] text-gray-400">({usdStr})</span>}
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex flex-col items-end leading-tight" data-currency="usd">
+        <span className="font-mono text-gray-700">{arsStr}</span>
+        {usdStr && <span className="text-[9px] text-gray-400">{usdStr}</span>}
+      </span>
+    );
+  }
+  return (
+    <span className="font-mono text-gray-700">
+      {net !== null ? '$ ' + Math.round(net).toLocaleString('es-AR') : '—'}
+    </span>
+  );
+}
+
+// ── Shared CSS (IN/SEL/BTN en lib/ui-classes — fuente única §7) ──────────────
+export const BTN_S = 'rounded border border-gray-200 px-2 py-0.5 text-[10px] text-gray-500 hover:bg-gray-100 transition-colors disabled:opacity-50';
+
+// Helper compartido: key estable para nodos de un árbol cascada cuando el mismo
+// catalog_item puede aparecer en más de una rama. UNA sola forma para todos los
+// árboles (cascada del catálogo, árbol del pedido de revisión, futuros árboles de
+// Compras B / Gerencia). Combina idx + catalog_item_id; el path acumulado del
+// padre evita colisiones entre niveles.
+export function cascadeNodeKey(parentKey: string | null, idx: number, catalogItemId: string): string {
+  return parentKey ? `${parentKey}/${idx}-${catalogItemId}` : `${idx}-${catalogItemId}`;
+}
+
+export const EMPTY_COMPOSITE_INFO: CompositeInfo = { recipeId: null, recipeName: null, total: 0, maturity: 'sin_precio', compositeState: 'sin_precio', nodes: [], recipes: [] };
+
+// ── Fase 2.C — Composiciones ────────────────────────────────────────────────
+// SVG inline (tabler ti-stack-2), mismo patrón "sin lib de íconos".
+export function Stack2Icon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+         strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <path d="M12 4l-8 4l8 4l8 -4l-8 -4" />
+      <path d="M4 12l8 4l8 -4" />
+      <path d="M4 16l8 4l8 -4" />
+    </svg>
+  );
+}
+
+// ── Fase 2.D.3 — árbol jerárquico de un compuesto en el globo de revisión ─────
+export function Stack2Mini({ className = 'w-3.5 h-3.5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+         strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <path d="M12 4l-8 4l8 4l8 -4l-8 -4" />
+      <path d="M4 12l8 4l8 -4" />
+      <path d="M4 16l8 4l8 -4" />
+    </svg>
+  );
+}
