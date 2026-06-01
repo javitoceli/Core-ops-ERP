@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { fetchAllRows } from '@/lib/supabaseHelpers';
 import type { RevisionStatus } from '@/types';
 
 // ============================================================================
@@ -229,22 +230,57 @@ export async function approveRevisionForClient(
   if (!APPROVE_FROM.includes(rev.status as RevisionStatus))
     return { error: `Transición inválida desde ${rev.status}` };
 
-  // Calcular totales desde estructura de cómputo + secciones (cost_type)
+  // Calcular totales desde estructura de cómputo + secciones (cost_type).
+  //
+  // T1 (plan de remediación, §11): los budget_items se acotan a la revisión
+  // ANTES de traerlos. Antes se traían org-wide (sólo .eq('organization_id'))
+  // y se filtraba la pertenencia a la revisión en JS, lo que dejaba un cap
+  // silencioso de 1000 filas de PostgREST → el snapshot comercial podía
+  // generarse TRUNCADO sin error visible. Ahora: (1) niveles + secciones de la
+  // revisión, (2) tipologías de esos niveles → typIds, (3) budget_items de esas
+  // tipologías con fetchAllRows (snapshot completo aunque supere 1000 filas, §13).
+  // No cambia valores: para una revisión < 1000 ítems el conjunto y los totales
+  // son idénticos al filtro JS previo (que se conserva abajo como defensa).
   const [
     { data: levels },
-    { data: typologies },
-    { data: items },
     { data: sections },
   ] = await Promise.all([
     ctx.supabase.from('budget_levels').select('id, multiplier').eq('revision_id', revisionId),
-    ctx.supabase.from('budget_typologies').select('id, level_id, multiplier'),
-    ctx.supabase.from('budget_items')
-      .select('id, typology_id, subcategory_key, quantity_base, unit_price, free_description, family_code, brand, unit_symbol')
-      .eq('organization_id', ctx.orgId),
     ctx.supabase.from('budget_revision_compute_sections')
       .select('catalog_category_id, cost_type')
       .eq('revision_id', revisionId),
   ]);
+
+  const levelIds = (levels ?? []).map((l) => l.id);
+
+  const { data: typologies, error: typErr } = await ctx.supabase
+    .from('budget_typologies')
+    .select('id, level_id, multiplier')
+    .in('level_id', levelIds);
+  // Área §11: si falla la lectura, abortar en vez de generar un snapshot
+  // comercial con datos parciales/truncados (objetivo declarado de la tanda).
+  if (typErr) return { error: typErr.message };
+
+  const typIds = (typologies ?? []).map((t) => t.id);
+
+  const { data: items, error: itemsErr } = await fetchAllRows<{
+    id: string;
+    typology_id: string;
+    subcategory_key: string | null;
+    quantity_base: number | null;
+    unit_price: number | null;
+    free_description: string | null;
+    family_code: string | null;
+    brand: string | null;
+    unit_symbol: string | null;
+  }>(() =>
+    ctx.supabase
+      .from('budget_items')
+      .select('id, typology_id, subcategory_key, quantity_base, unit_price, free_description, family_code, brand, unit_symbol')
+      .eq('organization_id', ctx.orgId)
+      .in('typology_id', typIds),
+  );
+  if (itemsErr) return { error: itemsErr.message };
 
   const lvlMult = new Map<string, number>();
   for (const l of levels ?? []) lvlMult.set(l.id, parseFloat(String(l.multiplier ?? 1)));
