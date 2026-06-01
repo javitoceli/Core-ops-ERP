@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { getActionCtx } from '@/lib/auth/getActionCtx';
+import { rollupRequestStatus } from '@/lib/priceRequests';
 import type { RecipeState } from '@/types';
 
 const REVALIDATE_ROOT = '/dashboard/oficina-tecnica/recetas';
@@ -876,23 +877,10 @@ async function supersedeRevisionRequestsForRecipe(
     }
   }
 
-  // Re-rollup de las cabeceras tocadas (open ↔ in_progress según items vivos).
-  // Reusa refreshPriceRequestStatus vía recálculo manual liviano.
+  // Re-rollup de las cabeceras tocadas vía la fuente única (§7): la decisión de
+  // estado (incl. el caso "todo cancelado/superseded") vive en lib/priceRequests.
   for (const rid of touchedRequests) {
-    const { data: its } = await supabase
-      .from('price_request_items')
-      .select('status, superseded_at, cancelled_at')
-      .eq('request_id', rid)
-      .eq('organization_id', orgId);
-    const liveIts = (its ?? []).filter((i) => !i.superseded_at && !i.cancelled_at);
-    const open = liveIts.filter((i) => i.status === 'open').length;
-    const resolved = liveIts.filter((i) => i.status === 'resolved').length;
-    const next = open > 0 ? (resolved > 0 ? 'in_progress' : 'open') : (resolved > 0 ? 'resolved' : 'open');
-    await supabase
-      .from('price_review_requests')
-      .update({ status: next, resolved_at: next === 'resolved' ? now : null })
-      .eq('id', rid)
-      .eq('organization_id', orgId);
+    await rollupRequestStatus({ supabase, orgId, requestId: rid });
   }
 }
 

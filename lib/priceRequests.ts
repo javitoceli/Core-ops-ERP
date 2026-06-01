@@ -14,9 +14,11 @@
 //   resolved     → "Realizado"   (todos los ítems vivos resueltos)
 //   cancelled    → "Cancelada"
 //
-// Módulo PURO (sin imports de servidor): seguro para componentes cliente.
+// Módulo PURO en runtime (el único import de servidor es SÓLO de tipo, erased
+// en compilación): seguro para componentes cliente.
 
 import type { PriceRequestStatus, PriceRequestItemStatus } from '@/types';
+import type { createServerSupabaseClient } from '@/lib/supabase/server';
 
 export const REQUEST_STATUS_LABEL: Record<PriceRequestStatus, string> = {
   open:        'Pendiente',
@@ -52,4 +54,66 @@ export const REQUEST_ITEM_STATUS_LABEL: Record<PriceRequestItemStatus, string> =
  *  contadores ("solicitudes abiertas"). */
 export function isRequestActive(s: PriceRequestStatus): boolean {
   return s === 'open' || s === 'in_progress';
+}
+
+// ── Rollup de estado de la cabecera (fuente única, Master Plan §7) ──────────
+// Antes existían TRES implementaciones divergentes del rollup: `rollupPriceRequest`
+// (Compras A, filtraba superseded/cancelled), `refreshPriceRequestStatus` (Compras A,
+// contaba SÓLO por status sin filtrar los flags → bug latente: marcaba la cabecera
+// 'resolved'/'in_progress' contando como vivos ítems superseded) y una versión inline
+// en recetas (que además no resolvía el caso "todo cancelado"). Se consolidan acá.
+// La semántica es la COMPLETA: sólo los ítems "vivos" (ni superseded ni cancelled)
+// definen el avance; los superseded/cancelled son historia de la solicitud.
+
+/** Subconjunto de campos de `price_request_items` necesario para el rollup.
+ *  Estructural (acepta filas de Supabase y fixtures de test por igual). */
+export type RollupRequestItem = {
+  status: string;
+  superseded_at: string | null;
+  cancelled_at: string | null;
+};
+
+/** Decisión PURA: dado el conjunto de ítems de una solicitud, ¿qué estado de
+ *  cabecera corresponde? Sólo los ítems vivos cuentan como open/resolved; los
+ *  superseded/cancelled son historia. Mismas reglas que el `rollupPriceRequest`
+ *  histórico (versión completa), ahora como fuente única testeable. */
+export function computeRequestStatus(items: ReadonlyArray<RollupRequestItem>): PriceRequestStatus {
+  const live = items.filter((i) => !i.superseded_at && !i.cancelled_at);
+  const open      = live.filter((i) => i.status === 'open').length;
+  const resolved  = live.filter((i) => i.status === 'resolved').length;
+  const cancelled = items.filter((i) => i.status === 'cancelled' || i.cancelled_at).length;
+  if (open === 0 && resolved > 0) return 'resolved';
+  if (open === 0 && cancelled > 0 && resolved === 0) return 'cancelled';
+  if (resolved > 0 && open > 0) return 'in_progress';
+  return 'open';
+}
+
+type RollupSupabase = Awaited<ReturnType<typeof createServerSupabaseClient>>;
+
+/** Recalcula y PERSISTE el estado de la cabecera de una solicitud a partir de
+ *  sus ítems vivos. Fuente única OT⇄Compras (Master Plan §7). Devuelve el nuevo
+ *  estado. `resolved_at` se sella cuando el estado es terminal (resolved/cancelled). */
+export async function rollupRequestStatus(args: {
+  supabase: RollupSupabase;
+  orgId: string;
+  requestId: string;
+}): Promise<PriceRequestStatus> {
+  const { supabase, orgId, requestId } = args;
+  const { data: items } = await supabase
+    .from('price_request_items')
+    .select('status, superseded_at, cancelled_at')
+    .eq('request_id', requestId)
+    .eq('organization_id', orgId);
+  const status = computeRequestStatus(items ?? []);
+  await supabase
+    .from('price_review_requests')
+    .update({
+      status,
+      resolved_at: status === 'resolved' || status === 'cancelled'
+        ? new Date().toISOString()
+        : null,
+    })
+    .eq('id', requestId)
+    .eq('organization_id', orgId);
+  return status;
 }

@@ -6,6 +6,7 @@ import { getActionCtx } from '@/lib/auth/getActionCtx';
 import { REVISION_LOCKED_STATUSES } from '@/lib/constants';
 import { netPriceArs, perBasePriceArs } from '@/lib/money';
 import { normalizeIdentity } from '@/lib/textSearch';
+import { rollupRequestStatus } from '@/lib/priceRequests';
 
 const REVALIDATE = '/dashboard/compras-a';
 // Layout-level revalidate para invalidar cualquier ruta de OT.
@@ -527,7 +528,7 @@ export async function addSupplierPrice(formData: FormData) {
     );
     if (variantRequestId) requestIdsSet.add(variantRequestId);
     for (const rid of requestIdsSet) {
-      await rollupPriceRequest(supabase, orgId, rid);
+      await rollupRequestStatus({ supabase, orgId, requestId: rid });
     }
   }
 
@@ -679,40 +680,6 @@ export async function updateSupplierPrice(priceId: string, formData: FormData) {
   return { success: true as const, price: updated as SupplierPriceRow };
 }
 
-// Helper interno (mismo módulo) para rollup sin volver a chequear auth.
-async function rollupPriceRequest(
-  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
-  orgId: string,
-  requestId: string,
-) {
-  const { data: items } = await supabase
-    .from('price_request_items')
-    .select('status, superseded_at, cancelled_at')
-    .eq('request_id', requestId)
-    .eq('organization_id', orgId);
-  // Fase 2.D — los items superseded o cancelled NO cuentan como pendientes:
-  // son historia de una revisión. Solo los "vivos" definen el estado de la
-  // cabecera. Un request con todos los vivos resueltos pasa a 'resolved'
-  // aunque haya items viejos archivados.
-  const live = (items ?? []).filter((i) => !i.superseded_at && !i.cancelled_at);
-  const open      = live.filter((i) => i.status === 'open').length      ?? 0;
-  const resolved  = live.filter((i) => i.status === 'resolved').length  ?? 0;
-  const cancelled = (items ?? []).filter((i) => i.status === 'cancelled' || i.cancelled_at).length ?? 0;
-  let nextStatus: 'open' | 'in_progress' | 'resolved' | 'cancelled' = 'open';
-  if (open === 0 && resolved > 0) nextStatus = 'resolved';
-  else if (open === 0 && cancelled > 0 && resolved === 0) nextStatus = 'cancelled';
-  else if (resolved > 0 && open > 0) nextStatus = 'in_progress';
-  const update: Record<string, string | null> = { status: nextStatus };
-  update.resolved_at = (nextStatus === 'resolved' || nextStatus === 'cancelled')
-    ? new Date().toISOString()
-    : null;
-  await supabase
-    .from('price_review_requests')
-    .update(update)
-    .eq('id', requestId)
-    .eq('organization_id', orgId);
-}
-
 export async function deactivatePrice(priceId: string) {
   const ctx = await getActionCtx();
   if ('error' in ctx) return { error: 'No autenticado' };
@@ -804,9 +771,11 @@ export async function cancelPriceRequestItem(itemId: string) {
   if ('error' in ctx) return { error: 'No autenticado' };
   const { supabase, orgId } = ctx;
 
+  // A10: sellar cancelled_at además del status para que el rollup (que excluye
+  // los ítems con cancelled_at del conjunto "vivo") lo cuente como no-vivo.
   const { error } = await supabase
     .from('price_request_items')
-    .update({ status: 'cancelled' })
+    .update({ status: 'cancelled', cancelled_at: new Date().toISOString() })
     .eq('id', itemId)
     .eq('organization_id', orgId)
     .eq('status', 'open');
@@ -841,47 +810,21 @@ export async function cancelPriceRequest(requestId: string) {
 }
 
 // ── refreshPriceRequestStatus ───────────────────────────────────────────────
-// Recalcula el estado de la cabecera según los items. El trigger DB cierra
-// items individuales al insertar oficial; esta función rolea la cabecera.
-//
-//   · open         → todos los items abiertos
-//   · in_progress  → algún resuelto + algún abierto
-//   · resolved     → ningún abierto, al menos uno resuelto
-//   · cancelled    → todos cancelados, sin resueltos ni abiertos
+// Wrapper con auth (getActionCtx) + revalidate alrededor de la fuente única de
+// rollup (lib/priceRequests.rollupRequestStatus). El trigger DB cierra items
+// individuales al insertar oficial; esta función rolea la cabecera. La decisión
+// de estado (open/in_progress/resolved/cancelled, filtrando superseded/cancelled)
+// vive en lib/priceRequests; acá sólo se resuelve auth y se revalida la ruta.
 export async function refreshPriceRequestStatus(requestId: string) {
   const ctx = await getActionCtx();
   if ('error' in ctx) return { error: 'No autenticado' };
   const { supabase, orgId } = ctx;
 
-  const { data: items } = await supabase
-    .from('price_request_items')
-    .select('status')
-    .eq('request_id', requestId)
-    .eq('organization_id', orgId);
-
-  const open      = items?.filter((i) => i.status === 'open').length      ?? 0;
-  const resolved  = items?.filter((i) => i.status === 'resolved').length  ?? 0;
-  const cancelled = items?.filter((i) => i.status === 'cancelled').length ?? 0;
-
-  let nextStatus: 'open' | 'in_progress' | 'resolved' | 'cancelled' = 'open';
-  if (open === 0 && resolved > 0) nextStatus = 'resolved';
-  else if (open === 0 && cancelled > 0 && resolved === 0) nextStatus = 'cancelled';
-  else if (resolved > 0 && open > 0) nextStatus = 'in_progress';
-
-  const update: Record<string, string | null> = { status: nextStatus };
-  if (nextStatus === 'resolved' || nextStatus === 'cancelled') {
-    update.resolved_at = new Date().toISOString();
-  } else {
-    update.resolved_at = null;
-  }
-  const { error } = await supabase
-    .from('price_review_requests')
-    .update(update)
-    .eq('id', requestId)
-    .eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  // Fuente única (§7): el rollup vive en lib/priceRequests y filtra los ítems
+  // superseded/cancelled (antes esta versión contaba sólo por status → bug A2).
+  const status = await rollupRequestStatus({ supabase, orgId, requestId });
   revalidatePath(REVALIDATE);
-  return { success: true, status: nextStatus };
+  return { success: true, status };
 }
 
 // ── promoteManualItemToVarios ────────────────────────────────────────────────
