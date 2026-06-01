@@ -5,6 +5,7 @@ import type {
   CostType, PriceSource, PriceRequestStatus, PriceRequestItemStatus, PriceRequestItemSource,
 } from '@/types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
+import { IN, SEL, BTN } from '@/lib/ui-classes';
 import { useConfirmModal } from '@/components/ui/useConfirmModal';
 import {
   createSupplier,
@@ -246,10 +247,7 @@ function MoneyDual({ p, inline = false }: { p: Price | undefined; inline?: boole
   );
 }
 
-// ── Shared CSS ────────────────────────────────────────────────────────────────
-const IN    = 'w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400';
-const SEL   = 'w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400 bg-white';
-const BTN   = 'rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700 disabled:opacity-50 transition-colors';
+// ── Shared CSS (IN/SEL/BTN en lib/ui-classes — fuente única §7) ──────────────
 const BTN_S = 'rounded border border-gray-200 px-2 py-0.5 text-[10px] text-gray-500 hover:bg-gray-100 transition-colors disabled:opacity-50';
 
 // ── Fase 2.D.3 — árbol recursivo de un compuesto (lo arma page.tsx) ───────────

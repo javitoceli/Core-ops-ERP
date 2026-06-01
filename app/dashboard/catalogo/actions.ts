@@ -5,47 +5,9 @@ import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { getActionCtx } from '@/lib/auth/getActionCtx';
 import type { CostType } from '@/types';
 import { COST_TYPES } from '@/lib/constants';
+import { findOrCreateSubcategory } from '@/lib/catalogHelpers';
 
 const REVALIDATE = '/dashboard/catalogo';
-
-/**
- * Busca la subcategoría interna de una categoría, o la crea si no existe.
- * Las subcategorías son transparentes al usuario — la UI expone solo
- * Categoría → Familia/Código → Ítem.
- */
-async function findOrCreateSubcategory(
-  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
-  orgId: string,
-  categoryId: string,
-): Promise<string | null> {
-  const { data: existing } = await supabase
-    .from('catalog_subcategories')
-    .select('id')
-    .eq('organization_id', orgId)
-    .eq('category_id', categoryId)
-    .limit(1)
-    .maybeSingle();
-  if (existing) return existing.id;
-
-  // No existe: crear subcategoría con el nombre de la categoría
-  const { data: cat } = await supabase
-    .from('catalog_categories')
-    .select('name')
-    .eq('id', categoryId)
-    .maybeSingle();
-
-  const { data: newSub } = await supabase
-    .from('catalog_subcategories')
-    .insert({
-      organization_id: orgId,
-      category_id: categoryId,
-      name: cat?.name ?? 'General',
-      display_order: 0,
-    })
-    .select('id')
-    .single();
-  return newSub?.id ?? null;
-}
 
 export async function createCategory(formData: FormData) {
   const ctx = await getActionCtx();

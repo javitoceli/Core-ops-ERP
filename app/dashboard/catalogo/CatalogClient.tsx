@@ -11,6 +11,7 @@ import {
   removePresetSection,
 } from './actions';
 import { COST_TYPE_GROUP_LABEL } from '@/lib/constants';
+import { IN, SEL, BTN } from '@/lib/ui-classes';
 import { useConfirmModal } from '@/components/ui/useConfirmModal';
 
 // ── Local row types ────────────────────────────────────────────────────────────
@@ -32,10 +33,7 @@ type PresetSection = {
 // (código muerto, fuera de la UI desde ADR-014).
 type Tab = 'categorias' | 'familias' | 'unidades' | 'presets';
 
-// ── Shared CSS snippets ───────────────────────────────────────────────────────
-const IN  = 'w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400';
-const SEL = 'w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400 bg-white';
-const BTN = 'rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700 disabled:opacity-50 transition-colors';
+// ── Shared CSS (IN/SEL/BTN en lib/ui-classes — fuente única §7) ──────────────
 
 // ── Main export ───────────────────────────────────────────────────────────────
 export default function CatalogClient({

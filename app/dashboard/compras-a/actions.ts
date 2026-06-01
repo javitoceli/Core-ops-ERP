@@ -7,6 +7,7 @@ import { REVISION_LOCKED_STATUSES } from '@/lib/constants';
 import { netPriceArs, perBasePriceArs } from '@/lib/money';
 import { normalizeIdentity } from '@/lib/textSearch';
 import { rollupRequestStatus } from '@/lib/priceRequests';
+import { findOrCreateSubcategory } from '@/lib/catalogHelpers';
 
 const REVALIDATE = '/dashboard/compras-a';
 // Layout-level revalidate para invalidar cualquier ruta de OT.
@@ -112,39 +113,6 @@ async function pinPriceToBudgetItem(
   }
 }
 
-/** Busca o crea la subcategoría interna de una categoría (igual que en catálogo). */
-async function findOrCreateSubcat(
-  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
-  orgId: string,
-  categoryId: string,
-): Promise<string | null> {
-  const { data } = await supabase
-    .from('catalog_subcategories')
-    .select('id')
-    .eq('organization_id', orgId)
-    .eq('category_id', categoryId)
-    .limit(1)
-    .maybeSingle();
-  if (data) return data.id;
-
-  const { data: cat } = await supabase
-    .from('catalog_categories')
-    .select('name')
-    .eq('id', categoryId)
-    .maybeSingle();
-  const { data: sub } = await supabase
-    .from('catalog_subcategories')
-    .insert({
-      organization_id: orgId,
-      category_id: categoryId,
-      name: cat?.name ?? 'General',
-      display_order: 0,
-    })
-    .select('id')
-    .single();
-  return sub?.id ?? null;
-}
-
 export async function createSupplier(formData: FormData) {
   const ctx = await getActionCtx();
   if ('error' in ctx) return { error: 'No autenticado' };
@@ -193,7 +161,7 @@ export async function createPurchaseItem(formData: FormData) {
     subcategory_id = sf?.subcategory_id ?? null;
   }
   if (!subcategory_id) {
-    subcategory_id = await findOrCreateSubcat(supabase, orgId, category_id);
+    subcategory_id = await findOrCreateSubcategory(supabase, orgId, category_id);
   }
   if (!subcategory_id) return { error: 'No se pudo resolver la subcategoría interna' };
 

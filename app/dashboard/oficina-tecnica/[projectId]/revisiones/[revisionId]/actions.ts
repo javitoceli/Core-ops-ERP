@@ -21,15 +21,6 @@ import {
 /** UUID v4 regex — distingue subcategoryKeys nuevos (category UUID) de claves legacy. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Normalización conservadora para dedup de designaciones. */
-function normalizeDesignation(s: string): string {
-  return s.trim()
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ');
-}
-
 /**
  * Comparación conservadora de strings — trim + collapse spaces + lowercase.
  * Usada en `criticalChanged` (V1.2.1) para evitar que cambios cosméticos
@@ -535,7 +526,7 @@ export async function createBudgetItem(
         .maybeSingle();
 
       if (variosFam) {
-        const normDesc = normalizeDesignation(free_description);
+        const normDesc = normalizeIdentity(free_description);
         // El ítem manual cae en la familia "Varios <categoría>": snapshoteamos su
         // nombre en family_code para que el cómputo lo muestre. Respetamos un
         // family_code que OT haya tipeado a mano (no lo pisamos).
@@ -562,7 +553,7 @@ export async function createBudgetItem(
           .eq('family_id', variosFam.id);
 
         const match = (existingItems ?? []).find((i) => {
-          const sameDesig = normalizeDesignation(i.designation) === normDesc;
+          const sameDesig = normalizeIdentity(i.designation) === normDesc;
           const sameUnit  = unit_id_resolved ? i.unit_id === unit_id_resolved : true;
           return sameDesig && sameUnit;
         });
