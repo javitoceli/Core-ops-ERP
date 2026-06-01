@@ -82,14 +82,28 @@ export default function GerenciaClient(props: {
     setPurchaseCases((prev) => prev.map((c) => (c.id === caseId ? { ...c, ...patch } : c)));
   }, []);
 
+  // T2 (E1+E8) — reloadCase NUNCA traga el error: si el reload acotado del caso
+  // falla (o lanza), se expone en un banner inline en vez de dejar el estado
+  // optimista no confirmado en silencio. Sin router.refresh global. Al ser
+  // no-lanzante, también cubre el `finally` de handleApprove en
+  // ComprasBApprovalDashboard (E8): un fallo de sync se ve, no se pierde.
+  const [syncError, setSyncError] = useState<string | null>(null);
   const reloadCase = useCallback(async (caseId: string) => {
-    const r = await getCaseData(caseId);
-    if ('error' in r) return;
-    const d = r.data;
-    if (d.case) setPurchaseCases((prev) => prev.map((c) => (c.id === caseId ? d.case! : c)));
-    setQuoteOptions((prev) => [...prev.filter((o) => o.case_id !== caseId), ...d.options]);
-    setSelections((prev) => [...prev.filter((s) => s.case_id !== caseId), ...d.selections]);
-    setApproved((prev) => [...prev.filter((a) => a.case_id !== caseId), ...d.approved]);
+    try {
+      const r = await getCaseData(caseId);
+      if ('error' in r) {
+        setSyncError('No se pudo sincronizar el caso con el servidor — recargá la página.');
+        return;
+      }
+      setSyncError(null);
+      const d = r.data;
+      if (d.case) setPurchaseCases((prev) => prev.map((c) => (c.id === caseId ? d.case! : c)));
+      setQuoteOptions((prev) => [...prev.filter((o) => o.case_id !== caseId), ...d.options]);
+      setSelections((prev) => [...prev.filter((s) => s.case_id !== caseId), ...d.selections]);
+      setApproved((prev) => [...prev.filter((a) => a.case_id !== caseId), ...d.approved]);
+    } catch {
+      setSyncError('No se pudo sincronizar el caso con el servidor — recargá la página.');
+    }
   }, []);
 
   // ── Última revisión por proyecto ──────────────────────────────────────────
@@ -194,10 +208,25 @@ export default function GerenciaClient(props: {
 
   // ── Render ────────────────────────────────────────────────────────────────
 
+  // T2 (E1) — aviso de error de sincronización (banner flotante, no bloqueante).
+  const syncErrorToast = syncError ? (
+    <div className="fixed top-4 right-4 z-[60] flex items-center gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700 shadow-sm">
+      <span>{syncError}</span>
+      <button
+        onClick={() => setSyncError(null)}
+        className="text-red-400 hover:text-red-700"
+        aria-label="Cerrar aviso"
+      >
+        ✕
+      </button>
+    </div>
+  ) : null;
+
   // Modo foco: solo dashboard a ancho completo + breadcrumb
   if (focus && selectedProject && selectedRevision) {
     return (
       <div className="min-h-screen bg-gray-50">
+        {syncErrorToast}
         <FocusHeader
           area={AREA_LABEL[area]}
           projectName={selectedProject.name}
@@ -244,6 +273,7 @@ export default function GerenciaClient(props: {
 
   return (
     <div className="min-h-[calc(100vh-3rem)] bg-gray-50">
+      {syncErrorToast}
       <div className="grid grid-cols-[200px_280px_1fr] gap-0 min-h-[calc(100vh-3rem)]">
 
         {/* ── Columna 1: Áreas ─────────────────────────────────────────── */}

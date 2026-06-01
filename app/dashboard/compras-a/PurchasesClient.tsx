@@ -3675,9 +3675,20 @@ function RequestDetail({
     if (!window.confirm(msg)) return;
     setErr(null);
     start(async () => {
+      // T2/E4 — parcial + aviso: intentar TODOS los ítems; los que se cancelan
+      // bien quedan cancelados (NO se revierten). Si alguno falla, NO abortar al
+      // primer error: se recolectan y se avisa cuáles NO se cancelaron, para
+      // reintentar sólo esos.
+      const failed: string[] = [];
       for (const m of g.openMembers) {
         const r = await cancelPriceRequestItem(m.id);
-        if (r.error) { setErr(r.error); return; }
+        if (r.error) failed.push(m.designation_snapshot);
+      }
+      if (failed.length > 0) {
+        setErr(
+          `No se pudieron cancelar ${failed.length} de ${n} ítem${n !== 1 ? 's' : ''}: ` +
+          `${failed.join(', ')}. Reintentá esos.`,
+        );
       }
     });
   }
