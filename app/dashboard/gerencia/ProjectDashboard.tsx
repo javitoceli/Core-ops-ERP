@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type {
   ProjectRow, RevisionRow, LevelRow, TypologyRow,
   ItemRow, SectionRow, CategoryRow,
@@ -71,6 +71,41 @@ type LevelStats = {
   materials: number; labor: number; total: number;
 };
 
+/** Lee el estado persistido en localStorage para una revisión. Usado como lazy
+ *  initializer de useState (R9 — anti-flicker, sin useEffect de lectura post-montaje).
+ *  Devuelve defaults si no hay window, no hay dato, o el JSON está corrupto. */
+function readStoredGerenciaState(key: string): {
+  benMatPct: number; benGenPct: number; adjustments: Adjustment[];
+} {
+  const fallback = { benMatPct: 25, benGenPct: 15, adjustments: [] as Adjustment[] };
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as {
+      benMatPct?: number; benGenPct?: number;
+      adjustments?: Array<{ id?: string; name?: string; pct?: number; base?: string }>;
+    };
+    return {
+      benMatPct: typeof parsed.benMatPct === 'number' ? parsed.benMatPct : 25,
+      benGenPct: typeof parsed.benGenPct === 'number' ? parsed.benGenPct : 15,
+      adjustments: Array.isArray(parsed.adjustments)
+        ? parsed.adjustments
+            .filter((a) => a && typeof a.id === 'string')
+            .map((a) => ({
+              id: a.id as string,
+              name: typeof a.name === 'string' ? a.name : 'Ajuste',
+              pct:  typeof a.pct === 'number' ? clamp1dec(a.pct, 0, 100) : 0,
+              base: (a.base === 'materials' || a.base === 'labor' ? a.base : 'direct') as AdjustmentBase,
+            }))
+        : [],
+    };
+  } catch {
+    // localStorage corrupto — ignorar y usar defaults
+    return fallback;
+  }
+}
+
 // ── Component ────────────────────────────────────────────────────────────────
 
 export default function ProjectDashboard(props: {
@@ -94,46 +129,19 @@ export default function ProjectDashboard(props: {
   // Persistencia local por revisión (localStorage). No toca la DB porque
   // todavía no hay snapshot/cierre de revisión que guarde estos valores.
   const STORAGE_KEY = `gerencia:rev:${revision.id}:v2`;
-  const [benMatPct, setBenMatPct] = useState<number>(25);
-  const [benGenPct, setBenGenPct] = useState<number>(15);
-  const [adjustments, setAdjustments] = useState<Adjustment[]>([]);
+  // Lazy init desde localStorage (R9, anti-flicker): este panel sólo monta
+  // client-side (el padre lo renderiza recién al seleccionar proyecto+revisión,
+  // con key={revision.id}), así que no hay SSR contra el que des-hidratar y leer
+  // en el initializer evita el flicker default→stored del viejo useEffect de lectura.
+  const [benMatPct, setBenMatPct] = useState<number>(() => readStoredGerenciaState(STORAGE_KEY).benMatPct);
+  const [benGenPct, setBenGenPct] = useState<number>(() => readStoredGerenciaState(STORAGE_KEY).benGenPct);
+  const [adjustments, setAdjustments] = useState<Adjustment[]>(() => readStoredGerenciaState(STORAGE_KEY).adjustments);
   const [selectedLevelId, setSelectedLevelId] = useState<string | null>(null);
-  const hydratedRef = useRef(false);
 
-  // Carga inicial desde localStorage
+  // Persistencia automática. El estado ya nace de localStorage (lazy init), así
+  // que la primera escritura reescribe el mismo valor (idempotente).
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as {
-          benMatPct?: number; benGenPct?: number;
-          adjustments?: Array<{ id?: string; name?: string; pct?: number; base?: string }>;
-        };
-        if (typeof parsed.benMatPct === 'number') setBenMatPct(parsed.benMatPct);
-        if (typeof parsed.benGenPct === 'number') setBenGenPct(parsed.benGenPct);
-        if (Array.isArray(parsed.adjustments)) {
-          setAdjustments(
-            parsed.adjustments
-              .filter((a) => a && typeof a.id === 'string')
-              .map((a) => ({
-                id: a.id as string,
-                name: typeof a.name === 'string' ? a.name : 'Ajuste',
-                pct:  typeof a.pct === 'number' ? clamp1dec(a.pct, 0, 100) : 0,
-                base: (a.base === 'materials' || a.base === 'labor' ? a.base : 'direct') as AdjustmentBase,
-              })),
-          );
-        }
-      }
-    } catch {
-      // localStorage corrupto — ignorar y usar defaults
-    }
-    hydratedRef.current = true;
-  }, [STORAGE_KEY]);
-
-  // Persistencia automática (post-hidratación)
-  useEffect(() => {
-    if (!hydratedRef.current || typeof window === 'undefined') return;
     try {
       window.localStorage.setItem(
         STORAGE_KEY,
@@ -336,15 +344,19 @@ export default function ProjectDashboard(props: {
   // Ajustes ad-hoc:       base elegida (materials | labor | direct).
   const benMatAmt = directTotals.materials * (benMatPct / 100);
   const benGenAmt = directTotals.total     * (benGenPct / 100);
-  function adjBase(a: Adjustment): number {
-    switch (a.base ?? 'direct') {
-      case 'materials': return directTotals.materials;
-      case 'labor':     return directTotals.labor;
-      case 'direct':
-      default:          return directTotals.total;
-    }
-  }
-  const adjAmts   = adjustments.map((a) => adjBase(a) * (a.pct / 100));
+  // R7: memoizar adjAmts (antes era un .map nuevo en cada render → al estar en
+  // las deps del memo de priceSegments lo forzaba a recomputar siempre). Estable
+  // mientras no cambien adjustments ni directTotals. Se inline el cálculo de base
+  // (antes función adjBase, usada sólo acá) para no arrastrar deps inestables.
+  const adjAmts = useMemo(
+    () => adjustments.map((a) => {
+      const base = a.base === 'materials' ? directTotals.materials
+        : a.base === 'labor' ? directTotals.labor
+        : directTotals.total;
+      return base * (a.pct / 100);
+    }),
+    [adjustments, directTotals],
+  );
   const adjTotal  = adjAmts.reduce((s, v) => s + v, 0);
   const finalPrice = directTotals.total + benMatAmt + benGenAmt + adjTotal;
 

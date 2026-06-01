@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase as supabaseBrowser } from '@/lib/supabase/client';
@@ -135,6 +135,14 @@ export default function RevisionWorkspace({
 
   useEffect(() => {
     let fallbackInterval: ReturnType<typeof setInterval> | null = null;
+    // R8: coalescer ráfagas de eventos Realtime en un solo router.refresh (varios
+    // postgres_changes seguidos no disparan N refresh). Ya está filtrado por IDs
+    // relevantes; el debounce sólo reduce refreshes redundantes en ráfaga.
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const debouncedRefresh = () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => { refreshTimer = null; router.refresh(); }, 400);
+    };
     const startFallback = () => {
       if (fallbackInterval) return;
       fallbackInterval = setInterval(() => router.refresh(), 30_000);
@@ -159,7 +167,7 @@ export default function RevisionWorkspace({
         const ciId =
           pickStr(payload.new as RtRow | null, 'catalog_item_id') ??
           pickStr(payload.old as RtRow | null, 'catalog_item_id');
-        if (ciId && itemIdsSet.has(ciId)) router.refresh();
+        if (ciId && itemIdsSet.has(ciId)) debouncedRefresh();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_components' }, (payload) => {
         const recId =
@@ -169,14 +177,14 @@ export default function RevisionWorkspace({
           pickStr(payload.new as RtRow | null, 'component_item_id') ??
           pickStr(payload.old as RtRow | null, 'component_item_id');
         if ((recId && recipeIdsSet.has(recId)) || (compId && itemIdsSet.has(compId))) {
-          router.refresh();
+          debouncedRefresh();
         }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_recipes' }, (payload) => {
         const recId =
           pickStr(payload.new as RtRow | null, 'id') ??
           pickStr(payload.old as RtRow | null, 'id');
-        if (recId && recipeIdsSet.has(recId)) router.refresh();
+        if (recId && recipeIdsSet.has(recId)) debouncedRefresh();
       });
 
     channel.subscribe((status) => {
@@ -188,6 +196,7 @@ export default function RevisionWorkspace({
     });
 
     return () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
       stopFallback();
       void supabaseBrowser.removeChannel(channel);
     };
@@ -511,9 +520,16 @@ export default function RevisionWorkspace({
   // recipe_id gracias al SELECT actualizado en page.tsx). Si el SELECT
   // omite recipe_id, el resync sobreescribe la optimistic con undefined
   // y la fila vuelve a "— sin receta —". Mantener ambos en sync es crítico.
+  // R4: ref-espejo de itemsState. Permite leer el snapshot actual del ítem sin
+  // capturar `itemsState` en las deps del callback (lo mantiene estable entre
+  // renders). Actualizar `.current` en cada render es el patrón seguro de
+  // "valor más reciente" (la lectura del updater de setState no sirve acá: no es
+  // síncrona y el snapshot se necesita fuera, para gatear el server y el rollback).
+  const itemsStateRef = useRef(itemsState);
+  itemsStateRef.current = itemsState;
   const onItemRecipeChange = useCallback(
     (itemId: string, newRecipeId: string) => {
-      const snapshot = itemsState.find((i) => i.id === itemId);
+      const snapshot = itemsStateRef.current.find((i) => i.id === itemId);
       if (!snapshot) return;
       // Guard: si el usuario eligió la misma receta ya pinneada, no-op.
       if (snapshot.recipe_id === newRecipeId) return;
@@ -525,7 +541,7 @@ export default function RevisionWorkspace({
             : it,
         ),
       );
-      (async () => {
+      void (async () => {
         const result = await updateBudgetItemRecipe(projectId, revisionId, itemId, newRecipeId);
         if (result.error) {
           setItemsState((prev) =>
@@ -538,7 +554,7 @@ export default function RevisionWorkspace({
         }
       })();
     },
-    [itemsState, catalogData?.recipePricesById, projectId, revisionId],
+    [catalogData?.recipePricesById, projectId, revisionId],
   );
 
   // ── Selecciones derivadas (auto-selecciona el primero si no hay selección) ──

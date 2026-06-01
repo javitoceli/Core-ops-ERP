@@ -369,18 +369,22 @@ export default function PurchasesClient({
     (r) => r.status === 'open' || r.status === 'in_progress',
   ).length;
 
-  // Lookups
-  const catMap  = Object.fromEntries(categories.map((c) => [c.id, c.name]));
-  const famMap  = Object.fromEntries(families.map((f) => [f.id, f]));
-  const unitMap = Object.fromEntries(units.map((u) => [u.id, u.symbol]));
-  const supMap  = Object.fromEntries(suppliers.map((s) => [s.id, s.name]));
+  // Lookups (memoizados — R3: estables mientras no cambien las props fuente, no
+  // se reconstruyen en cada render).
+  const catMap  = useMemo(() => Object.fromEntries(categories.map((c) => [c.id, c.name])), [categories]);
+  const famMap  = useMemo(() => Object.fromEntries(families.map((f) => [f.id, f])), [families]);
+  const unitMap = useMemo(() => Object.fromEntries(units.map((u) => [u.id, u.symbol])), [units]);
+  const supMap  = useMemo(() => Object.fromEntries(suppliers.map((s) => [s.id, s.name])), [suppliers]);
 
   // family_id → category_id via subcategory bridge
-  const famCatId: Record<string, string> = {};
-  for (const sf of subfamilies) {
-    const sub = subcategories.find((s) => s.id === sf.subcategory_id);
-    if (sub && !famCatId[sf.family_id]) famCatId[sf.family_id] = sub.category_id;
-  }
+  const famCatId = useMemo(() => {
+    const m: Record<string, string> = {};
+    for (const sf of subfamilies) {
+      const sub = subcategories.find((s) => s.id === sf.subcategory_id);
+      if (sub && !m[sf.family_id]) m[sf.family_id] = sub.category_id;
+    }
+    return m;
+  }, [subfamilies, subcategories]);
 
   // `prices` como ESTADO local: cargar/editar/borrar un precio refleja sólo lo que
   // cambió acá (vía PriceMutationContext), sin router.refresh global (que re-corría
@@ -2872,6 +2876,28 @@ function Stack2Icon({ className = 'w-4 h-4' }: { className?: string }) {
 }
 
 
+// R6: extraído del cuerpo de RequestsSection (antes se recreaba en cada render).
+function FilterBar({ filter, setFilter }: {
+  filter: 'active' | 'all';
+  setFilter: (f: 'active' | 'all') => void;
+}) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <p className="text-[10px] text-gray-400">Filtro:</p>
+      {(['active', 'all'] as const).map((f) => (
+        <button key={f} onClick={() => setFilter(f)}
+          className={`text-[10px] px-2 py-0.5 rounded border ${
+            filter === f
+              ? 'bg-gray-900 text-white border-gray-900'
+              : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+          }`}>
+          {f === 'active' ? 'Activas' : 'Todas'}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function RequestsSection({
   requests, compositionRequests, compositeRequestMeta,
   requestItems, projects, revisions, suppliers, usdRateInfo,
@@ -2918,8 +2944,8 @@ function RequestsSection({
     ));
   };
 
-  const projectMap  = Object.fromEntries(projects.map((p)  => [p.id, p]));
-  const revisionMap = Object.fromEntries(revisions.map((r) => [r.id, r]));
+  const projectMap  = useMemo(() => Object.fromEntries(projects.map((p)  => [p.id, p])), [projects]);
+  const revisionMap = useMemo(() => Object.fromEntries(revisions.map((r) => [r.id, r])), [revisions]);
 
   // index items por request (desde el estado local)
   const itemsByReq: Record<string, RequestItemRow[]> = {};
@@ -2952,26 +2978,10 @@ function RequestsSection({
   }
   groups.sort((a, b) => b.latestAt.localeCompare(a.latestAt));
 
-  const FilterBar = () => (
-    <div className="flex items-center gap-1.5">
-      <p className="text-[10px] text-gray-400">Filtro:</p>
-      {(['active', 'all'] as const).map((f) => (
-        <button key={f} onClick={() => setFilter(f)}
-          className={`text-[10px] px-2 py-0.5 rounded border ${
-            filter === f
-              ? 'bg-gray-900 text-white border-gray-900'
-              : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
-          }`}>
-          {f === 'active' ? 'Activas' : 'Todas'}
-        </button>
-      ))}
-    </div>
-  );
-
   if (groups.length === 0 && visibleComposition.length === 0) {
     return (
       <div className="p-6 max-w-4xl mx-auto">
-        <div className="flex items-center gap-2 mb-4"><FilterBar /></div>
+        <div className="flex items-center gap-2 mb-4"><FilterBar filter={filter} setFilter={setFilter} /></div>
         <div className="rounded-lg border border-dashed border-gray-200 bg-white py-12 text-center">
           <p className="text-sm font-medium text-gray-700">Sin solicitudes</p>
           <p className="mt-1 text-xs text-gray-400 max-w-md mx-auto">
@@ -2990,7 +3000,7 @@ function RequestsSection({
           {visibleRequests.length} de revisión
           {' · '}{visibleComposition.length} de compuestos
         </p>
-        <FilterBar />
+        <FilterBar filter={filter} setFilter={setFilter} />
       </div>
 
       {/* Fase 2.G (B1) — avisos de actualización de compuestos. Diferenciados
