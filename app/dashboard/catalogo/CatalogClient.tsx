@@ -11,6 +11,7 @@ import {
   removePresetSection,
 } from './actions';
 import { COST_TYPE_GROUP_LABEL } from '@/lib/constants';
+import { useConfirmModal } from '@/components/ui/useConfirmModal';
 
 // ── Local row types ────────────────────────────────────────────────────────────
 type Cat    = { id: string; name: string; active: boolean };
@@ -504,8 +505,15 @@ function PresetsTab({
     });
   }
 
-  function handleRemove(sectionId: string) {
-    if (!window.confirm('¿Quitar esta sección del preset?')) return;
+  const { confirm, confirmModal } = useConfirmModal();
+  async function handleRemove(sectionId: string) {
+    const ok = await confirm({
+      title: 'Quitar sección',
+      message: '¿Quitar esta sección del preset?',
+      confirmLabel: 'Quitar',
+      danger: true,
+    });
+    if (!ok) return;
     start(async () => {
       const r = await removePresetSection(sectionId);
       if (r.error) setError(r.error);
@@ -514,6 +522,7 @@ function PresetsTab({
 
   return (
     <div>
+      {confirmModal}
       <div className="mb-4 rounded border border-blue-100 bg-blue-50/40 px-3 py-2 text-xs text-blue-800">
         Un <strong>preset</strong> es una plantilla de cómputo: agrupa categorías
         reales con su tipo de costo y orden. <strong>No es una categoría</strong>.

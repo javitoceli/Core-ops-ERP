@@ -5,6 +5,7 @@ import type {
   CostType, PriceSource, PriceRequestStatus, PriceRequestItemStatus, PriceRequestItemSource,
 } from '@/types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
+import { useConfirmModal } from '@/components/ui/useConfirmModal';
 import {
   createSupplier,
   createPurchaseItem,
@@ -3655,8 +3656,9 @@ function RequestDetail({
         : '¿Cerrar la solicitud? Los precios ya cargados se conservan.')
     : '¿Cancelar la solicitud completa? Se cerrarán todos los ítems sin cargar precio.';
 
-  function handleCancelRequest() {
-    if (!window.confirm(closeConfirm)) return;
+  const { confirm, confirmModal } = useConfirmModal();
+  async function handleCancelRequest() {
+    if (!(await confirm({ title: closeLabel, message: closeConfirm, confirmLabel: closeLabel }))) return;
     setErr(null);
     // Fase 2.J (T4) — optimista: ocultar la solicitud al instante; la escritura
     // persiste en background; si falla, se vuelve a mostrar y se avisa.
@@ -3666,13 +3668,13 @@ function RequestDetail({
       if (r.error) { onUnhide?.(request.id); setErr(r.error); }
     });
   }
-  function handleCancelGroup(g: CGroup) {
+  async function handleCancelGroup(g: CGroup) {
     if (g.openMembers.length === 0) return;
     const n = g.openMembers.length;
     const msg = n === 1
       ? '¿Cerrar este ítem sin precio oficial?'
       : `¿Cerrar ${n} ítems de este grupo sin precio oficial?`;
-    if (!window.confirm(msg)) return;
+    if (!(await confirm({ title: 'Cerrar sin precio', message: msg, confirmLabel: 'Cerrar' }))) return;
     setErr(null);
     start(async () => {
       // T2/E4 — parcial + aviso: intentar TODOS los ítems; los que se cancelan
@@ -3695,6 +3697,7 @@ function RequestDetail({
 
   return (
     <div className="border-t border-gray-100 bg-gray-50/40 px-4 py-3 space-y-3">
+      {confirmModal}
       {err && (
         <p className="text-[10px] text-red-600 bg-red-50 border border-red-200 rounded px-2 py-1">
           {err}

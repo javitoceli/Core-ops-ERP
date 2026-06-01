@@ -8,6 +8,7 @@ import { maturityLabel, type PriceMaturity } from '@/lib/priceMaturity';
 // Fase 2.D.3 — Stack2Icon + tooltip de componentes extraídos a un módulo
 // compartido para reuso en el Panel de Análisis de revisión.
 import { Stack2Icon, CompositeDesignationCell } from './CompositeTooltip';
+import { useConfirmModal } from '@/components/ui/useConfirmModal';
 
 // ── Types exported for parent components ─────────────────────────────────────
 
@@ -1209,13 +1210,21 @@ export default function SubcategoryComputeSection({
   // ── handleDelete: delete optimista ─────────────────────────────────────
   // El ítem se quita inmediatamente de la lista. Si falla, el padre lo
   // restaura con marca de error.
-  function handleDelete(itemId: string) {
-    if (!window.confirm('¿Eliminar este ítem? Esta acción no se puede deshacer.')) return;
+  const { confirm, confirmModal } = useConfirmModal();
+  async function handleDelete(itemId: string) {
+    const ok = await confirm({
+      title: 'Eliminar ítem',
+      message: '¿Eliminar este ítem? Esta acción no se puede deshacer.',
+      confirmLabel: 'Eliminar',
+      danger: true,
+    });
+    if (!ok) return;
     onItemDelete(itemId);
   }
 
   return (
     <div className="rounded-md border border-gray-200 overflow-hidden">
+      {confirmModal}
       <button
         type="button"
         onClick={() => setOpen((p) => !p)}
