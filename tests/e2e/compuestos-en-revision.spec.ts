@@ -183,23 +183,33 @@ async function panelRow(page: Page, designation: string) {
   return row;
 }
 
-// Abre la tab Solicitudes de Compras A, expande la solicitud más reciente
-// (la del test) y espera el árbol de compuestos. Clicks idempotentes con
-// reintento (tolerante a hidratación on-demand en dev).
-async function openComprasRevisionRequests(page: Page) {
+// Abre la tab Solicitudes de Compras A y expande la solicitud del test,
+// devolviendo su `composite-tree-card`. `marker` (ej: "[E2E T5] compuesto") acota
+// al árbol del test: en la suite completa coexisten solicitudes de otros tests y
+// sólo UNA se expande a la vez (setOpenId único), así que iteramos abriendo cada
+// solicitud hasta que aparece el árbol marcado. Sin marker, cae al primero (legacy).
+async function openComprasRevisionRequests(page: Page, marker?: string) {
   await page.goto('/dashboard/compras-a', { waitUntil: 'domcontentloaded' });
   const tab = page.getByRole('button', { name: /solicitudes/i }).first();
   await tab.waitFor({ state: 'visible', timeout: 60_000 });
-  const toggle = page.getByTestId('request-card-toggle').first();
+  const anyToggle = page.getByTestId('request-card-toggle').first();
   await expect(async () => {
-    if (!(await toggle.isVisible())) await tab.click();
-    await expect(toggle).toBeVisible({ timeout: 4_000 });
+    if (!(await anyToggle.isVisible())) await tab.click();
+    await expect(anyToggle).toBeVisible({ timeout: 4_000 });
   }).toPass({ timeout: 60_000 });
-  const card = page.getByTestId('composite-tree-card').first();
-  await expect(async () => {
-    if (!(await card.isVisible())) await toggle.click();
-    await expect(card).toBeVisible({ timeout: 4_000 });
-  }).toPass({ timeout: 40_000 });
+
+  const card = marker
+    ? page.getByTestId('composite-tree-card').filter({ hasText: marker }).first()
+    : page.getByTestId('composite-tree-card').first();
+  const toggles = page.getByTestId('request-card-toggle');
+  const n = await toggles.count();
+  for (let i = 0; i < n; i++) {
+    if (await card.isVisible().catch(() => false)) break;
+    await toggles.nth(i).click();
+    await page.waitForTimeout(400); // dejar expandir el árbol antes de chequear
+  }
+  await expect(card).toBeVisible({ timeout: 10_000 });
+  return card;
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────────
@@ -346,9 +356,8 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
       }, 15000);
       expect(reqItem, 'request_item del componente creado').toBeTruthy();
 
-      // Compras: abrir el árbol y cargar el oficial del componente vía form inline.
-      await openComprasRevisionRequests(page);
-      const card = page.getByTestId('composite-tree-card').first();
+      // Compras: abrir el árbol del test y cargar el oficial del componente inline.
+      const card = await openComprasRevisionRequests(page, `[E2E pin] ${compositeId.slice(0, 8)}`);
       await card.getByRole('button', { name: /cargar oficial/i }).first().click();
       // El PriceAddForm requiere proveedor + precio. Elegir el primer proveedor
       // real (índice 1; el 0 es el placeholder) y cargar el precio.
@@ -429,8 +438,7 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
         return data ?? null;
       }, 15000);
 
-      await openComprasRevisionRequests(page);
-      const card = page.getByTestId('composite-tree-card').first();
+      const card = await openComprasRevisionRequests(page, `[E2E pin] ${compositeId.slice(0, 8)}`);
       // La hoja ya oficial: badge "Ya oficial" + botón Re-cotizar.
       await expect(card.getByTestId('leaf-already-official').first()).toBeVisible();
       await expect(card.getByRole('button', { name: /re-cotizar/i }).first()).toBeVisible();

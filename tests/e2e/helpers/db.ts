@@ -348,6 +348,11 @@ export async function ensureBudgetItemCompositeInRevision(orgId: string): Promis
   //    - subcategory_id satisface el constraint budget_items_subcat_classification.
   //    - subcategory_key = category_id del composite: es la KEY por la que
   //      el cómputo agrupa items a su sección (ADR-016).
+  //    - free_description ÚNICO y marcado [E2E …]: el mismo composite puede estar
+  //      pinneado en varias filas de la revisión (misma designación de catálogo),
+  //      así que un free_description único permite scopear la fila del fixture sin
+  //      ambigüedad (la fila muestra free_description) y cumple §17 (auto-limpieza).
+  const uniqueDesc = `${ci.designation} [E2E recipe ${Date.now()}-${Math.random().toString(36).slice(2, 6)}]`;
   const { data: bi, error } = await sb
     .from('budget_items')
     .insert({
@@ -357,7 +362,7 @@ export async function ensureBudgetItemCompositeInRevision(orgId: string): Promis
       subcategory_key: ci.category_id,
       catalog_item_id: ci.id,
       recipe_id: recipe.id,
-      free_description: ci.designation,
+      free_description: uniqueDesc,
       unit_symbol: unitSymbol,
       quantity_base: 1,
       unit_price: unitPrice,
@@ -374,7 +379,7 @@ export async function ensureBudgetItemCompositeInRevision(orgId: string): Promis
     projectId: chosen.project_id as string,
     revisionId: chosen.id as string,
     url: `/dashboard/oficina-tecnica/${chosen.project_id}/revisiones/${chosen.id}`,
-    designation: ci.designation as string,
+    designation: uniqueDesc,
     cleanup: async () => {
       await sb.from('budget_items').delete().eq('id', bi.id);
     },

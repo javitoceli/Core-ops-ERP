@@ -347,10 +347,11 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
   // GRUPO 4 — manual_ot cruzado con compuestos
   // Decisión de producto (Fase 2.D.4, Opción B): _compute_recipe_impl (mig 035)
   // usa manual_ot del componente como FALLBACK en el precio de receta cuando no
-  // hay oficial vigente. El compuesto avanza con ese precio aproximado y el panel
-  // de Análisis lo refleja como 'Manual OT' (peor estado entre componentes), en
-  // lugar de bloquearlo en sin_precio. Estos tests aseveran ese invariante +
-  // la independencia a nivel budget_item.
+  // hay oficial vigente. El compuesto avanza con ese precio aproximado. El precio
+  // (breakdown) usa el peor estado entre componentes (manual_ot), pero la ETIQUETA
+  // del compuesto en el panel sigue la regla de 3 estados del Master Plan §5: con
+  // cualquier componente no oficial el compuesto es 'Incompleto' (no 'Manual OT').
+  // Estos tests aseveran ese invariante + la independencia a nivel budget_item.
   // ──────────────────────────────────────────────────────────────────────────
 
   test('Grupo 4 — manual_ot del técnico (budget_item simple) y compuesto coexisten sin contaminarse', async ({ page }) => {
@@ -424,7 +425,7 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
     }
   });
 
-  test('Grupo 4 — Compuesto con componente sólo en manual_ot: el panel lo muestra como Manual OT', async ({ page }) => {
+  test('Grupo 4 — Compuesto con componente sólo en manual_ot: el panel lo muestra como Incompleto (§5)', async ({ page }) => {
     const sb = getServiceClient();
     const orgId = await getTestUserOrgId(TEST_EMAIL);
     const fx = newFixture(await resolveCtx(sb, orgId));
@@ -441,8 +442,9 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
 
       await openAnalysisPanel(page, pin.projectId, pin.revisionId);
       const row = await panelRow(page, `[E2E pin] ${comp.compositeId.slice(0, 8)}`);
-      // Aparece por defecto (no oficial) y muestra el tag Manual OT, NO sin_precio.
-      await expect(row.getByText('Manual OT')).toBeVisible();
+      // §5 — el compuesto con componente manual_ot (no oficial) es 'Incompleto',
+      // NO 'Manual OT' (esa etiqueta sólo aplica a ítems simples) ni 'Sin precio'.
+      await expect(row.getByText('Incompleto')).toBeVisible();
       await expect(row.getByText('Sin precio')).toHaveCount(0);
       // El ícono Stack2 sigue presente (es compuesto).
       await expect(row.getByTestId('composite-icon')).toBeVisible();
@@ -487,7 +489,7 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
   // GRUPO 5 — Panel de Análisis con anidados
   // ──────────────────────────────────────────────────────────────────────────
 
-  test('Grupo 5 — Anidado: hoja nivel-1 proyectada + nivel-2 oficial → raíz proyectado (peor estado), no oficial', async ({ page }) => {
+  test('Grupo 5 — Anidado: hoja nivel-1 proyectada + nivel-2 oficial → raíz Incompleto (§5: mezcla), no oficial', async ({ page }) => {
     const sb = getServiceClient();
     const orgId = await getTestUserOrgId(TEST_EMAIL);
     const fx = newFixture(await resolveCtx(sb, orgId));
@@ -503,9 +505,9 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
 
       await openAnalysisPanel(page, pin.projectId, pin.revisionId);
       const row = await panelRow(page, `[E2E pin] ${root.compositeId.slice(0, 8)}`);
-      // Peor estado = proyectado (no hay componente manual_ot en este escenario).
-      // Aparece por defecto (proyectado no se excluye) y no como Manual OT.
-      await expect(row.getByText('Proyectado')).toBeVisible();
+      // §5 — mezcla (oficial anidado + proyectado) ⇒ el compuesto es 'Incompleto'
+      // (no 'Proyectado' ni 'Manual OT'; el peor estado vive sólo en el breakdown).
+      await expect(row.getByText('Incompleto')).toBeVisible();
       await expect(row.getByText('Manual OT')).toHaveCount(0);
     } finally {
       await cleanup(sb, fx);

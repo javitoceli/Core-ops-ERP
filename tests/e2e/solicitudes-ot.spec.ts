@@ -177,8 +177,8 @@ test.describe('Feature Solicitudes — pestaña OT', () => {
       const b = await mkSinPrecioBudgetItem(sb, orgId, fx, loc.typologyId, 'T2b');
 
       await openAnalysisPanel(page, loc.projectId, loc.revisionId);
-      (await panelRow(page, a.designation)).locator('input[type="checkbox"]').check();
-      (await panelRow(page, b.designation)).locator('input[type="checkbox"]').check();
+      await (await panelRow(page, a.designation)).locator('input[type="checkbox"]').check();
+      await (await panelRow(page, b.designation)).locator('input[type="checkbox"]').check();
       await page.getByRole('button', { name: /^Solicitar/ }).click();
 
       const req = await poll(async () => {
@@ -191,8 +191,18 @@ test.describe('Feature Solicitudes — pestaña OT', () => {
       // Cancelar el globo desde OT.
       await gotoRequestsTab(page);
       const globe = page.getByTestId('ot-request-globe').first();
-      await globe.getByTestId('ot-request-toggle').click();
-      await globe.getByTestId('ot-request-cancel').click();
+      // La reconciliación optimista→real (router.refresh tras enviar) re-renderiza
+      // el globo: puede colapsarlo o dejar el botón deshabilitado mientras el
+      // envío sigue pending. Reintento idempotente: asegurar expandido, esperar
+      // habilitado y cancelar.
+      await expect(async () => {
+        const cancel = globe.getByTestId('ot-request-cancel');
+        if (!(await cancel.isVisible().catch(() => false))) {
+          await globe.getByTestId('ot-request-toggle').click();
+        }
+        await expect(cancel).toBeEnabled({ timeout: 2_000 });
+        await cancel.click();
+      }).toPass({ timeout: 30_000 });
 
       // DB: la solicitud quedó cancelada.
       const cancelled = await poll(async () => {
@@ -202,8 +212,9 @@ test.describe('Feature Solicitudes — pestaña OT', () => {
       });
       expect(cancelled, 'la solicitud debería quedar cancelada').toBeTruthy();
 
-      // Dashboard: los ítems volvieron al operativo de Análisis.
-      await page.getByRole('button', { name: /^Análisis$/ }).click();
+      // Dashboard: los ítems volvieron al operativo de Análisis. (.last() = el tab
+      // del panel; el header de la revisión también expone un botón "Análisis".)
+      await page.getByRole('button', { name: /^Análisis$/ }).last().click();
       await expect(page.locator('tr', { hasText: a.designation })).toHaveCount(1, { timeout: 15_000 });
       await expect(page.locator('tr', { hasText: b.designation })).toHaveCount(1, { timeout: 15_000 });
     } finally {
@@ -224,8 +235,8 @@ test.describe('Feature Solicitudes — pestaña OT', () => {
       const b = await mkSinPrecioBudgetItem(sb, orgId, fx, loc.typologyId, 'T3b');
 
       await openAnalysisPanel(page, loc.projectId, loc.revisionId);
-      (await panelRow(page, a.designation)).locator('input[type="checkbox"]').check();
-      (await panelRow(page, b.designation)).locator('input[type="checkbox"]').check();
+      await (await panelRow(page, a.designation)).locator('input[type="checkbox"]').check();
+      await (await panelRow(page, b.designation)).locator('input[type="checkbox"]').check();
       await page.getByRole('button', { name: /^Solicitar/ }).click();
 
       const itemA = await poll(async () => {
@@ -238,9 +249,17 @@ test.describe('Feature Solicitudes — pestaña OT', () => {
       // Cancelar SÓLO el ítem A (✕ en su fila dentro del globo).
       await gotoRequestsTab(page);
       const globe = page.getByTestId('ot-request-globe').first();
-      await globe.getByTestId('ot-request-toggle').click();
-      const rowA = globe.getByTestId('ot-request-item').filter({ hasText: a.designation });
-      await rowA.getByTestId('ot-item-cancel').click();
+      // Reintento idempotente (la reconciliación puede colapsar el globo o dejar
+      // el botón pending mientras el envío se asienta).
+      await expect(async () => {
+        if (!(await globe.getByTestId('ot-request-item').first().isVisible().catch(() => false))) {
+          await globe.getByTestId('ot-request-toggle').click();
+        }
+        const itemCancel = globe.getByTestId('ot-request-item')
+          .filter({ hasText: a.designation }).getByTestId('ot-item-cancel');
+        await expect(itemCancel).toBeEnabled({ timeout: 2_000 });
+        await itemCancel.click();
+      }).toPass({ timeout: 30_000 });
 
       // DB: el ítem A quedó cancelado; B sigue abierto.
       const cancelledA = await poll(async () => {
@@ -253,8 +272,9 @@ test.describe('Feature Solicitudes — pestaña OT', () => {
         .select('status').eq('budget_item_id', b.biId).maybeSingle();
       expect(stillB?.status, 'B sigue abierto').toBe('open');
 
-      // Dashboard: A volvió, B no (sigue enviado).
-      await page.getByRole('button', { name: /^Análisis$/ }).click();
+      // Dashboard: A volvió, B no (sigue enviado). (.last() = tab del panel; el
+      // header de la revisión también expone un botón "Análisis".)
+      await page.getByRole('button', { name: /^Análisis$/ }).last().click();
       await expect(page.locator('tr', { hasText: a.designation })).toHaveCount(1, { timeout: 15_000 });
       await expect(page.locator('tr', { hasText: b.designation })).toHaveCount(0);
     } finally {
