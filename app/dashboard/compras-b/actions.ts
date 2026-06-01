@@ -1,6 +1,7 @@
 'use server';
 
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { getActionCtx } from '@/lib/auth/getActionCtx';
 import { classifyDiff } from './execution-constants';
 import { netPriceArs } from '@/lib/money';
 import type {
@@ -14,24 +15,11 @@ import type {
 // caso afectado), mismo criterio que Compras A (reloadView). La DB sigue siendo
 // la única fuente de verdad: el optimista refleja, getCaseData confirma.
 
-async function getCtx() {
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' as const };
-  const { data: m } = await supabase
-    .from('organization_members')
-    .select('organization_id')
-    .eq('user_id', user.id)
-    .maybeSingle();
-  if (!m) return { error: 'Sin organización' as const };
-  return { supabase, user, orgId: m.organization_id as string };
-}
-
 // ── Casos ────────────────────────────────────────────────────────────────────
 
 /** Crea o devuelve el caso de compra para una revisión adjudicada. */
 export async function ensurePurchaseCase(projectId: string, revisionId: string) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
 
   // Verificar revisión y estado autorizado para Compras B
@@ -69,7 +57,7 @@ export async function ensurePurchaseCase(projectId: string, revisionId: string) 
 
 /** Autorización urgente: permite trabajar tracking sin OK Gerencia formal. */
 export async function setUrgentAuthorization(caseId: string, note: string) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
   const { error } = await supabase.from('purchase_cases')
     .update({
@@ -84,7 +72,7 @@ export async function setUrgentAuthorization(caseId: string, note: string) {
 
 /** Solicita revisión de estrategia a Gerencia. */
 export async function requestStrategyReview(caseId: string) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
   const { error } = await supabase.from('purchase_cases')
     .update({ status: 'strategy_review' })
@@ -118,7 +106,7 @@ type SaveOptionInput = {
 };
 
 export async function saveQuoteOption(input: SaveOptionInput) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
 
   if (input.slot < 1 || input.slot > 3) return { error: 'slot inválido (1-3)' };
@@ -165,7 +153,7 @@ export async function saveQuoteOption(input: SaveOptionInput) {
 }
 
 export async function deleteQuoteOption(optionId: string, siblingItemIds?: string[]) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
   // Primero leer para conocer case_id + slot (necesarios para borrar siblings)
   const { data: opt } = await supabase
@@ -200,7 +188,7 @@ export async function setItemSelection(input: {
   /** V1.3: replicar selección a siblings (mismo grupo de agrupación). */
   siblingItemIds?: string[];
 }) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
 
   const VALID_REASONS = [
@@ -271,7 +259,7 @@ export async function applyAutoRule(
   rule: 'min_price' | 'min_lead',
   globalUsdRate?: number | null,
 ) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
 
   const { data: opts } = await supabase
@@ -341,7 +329,7 @@ export async function applyEquilibrioRule(
   thresholdDays: number,
   globalUsdRate?: number | null,
 ) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
 
   const { data: opts } = await supabase
@@ -411,7 +399,7 @@ export async function applyEquilibrioRule(
  *  `usd_rate_source='auto'`, recalcula `net_price_ars` con el global vivo;
  *  para `'manual'` (override puntual) usa el rate stored. ARS sin cambios. */
 export async function approveStrategy(caseId: string, globalUsdRate?: number | null) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
 
   // Cargar caso + revisión + ítems con selección
@@ -524,7 +512,7 @@ export async function approveStrategy(caseId: string, globalUsdRate?: number | n
 /** V1.8: Devuelve el caso desde Gerencia (strategy_review) a Compras B
  *  (pending_pricing) con comentario obligatorio. Trazabilidad case-level. */
 export async function returnToCompras(caseId: string, comment: string) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
 
   const trimmed = (comment ?? '').trim();
@@ -564,7 +552,7 @@ export async function returnToCompras(caseId: string, comment: string) {
  *    versión incremental) + tabla `purchase_case_events` propia.
  */
 export async function reopenStrategy(caseId: string, reason: string) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
 
   const trimmed = (reason ?? '').trim();
@@ -638,7 +626,7 @@ export async function updateTracking(input: {
   /** Si difiere del aprobado, se registra evento con motivo. */
   differenceReason?: string | null;
 }) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
 
   const { data: ai } = await supabase.from('purchase_approved_items')
@@ -706,7 +694,7 @@ export async function createConsultation(input: {
   message: string;
   budgetItemIds?: string[];
 }) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
   if (!input.message?.trim()) return { error: 'El mensaje es obligatorio' };
 
@@ -724,7 +712,7 @@ export async function createConsultation(input: {
 }
 
 export async function updateConsultationStatus(id: string, status: 'abierta' | 'respondida' | 'cerrada', response?: string) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
   const updates: Record<string, unknown> = { status };
   if (status !== 'abierta') {
@@ -745,7 +733,7 @@ export async function updateConsultationStatus(id: string, status: 'abierta' | '
  * purchase_approved_items. No duplica si ya existen bloques para el caso.
  */
 export async function ensureExecutionBatches(caseId: string) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
 
   // Caso debe estar aprobado/en tracking/cerrado
@@ -842,7 +830,7 @@ export async function createExecutionBatch(input: {
   supplierName: string;
   title?: string;
 }) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
   const sname = input.supplierName.trim();
   if (!sname) return { error: 'Proveedor requerido' };
@@ -916,7 +904,7 @@ export async function updateExecutionBatch(input: {
   notes?: string | null;
   differenceReason?: string | null;
 }) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
 
   // Cargar para validar diff_level existente: si es medium/major, motivo obligatorio
@@ -963,7 +951,7 @@ export async function updateExecutionBatchItem(input: {
   status?: 'pending' | 'partial' | 'purchased' | 'cancelled';
   notes?: string | null;
 }) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
 
   const { data: cur } = await supabase
@@ -1007,7 +995,7 @@ export async function updateExecutionBatchItem(input: {
 }
 
 export async function deleteExecutionBatch(batchId: string) {
-  const ctx = await getCtx(); if ('error' in ctx) return ctx;
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
   const { error } = await supabase
     .from('purchase_execution_batches')
@@ -1034,7 +1022,7 @@ export type CaseDataBundle = {
 export async function getCaseData(
   caseId: string,
 ): Promise<{ error: string } | { success: true; data: CaseDataBundle }> {
-  const ctx = await getCtx();
+  const ctx = await getActionCtx();
   if ('error' in ctx) return { error: ctx.error as string };
   const { supabase, orgId } = ctx;
 

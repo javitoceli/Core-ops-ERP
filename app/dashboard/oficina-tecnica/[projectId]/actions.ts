@@ -2,24 +2,12 @@
 
 import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { getActionCtx } from '@/lib/auth/getActionCtx';
+import type { ActionResult } from '@/lib/types/actions';
 
-type Result =
-  | { error: string }
-  | { success: true; revisionId: string };
+type Result = ActionResult<{ revisionId: string }>;
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
-
-async function getOrgId(
-  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
-  userId: string,
-): Promise<string | null> {
-  const { data } = await supabase
-    .from('organization_members')
-    .select('organization_id')
-    .eq('user_id', userId)
-    .maybeSingle();
-  return data?.organization_id ?? null;
-}
 
 async function nextRevisionNumber(
   supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
@@ -57,12 +45,9 @@ export async function createRevisionEmpty(
   projectId: string,
   formData: FormData,
 ): Promise<Result> {
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, user, orgId } = ctx;
 
   if (!(await authorizeProject(supabase, projectId, orgId)))
     return { error: 'Proyecto no encontrado' };
@@ -97,12 +82,9 @@ export async function createRevisionFromTemplate(
   projectId: string,
   formData: FormData,
 ): Promise<Result> {
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, user, orgId } = ctx;
 
   if (!(await authorizeProject(supabase, projectId, orgId)))
     return { error: 'Proyecto no encontrado' };
@@ -177,12 +159,9 @@ export async function createRevisionDuplicate(
   projectId: string,
   formData: FormData,
 ): Promise<Result> {
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, user, orgId } = ctx;
 
   if (!(await authorizeProject(supabase, projectId, orgId)))
     return { error: 'Proyecto no encontrado' };

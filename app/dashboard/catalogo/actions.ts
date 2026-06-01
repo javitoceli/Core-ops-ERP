@@ -2,22 +2,11 @@
 
 import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { getActionCtx } from '@/lib/auth/getActionCtx';
 import type { CostType } from '@/types';
 import { COST_TYPES } from '@/lib/constants';
 
 const REVALIDATE = '/dashboard/catalogo';
-
-async function getOrgId(
-  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
-  userId: string,
-) {
-  const { data } = await supabase
-    .from('organization_members')
-    .select('organization_id')
-    .eq('user_id', userId)
-    .maybeSingle();
-  return data?.organization_id ?? null;
-}
 
 /**
  * Busca la subcategoría interna de una categoría, o la crea si no existe.
@@ -59,12 +48,9 @@ async function findOrCreateSubcategory(
 }
 
 export async function createCategory(formData: FormData) {
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
 
   const name = (formData.get('name') as string)?.trim();
   if (!name) return { error: 'El nombre es obligatorio' };
@@ -159,12 +145,9 @@ async function ensureVariosFamily(
 }
 
 export async function createFamily(formData: FormData) {
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
 
   const category_id = (formData.get('category_id') as string)?.trim();
   if (!category_id) return { error: 'La categoría es obligatoria' };
@@ -202,12 +185,9 @@ export async function createFamily(formData: FormData) {
 }
 
 export async function createUnit(formData: FormData) {
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
 
   const symbol = (formData.get('symbol') as string)?.trim();
   if (!symbol) return { error: 'El símbolo es obligatorio' };
@@ -226,12 +206,9 @@ export async function createUnit(formData: FormData) {
 }
 
 export async function createCatalogItem(formData: FormData) {
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
 
   const designation = (formData.get('designation') as string)?.trim();
   if (!designation) return { error: 'La designación es obligatoria' };
@@ -284,12 +261,9 @@ export async function createCatalogItem(formData: FormData) {
 // Editar un preset NO afecta revisiones ya creadas (ADR-016).
 
 export async function createPreset(formData: FormData) {
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
 
   const name = (formData.get('name') as string)?.trim();
   if (!name) return { error: 'El nombre es obligatorio' };
@@ -310,12 +284,9 @@ export async function createPreset(formData: FormData) {
 }
 
 export async function addPresetSection(formData: FormData) {
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
 
   const template_id = (formData.get('template_id') as string)?.trim();
   if (!template_id) return { error: 'Preset requerido' };
@@ -374,12 +345,9 @@ export async function addPresetSection(formData: FormData) {
 }
 
 export async function removePresetSection(sectionId: string) {
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase } = ctx;
 
   // RLS via template → org. Verificar antes de borrar.
   const { data: row } = await supabase

@@ -2,36 +2,16 @@
 
 import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { getActionCtx } from '@/lib/auth/getActionCtx';
 import type { RecipeState } from '@/types';
 
 const REVALIDATE_ROOT = '/dashboard/oficina-tecnica/recetas';
-
-async function getOrgId(
-  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
-  userId: string,
-) {
-  const { data } = await supabase
-    .from('organization_members')
-    .select('organization_id')
-    .eq('user_id', userId)
-    .maybeSingle();
-  return data?.organization_id ?? null;
-}
-
-async function getAuth() {
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' as const };
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' as const };
-  return { supabase, user, orgId };
-}
 
 // ── Compuesto (catalog_items kind='composite') ──────────────────────────────
 
 /** Crea un catalog_item con kind='composite' + receta vacía is_default. */
 export async function createCompositeItem(formData: FormData) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, orgId } = auth;
 
@@ -117,7 +97,7 @@ export async function createCompositeItem(formData: FormData) {
 
 /** Actualiza designación / unidad del compuesto. */
 export async function updateCompositeItem(formData: FormData) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, orgId } = auth;
 
@@ -146,7 +126,7 @@ export async function updateCompositeItem(formData: FormData) {
 // ── Recetas (catalog_item_recipes) ──────────────────────────────────────────
 
 export async function createRecipe(compositeId: string, name: string) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, orgId } = auth;
 
@@ -170,7 +150,7 @@ export async function createRecipe(compositeId: string, name: string) {
 }
 
 export async function renameRecipe(recipeId: string, name: string) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, orgId } = auth;
 
@@ -191,7 +171,7 @@ export async function renameRecipe(recipeId: string, name: string) {
 }
 
 export async function setDefaultRecipe(recipeId: string) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, orgId } = auth;
 
@@ -232,7 +212,7 @@ export async function setDefaultRecipe(recipeId: string) {
  * rollbackea la receta nueva.
  */
 export async function replicateRecipe(sourceRecipeId: string, newName: string) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, orgId } = auth;
 
@@ -311,7 +291,7 @@ export async function replicateRecipe(sourceRecipeId: string, newName: string) {
  * dependen de la receta viva, así que no bloquean su borrado.
  */
 export async function getRecipeUsage(recipeId: string) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, orgId } = auth;
 
@@ -405,7 +385,7 @@ export async function getRecipeUsage(recipeId: string) {
 }
 
 export async function deleteRecipe(recipeId: string) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, orgId } = auth;
 
@@ -449,7 +429,7 @@ export async function deleteRecipe(recipeId: string) {
 }
 
 export async function transitionRecipeState(recipeId: string, toState: RecipeState) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, orgId } = auth;
 
@@ -525,7 +505,7 @@ type ComponentResolvedJson = {
 };
 
 export async function publishCompositionForPricing(recipeId: string, note?: string) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, user, orgId } = auth;
 
@@ -934,7 +914,7 @@ async function supersedeRevisionRequestsForRecipe(
 //  · Apaga has_unsent_changes en todos los componentes.
 //  · Idempotente: sin cambios → mensaje neutral, no toca nada.
 export async function notifyCompositionUpdate(recipeId: string, motivo?: string) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, orgId } = auth;
 
@@ -1090,7 +1070,7 @@ export async function addComponent(
   componentItemId: string,
   quantity: number,
 ) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, orgId } = auth;
 
@@ -1145,7 +1125,7 @@ type ComponentPatch = {
 };
 
 export async function updateComponent(componentId: string, patch: ComponentPatch) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, orgId } = auth;
 
@@ -1173,7 +1153,7 @@ export async function updateComponent(componentId: string, patch: ComponentPatch
 }
 
 export async function removeComponent(componentId: string) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, orgId } = auth;
 
@@ -1231,7 +1211,7 @@ export async function removeComponent(componentId: string) {
 // 043/041 recalcula la receta y propaga a budget_items. Espejo OT de la acción
 // homónima de Compras (misma operación; sólo cambia el path de revalidación).
 export async function selectComponentPrice(componentId: string, supplierPriceId: string | null) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, orgId } = auth;
 
@@ -1277,7 +1257,7 @@ export async function selectComponentPrice(componentId: string, supplierPriceId:
 // NULL = receta is_default del anidado (default). Un solo nivel: sólo elige la
 // receta del componente directo. El trigger 044/041 recalcula y propaga.
 export async function selectComponentRecipe(componentId: string, recipeId: string | null) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, orgId } = auth;
 
@@ -1330,7 +1310,7 @@ export async function selectComponentRecipe(componentId: string, recipeId: strin
 }
 
 export async function reorderComponents(recipeId: string, orderedIds: string[]) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, orgId } = auth;
 
@@ -1360,7 +1340,7 @@ export async function reorderComponents(recipeId: string, orderedIds: string[]) 
  * el usuario no encuentra el ítem y quiere agregarlo.
  */
 export async function createManualSimpleItem(formData: FormData) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, orgId } = auth;
 
@@ -1441,7 +1421,7 @@ export async function createManualSimpleItem(formData: FormData) {
  * - Resuelve subcategory_id automáticamente desde la nueva familia o categoría.
  */
 export async function updateManualSimpleItem(formData: FormData) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase, orgId } = auth;
 
@@ -1512,7 +1492,7 @@ export async function updateManualSimpleItem(formData: FormData) {
 // ── Helpers de lectura (RPC compute_recipe_unit_price) ─────────────────────
 
 export async function computeRecipePrice(recipeId: string) {
-  const auth = await getAuth();
+  const auth = await getActionCtx();
   if ('error' in auth) return auth;
   const { supabase } = auth;
 

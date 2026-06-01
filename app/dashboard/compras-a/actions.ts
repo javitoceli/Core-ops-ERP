@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { getActionCtx } from '@/lib/auth/getActionCtx';
 import { REVISION_LOCKED_STATUSES } from '@/lib/constants';
 import { netPriceArs, perBasePriceArs } from '@/lib/money';
 import { normalizeIdentity } from '@/lib/textSearch';
@@ -25,18 +26,6 @@ export type SupplierPriceRow = {
   source: string | null; validated_at: string | null; pack_size_label: string | null;
   pack_quantity: number | null; pack_unit_id: string | null;
 };
-
-async function getCtx() {
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { supabase, user: null, orgId: null };
-  const { data } = await supabase
-    .from('organization_members')
-    .select('organization_id')
-    .eq('user_id', user.id)
-    .maybeSingle();
-  return { supabase, user, orgId: data?.organization_id ?? null };
-}
 
 // ── pinPriceToBudgetItem ────────────────────────────────────────────────────
 // Helper V1.2.1 / V2.5: propaga un supplier_price a un budget_item respetando
@@ -156,8 +145,9 @@ async function findOrCreateSubcat(
 }
 
 export async function createSupplier(formData: FormData) {
-  const { supabase, user, orgId } = await getCtx();
-  if (!user || !orgId) return { error: 'No autenticado' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: 'No autenticado' };
+  const { supabase, orgId } = ctx;
 
   const name    = (formData.get('name')    as string)?.trim();
   if (!name) return { error: 'El nombre es obligatorio' };
@@ -177,8 +167,9 @@ export async function createSupplier(formData: FormData) {
  * Revalida también /dashboard/catalogo para mantener consistencia.
  */
 export async function createPurchaseItem(formData: FormData) {
-  const { supabase, user, orgId } = await getCtx();
-  if (!user || !orgId) return { error: 'No autenticado' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: 'No autenticado' };
+  const { supabase, orgId } = ctx;
 
   const designation = (formData.get('designation') as string)?.trim();
   if (!designation) return { error: 'La designación es obligatoria' };
@@ -233,8 +224,9 @@ export type CreatedItemRow = {
 };
 
 export async function addSupplierPrice(formData: FormData) {
-  const { supabase, user, orgId } = await getCtx();
-  if (!user || !orgId) return { error: 'No autenticado' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: 'No autenticado' };
+  const { supabase, orgId } = ctx;
 
   const catalog_item_id = (formData.get('catalog_item_id') as string)?.trim();
   if (!catalog_item_id) return { error: 'Ítem requerido' };
@@ -568,8 +560,9 @@ export async function addSupplierPrice(formData: FormData) {
 // el futuro hace falta, conviene un trigger genérico de auditoría.
 
 export async function updateSupplierPrice(priceId: string, formData: FormData) {
-  const { supabase, user, orgId } = await getCtx();
-  if (!user || !orgId) return { error: 'No autenticado' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: 'No autenticado' };
+  const { supabase, orgId } = ctx;
 
   const { data: existing, error: lookupErr } = await supabase
     .from('supplier_prices')
@@ -721,8 +714,9 @@ async function rollupPriceRequest(
 }
 
 export async function deactivatePrice(priceId: string) {
-  const { supabase, user, orgId } = await getCtx();
-  if (!user || !orgId) return { error: 'No autenticado' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: 'No autenticado' };
+  const { supabase, orgId } = ctx;
 
   const { error } = await supabase
     .from('supplier_prices')
@@ -740,8 +734,9 @@ export async function deactivatePrice(priceId: string) {
 // budget_items (revisiones). Para avisar, al editar su precio/marca, que el
 // cambio impacta en todos lados (el precio vive en el catálogo, no por uso).
 export async function getCatalogItemUsage(catalogItemId: string) {
-  const { supabase, user, orgId } = await getCtx();
-  if (!user || !orgId) return { recipes: 0, budgetItems: 0 };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { recipes: 0, budgetItems: 0 };
+  const { supabase, orgId } = ctx;
   const [{ count: recipes }, { count: budgetItems }] = await Promise.all([
     supabase.from('catalog_item_components').select('*', { count: 'exact', head: true })
       .eq('organization_id', orgId).eq('component_item_id', catalogItemId),
@@ -758,8 +753,9 @@ export async function getCatalogItemUsage(catalogItemId: string) {
 // PERO: si el precio está pinneado en revisiones, NO se borra silenciosamente —
 // se devuelve la lista para que la UI muestre la alerta y ofrezca alternativas.
 export async function deletePrice(priceId: string, opts?: { force?: boolean }) {
-  const { supabase, user, orgId } = await getCtx();
-  if (!user || !orgId) return { error: 'No autenticado' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: 'No autenticado' };
+  const { supabase, orgId } = ctx;
 
   const { data: pinned } = await supabase
     .from('budget_items')
@@ -804,8 +800,9 @@ export async function deletePrice(priceId: string, opts?: { force?: boolean }) {
 // Permiten cerrar una solicitud (cabecera) o un item individual sin trabajarlo.
 
 export async function cancelPriceRequestItem(itemId: string) {
-  const { supabase, user, orgId } = await getCtx();
-  if (!user || !orgId) return { error: 'No autenticado' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: 'No autenticado' };
+  const { supabase, orgId } = ctx;
 
   const { error } = await supabase
     .from('price_request_items')
@@ -819,8 +816,9 @@ export async function cancelPriceRequestItem(itemId: string) {
 }
 
 export async function cancelPriceRequest(requestId: string) {
-  const { supabase, user, orgId } = await getCtx();
-  if (!user || !orgId) return { error: 'No autenticado' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: 'No autenticado' };
+  const { supabase, orgId } = ctx;
 
   const { error } = await supabase
     .from('price_review_requests')
@@ -851,8 +849,9 @@ export async function cancelPriceRequest(requestId: string) {
 //   · resolved     → ningún abierto, al menos uno resuelto
 //   · cancelled    → todos cancelados, sin resueltos ni abiertos
 export async function refreshPriceRequestStatus(requestId: string) {
-  const { supabase, user, orgId } = await getCtx();
-  if (!user || !orgId) return { error: 'No autenticado' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: 'No autenticado' };
+  const { supabase, orgId } = ctx;
 
   const { data: items } = await supabase
     .from('price_request_items')
@@ -917,8 +916,9 @@ type PromoteArgs = {
 };
 
 export async function promoteManualItemToVarios(args: PromoteArgs) {
-  const { supabase, user, orgId } = await getCtx();
-  if (!user || !orgId) return { error: 'No autenticado' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: 'No autenticado' };
+  const { supabase, orgId } = ctx;
 
   const designation = args.designation?.trim();
   if (!designation) return { error: 'La designación es obligatoria' };
@@ -1087,9 +1087,9 @@ export async function promoteManualItemToVarios(args: PromoteArgs) {
 // 'pendiente' (visible/usable para OT, sin flujo de aprobación) y NO default,
 // para que OT la encuentre como composición alternativa al computar.
 export async function duplicateRecipeForPricing(sourceRecipeId: string, newName: string) {
-  const { supabase, user, orgId } = await getCtx();
-  if (!user) return { error: 'No autenticado' };
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
 
   const trimmed = (newName ?? '').trim();
   if (!trimmed) return { error: 'Nombre obligatorio' };
@@ -1276,8 +1276,9 @@ type CascadeRpcNode = {
 };
 
 export async function getRecipeCascade(recipeId: string) {
-  const { supabase, user, orgId } = await getCtx();
-  if (!user || !orgId) return { error: 'No autenticado' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: 'No autenticado' };
+  const { supabase } = ctx;
   const { data, error } = await supabase.rpc('compute_composite_cascade', { p_recipe_id: recipeId });
   if (error) return { error: error.message };
   const res = data as {
@@ -1301,8 +1302,9 @@ export async function getRecipeCascade(recipeId: string) {
 // y propaga a budget_items. Vale tanto desde la cascada de Compras como desde el
 // editor de OT (sólo cambia el precio del componente, no la estructura).
 export async function selectComponentPrice(componentId: string, supplierPriceId: string | null) {
-  const { supabase, user, orgId } = await getCtx();
-  if (!user || !orgId) return { error: 'No autenticado' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: 'No autenticado' };
+  const { supabase, orgId } = ctx;
 
   const { data: comp } = await supabase
     .from('catalog_item_components')

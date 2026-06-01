@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { getActionCtx } from '@/lib/auth/getActionCtx';
 import type { CostType } from '@/types';
 import { COST_TYPES, REVISION_LOCKED_STATUSES } from '@/lib/constants';
 import { perfStart } from '@/lib/perf';
@@ -120,14 +121,6 @@ async function syncManualOtPrice(
   return null;
 }
 
-async function getOrgId(supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>, userId: string) {
-  const { data } = await supabase
-    .from('organization_members')
-    .select('organization_id')
-    .eq('user_id', userId)
-    .maybeSingle();
-  return data?.organization_id ?? null;
-}
 
 // ── addRevisionComputeSection ────────────────────────────────────────────────
 // Agrega manualmente una sección a la revisión (categoría real del catálogo).
@@ -138,13 +131,9 @@ export async function addRevisionComputeSection(
   revisionId: string,
   formData: FormData,
 ) {
-  const supabase = await createServerSupabaseClient();
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
 
   const { data: revision } = await supabase
     .from('budget_revisions')
@@ -213,13 +202,9 @@ export async function updateSectionVariosPct(
   pct: number,
 ) {
   const t = perfStart('action:updateSectionVariosPct');
-  const supabase = await createServerSupabaseClient();
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
   t.lap('auth+org');
 
   if (!Number.isFinite(pct) || pct < 0 || pct > 1) {
@@ -258,11 +243,9 @@ export async function updateBudgetItemRecipe(
   budgetItemId: string,
   newRecipeId: string,
 ) {
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
 
   // Cargar budget_item + catalog_item.
   const { data: bi } = await supabase
@@ -326,13 +309,9 @@ export async function removeRevisionComputeSection(
   revisionId: string,
   sectionId: string,
 ) {
-  const supabase = await createServerSupabaseClient();
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
 
   const { error } = await supabase
     .from('budget_revision_compute_sections')
@@ -352,13 +331,9 @@ export async function createLevel(
   revisionId: string,
   formData: FormData
 ) {
-  const supabase = await createServerSupabaseClient();
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
 
   const { data: revision } = await supabase
     .from('budget_revisions')
@@ -405,13 +380,9 @@ export async function createBudgetItem(
   formData: FormData
 ) {
   const t = perfStart('action:createBudgetItem');
-  const supabase = await createServerSupabaseClient();
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
   t.lap('auth+org');
 
   const { data: typology } = await supabase
@@ -678,13 +649,9 @@ export async function updateLevel(
   levelId: string,
   formData: FormData
 ) {
-  const supabase = await createServerSupabaseClient();
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
 
   const { data: level } = await supabase
     .from('budget_levels')
@@ -717,13 +684,9 @@ export async function updateTypology(
   typologyId: string,
   formData: FormData
 ) {
-  const supabase = await createServerSupabaseClient();
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
 
   const { data: typology } = await supabase
     .from('budget_typologies')
@@ -756,13 +719,9 @@ export async function updateBudgetItem(
   itemId: string,
   formData: FormData
 ) {
-  const supabase = await createServerSupabaseClient();
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
 
   const { data: item } = await supabase
     .from('budget_items')
@@ -942,13 +901,9 @@ export async function deleteBudgetItem(
   revisionId: string,
   itemId: string
 ) {
-  const supabase = await createServerSupabaseClient();
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
 
   const { data: item } = await supabase
     .from('budget_items')
@@ -972,13 +927,9 @@ export async function createTypology(
   levelId: string,
   formData: FormData
 ) {
-  const supabase = await createServerSupabaseClient();
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-
-  const orgId = await getOrgId(supabase, user.id);
-  if (!orgId) return { error: 'Sin organización' };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
 
   const { data: level } = await supabase
     .from('budget_levels')

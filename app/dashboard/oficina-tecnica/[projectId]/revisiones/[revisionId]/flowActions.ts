@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { getActionCtx } from '@/lib/auth/getActionCtx';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
 import type { RevisionStatus } from '@/types';
 
@@ -22,16 +23,9 @@ type Ctx = {
 };
 
 async function getCtx(): Promise<Ctx | { error: string }> {
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { error: 'No autenticado' };
-  const { data: m } = await supabase
-    .from('organization_members')
-    .select('organization_id')
-    .eq('user_id', user.id)
-    .maybeSingle();
-  if (!m) return { error: 'Sin organización' };
-  return { supabase, userId: user.id, orgId: m.organization_id as string };
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  return { supabase: ctx.supabase, userId: ctx.user.id, orgId: ctx.orgId };
 }
 
 async function loadRevision(ctx: Ctx, revisionId: string) {
