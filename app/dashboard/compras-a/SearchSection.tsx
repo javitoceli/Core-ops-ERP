@@ -2,7 +2,8 @@
 
 import { Fragment } from 'react';
 import type { UsdRateInfo } from '@/lib/usd-rate';
-import { MATURITY_TONE, TONE_BADGE_CLASS, maturityLabel } from '@/lib/priceMaturity';
+import { MATURITY_TONE, maturityLabel } from '@/lib/priceMaturity';
+import { Badge } from '@/components/ui/Badge';
 import {
   calcStatus, pickBestForRow, MoneyDual, STATUS_TO_MATURITY, BTN_S, EMPTY_COMPOSITE_INFO,
 } from './helpers';
@@ -92,9 +93,9 @@ export function SearchSection({
                       {item.unit_id ? (unitMap[item.unit_id] ?? '—') : '—'}
                     </td>
                     <td className="px-3 py-2">
-                      <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[MATURITY_TONE[STATUS_TO_MATURITY[status]]]}`}>
+                      <Badge tone={MATURITY_TONE[STATUS_TO_MATURITY[status]]}>
                         {maturityLabel(STATUS_TO_MATURITY[status])}
-                      </span>
+                      </Badge>
                     </td>
                     <td className="px-3 py-2 text-gray-400 whitespace-nowrap">
                       {best?.brand ?? '—'}

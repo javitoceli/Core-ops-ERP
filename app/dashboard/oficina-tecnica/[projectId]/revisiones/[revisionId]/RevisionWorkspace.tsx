@@ -842,7 +842,7 @@ export default function RevisionWorkspace({
           <button
             type="button"
             onClick={() => setShowAnalysis(true)}
-            className="text-xs text-indigo-600 hover:text-indigo-800 px-2.5 py-1 rounded hover:bg-indigo-50 transition-colors"
+            className="text-xs text-gray-600 hover:text-gray-900 px-2.5 py-1 rounded hover:bg-gray-100 transition-colors"
             title="Análisis de madurez de precios y solicitudes a Compras"
           >
             Análisis
@@ -873,7 +873,7 @@ export default function RevisionWorkspace({
             onClick={() => setFocusMode((p) => !p)}
             className={`text-xs px-2.5 py-1 rounded transition-colors ${
               focusMode
-                ? 'bg-indigo-50 text-indigo-600 font-medium border border-indigo-100'
+                ? 'bg-gray-100 text-gray-900 font-medium border border-gray-300'
                 : 'text-gray-500 hover:text-gray-700 hover:bg-gray-100'
             }`}
             title={focusMode ? 'Salir de modo foco (mostrar paneles)' : 'Modo foco: solo cómputo, sin paneles'}

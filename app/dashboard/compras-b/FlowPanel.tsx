@@ -4,6 +4,7 @@ import { useState, useContext } from 'react';
 import type { CaseRow } from './types';
 import { approveStrategy, requestStrategyReview, setUrgentAuthorization } from './actions';
 import { CaseMutateContext, type RunAction } from './caseShared';
+import { Button } from '@/components/ui/Button';
 
 // ── FlowPanel: panel superior estilo "Flujo de revisión" ───────────────────
 // Consolida acciones de cierre/escalado del caso de compra, paralelas al
@@ -50,15 +51,15 @@ export function FlowPanel(props: {
         </div>
         {!isSuperseded && (
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              size="sm"
               disabled={isPending || inFlight || approved}
               onClick={() => onAction(() => requestStrategyReview(purchaseCase.id), () => mut.patchCase(purchaseCase.id, { status: 'strategy_review' }))}
-              className="rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-[11px] font-medium px-2.5 py-1"
               title={inFlight ? 'Pendiente de revisión Gerencia' : 'Solicita OK formal de Gerencia sobre la estrategia'}
             >
               {inFlight ? '… en revisión' : 'Solicitar OK Gerencia'}
-            </button>
+            </Button>
             <button
               type="button"
               disabled={isPending || approved}

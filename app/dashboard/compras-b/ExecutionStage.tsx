@@ -12,6 +12,7 @@ import {
   DIFF_MINOR_PCT, DIFF_MINOR_ARS, DIFF_MAJOR_PCT, DIFF_MAJOR_ARS,
 } from './execution-constants';
 import { fmt, CaseMutateContext, type RunAction } from './caseShared';
+import { Button } from '@/components/ui/Button';
 
 // ── ETAPA 3: EJECUCIÓN / SEGUIMIENTO (V1.9) ─────────────────────────────────
 // Ejecuta la estrategia aprobada en bloques de compra agrupados por proveedor.
@@ -105,14 +106,14 @@ export function ExecutionStage(props: {
               Se crearán bloques de compra agrupados por proveedor aprobado a partir del snapshot.
             </p>
           </div>
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            size="md"
             disabled={isPending}
             onClick={() => onAction(() => ensureExecutionBatches(purchaseCase.id))}
-            className="rounded bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-[11px] font-medium px-3 py-1.5"
           >
             Generar bloques por proveedor
-          </button>
+          </Button>
         </div>
       )}
 
