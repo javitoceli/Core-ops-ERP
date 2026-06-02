@@ -111,8 +111,11 @@ async function panelRow(page: Page, designation: string) {
 }
 
 // Cambia a la pestaña Solicitudes dentro del panel.
+// T14 — el tab bar del panel se unificó al componente base <Tab> (role="tab",
+// aria-selected). El locator se actualizó de role:button a role:tab acorde al
+// ARIA correcto del componente (no es regresión: es el rol que el tab debe tener).
 async function gotoRequestsTab(page: Page) {
-  await page.getByRole('button', { name: /^Solicitudes/ }).click();
+  await page.getByRole('tab', { name: /^Solicitudes/ }).click();
   await expect(page.getByTestId('ot-request-globe').first()).toBeVisible({ timeout: 15_000 });
 }
 
@@ -212,9 +215,10 @@ test.describe('Feature Solicitudes — pestaña OT', () => {
       });
       expect(cancelled, 'la solicitud debería quedar cancelada').toBeTruthy();
 
-      // Dashboard: los ítems volvieron al operativo de Análisis. (.last() = el tab
-      // del panel; el header de la revisión también expone un botón "Análisis".)
-      await page.getByRole('button', { name: /^Análisis$/ }).last().click();
+      // Dashboard: los ítems volvieron al operativo de Análisis. T14 — el tab
+      // "Análisis" del panel es role="tab" (componente <Tab>); se selecciona por
+      // rol, sin ambigüedad con el botón "Análisis" del header (que es role="button").
+      await page.getByRole('tab', { name: /^Análisis$/ }).click();
       await expect(page.locator('tr', { hasText: a.designation })).toHaveCount(1, { timeout: 15_000 });
       await expect(page.locator('tr', { hasText: b.designation })).toHaveCount(1, { timeout: 15_000 });
     } finally {
@@ -272,9 +276,9 @@ test.describe('Feature Solicitudes — pestaña OT', () => {
         .select('status').eq('budget_item_id', b.biId).maybeSingle();
       expect(stillB?.status, 'B sigue abierto').toBe('open');
 
-      // Dashboard: A volvió, B no (sigue enviado). (.last() = tab del panel; el
-      // header de la revisión también expone un botón "Análisis".)
-      await page.getByRole('button', { name: /^Análisis$/ }).last().click();
+      // Dashboard: A volvió, B no (sigue enviado). T14 — el tab "Análisis" del
+      // panel es role="tab" (componente <Tab>); se selecciona por rol.
+      await page.getByRole('tab', { name: /^Análisis$/ }).click();
       await expect(page.locator('tr', { hasText: a.designation })).toHaveCount(1, { timeout: 15_000 });
       await expect(page.locator('tr', { hasText: b.designation })).toHaveCount(0);
     } finally {
