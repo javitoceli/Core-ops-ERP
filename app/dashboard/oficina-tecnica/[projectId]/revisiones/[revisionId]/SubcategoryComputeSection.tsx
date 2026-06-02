@@ -368,6 +368,7 @@ function UnitSelectorInline({
         placeholder={placeholder}
         form={form}
         name={name}
+        aria-label="Unidad"
         className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
       />
     );
@@ -383,6 +384,7 @@ function UnitSelectorInline({
         placeholder={placeholder}
         form={form}
         name={name}
+        aria-label="Unidad"
         className="w-20 rounded border border-gray-300 bg-white px-2 py-1 pr-5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
       />
       <button
@@ -395,6 +397,8 @@ function UnitSelectorInline({
         }}
         className="absolute right-1 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 text-xs leading-none"
         title={`${formats.length} formatos oficiales disponibles`}
+        aria-label={`${formats.length} formatos oficiales disponibles`}
+        aria-expanded={open}
         tabIndex={-1}
       >
         ▾
@@ -510,6 +514,7 @@ function BrandSelectorInline({
         placeholder={placeholder}
         form={form}
         name={name}
+        aria-label="Marca"
         className={IN_S}
       />
     );
@@ -527,6 +532,7 @@ function BrandSelectorInline({
         placeholder={placeholder}
         form={form}
         name={name}
+        aria-label="Marca"
         className={`${IN_S} pr-6`}
       />
       <button
@@ -539,6 +545,8 @@ function BrandSelectorInline({
         }}
         className="absolute right-1 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 text-xs leading-none"
         title={`${options.length} opciones oficiales disponibles`}
+        aria-label={`${options.length} opciones oficiales disponibles`}
+        aria-expanded={open}
         tabIndex={-1}
       >
         ▾
@@ -669,6 +677,7 @@ function RecipeSelectorInline({
         }}
         className="text-xs text-gray-700 hover:text-gray-900 inline-flex items-center gap-1"
         title={`${recipes.length} composiciones disponibles`}
+        aria-expanded={open}
         data-testid="recipe-selector-trigger"
       >
         <span className="truncate max-w-[14rem]">{label}</span>
@@ -1229,6 +1238,7 @@ export default function SubcategoryComputeSection({
         type="button"
         onClick={() => setOpen((p) => !p)}
         className="w-full flex items-center justify-between px-3 py-2 bg-gray-50 hover:bg-gray-100 transition-colors text-left"
+        aria-expanded={open}
       >
         <span className="text-xs font-medium text-gray-700">
           {subcategoryLabel}
@@ -1308,6 +1318,7 @@ export default function SubcategoryComputeSection({
                             {/* Cantidad: editable */}
                             <td className="px-2 py-1.5 text-right">
                               <input form={editFormId} name="quantity_base" type="text" inputMode="decimal"
+                                aria-label="Cantidad"
                                 defaultValue={String(item.quantity_base)}
                                 className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400" />
                             </td>
@@ -1330,6 +1341,7 @@ export default function SubcategoryComputeSection({
                             {/* Observación: editable */}
                             <td className="px-2 py-1.5">
                               <input form={editFormId} name="notes" type="text" maxLength={300}
+                                aria-label="Observación"
                                 defaultValue={item.notes ?? ''}
                                 className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400" />
                             </td>
@@ -1350,16 +1362,19 @@ export default function SubcategoryComputeSection({
                         <tr key={item.id} className="border-t border-gray-100 bg-amber-50/40">
                           <td className="px-2 py-1.5">
                             <input form={editFormId} name="family_code" type="text" maxLength={50}
+                              aria-label="Código / Familia"
                               defaultValue={item.family_code ?? ''}
                               className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400" />
                           </td>
                           <td className="px-2 py-1.5">
                             <input form={editFormId} name="free_description" type="text" required maxLength={300}
+                              aria-label="Designación"
                               defaultValue={item.free_description ?? ''}
                               className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400" />
                           </td>
                           <td className="px-2 py-1.5 text-right">
                             <input form={editFormId} name="quantity_base" type="text" inputMode="decimal"
+                              aria-label="Cantidad"
                               defaultValue={String(item.quantity_base)}
                               className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400" />
                           </td>
@@ -1441,6 +1456,7 @@ export default function SubcategoryComputeSection({
                           </td>
                           <td className="px-2 py-1.5 text-right">
                             <input form={editFormId} name="unit_price" type="text" inputMode="decimal"
+                              aria-label="Precio unit."
                               value={editPrice}
                               onChange={(e) => {
                                 setEditPrice(e.target.value);
@@ -1452,6 +1468,7 @@ export default function SubcategoryComputeSection({
                           <td className="px-2 py-1.5 text-right text-gray-300 text-xs">—</td>
                           <td className="px-2 py-1.5">
                             <input form={editFormId} name="notes" type="text" maxLength={300}
+                              aria-label="Observación"
                               defaultValue={item.notes ?? ''}
                               className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400" />
                           </td>
@@ -1687,6 +1704,7 @@ export default function SubcategoryComputeSection({
                           onBlur={commitVariosPct}
                           onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
                           disabled={locked || variosPending}
+                          aria-label="Porcentaje Varios"
                           className="w-14 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400 disabled:opacity-50"
                         />
                         <span className="text-[11px] text-gray-500">%</span>
@@ -1716,6 +1734,7 @@ export default function SubcategoryComputeSection({
                           <select
                             value={rowFamId}
                             onChange={(e) => handleFamChange(e.target.value)}
+                            aria-label="Código / Familia"
                             className={SEL_S}
                           >
                             <option value="">— Manual —</option>
@@ -1730,6 +1749,7 @@ export default function SubcategoryComputeSection({
                           onChange={(e) => setRowFamilyCode(e.target.value)}
                           maxLength={50}
                           placeholder="—"
+                          aria-label="Código / Familia"
                           className={IN_S}
                         />
                       )}
@@ -1765,6 +1785,7 @@ export default function SubcategoryComputeSection({
                             }}
                             onBlur={() => setTimeout(() => setRowComboOpen(false), 150)}
                             placeholder="Buscar ítem…"
+                            aria-label="Designación"
                             className={IN_S}
                           />
                           {rowComboOpen && comboPos && createPortal(
@@ -1820,6 +1841,7 @@ export default function SubcategoryComputeSection({
                           onChange={(e) => setRowDesc(e.target.value)}
                           maxLength={300}
                           placeholder="Designación *"
+                          aria-label="Designación"
                           className={IN_S}
                         />
                       )}
@@ -1832,6 +1854,7 @@ export default function SubcategoryComputeSection({
                         inputMode="decimal"
                         value={rowQty}
                         onChange={(e) => setRowQty(e.target.value)}
+                        aria-label="Cantidad"
                         className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400"
                       />
                     </td>
@@ -1909,6 +1932,7 @@ export default function SubcategoryComputeSection({
                           value={rowPrice}
                           readOnly
                           title="Precio derivado de la composición (se calcula desde los componentes)"
+                          aria-label="Precio unit."
                           className="w-28 rounded border border-gray-200 bg-gray-100 px-2 py-1 text-xs text-right text-gray-600 cursor-not-allowed"
                           data-testid="row-composite-price"
                         />
@@ -1923,6 +1947,7 @@ export default function SubcategoryComputeSection({
                             if (rowSupplierPriceId) setRowSupplierPriceId(null);
                           }}
                           placeholder="0.00"
+                          aria-label="Precio unit."
                           className="w-28 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400"
                         />
                       )}
@@ -1945,6 +1970,7 @@ export default function SubcategoryComputeSection({
                         onChange={(e) => setRowNotes(e.target.value)}
                         maxLength={300}
                         placeholder="—"
+                        aria-label="Observación"
                         className={IN_S}
                       />
                     </td>

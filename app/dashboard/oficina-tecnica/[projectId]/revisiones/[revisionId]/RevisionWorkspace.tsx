@@ -811,6 +811,7 @@ export default function RevisionWorkspace({
           href={`/dashboard/oficina-tecnica/${projectId}`}
           className="shrink-0 text-sm text-gray-400 hover:text-gray-700 transition-colors"
           title={`Volver a ${project.name}`}
+          aria-label={`Volver a ${project.name}`}
         >
           ←
         </Link>
@@ -862,6 +863,8 @@ export default function RevisionWorkspace({
                 : 'text-gray-400 hover:text-gray-700 hover:bg-gray-100'
             }`}
             title={gadgetOpen ? 'Ocultar panel de tipología' : 'Mostrar panel de tipología'}
+            aria-label={gadgetOpen ? 'Ocultar panel de tipología' : 'Mostrar panel de tipología'}
+            aria-expanded={gadgetOpen}
           >
             {gadgetOpen ? '⊙' : '○'}
           </button>
@@ -971,6 +974,8 @@ export default function RevisionWorkspace({
             onClick={() => setNavCollapsed((p) => !p)}
             className="w-4 shrink-0 flex items-center justify-center bg-white border-r border-gray-200 hover:bg-gray-50 transition-colors group cursor-col-resize"
             title={navCollapsed ? 'Expandir paneles de navegación' : 'Contraer paneles de navegación'}
+            aria-label={navCollapsed ? 'Expandir paneles de navegación' : 'Contraer paneles de navegación'}
+            aria-expanded={!navCollapsed}
           >
             <span className="text-[10px] text-gray-400 group-hover:text-gray-600 select-none">
               {navCollapsed ? '›' : '‹'}
@@ -1210,6 +1215,7 @@ export default function RevisionWorkspace({
                 type="button"
                 onClick={() => setShowSummary(false)}
                 className="text-gray-400 hover:text-gray-700 text-sm transition-colors px-2 py-1 rounded hover:bg-gray-100"
+                aria-label="Cerrar resumen"
               >
                 ✕
               </button>
