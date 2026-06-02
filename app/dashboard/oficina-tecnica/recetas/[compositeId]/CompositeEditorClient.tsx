@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase as supabaseBrowser } from '@/lib/supabase/client';
+import { Modal } from '@/components/ui/Modal';
 import type { RecipeState, ComputeRecipePriceResult } from '@/types';
 import {
   updateCompositeItem,
@@ -1015,19 +1016,13 @@ export default function CompositeEditorClient({
 // Modales reutilizables (reemplazo de window.prompt / window.confirm)
 // ──────────────────────────────────────────────────────────────────────────
 
+// Adaptador sobre el Modal base (<dialog>): conserva la API previa
+// (onClickOutside) para no tocar los consumidores; el focus trap, aria-modal y
+// el cierre con ESC los aporta el <dialog> nativo de Modal.
 function ModalOverlay({
   children, onClickOutside,
 }: { children: React.ReactNode; onClickOutside?: () => void }) {
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClickOutside?.();
-      }}
-    >
-      <div onClick={(e) => e.stopPropagation()}>{children}</div>
-    </div>
-  );
+  return <Modal onClose={onClickOutside}>{children}</Modal>;
 }
 
 function ConfirmModal({

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useState } from 'react';
+import { Modal } from './Modal';
 
 export type ConfirmOptions = {
   title?: string;
@@ -45,17 +46,8 @@ export function useConfirmModal() {
   }, []);
 
   const confirmModal = pending ? (
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/30 p-4"
-      onClick={() => settle(false)}
-      role="presentation"
-    >
-      <div
-        className="w-full max-w-sm rounded-lg border border-gray-200 bg-white p-4 shadow-xl"
-        role="dialog"
-        aria-modal="true"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Modal onClose={() => settle(false)} ariaLabel={pending.opts.title ?? 'Confirmar'}>
+      <div className="w-full max-w-sm rounded-lg border border-gray-200 bg-white p-4 shadow-xl">
         {pending.opts.title && (
           <h3 className="mb-1 text-sm font-semibold text-gray-900">{pending.opts.title}</h3>
         )}
@@ -80,7 +72,7 @@ export function useConfirmModal() {
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   ) : null;
 
   return { confirm, confirmModal };

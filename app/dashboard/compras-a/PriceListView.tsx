@@ -8,6 +8,7 @@ import { fmtPrice, fmtDate } from './helpers';
 import { PriceAddForm } from './PriceAddForm';
 import { PriceEditForm } from './PriceEditForm';
 import type { Supplier, Unit, Price } from './types';
+import { Modal } from '@/components/ui/Modal';
 
 // ── PriceListView V2 base ──────────────────────────────────────────────────
 // Precios agrupados por proveedor. Dentro de cada grupo, una fila por variante
@@ -320,8 +321,8 @@ export function PriceListView({
 
       {/* Fase 2.H (B5) — confirmación de eliminación (reemplaza window.confirm). */}
       {confirmDeleteId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={() => setConfirmDeleteId(null)}>
-          <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
+        <Modal onClose={() => setConfirmDeleteId(null)} ariaLabel="Eliminar precio">
+          <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-sm">
             <h3 className="text-sm font-semibold text-gray-900 mb-1">Eliminar precio</h3>
             <p className="text-xs text-gray-500 mb-3">
               Se elimina el precio del catálogo. Si está en uso en alguna revisión, te avisamos antes.
@@ -331,13 +332,13 @@ export function PriceListView({
               <button onClick={confirmDelete} disabled={pending} className="rounded bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-40">Eliminar</button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Fase 2.H (B5) — alerta de uso: el precio está pinneado en revisiones. */}
       {inUseModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={() => setInUseModal(null)}>
-          <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+        <Modal onClose={() => setInUseModal(null)} ariaLabel="Precio en uso">
+          <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-md">
             <h3 className="text-sm font-semibold text-gray-900 mb-1">Precio en uso</h3>
             <p className="text-xs text-gray-600 mb-2">
               Este precio se usa en {inUseModal.count} ítem{inUseModal.count !== 1 ? 's' : ''} de revisión
@@ -359,7 +360,7 @@ export function PriceListView({
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );
