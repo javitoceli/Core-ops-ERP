@@ -13,6 +13,7 @@ import {
 import { COST_TYPE_GROUP_LABEL } from '@/lib/constants';
 import { IN, SEL, BTN } from '@/lib/ui-classes';
 import { useConfirmModal } from '@/components/ui/useConfirmModal';
+import { Tab } from '@/components/ui/Tabs';
 
 // ── Local row types ────────────────────────────────────────────────────────────
 type Cat    = { id: string; name: string; active: boolean };
@@ -77,18 +78,9 @@ export default function CatalogClient({
       {/* Tab nav */}
       <div className="flex border-b border-gray-200 mb-6">
         {TABS.map(({ id, label }) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setTab(id)}
-            className={`px-4 py-2 text-sm border-b-2 -mb-px transition-colors ${
-              tab === id
-                ? 'border-gray-900 text-gray-900 font-medium'
-                : 'border-transparent text-gray-500 hover:text-gray-700'
-            }`}
-          >
+          <Tab key={id} active={tab === id} onClick={() => setTab(id)} size="md">
             {label}
-          </button>
+          </Tab>
         ))}
       </div>
 

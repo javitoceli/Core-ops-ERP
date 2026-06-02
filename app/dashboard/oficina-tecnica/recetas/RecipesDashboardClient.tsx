@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import type { RecipeState } from '@/types';
 import { matchesQuery } from '@/lib/textSearch';
+import { Tab } from '@/components/ui/Tabs';
 
 // ── Props (shapes vienen de page.tsx) ──────────────────────────────────────
 
@@ -291,23 +292,15 @@ export default function RecipesDashboardClient({
 
         {/* Tabs de estado */}
         <div className="flex gap-1 mb-6 border-b border-gray-200">
-          {FILTER_TABS.map((tab) => {
-            const active = stateFilter === tab.key;
-            return (
-              <button
-                key={tab.key}
-                onClick={() => setStateFilter(tab.key)}
-                className={[
-                  'px-3 py-2 text-xs font-medium border-b-2 transition-colors -mb-px',
-                  active
-                    ? 'border-blue-600 text-blue-700 bg-blue-50'
-                    : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300',
-                ].join(' ')}
-              >
-                {tab.label} · {tab.count}
-              </button>
-            );
-          })}
+          {FILTER_TABS.map((tab) => (
+            <Tab
+              key={tab.key}
+              active={stateFilter === tab.key}
+              onClick={() => setStateFilter(tab.key)}
+            >
+              {tab.label} · {tab.count}
+            </Tab>
+          ))}
         </div>
 
         {/* Empty state */}

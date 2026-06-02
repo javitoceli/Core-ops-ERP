@@ -15,6 +15,7 @@ import { FlowPanel } from './FlowPanel';
 import { PricingStage } from './PricingStage';
 import { StrategyStage } from './StrategyStage';
 import { ExecutionStage } from './ExecutionStage';
+import { Tab } from '@/components/ui/Tabs';
 
 // Re-export para consumidores externos (ComprasBClient importa el tipo desde acá).
 export type { CaseMutateApi, RunAction } from './caseShared';
@@ -538,17 +539,3 @@ function ProgressCard({ pct, itemsTotal, itemsSelected, itemsNoPrices, itemsFixe
   );
 }
 
-function Tab({ active, onClick, disabled, children }: { active: boolean; onClick: () => void; disabled?: boolean; children: React.ReactNode }) {
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      className={[
-        'px-3 py-2 text-[11px] font-medium border-b-2 transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-        active ? 'border-gray-900 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-900',
-      ].join(' ')}
-    >
-      {children}
-    </button>
-  );
-}

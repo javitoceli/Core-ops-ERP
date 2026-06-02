@@ -29,6 +29,7 @@ import type { ManualItemRow, CatalogData, ComponentResolved } from './Subcategor
 import { CompositeIconTooltip } from './CompositeTooltip';
 import RevisionRequestsTab from './RevisionRequestsTab';
 import { normalizeIdentity } from '@/lib/textSearch';
+import { Tab } from '@/components/ui/Tabs';
 
 // Fase 2.D.4 — madurez derivada de un compuesto a partir de sus componentes
 // resueltos. El estado del compuesto es el PEOR estado entre sus componentes,
@@ -897,16 +898,9 @@ export default function RevisionAnalysisPanel({
             ['analysis', 'Análisis'] as const,
             ['requests', `Solicitudes${activeRequestCount > 0 ? ` (${activeRequestCount})` : ''}`] as const,
           ]).map(([tab, label]) => (
-            <button
-              key={tab} type="button" onClick={() => setActiveTab(tab)}
-              className={`text-xs px-3 py-1.5 -mb-px border-b-2 transition-colors ${
-                activeTab === tab
-                  ? 'border-indigo-600 text-indigo-700 font-medium'
-                  : 'border-transparent text-gray-500 hover:text-gray-700'
-              }`}
-            >
+            <Tab key={tab} active={activeTab === tab} onClick={() => setActiveTab(tab)}>
               {label}
-            </button>
+            </Tab>
           ))}
         </div>
 
