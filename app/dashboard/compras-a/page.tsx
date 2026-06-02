@@ -126,12 +126,22 @@ export default async function ComprasAPage() {
   // legacy previos a mig 047), fallback al recipe_id VIVO del budget_item.
   // Un mismo compuesto puede aparecer en dos pedidos con recetas distintas →
   // dos árboles (dos tarjetas), no se mezclan.
-  type RequestItemSeed = { budget_item_id: string | null; recipe_id_snapshot: string | null };
+  type RequestItemSeed = { budget_item_id: string | null; recipe_id_snapshot: string | null; request_id: string };
   const reqItemsSeeds = (requestItemsRaw ?? []) as RequestItemSeed[];
+  // P2 — sólo armamos árboles de cascada para solicitudes con trabajo pendiente
+  // (cabecera open/in_progress). Las resueltas (y las canceladas/no cargadas) no
+  // disparan compute_composite_cascade: su árbol era read-only y el trabajo de
+  // precios ya está hecho. Reduce los RPC al subconjunto activo.
+  const activeRequestIds = new Set(
+    ((requestsRaw ?? []) as Array<{ id: string; status: string }>)
+      .filter((r) => r.status === 'open' || r.status === 'in_progress')
+      .map((r) => r.id),
+  );
   // Set de (budgetItemId, snapshot|null) — null queda como marker de "resolver vía vivo".
   const seedKeys = new Set<string>();
   for (const ri of reqItemsSeeds) {
     if (!ri.budget_item_id) continue;
+    if (!activeRequestIds.has(ri.request_id)) continue;
     seedKeys.add(`${ri.budget_item_id}::${ri.recipe_id_snapshot ?? ''}`);
   }
   const compositeTrees: CompositeTree[] = [];

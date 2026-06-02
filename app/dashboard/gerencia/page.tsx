@@ -24,6 +24,18 @@ export default async function GerenciaPage() {
 
   // Un único Promise.all paraleliza las 13 queries (antes eran 2 round-trips
   // secuenciales + 1 await suelto para usdRate).
+  //
+  // Deuda de over-fetching (decisión deliberada — NO scopear acá):
+  // Gerencia navega TODAS las revisiones de la org (sin filtro de status) y
+  // cualquier caso de Compras B; el usuario salta entre revisiones/casos sin
+  // recargar la página. Por eso budget_items / purchase_quote_options /
+  // typologies / levels se traen org-wide: el scoping por "revisión/caso visible"
+  // que sí aplica en compras-b/page.tsx acá sería un no-op (todas las revisiones
+  // son visibles) y, peor, arriesga dejar afuera datos que la UI necesita al
+  // cambiar de selección (el snapshot comercial y los totales se leen de este
+  // conjunto). Si la perf de Gerencia lo amerita en producción, el camino correcto
+  // es un endpoint acotado por revisión/caso seleccionado (D6 del plan de
+  // remediación), no recortar este fetch inicial.
   const [
     { data: projectsRaw },
     { data: revisionsRaw },

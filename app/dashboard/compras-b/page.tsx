@@ -21,10 +21,12 @@ export default async function ComprasBPage() {
 
   const supabase = await createServerSupabaseClient();
 
-  // Todas las consultas en un único Promise.all para evitar 3 round-trips
-  // secuenciales. fetchOfficialUsdRate() también va en paralelo (cache 1h).
-  // Comentario histórico: traemos todo del org y filtramos en el cliente
-  // (ver deuda de over-fetching documentada en docs/PERFORMANCE_AUDIT.md).
+  // Fase 1 — esqueleto + alcance visible. Traemos las queries livianas y las que
+  // definen qué es visible en Compras B (revisiones aceptadas, casos, niveles,
+  // tipologías). Con eso acotamos en la Fase 2 el fetch de budget_items y
+  // quote_options en vez de traer TODA la org (deuda histórica de over-fetching
+  // documentada en docs/PERFORMANCE_AUDIT.md). fetchOfficialUsdRate() en paralelo
+  // (cache 1h).
   const [
     { data: revisions },
     { data: projects },
@@ -33,9 +35,7 @@ export default async function ComprasBPage() {
     { data: categories },
     { data: levels },
     { data: typologies },
-    { data: items },
     { data: sections },
-    { data: options },
     { data: selections },
     { data: approved },
     { data: consultations },
@@ -77,21 +77,9 @@ export default async function ComprasBPage() {
       .from('budget_typologies')
       .select('id, level_id, name, multiplier')
       .eq('organization_id', orgId),
-    fetchAllRows<BudgetItemRow>(() =>
-      supabase
-        .from('budget_items')
-        .select('id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, catalog_item_id, display_order')
-        .eq('organization_id', orgId),
-    ),
     supabase
       .from('budget_revision_compute_sections')
       .select('revision_id, catalog_category_id, cost_type, display_order'),
-    fetchAllRows<QuoteOptionRow>(() =>
-      supabase
-        .from('purchase_quote_options')
-        .select('id, case_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
-        .eq('organization_id', orgId),
-    ),
     supabase
       .from('purchase_item_selections')
       .select('id, case_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text')
@@ -124,6 +112,46 @@ export default async function ComprasBPage() {
         .eq('active', true),
     ),
     fetchOfficialUsdRate(),
+  ]);
+  t.lap('skeleton');
+
+  // P3 — acotar budget_items y quote_options al alcance visible en lugar de toda
+  // la org. El cliente ya descartaba lo ajeno a las revisiones cargadas
+  // (itemsByRev/typoToRev) y filtraba options por caso activo, así que esto baja
+  // el over-fetch a origen SIN cambiar lo que se muestra. Cadena de derivación:
+  // revisiones visibles → niveles → tipologías → budget_items; casos → options.
+  const visibleRevisionIds = new Set(
+    ((revisions ?? []) as Array<{ id: string }>).map((r) => r.id),
+  );
+  const visibleLevelIds = new Set(
+    ((levels ?? []) as Array<{ id: string; revision_id: string }>)
+      .filter((l) => visibleRevisionIds.has(l.revision_id))
+      .map((l) => l.id),
+  );
+  const visibleTypologyIds = ((typologies ?? []) as Array<{ id: string; level_id: string }>)
+    .filter((tp) => visibleLevelIds.has(tp.level_id))
+    .map((tp) => tp.id);
+  const caseIds = ((cases ?? []) as Array<{ id: string }>).map((c) => c.id);
+
+  const [{ data: items }, { data: options }] = await Promise.all([
+    visibleTypologyIds.length
+      ? fetchAllRows<BudgetItemRow>(() =>
+          supabase
+            .from('budget_items')
+            .select('id, typology_id, subcategory_key, family_code, free_description, brand, unit_symbol, quantity_base, unit_price, notes, catalog_item_id, display_order')
+            .eq('organization_id', orgId)
+            .in('typology_id', visibleTypologyIds),
+        )
+      : Promise.resolve({ data: [] as BudgetItemRow[], error: null }),
+    caseIds.length
+      ? fetchAllRows<QuoteOptionRow>(() =>
+          supabase
+            .from('purchase_quote_options')
+            .select('id, case_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
+            .eq('organization_id', orgId)
+            .in('case_id', caseIds),
+        )
+      : Promise.resolve({ data: [] as QuoteOptionRow[], error: null }),
   ]);
   t.end(
     `revs=${revisions?.length ?? 0} cases=${cases?.length ?? 0} ` +
