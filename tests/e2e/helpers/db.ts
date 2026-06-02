@@ -671,3 +671,178 @@ export async function findMaterialItemInRevision(opts: {
   if (!it) return null;
   return { budgetItemId: it.id, designation: it.free_description ?? '' };
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Compras B — flujo completo (precondición vía acciones reales).
+//
+// Cubre el hueco real: la suite de Compras B/Gerencia SKIPEABA porque la base de
+// prueba no tenía una revisión `aceptada_cliente` en un proyecto activo (lo único
+// que habilita Compras B). Este fixture arma un grafo de proyecto DESECHABLE
+// (proyecto activo + revisión borrador + nivel + tipología + sección material +
+// un ítem material con precio) para que el spec lo conduzca por el flujo REAL de
+// OT vía UI (Enviar a Gerencia → Aprobar → Marcar enviada → Aceptada por cliente),
+// que es lo que lleva la revisión a `aceptada_cliente`.
+//
+// Importante (§11): este helper NO setea estados de revisión ni snapshots
+// comerciales a mano. Sólo crea el ANDAMIAJE estructural (igual que los demás
+// fixtures service-role: catalog_items, budget_items, etc.). Las transiciones de
+// estado y el snapshot comercial los genera el flujo real (server actions) que el
+// spec dispara por UI.
+//
+// Limpieza (§17): el proyecto y el ítem se marcan con '[E2E CB]' (projects.name /
+// catalog_items.designation / budget_items.free_description). El cleanup borra el
+// caso primero (FK purchase_cases→budget_revisions es RESTRICT) y luego el proyecto
+// (CASCADE → revisión, niveles, tipologías, items, secciones, snapshots, eventos,
+// price_review_requests) y el catalog_item (CASCADE → supplier_prices). La red de
+// seguridad de scripts/clean-e2e-data.mjs barre projects.name LIKE '[E2E%'.
+export async function createComprasBFlowFixture(orgId: string): Promise<{
+  projectId: string;
+  projectName: string;
+  revisionId: string;
+  revisionUrl: string;
+  operatingArea: string;
+  designation: string;
+  cleanup: () => Promise<void>;
+} | null> {
+  const sb = getServiceClient();
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+  // Categoría + subcategoría + unidad activas (misma resolución que resolveCtx).
+  const { data: cat } = await sb
+    .from('catalog_categories')
+    .select('id')
+    .eq('organization_id', orgId)
+    .eq('active', true)
+    .order('display_order', { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (!cat) return null;
+  const { data: sub } = await sb
+    .from('catalog_subcategories')
+    .select('id')
+    .eq('organization_id', orgId)
+    .eq('category_id', cat.id)
+    .limit(1)
+    .maybeSingle();
+  if (!sub) return null;
+  const { data: unit } = await sb
+    .from('catalog_units')
+    .select('id, symbol')
+    .eq('organization_id', orgId)
+    .limit(1)
+    .maybeSingle();
+  const unitId = (unit?.id as string) ?? null;
+  const unitSymbol = (unit?.symbol as string) ?? 'uni';
+
+  // Estado mutable para rollback en caso de fallo parcial.
+  let projectId: string | null = null;
+  let revisionId: string | null = null;
+  let catalogItemId: string | null = null;
+
+  const cleanup = async () => {
+    // Orden FK-seguro. El caso referencia la revisión con RESTRICT: se borra
+    // primero. Luego el proyecto cascadea revisión/niveles/tipologías/items/
+    // secciones/snapshots/eventos. Por último el catalog_item (cascade precios).
+    if (revisionId) await sb.from('purchase_cases').delete().eq('revision_id', revisionId);
+    if (projectId) await sb.from('projects').delete().eq('id', projectId);
+    if (catalogItemId) await sb.from('catalog_items').delete().eq('id', catalogItemId);
+  };
+
+  try {
+    // Ítem simple material [E2E CB] con precio oficial → unit_price real al item.
+    const { data: ci, error: ciErr } = await sb
+      .from('catalog_items')
+      .insert({
+        organization_id: orgId, category_id: cat.id, subcategory_id: sub.id,
+        designation: `[E2E CB] material ${stamp}`, unit_id: unitId,
+        cost_type: 'material', status: 'sin_precio', kind: 'simple',
+      })
+      .select('id')
+      .single();
+    if (ciErr || !ci) throw ciErr ?? new Error('No se pudo crear catalog_item');
+    catalogItemId = ci.id as string;
+    await sb.from('supplier_prices').insert({
+      organization_id: orgId, catalog_item_id: catalogItemId, unit_price: 1500,
+      discount_pct: 0, currency: 'ARS', price_date: new Date().toISOString().slice(0, 10),
+      source: 'oficial', active: true,
+    });
+
+    // Proyecto activo (status default 'activo', operating_area default privada).
+    const projectName = `[E2E CB] Obra ${stamp}`;
+    const { data: proj, error: pErr } = await sb
+      .from('projects')
+      .insert({ organization_id: orgId, name: projectName })
+      .select('id, operating_area')
+      .single();
+    if (pErr || !proj) throw pErr ?? new Error('No se pudo crear project');
+    projectId = proj.id as string;
+    const operatingArea = (proj.operating_area as string) ?? 'oficina_tecnica_privada';
+
+    // Revisión borrador (única → será la última del proyecto).
+    const { data: rev, error: rErr } = await sb
+      .from('budget_revisions')
+      .insert({
+        organization_id: orgId, project_id: projectId, revision_number: 0,
+        name: 'Rev E2E Compras B',
+      })
+      .select('id')
+      .single();
+    if (rErr || !rev) throw rErr ?? new Error('No se pudo crear budget_revision');
+    revisionId = rev.id as string;
+
+    // Nivel + tipología.
+    const { data: lvl, error: lErr } = await sb
+      .from('budget_levels')
+      .insert({ organization_id: orgId, revision_id: revisionId, name: 'Nivel 1' })
+      .select('id')
+      .single();
+    if (lErr || !lvl) throw lErr ?? new Error('No se pudo crear budget_level');
+    const { data: typ, error: tErr } = await sb
+      .from('budget_typologies')
+      .insert({ organization_id: orgId, level_id: lvl.id, name: 'Tipología 1' })
+      .select('id')
+      .single();
+    if (tErr || !typ) throw tErr ?? new Error('No se pudo crear budget_typology');
+
+    // Sección de cómputo material para la categoría del ítem (ADR-016: la KEY de
+    // agrupación es el catalog_category_id de la sección).
+    const { error: secErr } = await sb
+      .from('budget_revision_compute_sections')
+      .insert({
+        organization_id: orgId, revision_id: revisionId,
+        catalog_category_id: cat.id, cost_type: 'material',
+      });
+    if (secErr) throw secErr;
+
+    // budget_item material (subcategory_key = category_id → agrupa a la sección).
+    const designation = `[E2E CB] item ${stamp}`;
+    const { error: biErr } = await sb.from('budget_items').insert({
+      organization_id: orgId, typology_id: typ.id, subcategory_id: sub.id,
+      subcategory_key: cat.id, catalog_item_id: catalogItemId,
+      free_description: designation, unit_symbol: unitSymbol,
+      quantity_base: 1, unit_price: 1500, display_order: 0,
+    });
+    if (biErr) throw biErr;
+
+    return {
+      projectId, projectName, revisionId,
+      revisionUrl: `/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`,
+      operatingArea, designation, cleanup,
+    };
+  } catch (e) {
+    // Rollback de lo creado antes de propagar (no dejar grafo parcial).
+    await cleanup().catch(() => {});
+    throw e;
+  }
+}
+
+// Estado actual de una revisión (para gatear/poll del flujo real desde el spec).
+export async function getRevisionStatus(revisionId: string): Promise<string | null> {
+  const sb = getServiceClient();
+  const { data } = await sb
+    .from('budget_revisions')
+    .select('status')
+    .eq('id', revisionId)
+    .maybeSingle();
+  return (data?.status as string) ?? null;
+}

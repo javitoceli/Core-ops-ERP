@@ -7,18 +7,24 @@
 //
 // Marcadores (fuente única — los crean tests/e2e/helpers/*.ts y los specs):
 //   · catalog_items.designation            LIKE '[E2E%'         (simples y compuestos de test)
-//   · budget_items.free_description         LIKE '[E2E%'         ([E2E pin] / [E2E manual])
+//   · budget_items.free_description         LIKE '[E2E%'         ([E2E pin] / [E2E manual] / [E2E CB])
 //   · budget_items.free_description         LIKE 'Compuesto E2E T%'  (T3/T4 del flujo completo)
 //   · catalog_item_recipes.name             LIKE 'E2E extra%'    (recetas extra huérfanas sobre compuestos reales)
 //   · purchase_quote_options.supplier_name_snapshot LIKE 'E2E-PROV-%' (opciones de proveedor de test)
+//   · projects.name                         LIKE '[E2E%'         (obras desechables del flujo Compras B)
 //
 // Las recetas y componentes de los catalog_items [E2E] caen por FK ON DELETE
 // CASCADE al borrar el catalog_item. Las solicitudes (price_review_requests) y
 // sus items se barren por vínculo a recetas/budget_items de test.
 //
-// NO se borran purchase_cases / purchase_item_selections: no tienen marcador de
-// texto y el fixture los reusa cuando ya existen (created=false). Se reportan,
-// no se eliminan, para no arriesgar datos reales (regla: ante duda, no borrar).
+// Proyectos [E2E] (flujo Compras B end-to-end): al borrar el proyecto, CASCADE
+// arrastra revisiones → niveles/tipologías/budget_items/secciones/snapshots/
+// eventos + price_review_requests. El purchase_case asociado (FK a la revisión
+// es RESTRICT) se borra ANTES (cascade propio → quote_options/selections/etc.).
+//
+// purchase_cases / purchase_item_selections SUELTOS (sin proyecto [E2E]) no
+// tienen marcador de texto y el fixture los reusa cuando ya existen
+// (created=false): se reportan, no se eliminan (regla: ante duda, no borrar).
 //
 // Uso:
 //   node scripts/clean-e2e-data.mjs            → barrido real (borra)
@@ -40,6 +46,7 @@ const MARK = {
   budgetCompuesto: 'Compuesto E2E T%',
   recipeExtra: 'E2E extra%',
   quoteOption: 'E2E-PROV-%',
+  projectName: '[E2E%',
 };
 
 /** Devuelve los ids (y opcionalmente una muestra) de filas que matchean un LIKE. */
@@ -167,6 +174,27 @@ export async function sweepTestData(sb, { dryRun = false } = {}) {
     const ids = (data ?? []).map((r) => r.id);
     report.matched.purchase_quote_options = ids.length;
     report.deleted.purchase_quote_options = await deleteByIds(sb, 'purchase_quote_options', ids, { dryRun });
+  });
+
+  // 3a-bis) Proyectos [E2E] del flujo Compras B end-to-end. Se barren ANTES de
+  //   los budget_items/catalog_items: borrar el proyecto cascadea sus
+  //   budget_items (que referencian catalog_items [E2E] con FK RESTRICT), dejando
+  //   libres esos catalog_items para 3h. El purchase_case (FK a la revisión es
+  //   RESTRICT) se borra primero; su cascade arrastra quote_options/selections/etc.
+  await step('delete:e2e_projects', async () => {
+    const rows = await idsByLike(sb, 'projects', 'name', MARK.projectName, 'name');
+    const projIds = rows.map((r) => r.id);
+    report.matched.projects = projIds.length;
+    if (projIds.length === 0) { report.deleted.projects = 0; return; }
+    if (!dryRun) {
+      const CHUNK = 100;
+      for (let i = 0; i < projIds.length; i += CHUNK) {
+        const slice = projIds.slice(i, i + CHUNK);
+        const { error: caseErr } = await sb.from('purchase_cases').delete().in('project_id', slice);
+        if (caseErr) throw new Error(`delete purchase_cases (proyectos E2E): ${caseErr.message}`);
+      }
+    }
+    report.deleted.projects = await deleteByIds(sb, 'projects', projIds, { dryRun });
   });
 
   // 3b) price_request_items de los budget_items de test (por si la FK a request
