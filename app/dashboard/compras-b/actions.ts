@@ -291,8 +291,8 @@ export async function applyAutoRule(
     if (o.currency !== 'USD') return o.net_price_ars ?? 0;
     if (o.usd_rate_source === 'manual') return o.net_price_ars ?? 0; // override
     if (globalUsdRate == null) return o.net_price_ars ?? 0;
-    const netUnit = (o.unit_price ?? 0) * (1 - (o.discount_pct ?? 0) / 100);
-    return netUnit * globalUsdRate;
+    // A12 — fuente única (§7): misma conversión USD que netPriceArs (redondea a centavos).
+    return netPriceArs({ unitPrice: o.unit_price ?? 0, discountPct: o.discount_pct, currency: 'USD', usdRate: globalUsdRate });
   }
   const byItem: Record<string, { id: string; net: number; lead: number | null }[]> = {};
   for (const o of opts ?? []) {
@@ -369,8 +369,8 @@ export async function applyEquilibrioRule(
     if (o.currency !== 'USD') return o.net_price_ars ?? 0;
     if (o.usd_rate_source === 'manual') return o.net_price_ars ?? 0;
     if (globalUsdRate == null) return o.net_price_ars ?? 0;
-    const netUnit = (o.unit_price ?? 0) * (1 - (o.discount_pct ?? 0) / 100);
-    return netUnit * globalUsdRate;
+    // A12 — fuente única (§7): misma conversión USD que netPriceArs (redondea a centavos).
+    return netPriceArs({ unitPrice: o.unit_price ?? 0, discountPct: o.discount_pct, currency: 'USD', usdRate: globalUsdRate });
   }
   const byItem: Record<string, { id: string; net: number; lead: number | null }[]> = {};
   for (const o of opts ?? []) {
