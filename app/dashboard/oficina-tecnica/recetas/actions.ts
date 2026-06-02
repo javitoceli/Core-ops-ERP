@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { getActionCtx } from '@/lib/auth/getActionCtx';
+import { fetchAllRows } from '@/lib/supabaseHelpers';
 import { rollupRequestStatus } from '@/lib/priceRequests';
 import type { RecipeState } from '@/types';
 
@@ -309,24 +310,28 @@ export async function getRecipeUsage(recipeId: string) {
   };
 
   // Anidamiento: budget_items → typology → level → revision → project.
-  const { data, error } = await supabase
-    .from('budget_items')
-    .select(`
-      id,
-      typology_id,
-      budget_typologies!inner(
-        level_id,
-        budget_levels!inner(
-          revision_id,
-          budget_revisions!inner(
-            id, revision_number, name, status, project_id,
-            projects!inner(id, name)
+  // P11 — paginar con fetchAllRows: una receta usada en muchas tipologías/
+  // revisiones puede superar el cap silencioso de 1000 filas de PostgREST.
+  const { data, error } = await fetchAllRows(() =>
+    supabase
+      .from('budget_items')
+      .select(`
+        id,
+        typology_id,
+        budget_typologies!inner(
+          level_id,
+          budget_levels!inner(
+            revision_id,
+            budget_revisions!inner(
+              id, revision_number, name, status, project_id,
+              projects!inner(id, name)
+            )
           )
         )
-      )
-    `)
-    .eq('organization_id', orgId)
-    .eq('recipe_id', recipeId);
+      `)
+      .eq('organization_id', orgId)
+      .eq('recipe_id', recipeId),
+  );
 
   if (error) return { error: error.message };
 

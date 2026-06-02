@@ -29,6 +29,12 @@ export type SupplierPriceRow = {
   pack_quantity: number | null; pack_unit_id: string | null;
 };
 
+// Desanida un embed de PostgREST que puede venir como objeto o como array de 1
+// elemento (la cardinalidad detectada varía según el FK). Devuelve null si no hay.
+function unwrapOne(v: unknown): unknown {
+  return Array.isArray(v) ? (v[0] ?? null) : (v ?? null);
+}
+
 // ── pinPriceToBudgetItem ────────────────────────────────────────────────────
 // Helper V1.2.1 / V2.5: propaga un supplier_price a un budget_item respetando
 // LA UNIDAD del budget_item (no asume per-base siempre).
@@ -52,9 +58,19 @@ async function pinPriceToBudgetItem(
   },
 ): Promise<boolean> {
   try {
+    // P5/A4 — un solo nested-join (FK budget_items → typology → level → revision)
+    // en lugar de 4 queries seriales por ítem. Mismo patrón de embed !inner que
+    // usa getRecipeUsage en recetas/actions.ts.
     const { data: bi } = await supabase
       .from('budget_items')
-      .select('id, typology_id, unit_symbol, recipe_id')
+      .select(`
+        id, typology_id, unit_symbol, recipe_id,
+        budget_typologies!inner(
+          budget_levels!inner(
+            budget_revisions!inner(status)
+          )
+        )
+      `)
       .eq('id', budgetItemId)
       .eq('organization_id', orgId)
       .maybeSingle();
@@ -65,30 +81,14 @@ async function pinPriceToBudgetItem(
     // precio de UN componente acá pisaría el precio del compuesto entero.
     if ((bi as { recipe_id?: string | null }).recipe_id) return false;
 
-    const { data: typ } = await supabase
-      .from('budget_typologies')
-      .select('id, level_id')
-      .eq('id', bi.typology_id)
-      .eq('organization_id', orgId)
-      .maybeSingle();
-    if (!typ?.level_id) return false;
-
-    const { data: lvl } = await supabase
-      .from('budget_levels')
-      .select('id, revision_id')
-      .eq('id', typ.level_id)
-      .eq('organization_id', orgId)
-      .maybeSingle();
-    if (!lvl?.revision_id) return false;
-
-    const { data: rev } = await supabase
-      .from('budget_revisions')
-      .select('id, status')
-      .eq('id', lvl.revision_id)
-      .eq('organization_id', orgId)
-      .maybeSingle();
-    if (!rev) return false;
-    if (REVISION_LOCKED_STATUSES.includes(rev.status as never)) return false;
+    // Status de la revisión desde el embed (PostgREST puede devolver objeto o
+    // array según la cardinalidad detectada → desanidar defensivo).
+    const typ = unwrapOne((bi as { budget_typologies?: unknown }).budget_typologies);
+    const lvl = unwrapOne((typ as { budget_levels?: unknown } | null)?.budget_levels);
+    const rev = unwrapOne((lvl as { budget_revisions?: unknown } | null)?.budget_revisions);
+    const revStatus = (rev as { status?: string } | null)?.status ?? null;
+    if (!revStatus) return false;
+    if (REVISION_LOCKED_STATUSES.includes(revStatus as never)) return false;
 
     // V2.5 — decidir precio según unidad efectiva del budget_item.
     const biUnitNorm = ((bi as { unit_symbol: string | null }).unit_symbol ?? '')
@@ -108,7 +108,9 @@ async function pinPriceToBudgetItem(
       .eq('id', budgetItemId)
       .eq('organization_id', orgId);
     return true;
-  } catch {
+  } catch (e) {
+    // E6 — no tragar el error en silencio: dejar rastro en el log del server.
+    console.error('[pinPriceToBudgetItem] no se pudo pinear el precio', { budgetItemId, error: e });
     return false;
   }
 }

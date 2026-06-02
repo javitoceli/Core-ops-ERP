@@ -98,31 +98,36 @@ async function takeRecipeSnapshots(ctx: Ctx, revisionId: string) {
   );
   if (recipeIds.length === 0) return;
 
-  for (const recipeId of recipeIds) {
-    const { data: pr } = await ctx.supabase.rpc('compute_recipe_unit_price', {
-      p_recipe_id: recipeId,
-    });
-    const row = (Array.isArray(pr) ? pr[0] : pr) as
-      | { total?: number | string; components_resolved?: unknown }
-      | null;
-    const components = Array.isArray(row?.components_resolved) ? row!.components_resolved : [];
-    const total = Number(row?.total ?? 0);
+  // P6 — cada receta es independiente (RPC + upsert idempotente por
+  // (revision, recipe)); paralelizamos en vez de serializar. recipeIds está
+  // deduplicado, así que dos promesas nunca chocan en la misma key del onConflict.
+  await Promise.all(
+    recipeIds.map(async (recipeId) => {
+      const { data: pr } = await ctx.supabase.rpc('compute_recipe_unit_price', {
+        p_recipe_id: recipeId,
+      });
+      const row = (Array.isArray(pr) ? pr[0] : pr) as
+        | { total?: number | string; components_resolved?: unknown }
+        | null;
+      const components = Array.isArray(row?.components_resolved) ? row!.components_resolved : [];
+      const total = Number(row?.total ?? 0);
 
-    // Upsert idempotente: si ya hay snapshot para (revision, recipe), no pisa.
-    await ctx.supabase
-      .from('catalog_recipe_snapshots')
-      .upsert(
-        {
-          organization_id: ctx.orgId,
-          revision_id: revisionId,
-          recipe_id: recipeId,
-          components_json: components,
-          total_unit_price: total,
-          taken_by: ctx.userId,
-        },
-        { onConflict: 'revision_id,recipe_id', ignoreDuplicates: true },
-      );
-  }
+      // Upsert idempotente: si ya hay snapshot para (revision, recipe), no pisa.
+      await ctx.supabase
+        .from('catalog_recipe_snapshots')
+        .upsert(
+          {
+            organization_id: ctx.orgId,
+            revision_id: revisionId,
+            recipe_id: recipeId,
+            components_json: components,
+            total_unit_price: total,
+            taken_by: ctx.userId,
+          },
+          { onConflict: 'revision_id,recipe_id', ignoreDuplicates: true },
+        );
+    }),
+  );
 }
 
 // ── Reglas de transición ────────────────────────────────────────────────────

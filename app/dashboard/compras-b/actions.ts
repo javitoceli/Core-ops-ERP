@@ -141,13 +141,15 @@ export async function saveQuoteOption(input: SaveOptionInput) {
     .upsert(payload, { onConflict: 'case_id,budget_item_id,slot' });
   if (error) return { error: error.message };
 
-  // V1.3: replicar a siblings (mismo catalog_item_id o manual idéntico)
+  // V1.3: replicar a siblings (mismo catalog_item_id o manual idéntico).
+  // P10 — un solo upsert batcheado (mismo payload, distinto budget_item_id).
   if (input.siblingItemIds && input.siblingItemIds.length > 0) {
-    for (const sid of input.siblingItemIds) {
-      await supabase
-        .from('purchase_quote_options')
-        .upsert({ ...payload, budget_item_id: sid }, { onConflict: 'case_id,budget_item_id,slot' });
-    }
+    await supabase
+      .from('purchase_quote_options')
+      .upsert(
+        input.siblingItemIds.map((sid) => ({ ...payload, budget_item_id: sid })),
+        { onConflict: 'case_id,budget_item_id,slot' },
+      );
   }
   return { success: true };
 }
@@ -228,23 +230,29 @@ export async function setItemSelection(input: {
           .eq('case_id', input.caseId)
           .eq('slot', primaryOpt.slot)
           .in('budget_item_id', input.siblingItemIds);
-        for (const so of sibOpts ?? []) {
-          await supabase.from('purchase_item_selections').upsert({
-            ...payload,
-            budget_item_id: so.budget_item_id,
-            selected_option_id: so.id,
-          }, { onConflict: 'case_id,budget_item_id' });
+        // P10 — un solo upsert: cada sibling apunta a su propia opción (so.id),
+        // pero todas las filas ya están resueltas en sibOpts antes del upsert.
+        const sibRows = (sibOpts ?? []).map((so) => ({
+          ...payload,
+          budget_item_id: so.budget_item_id,
+          selected_option_id: so.id,
+        }));
+        if (sibRows.length > 0) {
+          await supabase
+            .from('purchase_item_selections')
+            .upsert(sibRows, { onConflict: 'case_id,budget_item_id' });
         }
       }
     } else {
-      // Limpiar selección en siblings
-      for (const sid of input.siblingItemIds) {
-        await supabase.from('purchase_item_selections').upsert({
+      // Limpiar selección en siblings — P10: un solo upsert batcheado.
+      await supabase.from('purchase_item_selections').upsert(
+        input.siblingItemIds.map((sid) => ({
           ...payload,
           budget_item_id: sid,
           selected_option_id: null,
-        }, { onConflict: 'case_id,budget_item_id' });
-      }
+        })),
+        { onConflict: 'case_id,budget_item_id' },
+      );
     }
   }
   return { success: true };
@@ -292,7 +300,15 @@ export async function applyAutoRule(
     byItem[o.budget_item_id].push({ id: o.id, net: effNet(o), lead: o.lead_time_days });
   }
 
-  let updated = 0;
+  // P9 — un solo upsert batcheado en vez de uno por ítem. Filas homogéneas
+  // (mismo onConflict); persiste idéntico en el caso feliz. Diferencia declarada:
+  // el batch es todo-o-nada (si falla, no persiste ninguna) vs el loop previo que
+  // persistía las que sí podían.
+  const rows: {
+    organization_id: string; case_id: string; budget_item_id: string;
+    selected_option_id: string; fixed_manually: boolean;
+    reason: null; reason_text: null;
+  }[] = [];
   for (const [itemId, list] of Object.entries(byItem)) {
     if (fixed.has(itemId)) continue;
     if (list.length === 0) continue;
@@ -306,20 +322,23 @@ export async function applyAutoRule(
         return b.lead < a.lead ? b : a;
       });
     }
+    rows.push({
+      organization_id: orgId,
+      case_id: caseId,
+      budget_item_id: itemId,
+      selected_option_id: pick.id,
+      fixed_manually: false,
+      reason: null,
+      reason_text: null,
+    });
+  }
+  if (rows.length > 0) {
     const { error } = await supabase
       .from('purchase_item_selections')
-      .upsert({
-        organization_id: orgId,
-        case_id: caseId,
-        budget_item_id: itemId,
-        selected_option_id: pick.id,
-        fixed_manually: false,
-        reason: null,
-        reason_text: null,
-      }, { onConflict: 'case_id,budget_item_id' });
-    if (!error) updated++;
+      .upsert(rows, { onConflict: 'case_id,budget_item_id' });
+    if (error) return { error: error.message };
   }
-  return { success: true, updated };
+  return { success: true, updated: rows.length };
 }
 
 /** V1.6: Equilibrio simple — elige menor precio salvo que la opción más rápida
@@ -360,7 +379,12 @@ export async function applyEquilibrioRule(
   }
 
   const thr = Math.max(0, thresholdDays | 0);
-  let updated = 0;
+  // P9 — un solo upsert batcheado (ver nota en applyAutoRule).
+  const rows: {
+    organization_id: string; case_id: string; budget_item_id: string;
+    selected_option_id: string; fixed_manually: boolean;
+    reason: null; reason_text: null;
+  }[] = [];
   for (const [itemId, list] of Object.entries(byItem)) {
     if (fixed.has(itemId)) continue;
     if (list.length === 0) continue;
@@ -375,20 +399,23 @@ export async function applyEquilibrioRule(
       const daysSaved = (cheapest.lead as number) - (fastest.lead as number);
       if (daysSaved > thr) pick = fastest;
     }
+    rows.push({
+      organization_id: orgId,
+      case_id: caseId,
+      budget_item_id: itemId,
+      selected_option_id: pick.id,
+      fixed_manually: false,
+      reason: null,
+      reason_text: null,
+    });
+  }
+  if (rows.length > 0) {
     const { error } = await supabase
       .from('purchase_item_selections')
-      .upsert({
-        organization_id: orgId,
-        case_id: caseId,
-        budget_item_id: itemId,
-        selected_option_id: pick.id,
-        fixed_manually: false,
-        reason: null,
-        reason_text: null,
-      }, { onConflict: 'case_id,budget_item_id' });
-    if (!error) updated++;
+      .upsert(rows, { onConflict: 'case_id,budget_item_id' });
+    if (error) return { error: error.message };
   }
-  return { success: true, updated };
+  return { success: true, updated: rows.length };
 }
 
 // ── Aprobación → snapshot inmutable ────────────────────────────────────────

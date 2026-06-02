@@ -233,22 +233,30 @@ export async function createRevisionDuplicate(
     .eq('revision_id', sourceRevisionId)
     .order('display_order');
 
+  // A8 — los inserts de niveles son independientes (solo dependen de newRev.id);
+  // paralelizamos y construimos el map tras resolver, preservando el corte ante
+  // el primer error en orden.
   const levelMap: Record<string, string> = {}; // oldLevelId → newLevelId
-  for (const lvl of srcLevels ?? []) {
-    const { data: newLvl, error: lvlErr } = await supabase
-      .from('budget_levels')
-      .insert({
-        organization_id: orgId,
-        revision_id: newRev.id,
-        name: lvl.name,
-        description: lvl.description,
-        multiplier: lvl.multiplier,
-        display_order: lvl.display_order,
-      })
-      .select('id')
-      .single();
-    if (lvlErr || !newLvl) return { error: lvlErr?.message ?? 'Error al copiar nivel' };
-    levelMap[lvl.id] = newLvl.id;
+  const levelResults = await Promise.all(
+    (srcLevels ?? []).map(async (lvl) => {
+      const { data: newLvl, error: lvlErr } = await supabase
+        .from('budget_levels')
+        .insert({
+          organization_id: orgId,
+          revision_id: newRev.id,
+          name: lvl.name,
+          description: lvl.description,
+          multiplier: lvl.multiplier,
+          display_order: lvl.display_order,
+        })
+        .select('id')
+        .single();
+      return { oldId: lvl.id as string, newId: newLvl?.id as string | undefined, error: lvlErr };
+    }),
+  );
+  for (const r of levelResults) {
+    if (r.error || !r.newId) return { error: r.error?.message ?? 'Error al copiar nivel' };
+    levelMap[r.oldId] = r.newId;
   }
 
   // 4. Copiar tipologías (mapeando level_id)
@@ -261,22 +269,29 @@ export async function createRevisionDuplicate(
       .in('level_id', oldLevelIds)
       .order('display_order');
 
-    for (const typ of srcTyps ?? []) {
-      const { data: newTyp, error: typErr } = await supabase
-        .from('budget_typologies')
-        .insert({
-          organization_id: orgId,
-          level_id: levelMap[typ.level_id],
-          name: typ.name,
-          description: typ.description,
-          multiplier: typ.multiplier,
-          display_order: typ.display_order,
-          template_id: typ.template_id,
-        })
-        .select('id')
-        .single();
-      if (typErr || !newTyp) return { error: typErr?.message ?? 'Error al copiar tipología' };
-      typMap[typ.id] = newTyp.id;
+    // A8 — inserts de tipologías independientes (leen levelMap ya completo);
+    // paralelizamos y poblamos typMap tras resolver, con el mismo corte ante error.
+    const typResults = await Promise.all(
+      (srcTyps ?? []).map(async (typ) => {
+        const { data: newTyp, error: typErr } = await supabase
+          .from('budget_typologies')
+          .insert({
+            organization_id: orgId,
+            level_id: levelMap[typ.level_id],
+            name: typ.name,
+            description: typ.description,
+            multiplier: typ.multiplier,
+            display_order: typ.display_order,
+            template_id: typ.template_id,
+          })
+          .select('id')
+          .single();
+        return { oldId: typ.id as string, newId: newTyp?.id as string | undefined, error: typErr };
+      }),
+    );
+    for (const r of typResults) {
+      if (r.error || !r.newId) return { error: r.error?.message ?? 'Error al copiar tipología' };
+      typMap[r.oldId] = r.newId;
     }
   }
 
