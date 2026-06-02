@@ -280,12 +280,12 @@ export default function CasePanel(props: Props) {
           <span>
             <strong>Estrategia aprobada</strong> — los precios aprobados están congelados en el snapshot. Cambios al dólar o a las opciones <em>no</em> modifican esta aprobación.
           </span>
-          <span className="text-[10px] text-emerald-700">Pestaña Estrategia → Reabrir estrategia para editar.</span>
+          <span className="text-ui-label text-emerald-700">Pestaña Estrategia → Reabrir estrategia para editar.</span>
         </div>
       )}
       {/* Breadcrumb + Focus toggle */}
       <div className="flex items-center justify-between gap-3 mb-3">
-        <div className="text-[11px] text-gray-500">
+        <div className="text-ui-sm text-gray-500">
           <span className="text-gray-400">Compras B</span>
           <span className="mx-1.5 text-gray-300">/</span>
           <span className="text-gray-700 font-medium">{project.name}</span>
@@ -295,7 +295,7 @@ export default function CasePanel(props: Props) {
         <button
           type="button"
           onClick={onToggleFocus}
-          className="text-[11px] text-gray-500 hover:text-gray-900 border border-gray-200 rounded px-2 py-1"
+          className="text-ui-sm text-gray-500 hover:text-gray-900 border border-gray-200 rounded px-2 py-1"
         >
           {focusMode ? '‹‹ Salir de foco' : '›› Modo foco'}
         </button>
@@ -428,9 +428,9 @@ function Card({ label, value, sub, accent }: { label: string; value: string; sub
   const cls = accent === 'green' ? 'text-emerald-700' : accent === 'red' ? 'text-red-600' : 'text-gray-900';
   return (
     <div className="rounded-lg border border-gray-200 bg-white px-4 py-3">
-      <p className="text-[10px] text-gray-500 leading-none">{label}</p>
+      <p className="text-ui-label text-gray-500 leading-none">{label}</p>
       <p className={`mt-1.5 text-base font-semibold tabular-nums ${cls}`}>{value}</p>
-      {sub && <p className="mt-0.5 text-[10px] text-gray-400">{sub}</p>}
+      {sub && <p className="mt-0.5 text-ui-label text-gray-400">{sub}</p>}
     </div>
   );
 }
@@ -453,7 +453,7 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
       isApproved ? 'border-gray-200 bg-gray-50/60' : 'border-gray-200 bg-white',
     ].join(' ')}>
       <div className="flex items-center gap-1.5">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">Dólar referencia</span>
+        <span className="text-ui-label font-semibold uppercase tracking-wider text-gray-500">Dólar referencia</span>
       </div>
       <div className={[
         'flex items-center gap-1 rounded border border-gray-200 overflow-hidden',
@@ -464,7 +464,7 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
           onClick={() => onChangeMode('auto')}
           disabled={!info.available || isApproved}
           className={[
-            'text-[10px] font-medium px-2 py-1 transition-colors disabled:opacity-40 disabled:cursor-not-allowed',
+            'text-ui-label font-medium px-2 py-1 transition-colors disabled:opacity-40 disabled:cursor-not-allowed',
             mode === 'auto' ? 'bg-blue-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50',
           ].join(' ')}
           title={info.available ? `Auto: ${info.source}` : 'Fuente automática no disponible'}
@@ -476,7 +476,7 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
           onClick={() => onChangeMode('manual')}
           disabled={isApproved}
           className={[
-            'text-[10px] font-medium px-2 py-1 transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
+            'text-ui-label font-medium px-2 py-1 transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
             mode === 'manual' ? 'bg-gray-700 text-white' : 'bg-white text-gray-600 hover:bg-gray-50',
           ].join(' ')}
         >
@@ -491,14 +491,14 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
           onChange={(e) => onChangeManualRate(e.target.value)}
           placeholder="rate"
           disabled={isApproved}
-          className="w-24 rounded border border-gray-200 px-2 py-1 text-[11px] text-right tabular-nums disabled:bg-gray-100 disabled:text-gray-500"
+          className="w-24 rounded border border-gray-200 px-2 py-1 text-ui-sm text-right tabular-nums disabled:bg-gray-100 disabled:text-gray-500"
         />
       ) : (
         <span className="text-[12px] font-semibold tabular-nums text-gray-900">
           ${effective != null ? effective.toLocaleString('es-AR') : '—'}
         </span>
       )}
-      <span className="text-[10px] text-gray-400">
+      <span className="text-ui-label text-gray-400">
         {isApproved
           ? 'Dólar actual — no modifica estrategia aprobada'
           : mode === 'auto'
@@ -506,7 +506,7 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
             : 'Aplicado a todos los slots USD sin override puntual'}
       </span>
       {!info.available && info.error && !isApproved && (
-        <span className="text-[9px] text-amber-700" title={info.error}>
+        <span className="text-ui-label text-amber-700" title={info.error}>
           No se pudo actualizar dólar automático.
         </span>
       )}
@@ -522,15 +522,15 @@ function ProgressCard({ pct, itemsTotal, itemsSelected, itemsNoPrices, itemsFixe
   return (
     <div className="rounded-lg border border-gray-200 bg-white px-4 py-3">
       <div className="flex items-baseline justify-between">
-        <p className="text-[10px] text-gray-500 leading-none">Avance precios</p>
+        <p className="text-ui-label text-gray-500 leading-none">Avance precios</p>
         <p className="text-base font-semibold tabular-nums text-gray-900">
-          {Math.round(pct)}<span className="text-[11px] text-gray-400">%</span>
+          {Math.round(pct)}<span className="text-ui-sm text-gray-400">%</span>
         </p>
       </div>
       <div className="mt-2 h-1.5 rounded-full bg-gray-100 overflow-hidden">
         <div className={`h-full transition-all ${barColor}`} style={{ width: `${clamped}%` }} />
       </div>
-      <div className="mt-1.5 flex items-center gap-2 text-[9px] text-gray-500 flex-wrap">
+      <div className="mt-1.5 flex items-center gap-2 text-ui-label text-gray-500 flex-wrap">
         <span><strong className="tabular-nums text-gray-700">{itemsSelected}</strong> de {itemsTotal} con sel.</span>
         {itemsNoPrices > 0 && <span className="text-amber-600 tabular-nums">· {itemsNoPrices} sin precios</span>}
         {itemsFixed > 0 && <span className="text-purple-600 tabular-nums">· {itemsFixed} fijados</span>}

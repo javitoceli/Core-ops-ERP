@@ -687,7 +687,7 @@ function Stat({ label, value, sub, color }: { label: string; value: string; sub?
   return (
     <div>
       <p className="text-[9px] text-gray-400 uppercase tracking-wider">{label}</p>
-      <p className={`mt-0.5 text-[13px] font-semibold tabular-nums ${cls}`}>{value}</p>
+      <p className={`mt-0.5 text-ui-body font-semibold tabular-nums ${cls}`}>{value}</p>
       {sub && <p className="text-[9px] text-gray-400 tabular-nums">{sub}</p>}
     </div>
   );

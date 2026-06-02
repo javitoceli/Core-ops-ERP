@@ -102,7 +102,7 @@ export default function TypologyComputeBlock({
   return (
     <div>
       <div className="flex items-center gap-2 mb-3">
-        <p className="text-[10px] font-semibold uppercase tracking-widest text-gray-400">
+        <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
           Cómputo
         </p>
         {sectionsOrigin === 'legacy_fallback' && (

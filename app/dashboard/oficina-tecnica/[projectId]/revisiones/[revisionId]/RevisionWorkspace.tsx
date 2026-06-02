@@ -890,7 +890,7 @@ export default function RevisionWorkspace({
         {!navCollapsed && !focusMode && (
           <aside className="w-56 shrink-0 flex flex-col bg-white border-r border-gray-200 overflow-hidden">
             <div className="px-4 py-3 border-b border-gray-100 shrink-0">
-              <p className="text-[10px] font-semibold uppercase tracking-widest text-gray-400">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
                 Niveles
               </p>
             </div>
@@ -924,7 +924,7 @@ export default function RevisionWorkspace({
         {!navCollapsed && !focusMode && (
           <aside className="w-52 shrink-0 flex flex-col bg-white border-r border-gray-200 overflow-hidden">
             <div className="px-4 py-3 border-b border-gray-100 shrink-0">
-              <p className="text-[10px] font-semibold uppercase tracking-widest text-gray-400">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
                 Tipologías
               </p>
               {displayLevel ? (
@@ -1054,7 +1054,7 @@ export default function RevisionWorkspace({
           <aside className="w-60 shrink-0 flex flex-col bg-white border-l border-gray-200 overflow-y-auto">
             {/* Cabecera: identidad de la tipología */}
             <div className="px-3 py-2.5 border-b border-gray-100 shrink-0">
-              <p className="text-[10px] font-semibold uppercase tracking-widest text-gray-400 mb-0.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-0.5">
                 Tipología activa
               </p>
               <p className="text-xs font-medium text-gray-800 truncate">{displayTypology.name}</p>
@@ -1226,7 +1226,7 @@ export default function RevisionWorkspace({
 
               {/* Totales con barras */}
               <div>
-                <p className="text-[10px] font-semibold uppercase tracking-widest text-gray-400 mb-2">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
                   Totales
                 </p>
                 <div className="rounded-md border border-gray-100 bg-gray-50 px-4 py-3 mb-3">
@@ -1261,7 +1261,7 @@ export default function RevisionWorkspace({
 
               {/* Niveles */}
               <div>
-                <p className="text-[10px] font-semibold uppercase tracking-widest text-gray-400 mb-1.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-1.5">
                   Niveles
                 </p>
                 <table className="w-full">
@@ -1293,7 +1293,7 @@ export default function RevisionWorkspace({
               {/* Tipologías por nivel — muestra la cadena base × mult = aplicado */}
               {typologySummary.some((ls) => ls.typologies.length > 0) && (
                 <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-widest text-gray-400 mb-2">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
                     Tipologías
                   </p>
                   {typologySummary.map(({ lvl, lvlMult, typologies }) => {
@@ -1351,7 +1351,7 @@ export default function RevisionWorkspace({
               {/* Secciones de cómputo */}
               {computeSections.length > 0 && (
                 <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-widest text-gray-400 mb-1.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-1.5">
                     Secciones de cómputo
                   </p>
                   <table className="w-full">
@@ -1404,7 +1404,7 @@ export default function RevisionWorkspace({
 
             {/* Acciones de flujo — fijo al pie del panel */}
             <div className="shrink-0 border-t border-gray-200 px-5 py-4 bg-gray-50">
-              <p className="text-[10px] font-semibold uppercase tracking-widest text-gray-400 mb-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
                 Avanzar flujo
               </p>
               <RevisionFlowControls

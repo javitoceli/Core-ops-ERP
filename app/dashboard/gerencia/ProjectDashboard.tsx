@@ -908,7 +908,7 @@ function Cascade({
               )}
             </div>
             <div className={[
-              'tabular-nums text-[13px]',
+              'tabular-nums text-ui-body',
               isFinal ? 'font-bold' : 'font-medium',
             ].join(' ')}>
               {fmt(r.amount)}
