@@ -266,30 +266,39 @@ export default async function ComprasAPage() {
 
   const compositeItemList = ((items ?? []) as Array<{ id: string; kind?: string }>).filter((i) => i.kind === 'composite');
   const compositeInfoByItemId: Record<string, CompositeInfo> = {};
-  let listRpcCount = 0;
-  await Promise.all(compositeItemList.map(async (it) => {
+  // A1 (mig 048) — total + madurez de TODOS los compuestos en UN round-trip vía
+  // compute_recipe_totals(org), en vez de ~31 RPC compute_recipe_unit_price por
+  // compuesto (patrón O(N) que escalaba mal). La RPC delega en _compute_recipe_impl
+  // (misma fuente única que compute_recipe_unit_price y compute_composite_cascade)
+  // → total y components_resolved IDÉNTICOS; la madurez la sigue derivando
+  // deriveMaturity desde components_resolved (sin cambios). El ÁRBOL (nodes) sigue
+  // siendo lazy al EXPANDIR la cascada (getRecipeCascade) — no se toca.
+  const { data: totalsRaw } = await supabase.rpc('compute_recipe_totals', { p_org_id: orgId });
+  const totalsByRecipe = new Map<string, { total: number; comps: Array<{ price_state?: string; missing?: boolean }> }>();
+  for (const r of (Array.isArray(totalsRaw) ? totalsRaw : []) as Array<{ recipe_id: string; total?: number | string; components_resolved?: unknown }>) {
+    totalsByRecipe.set(r.recipe_id, {
+      total: Number(r.total ?? 0),
+      comps: (Array.isArray(r.components_resolved) ? r.components_resolved : []) as Array<{ price_state?: string; missing?: boolean }>,
+    });
+  }
+  const listRpcCount = totalsRaw ? 1 : 0;
+  for (const it of compositeItemList) {
     const recList = recipesByComposite.get(it.id) ?? [];
     const rec = defaultRecipeByComposite.get(it.id);
     if (!rec) {
       compositeInfoByItemId[it.id] = { recipeId: null, recipeName: null, total: 0, maturity: 'sin_precio', compositeState: 'sin_precio', nodes: [], recipes: recList };
-      return;
+      continue;
     }
-    // Fase 2.J (T2) — la LISTA sólo necesita total + madurez (1 RPC por
-    // compuesto). El ÁRBOL (nodes) NO se construye eager: era el costo grande
-    // (~200 queries recursivas para 31 compuestos) que saturaba PostgREST en
-    // cada router.refresh. Se carga al EXPANDIR la cascada (getRecipeCascade).
-    // [FUTURO opcional] mig 046: una RPC batcheada compute_composite_totals(org)
-    // colapsaría los 31 RPC en 1 — evaluar si en producción aún pesan.
-    listRpcCount++;
-    const { data: pr } = await supabase.rpc('compute_recipe_unit_price', { p_recipe_id: rec.id });
-    const row = (Array.isArray(pr) ? pr[0] : pr) as { total?: number | string; components_resolved?: unknown } | null;
-    const comps = (Array.isArray(row?.components_resolved) ? row!.components_resolved : []) as Array<{ price_state?: string; missing?: boolean }>;
+    // Mismo cálculo que las 31 RPC (parity-check exacto contra
+    // compute_recipe_unit_price): total + deriveMaturity(components_resolved).
+    const row = totalsByRecipe.get(rec.id);
+    const comps = row?.comps ?? [];
     const { worst, state } = deriveMaturity(comps);
     compositeInfoByItemId[it.id] = {
-      recipeId: rec.id, recipeName: rec.name, total: Number(row?.total ?? 0),
+      recipeId: rec.id, recipeName: rec.name, total: row?.total ?? 0,
       maturity: worst, compositeState: state, nodes: [], recipes: recList,
     };
-  }));
+  }
   t.lap(`composite-list(${listRpcCount}rpc)`);
 
   const mem = process.memoryUsage();
