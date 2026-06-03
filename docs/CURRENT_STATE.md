@@ -1,4 +1,4 @@
-# IEC-ERP — Estado Actual (foto técnica, 2026-05-31)
+# IEC-ERP — Estado Actual (foto técnica, 2026-06-03)
 
 > **Propósito de este documento.** Foto de referencia técnica de la aplicación
 > HOY, pensada para que un chat nuevo (sin el historial de esta sesión) pueda
@@ -17,18 +17,24 @@
 - **Migraciones**: `scripts/db/apply_migration.py` (psycopg2 + `DATABASE_URL` de `.env.local`).
 - **E2E**: Playwright en build-mode (`npm run test:e2e` levanta `build && start`). Pre-hook `scripts/check-no-dev-server.cjs` aborta si :3000 está ocupado. NUNCA correr `npm run build` con `npm run dev` activo (corrompe `.next`). `globalTeardown` barre los datos de test al cerrar la suite (§17 de `CLAUDE.md`).
 - **MASTER_PLAN normativo**: `docs/MASTER_PLAN.md` es el documento de criterio del producto. **Lectura obligatoria antes de tocar código** (`CLAUDE.md` Regla 1): si la app ya resuelve un patrón se reutiliza; las excepciones se declaran explícitas. No improvisar criterio fuera de él.
-- **Helpers compartidos (fuente única)**: `lib/money.ts` (`netPriceArs`/`perBasePriceArs` — cálculo monetario ARS), `lib/textSearch.ts` (`matchesQuery`/`normalizeForSearch`/`normalizeIdentity` — búsqueda y normalización de identidad), `lib/priceMaturity.ts` (catálogo canónico de etiquetas/tonos de estado + `compositeState`). Antes cada vista tenía sus propias tablas/normalizadores locales.
+- **Helpers compartidos (fuente única)**: `lib/money.ts` (`netPriceArs`/`perBasePriceArs` — cálculo monetario ARS), `lib/textSearch.ts` (`matchesQuery`/`normalizeForSearch`/`normalizeIdentity` — búsqueda y normalización de identidad), `lib/priceMaturity.ts` (catálogo canónico de etiquetas/tonos de estado + `compositeState`), `lib/ui-classes.ts` (`IN`/`SEL`/`BTN` — constantes visuales, T6), `lib/auth/getActionCtx.ts` (auth único de server actions + `ActionResult<T>`, T4). Antes cada vista/action tenía sus propias tablas/normalizadores/helpers locales.
+- **Decisión de dinero vigente (A12, §7)**: el **neto en USD redondea a centavos** vía `netPriceArs` de `lib/money` — fuente única. La comparación de slots de Compras B dejó de hacer la conversión USD inline y consume el helper canónico (mismos números, redondeo consistente). **No se cambió ninguna fórmula de precio.**
 
 ---
 
 ## 1. Estado de la branch
 
-**`main` en HEAD = `03e1324`, sincronizado con `origin/main` (push al día).** Árbol de trabajo limpio. Tandas A/B/C, modernización E2E, madurez 3-estados, la feature **Solicitudes (OT⇄Compras)** y la mejora del resaltado violeta de Compras A están todas integradas a `main`.
+**`main` en HEAD = `8362e68`, sincronizado con `origin/main` (push al día).** Árbol de trabajo limpio. Sobre la base previa (Tandas A/B/C, modernización E2E, madurez 3-estados, feature **Solicitudes**, resaltado violeta de Compras A) se integró la **remediación completa T1–T16 + A12** (5 fases: correctness → invariantes/§7 → mantenibilidad/React → performance app-side → a11y/diseño visual base; plan en `docs/plan_remediacion_2026-05-31.md`), más el **post-trabajo H1 + A1**, los bumps de timeout E2E, la instrumentación `[perf]` de Compras A y el **fix del bug de "avisar actualización"** con su test endurecido. Todo HECHO, VERIFICADO (suite E2E **54/54** verde, `guardian`+`seguridad` OK) y PUSHEADO.
 
 ### Tandas recientes (más nueva primero)
 
 | Commit | Tag | Qué trae |
 |--------|-----|----------|
+| `1eabaae`→`8362e68` | **Fix "avisar actualización" + test endurecido** | `notifyCompositionUpdate` ya **no duplica** solicitudes de componentes ya cotizados: (A) el envío por panel (`createPriceReviewRequest`) apaga `has_unsent_changes` de las recetas enviadas (igual que `publishCompositionForPricing`), así "avisar" sólo re-cotiza lo editado DESPUÉS; (B) `supersedeRevisionRequestsForRecipe` busca el item existente entre `open+resolved` y **reemplaza** el resuelto (superseded → nuevo open) en vez de duplicarlo. El test del Grupo 2 pasa a aserción **determinista** sobre el set vivo (antes `find()` sin `ORDER BY` flapeaba con el orden de filas de la DB remota). Sin migración. |
+| `a26c6d3` | **Bumps de timeout E2E** | polls de estado de DB remota 15s/12s→30s (la latencia remota generaba falsos rojos). |
+| `a669e92` | **A1 — batch de totales de compuestos (mig 048)** | RPC `compute_recipe_totals(org)` colapsa las **~31 RPC** de la LISTA de Compras A en **1** round-trip (**O(N)→O(1)**), **parity exacto** (delega en `_compute_recipe_impl`, misma fórmula y números). Aditiva, reversible, `SECURITY INVOKER`. **No es caché** (lee la fuente viva). |
+| `fc07fa6` · `80f4713` · `aac15c3` | **Harness + instrumentación E2E** | **H1**: heap del server de test a **8192** → suite estable en un solo `next start`. Instrumentación `[perf]` del render de Compras A (stages + RPC counts + memoria). Cobertura E2E end-to-end de Compras B con precondición vía flujo real. |
+| `da396a4`→`3ed9ed8` | **Remediación T1–T16 + A12** | **Fase A (correctness):** snapshot comercial acotado por revisión (T1, §11 con OK), reversión optimista + cancelación parcial con aviso (T2), `window.confirm`→modal in-app (T3). **Fase B (invariantes/§7):** auth único `getActionCtx` + `ActionResult<T>` (T4), rollup único en `lib/priceRequests` + `cancelled_at` (T5), `normalizeIdentity` + helper subcategoría + `lib/ui-classes` (T6). **Fase C (React):** memoización/higiene de hooks + debounce Realtime (T7), fragmentar `PurchasesClient` (T8) y `CasePanel` (T9). **Fase D (perf app-side):** scoping de queries por revisión/caso (T10), batching de pins/upserts + paralelización + type-safety (T11). **A12:** neto USD de Compras B vía `netPriceArs` (fuente única §7). **Fase E (a11y + visual base):** aria-labels (T12), `Button`+`Badge` (T13), `Tabs`→gray-900 (T14), `Modal` `<dialog>`+focus trap (T15), escala tipográfica+tracking (T16). Sin migración (salvo 048 de A1). |
 | `03e1324` | **Resaltado violeta — campos manuales** | `diffsForGroup` (Compras A) resalta marca/unidad/precio que OT cargó a mano (`current_source='manual_ot'`), además del delta existente sobre un oficial derivado (intacto). Cubre el ítem manual sobre un `catalog_item` normal, que antes no marcaba ningún campo. No pinta designación/categoría ni la fila entera. |
 | `2c5cb5d` | **Feature Solicitudes (OT⇄Compras)** | Pestaña "Solicitudes" en el panel de Análisis de OT: ítems enviados a Compras agrupados en **globos** (uno por `price_review_request`), con estado de workflow canónico, fecha de envío / `target_date` y compuestos agrupados por receta. Sólo lectura + cancelar (solicitud / ítem) con Optimistic UI. Etiquetas unificadas OT⇄Compras en `lib/priceRequests.ts`. **Cero migración**: reusa `price_review_requests`/`price_request_items`. E2E `solicitudes-ot.spec.ts`, spec en `docs/specs/`. |
 | `5e2f159` | **E2E + limpieza** | Suite E2E modernizada y recortada (scale-suite 26→18), cobertura nueva de Catálogo / Compras A / Compras B / Gerencia. Auto-limpieza de datos de test: `globalTeardown` + `scripts/clean-e2e-data.mjs` (barrido idempotente por marcador, FK-safe) + regla `CLAUDE.md` §17. Borró 133 `catalog_items [E2E]` huérfanos acumulados. |
@@ -39,13 +45,13 @@
 | `3b0b567` | **Tanda correctivos** | CASO A (fuente real del precio en cómputo OT), CASO B (familia Varios en una pasada), Tema 5 (re-resolución de marca/precio al duplicar), Tema 4 (badge "Oficial modificado" gobernado por `resolvedCount > 0`), solicitar revisión con marca fija anidada, helper compartido `cascadeNodeKey`, default-recipe hang. |
 | `5d1c7c1` | Merge `feat/compuestos-roles-y-pulido-catalogo` | Roles OT/Compras (mig 045), performance de cascada (mig **046** + reescritura del optimistic), 2.H/2.I/2.J completos. |
 
-**Estado de validación:** tsc + lint limpios. El build de producción se corre al cierre de cada tanda con el dev server bajado (Regla 16). Árbol de trabajo limpio.
+**Estado de validación:** tsc + lint + build limpios. **Suite E2E: 54 passed / 6 skips por diseño / 0 fallas**, corrida estable en un solo `next start` con heap 8192 (H1). El build de producción se corre al cierre de cada tanda con el dev server bajado (Regla 16). Árbol de trabajo limpio.
 
 ---
 
 ## 2. Migraciones aplicadas (032 → 047)
 
-Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructivos. Las **relevantes para compuestos** en negrita. **Migración vigente más alta: 047.** Este ciclo (Tandas A/B/C, etiquetas unificadas, madurez 3-estados, E2E + limpieza) **no agregó migraciones**: los cambios fueron sólo en app, helpers, tests y docs.
+Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructivos. Las **relevantes para compuestos** en negrita. **Migración vigente más alta: 048.** La remediación T1–T16 fue sólo app/helpers/tests/docs (sin migración); la única migración nueva de este ciclo es **048** (A1 — batch de totales, aditiva).
 
 | # | Qué hace |
 |---|----------|
@@ -65,8 +71,9 @@ Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructi
 | **045** | **Autoría de receta**: `catalog_item_recipes.created_by_role` (`ot`/`compras`). Metadata pura, no toca `_compute_recipe_impl`. |
 | **046** | **RPC `compute_composite_cascade(recipe_id)`**: árbol anotado completo (estructura + `isOfficial` por hoja + total + madurez) en **1 round-trip**, reusando `_compute_recipe_impl`. Elimina el walk N+1 serial de `buildCascade`/`buildRecipeTree` (~6.8s → ~223ms). Aditiva, reversible. |
 | **047** | **`recipe_id_snapshot` en `price_request_items`** (FK `on delete set null` + índice parcial). Congela qué receta pidió OT por componente, para que el árbol que Compras muestra en el pedido se construya con esa receta — no con la viva del budget_item. Fallback legacy: snapshot null → `recipe_id` vivo. |
+| **048** | **RPC `compute_recipe_totals(org_id)`** (A1): total + `components_resolved` de la receta `is_default` de **cada** compuesto de la org en **1 round-trip**, para la LISTA de Compras A (antes ~31 RPC `compute_recipe_unit_price`, O(N)). Delega en `_compute_recipe_impl(r, 0)` → **parity exacto** con `compute_recipe_unit_price` y `compute_composite_cascade`. Aditiva (`CREATE FUNCTION`+`GRANT`), `SECURITY INVOKER`, reversible. NO es caché (lee la fuente viva en cada llamada). |
 
-> **Excepciones autorizadas a "no tocar `_compute_recipe_impl`":** mig 043 y 044 (CREATE OR REPLACE con comportamiento NULL-compatible). mig 045/046/047 NO tocan esa función — 046 sólo la reusa.
+> **Excepciones autorizadas a "no tocar `_compute_recipe_impl`":** mig 043 y 044 (CREATE OR REPLACE con comportamiento NULL-compatible). mig 045/046/047/048 NO tocan esa función — 046 y 048 sólo la **reusan** (parity exacto).
 
 **Mig 029** (anterior, central): `resolve_price_requests_for_official` — resolución de solicitudes por **identidad estricta** (catalog_item + unidad efectiva + marca, normalizadas). NO se toca en ninguna tanda nueva.
 
@@ -169,6 +176,12 @@ En la tabla de ítems del pedido (Compras A), el violeta "Modificado por OT" mar
 
 > El árbol abre en **1 round-trip (~223ms vs 6.8s)** vía `compute_composite_cascade` (mig 046). Se eliminó el walk N+1 serial (`buildCascade` y su gemelo `buildRecipeTree`). Se sacó **todo** `router.refresh()` global de Compras A. Optimistic unificado, idempotencia en `addSupplierPrice`, atajo de receta default corregido. Detalle histórico en versiones anteriores de este archivo (git log).
 
+### 5.1 Lista de Compras A — A1 (mig 048): ~31 RPC → 1
+La LISTA de Compras A calculaba total + madurez de **cada** compuesto con una RPC `compute_recipe_unit_price` por compuesto (~31 RPC recursivas, **O(N)**, escala mal al crecer los compuestos). **A1** las colapsa en **1** vía `compute_recipe_totals(org)` (mig 048): mismo `_compute_recipe_impl`, **números idénticos** (parity §11), sólo cambia el nº de viajes. La madurez la sigue derivando el cliente desde `components_resolved` (`lib/priceMaturity`). Instrumentación `[perf]` (env `NEXT_PUBLIC_PERF_LOG` / `PERF_LOG`) mide stages + RPC counts + memoria del render.
+
+### 5.2 Diagnóstico de performance vigente
+**La app está sana app-side.** Lo que pesa hoy es, en este orden: (1) **latencia de la DB remota** (Supabase ↔ Argentina, ~50-150 ms/query — piso físico), (2) **piso ~400 ms de auth + página** por request (`auth.getUser` + queries de página), y (3) **compilación de `next dev`** (JIT por ruta). Los tres **colapsan en un deploy co-localizado** (server en la misma región que Supabase + build de producción): NO son deuda de código. A1 ya quitó el O(N) de la lista de Compras A. Deudas app-side restantes (no urgentes, documentadas en `docs/PERFORMANCE_MEASUREMENTS.md` / `PERFORMANCE_AUDIT.md`): scope-down de Compras B / Gerencia (hoy cargan datasets globales del org) y auth claim-based (sacar la query a `organization_members` de cada server action).
+
 ---
 
 ## 6. Display de estados — coherencia "ítem vivo" (Tanda 2)
@@ -195,6 +208,8 @@ Helper único para keys React en árboles de cascada (`cascadeNodeKey(parentKey,
 
 ## 7. Próximo paso estratégico — INVARIANTES
 
+> **ACTUALIZACIÓN 2026-06-03:** la **Fase B de la remediación (T4–T6)** ejecutó el núcleo de este plan de invariantes — fuentes únicas de auth (`getActionCtx` + `ActionResult<T>`), rollup de solicitudes (`lib/priceRequests`), normalización de identidad (`normalizeIdentity`) y constantes visuales (`lib/ui-classes`). Queda vigente lo de abajo como **criterio permanente** y el "orden tentativo" siguiente (diseño visual/UX final, features de producto).
+>
 > **Decisión registrada al cierre de la Tanda 2.** Durante esta etapa apareció ~10 veces el mismo patrón: "una fila / un display lee proxy viejo o cache stale (snapshot, `family_code`, `derived_from`, `is_default`, brand sin filtrar por lock, etc.)". Cada vez se diagnosticó puntualmente y se aplicó un fix focal. Funcionó, pero es jugar al topo.
 >
 > **El próximo paso es DISEÑAR LAS INVARIANTES del sistema** — reglas escritas en código que fuercen la coherencia del "ítem vivo" sin depender de la disciplina caso-por-caso. Ejemplos a considerar:
@@ -214,7 +229,13 @@ Helper único para keys React en árboles de cascada (`cascadeNodeKey(parentKey,
 3. **Ítem manual sin familia prolija**: ítems creados por OT que caen a "Varios <cat>". CASO B cerró la promoción en una pasada, pero falta reclasificación posterior.
 4. **Variante para compuestos** (diferido): hoy `allowVariant=false` en árboles de pedidos. Extensión post-invariantes.
 5. **Pulidos menores de Solicitudes**: ajustes finos de la pestaña de globos (UX, copy, edge cases) tras uso real.
-6. **Compras B — archivo grande a dividir**: `app/dashboard/compras-b/CasePanel.tsx` creció demasiado; revisar y partir en componentes más chicos.
+6. ~~**Compras B — archivo grande a dividir**~~ → **RESUELTO (T9)**: `CasePanel.tsx` partido en stages (`PricingStage` / `StrategyStage` / `ExecutionStage`) + `caseShared`. `PurchasesClient.tsx` también fragmentado por sección (T8).
+
+### Fase visual/UX (próxima — NO son bugs)
+La remediación dejó la **base** de diseño (Fase E: `Button`/`Badge`/`Tabs`/`Modal`/escala tipográfica). Pendientes de esa fase:
+7. **`InlineDropdown` (diferido)**: la generalización de los dropdowns inline con portal (`UnitSelectorInline` / `BrandSelectorInline` / `RecipeSelectorInline` de `SubcategoryComputeSection`, parte de T9) quedó **diferida** — el intento no-verbatim dejó rojo en `compuestos-en-revision`. Retomar con cuidado (la versión que funciona es la actual, no la generalizada).
+8. **Deudas visuales incrementales**: migrar los últimos usos de la clase `BTN` vieja a `<Button>`; completar la migración de `text-[Npx]` arbitrarios a la escala (`ui-label`/`ui-sm`/`ui-base`/`ui-body`/`ui-heading`); modales inline sueltos aún sin migrar al `Modal` base (p. ej. "Renombrar composición"). Todo incremental, sin bloqueo.
+9. **UX del "doble pedido" al avisar (observación, no bug)**: cuando OT "avisa" un cambio de un compuesto que **no** tiene solicitud de composición activa, `notifyCompositionUpdate` propaga el supersede a la solicitud de **revisión** Y además crea una solicitud `type='composition'` (publish-fallback documentado desde el diseño original; excluye correctamente oficiales/resueltos → no es el bug que se arregló). Genera dos "asks" para el mismo componente. Decidir si se mantiene o se acota.
 
 ### Archivado / feature futura (explícitamente diferido)
 - **Editor de cómputo OT — swap por ítem de la misma familia** (cambiar 100mm por 150mm desde un desplegable).
@@ -260,7 +281,7 @@ Suite Playwright en build-mode (`npm run test:e2e` → `build && start`). **Mode
 - **Compuestos**: `compuestos.spec.ts` (6), `composiciones-flujo-completo.spec.ts` (4), `compuestos-en-revision.spec.ts` (9), `composiciones-escenarios-complejos.spec.ts` (**recortada 26→18**; redundancia documentada en `RECORTE-scale-suite.md`), `avisos-compuestos-solicitudes.spec.ts`, `smoke.spec.ts`.
 - **Solicitudes**: `solicitudes-ot.spec.ts` — feature OT⇄Compras (escrito este ciclo).
 - **Auto-limpieza obligatoria** (`CLAUDE.md` §17): cada test borra lo que crea; red de seguridad vía `globalTeardown` (`tests/e2e/global-teardown.ts` → `scripts/clean-e2e-data.mjs`, barrido idempotente por marcador `[E2E…]` / `E2E-PROV-…`, orden FK-safe). La base queda como antes de correr. Mantenimiento manual: `npm run clean:e2e` / `clean:e2e:dry`.
-- Corrida diagnóstica registrada en `DIAGNOSTICO-e2e.md` (el full-run mostró límite de heap del `next start` único; diagnosticado como ambiental, no de tests/app). Helpers en `tests/e2e/helpers/`.
+- **Estado actual: suite completa 54 passed / 6 skips por diseño / 0 fallas**, corrida estable en un solo `next start` con `NODE_OPTIONS=--max-old-space-size=8192` (**H1** — el límite de heap del full-run, antes diagnosticado en `DIAGNOSTICO-e2e.md` como ambiental, quedó resuelto subiendo el heap). Polls de estado contra DB remota a 30s (los 15s/12s previos daban falsos rojos por latencia). El test del Grupo 2 de `composiciones-escenarios-complejos.spec.ts` asevera el **set vivo determinista** (no `find()` sin orden), y se sumó cobertura E2E end-to-end de Compras B con precondición vía flujo real. Helpers en `tests/e2e/helpers/`.
 
 ## Apéndice D — Variables de entorno
 ```
