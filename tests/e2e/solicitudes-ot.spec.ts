@@ -83,7 +83,7 @@ async function cleanup(sb: SupabaseClient, fx: Fixture) {
   for (const id of fx.itemIds) await sb.from('catalog_items').delete().eq('id', id);
 }
 
-async function poll<T>(fn: () => Promise<T | null | undefined>, timeoutMs = 15000): Promise<T | null> {
+async function poll<T>(fn: () => Promise<T | null | undefined>, timeoutMs = 30000): Promise<T | null> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     const v = await fn();

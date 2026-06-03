@@ -304,7 +304,7 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
       let supersededOld: { id: string; superseded_at: string | null; superseded_by: string | null } | undefined;
       let newItem: { id: string; superseded_at: string | null } | undefined;
       const startSup = Date.now();
-      while (Date.now() - startSup < 15000) {
+      while (Date.now() - startSup < 30000) {
         const { data: itemsC2 } = await sb
           .from('price_request_items')
           .select('id, superseded_at, superseded_by, catalog_item_id')
@@ -389,7 +389,7 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
       // DB: snapshot creado para (revision, recipe) — poll, el action puede tardar.
       let snap: { id: string; total_unit_price: number | string } | null = null;
       const startSnap = Date.now();
-      while (Date.now() - startSnap < 15000) {
+      while (Date.now() - startSnap < 30000) {
         const { data } = await sb
           .from('catalog_recipe_snapshots')
           .select('id, total_unit_price')

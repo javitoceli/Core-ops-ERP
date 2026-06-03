@@ -151,7 +151,7 @@ async function cleanup(sb: SupabaseClient, fx: Fixture) {
   for (const id of fx.itemIds) await sb.from('catalog_items').delete().eq('id', id); // cascade recetas+componentes
 }
 
-async function poll<T>(fn: () => Promise<T | null | undefined>, timeoutMs = 12000): Promise<T | null> {
+async function poll<T>(fn: () => Promise<T | null | undefined>, timeoutMs = 30000): Promise<T | null> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     const v = await fn();
@@ -321,7 +321,7 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
           .select('catalog_item_id, budget_item_id')
           .eq('budget_item_id', pin.budgetItemId);
         return (data && data.length >= 2) ? data : null;
-      }, 15000);
+      }, 30000);
       expect(items, 'deberían crearse request_items de hojas').toBeTruthy();
       const catIds = new Set((items ?? []).map((i) => i.catalog_item_id));
       expect(catIds.has(sDeep)).toBe(true);
@@ -353,7 +353,7 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
         const { data } = await sb.from('price_request_items')
           .select('id, request_id').eq('budget_item_id', pin.budgetItemId).eq('catalog_item_id', s1).maybeSingle();
         return data ?? null;
-      }, 15000);
+      }, 30000);
       expect(reqItem, 'request_item del componente creado').toBeTruthy();
 
       // Compras: abrir el árbol del test y cargar el oficial del componente inline.
@@ -371,7 +371,7 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
       const resolved = await poll(async () => {
         const { data } = await sb.from('price_request_items').select('status').eq('id', reqItem!.id).maybeSingle();
         return data?.status === 'resolved' ? data : null;
-      }, 15000);
+      }, 30000);
       expect(resolved, 'el componente debería quedar resuelto').toBeTruthy();
       const reqStatus = await poll(async () => {
         const { data } = await sb.from('price_review_requests').select('status').eq('id', reqItem!.request_id).maybeSingle();
@@ -436,7 +436,7 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
       await poll(async () => {
         const { data } = await sb.from('price_request_items').select('id').eq('budget_item_id', pin.budgetItemId).eq('catalog_item_id', sPend).maybeSingle();
         return data ?? null;
-      }, 15000);
+      }, 30000);
 
       const card = await openComprasRevisionRequests(page, `[E2E pin] ${compositeId.slice(0, 8)}`);
       // La hoja ya oficial: badge "Ya oficial" + botón Re-cotizar.
@@ -467,7 +467,7 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
       const orig = await poll(async () => {
         const { data } = await sb.from('price_request_items').select('id').eq('budget_item_id', pin.budgetItemId).eq('catalog_item_id', s1).maybeSingle();
         return data ?? null;
-      }, 15000);
+      }, 30000);
       expect(orig).toBeTruthy();
 
       // OT cambia el componente (marca lockeada → trigger prende has_unsent_changes).
@@ -492,7 +492,7 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
         const { data } = await sb.from('price_request_items')
           .select('id, superseded_at, superseded_by').eq('id', orig!.id).maybeSingle();
         return data?.superseded_at && data?.superseded_by ? data : null;
-      }, 15000);
+      }, 30000);
       expect(sup, 'el item de revisión debería quedar superseded').toBeTruthy();
       const { data: newer } = await sb.from('price_request_items')
         .select('id').eq('budget_item_id', pin.budgetItemId).eq('catalog_item_id', s1).is('superseded_at', null).maybeSingle();

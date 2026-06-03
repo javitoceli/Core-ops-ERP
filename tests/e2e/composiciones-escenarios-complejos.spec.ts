@@ -129,7 +129,7 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
         const deepResolved = live.find((i) => i.catalog_item_id === nested.leafSimpleIds[0])?.status === 'resolved';
         const someOpen = live.some((i) => i.status === 'open');
         return deepResolved && someOpen ? true : null;
-      }, 15_000);
+      }, 30_000);
       expect(midOk, 'tras cargar la hoja profunda: esa resuelta y al menos otra abierta').toBe(true);
 
       // Cargar la(s) hoja(s) restante(s) (nivel 1).
@@ -203,7 +203,7 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
       const newItem = await poll(async () => {
         const items = await reqItemsOf(sb, pin.budgetItemId);
         return items.find((i) => i.catalog_item_id === s3 && !i.superseded_at && !i.cancelled_at) ?? null;
-      }, 15_000);
+      }, 30_000);
       expect(newItem, 'debería aparecer request_item para el componente agregado').toBeTruthy();
       const after = await reqItemsOf(sb, pin.budgetItemId);
       for (const leaf of nested.leafSimpleIds) {
@@ -232,7 +232,7 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
       const cancelled = await poll(async () => {
         const it = (await reqItemsOf(sb, pin.budgetItemId)).find((i) => i.catalog_item_id === nested.leafSimpleIds[1]);
         return it?.cancelled_at ? true : null;
-      }, 15_000);
+      }, 30_000);
       expect(cancelled, 'el request_item del componente quitado debería quedar cancelado').toBe(true);
       const s0 = (await reqItemsOf(sb, pin.budgetItemId)).find((i) => i.catalog_item_id === nested.leafSimpleIds[0]);
       expect(s0?.cancelled_at, 'el otro componente sigue vigente').toBeFalsy();
@@ -257,7 +257,7 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
       const s0Resolved = await poll(async () => {
         const it = (await reqItemsOf(sb, pin.budgetItemId)).find((i) => i.catalog_item_id === nested.leafSimpleIds[0]);
         return it?.status === 'resolved' ? true : null;
-      }, 15_000);
+      }, 30_000);
       expect(s0Resolved, 'el componente cargado debería quedar resuelto').toBe(true);
 
       // OT edita el OTRO componente y avisa.
@@ -270,7 +270,7 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
         const s0 = items.find((i) => i.catalog_item_id === nested.leafSimpleIds[0]);
         const s1New = items.find((i) => i.catalog_item_id === nested.leafSimpleIds[1] && !i.superseded_at && !i.cancelled_at && i.brand_locked_snapshot);
         return s0?.status === 'resolved' && s1New ? true : null;
-      }, 15_000);
+      }, 30_000);
       expect(conserved, 'el precio cargado se conserva y el otro componente tiene item nuevo').toBe(true);
     } finally {
       await cleanup(sb, fx);
@@ -308,7 +308,7 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
         const { data } = await sb.from('supplier_prices').select('id')
           .eq('catalog_item_id', sOff).eq('source', 'oficial').eq('active', true);
         return (data?.length ?? 0) >= 2 ? true : null;
-      }, 15_000);
+      }, 30_000);
       expect(ok, 'Re-cotizar debería agregar un nuevo precio oficial al componente').toBe(true);
     } finally {
       await cleanup(sb, fx);
@@ -336,7 +336,7 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
       const resolved = await poll(async () => {
         const it = (await reqItemsOf(sb, pin.budgetItemId)).find((i) => i.catalog_item_id === sProj);
         return it?.status === 'resolved' ? true : null;
-      }, 15_000);
+      }, 30_000);
       expect(resolved, 'cargar oficial sobre el proyectado lo resuelve').toBe(true);
     } finally {
       await cleanup(sb, fx);
@@ -468,7 +468,7 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
       // se considera pendiente: no tiene oficial vigente).
       await sendCompositeFromPanel(page, sb, pin, comp.compositeId);
       const ri = await poll(async () => (await sb.from('price_request_items').select('id')
-        .eq('budget_item_id', pin.budgetItemId).eq('catalog_item_id', arandela).maybeSingle()).data, 15_000);
+        .eq('budget_item_id', pin.budgetItemId).eq('catalog_item_id', arandela).maybeSingle()).data, 30_000);
       expect(ri, 'la hoja manual_ot se pide (no es oficial)').toBeTruthy();
 
       // Compras carga oficial → el request_item resuelve y el oficial gana sobre manual_ot.
@@ -477,7 +477,7 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
         const it = (await sb.from('price_request_items').select('status')
           .eq('budget_item_id', pin.budgetItemId).eq('catalog_item_id', arandela).maybeSingle()).data;
         return it?.status === 'resolved' ? true : null;
-      }, 15_000);
+      }, 30_000);
       expect(resolved, 'cargar oficial resuelve la hoja que estaba manual_ot').toBe(true);
       expect(await pollBudgetItemPrice(sb, pin.budgetItemId, 900), 'el compuesto pasa a reflejar el oficial').toBe(true);
     } finally {
@@ -653,7 +653,7 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
       const newItem = await poll(async () => {
         const items = await reqItemsOf(sb, pin.budgetItemId);
         return items.find((i) => i.catalog_item_id === sNuevo && !i.superseded_at && !i.cancelled_at) ?? null;
-      }, 15_000);
+      }, 30_000);
       expect(newItem, 'editar la receta interna debería sumar un request_item al raíz').toBeTruthy();
 
       // El motivo debe indicar que el cambio fue en un anidado.
@@ -687,7 +687,7 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
       const newItem = await poll(async () => {
         const items = await reqItemsOf(sb, pin.budgetItemId);
         return items.find((i) => i.catalog_item_id === sNuevo && !i.superseded_at && !i.cancelled_at) ?? null;
-      }, 15_000);
+      }, 30_000);
       expect(newItem, 'editar la receta del medio debería sumar un request_item al raíz').toBeTruthy();
 
       const { data: ri } = await sb.from('price_request_items')

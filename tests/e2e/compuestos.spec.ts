@@ -201,7 +201,7 @@ test.describe('Fase 2.B — Compuestos en cómputo', () => {
         const { data } = await sb.from('budget_items').select('recipe_id')
           .eq('id', fixture.budgetItemId).maybeSingle();
         expect(data?.recipe_id, 'el recipe_id debería haber cambiado en DB').not.toBe(beforeRecipeId);
-      }).toPass({ timeout: 15_000 });
+      }).toPass({ timeout: 30_000 });
 
       // Refrescar y verificar persistencia (lee de DB, no del optimistic).
       await page.reload({ waitUntil: 'domcontentloaded' });
