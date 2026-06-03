@@ -1198,9 +1198,18 @@ export async function createPriceReviewRequest(args: {
     }
     const reqId = requestId;
 
+    // Arreglo A — al enviar a Compras, los componentes quedan "avisados": juntamos
+    // las recetas recorridas (raíz + anidadas) para apagar su has_unsent_changes
+    // al final. El flag lo prende el trigger en CADA insert de componente (mig 038)
+    // y, sin apagarlo acá, un aviso posterior por editar UN componente trataría
+    // como "cambiados" a TODOS los ya enviados (incl. los ya resueltos), generando
+    // request_items duplicados. Mismo criterio que publishCompositionForPricing.
+    const sentRecipeIds = new Set<string>();
     for (const comp of composites) {
       const acc = new Map<string, LeafPending>();
-      await collectLeafPendingComponents(supabase, orgId, comp.recipeId!, 0, acc, new Set());
+      const seenRecipes = new Set<string>();
+      await collectLeafPendingComponents(supabase, orgId, comp.recipeId!, 0, acc, seenRecipes);
+      for (const r of seenRecipes) sentRecipeIds.add(r);
       if (acc.size === 0) continue; // todos los componentes ya oficiales
 
       // Dedup: componentes de este compuesto con request_item abierto en esta revisión.
@@ -1241,6 +1250,17 @@ export async function createPriceReviewRequest(args: {
       if (insErr) return { error: insErr.message };
       inserted += rows.length;
       skipped  += acc.size - rows.length;
+    }
+
+    // Arreglo A — apagar has_unsent_changes en todos los componentes de las recetas
+    // enviadas (raíz + anidadas). A partir de acá, sólo las ediciones POSTERIORES
+    // re-prenden el flag, así "avisar" sólo re-cotiza lo realmente cambiado.
+    if (sentRecipeIds.size > 0) {
+      await supabase
+        .from('catalog_item_components')
+        .update({ has_unsent_changes: false })
+        .in('recipe_id', Array.from(sentRecipeIds))
+        .eq('organization_id', orgId);
     }
 
     // Header manual que quedó vacío (todo ya oficial / duplicado) → limpiar.

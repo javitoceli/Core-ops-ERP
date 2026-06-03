@@ -795,13 +795,18 @@ async function supersedeRevisionRequestsForRecipe(
     return reason ? `${note}. ${reason}` : note;
   };
 
-  // request_items abiertos de type='revision' para esos budget_items.
+  // request_items VIVOS (abiertos o resueltos) de type='revision' para esos
+  // budget_items. Arreglo B — incluir 'resolved' (antes sólo 'open'): si un
+  // componente cambia estructuralmente y su item ya estaba resuelto, se lo
+  // encuentra como existingId y se lo SUPERSEDEA + reemplaza por uno nuevo open,
+  // en vez de insertar un duplicado open dejando el resuelto vivo. El filtro de
+  // superseded/cancelled de abajo sigue acotando a los realmente vigentes.
   const { data: revItems } = await supabase
     .from('price_request_items')
     .select('id, request_id, budget_item_id, catalog_item_id, superseded_at, cancelled_at, price_review_requests!inner(request_type, status)')
     .in('budget_item_id', biIds)
     .eq('organization_id', orgId)
-    .eq('status', 'open')
+    .in('status', ['open', 'resolved'])
     .eq('price_review_requests.request_type', 'revision')
     .in('price_review_requests.status', ['open', 'in_progress']);
   const live = (revItems ?? []).filter(
