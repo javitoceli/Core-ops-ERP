@@ -265,13 +265,19 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
       await avisarFromEditor(page, nested.rootCompositeId);
 
       // El item resuelto del componente 0 se conserva; el 1 tiene item nuevo.
+      // Aserción sobre el SET VIVO (determinista): no depende del orden de filas
+      // que devuelva la DB. s0 (no editado) debe quedar INTACTO — exactamente UN
+      // item vivo y resuelto, sin duplicado open espurio. s1 (editado, brand-lock)
+      // debe tener exactamente UN item vivo nuevo, open y con la marca fijada.
       const conserved = await poll(async () => {
         const items = await reqItemsOf(sb, pin.budgetItemId);
-        const s0 = items.find((i) => i.catalog_item_id === nested.leafSimpleIds[0]);
-        const s1New = items.find((i) => i.catalog_item_id === nested.leafSimpleIds[1] && !i.superseded_at && !i.cancelled_at && i.brand_locked_snapshot);
-        return s0?.status === 'resolved' && s1New ? true : null;
+        const liveS0 = items.filter((i) => i.catalog_item_id === nested.leafSimpleIds[0] && !i.superseded_at && !i.cancelled_at);
+        const liveS1 = items.filter((i) => i.catalog_item_id === nested.leafSimpleIds[1] && !i.superseded_at && !i.cancelled_at);
+        const s0Ok = liveS0.length === 1 && liveS0[0].status === 'resolved';
+        const s1Ok = liveS1.length === 1 && liveS1[0].status === 'open' && !!liveS1[0].brand_locked_snapshot;
+        return s0Ok && s1Ok ? true : null;
       }, 30_000);
-      expect(conserved, 'el precio cargado se conserva y el otro componente tiene item nuevo').toBe(true);
+      expect(conserved, 's0 queda intacto (1 vivo resuelto, sin duplicado) y s1 tiene 1 item nuevo open con brand-lock').toBe(true);
     } finally {
       await cleanup(sb, fx);
     }
