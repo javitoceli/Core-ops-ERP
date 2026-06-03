@@ -4,6 +4,7 @@ import { fetchOfficialUsdRate } from '@/lib/usd-rate';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
 import PurchasesClient, { type CompositeTree, type CompositeTreeNode, type CompositeInfo } from './PurchasesClient';
 import { compositeState, type CompositeState, type PriceMaturity } from '@/lib/priceMaturity';
+import { perfStart } from '@/lib/perf';
 
 // ── Árbol recursivo de un compuesto para el globo de revisión (Solicitudes) ───
 // Mig 046 — el árbol anotado (estructura + isOfficial por hoja) lo arma la RPC
@@ -19,9 +20,12 @@ async function buildRecipeTree(
 }
 
 export default async function ComprasAPage() {
+  const t = perfStart('compras-a:page');
+  const memStart = process.memoryUsage();
   const { user, orgId } = await getCurrentUserOrg();
   if (!user) redirect('/login');
   if (!orgId) redirect('/setup');
+  t.lap('auth+org');
 
   const supabase = await createServerSupabaseClient();
 
@@ -114,6 +118,7 @@ export default async function ComprasAPage() {
       .select('id, name, composite_item_id, is_default, state')
       .eq('organization_id', orgId),
   ]);
+  t.lap('skeleton(14q)');
 
   // Fase 2.D.3 — los request_items de componentes de un compuesto llevan
   // budget_item_id = el budget_item compuesto. Reconstruimos el árbol recursivo
@@ -144,6 +149,7 @@ export default async function ComprasAPage() {
     if (!activeRequestIds.has(ri.request_id)) continue;
     seedKeys.add(`${ri.budget_item_id}::${ri.recipe_id_snapshot ?? ''}`);
   }
+  let cascadeRpcCount = 0;
   const compositeTrees: CompositeTree[] = [];
   if (seedKeys.size > 0) {
     // Para los seeds sin snapshot (legacy null), traemos el recipe_id vivo del budget_item.
@@ -199,6 +205,7 @@ export default async function ComprasAPage() {
       if (!recipeId) continue; // budget_item sin recipe_id vivo (caso degenerado) — skip
       resolved.set(`${biId}::${recipeId}`, { budgetItemId: biId, recipeId });
     }
+    cascadeRpcCount = resolved.size;
 
     // Mig 046 — cada árbol es 1 round-trip (RPC); paralelizamos.
     const trees = await Promise.all(Array.from(resolved.values()).map(async (s) => ({
@@ -209,6 +216,7 @@ export default async function ComprasAPage() {
     })));
     compositeTrees.push(...trees);
   }
+  t.lap(`cascade-trees(${cascadeRpcCount}rpc)`);
 
   // ── Fase 2.E (B7) — info de cada compuesto del catálogo para la lista de
   // Compras A: receta default (id/nombre = "marca"), total, madurez derivada
@@ -258,6 +266,7 @@ export default async function ComprasAPage() {
 
   const compositeItemList = ((items ?? []) as Array<{ id: string; kind?: string }>).filter((i) => i.kind === 'composite');
   const compositeInfoByItemId: Record<string, CompositeInfo> = {};
+  let listRpcCount = 0;
   await Promise.all(compositeItemList.map(async (it) => {
     const recList = recipesByComposite.get(it.id) ?? [];
     const rec = defaultRecipeByComposite.get(it.id);
@@ -271,6 +280,7 @@ export default async function ComprasAPage() {
     // cada router.refresh. Se carga al EXPANDIR la cascada (getRecipeCascade).
     // [FUTURO opcional] mig 046: una RPC batcheada compute_composite_totals(org)
     // colapsaría los 31 RPC en 1 — evaluar si en producción aún pesan.
+    listRpcCount++;
     const { data: pr } = await supabase.rpc('compute_recipe_unit_price', { p_recipe_id: rec.id });
     const row = (Array.isArray(pr) ? pr[0] : pr) as { total?: number | string; components_resolved?: unknown } | null;
     const comps = (Array.isArray(row?.components_resolved) ? row!.components_resolved : []) as Array<{ price_state?: string; missing?: boolean }>;
@@ -280,6 +290,17 @@ export default async function ComprasAPage() {
       maturity: worst, compositeState: state, nodes: [], recipes: recList,
     };
   }));
+  t.lap(`composite-list(${listRpcCount}rpc)`);
+
+  const mem = process.memoryUsage();
+  const mb = (n: number) => (n / 1048576).toFixed(0);
+  t.end(
+    `composites=${compositeItemList.length} listRpc=${listRpcCount} ` +
+      `cascadeRpc=${cascadeRpcCount} items=${items?.length ?? 0} ` +
+      `prices=${prices?.length ?? 0} reqs=${requestsRaw?.length ?? 0} | ` +
+      `heapUsed=${mb(mem.heapUsed)}mb(Δ${mb(mem.heapUsed - memStart.heapUsed)}) ` +
+      `heapTotal=${mb(mem.heapTotal)}mb rss=${mb(mem.rss)}mb ext=${mb(mem.external)}mb`,
+  );
 
   return (
     <PurchasesClient
