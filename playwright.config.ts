@@ -74,7 +74,9 @@ export default defineConfig({
     // Headroom de memoria: la suite completa (48+ tests pesados con cascadas
     // recursivas) corre contra un único `next start`; sin esto el server podía
     // quedarse sin heap a mitad del run (ERR_CONNECTION_REFUSED en cadena).
-    env: { NODE_OPTIONS: '--max-old-space-size=4096' },
+    // 8192: a 4096 el run completo aún tippeaba OOM en el render más pesado
+    // (Compras A, la última gota). Diagnóstico: docs/PERFORMANCE_MEASUREMENTS.md.
+    env: { NODE_OPTIONS: '--max-old-space-size=8192' },
     stdout: 'ignore',
     stderr: 'pipe',
   },
