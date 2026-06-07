@@ -43,13 +43,13 @@ export const MATURITY_LABEL: Record<PriceMaturity, string> = {
 };
 
 /** Semántica de tono visual única para toda la app. */
-export type MaturityTone = 'good' | 'warn' | 'bad' | 'info';
+export type MaturityTone = 'good' | 'warn' | 'bad' | 'info' | 'manual';
 
 /** Color/estado visual sugerido para UI (verde/amarillo/rojo según riesgo). */
 export const MATURITY_TONE: Record<PriceMaturity, MaturityTone> = {
   oficial:    'good',
   proyectado: 'info',
-  manual_ot:  'warn',
+  manual_ot:  'manual',
   sugerido:   'warn',
   sin_precio: 'bad',
 };
@@ -107,11 +107,11 @@ export function compositeTone(s: CompositeState): MaturityTone {
 // referencia de baja prominencia — el sistema no define un azul informativo).
 /** Relleno sólido (dot indicador, barra de proporción). */
 export const TONE_DOT_CLASS: Record<MaturityTone, string> = {
-  good: 'bg-accent', warn: 'bg-warn', bad: 'bg-neg', info: 'bg-muted',
+  good: 'bg-accent', warn: 'bg-warn', bad: 'bg-neg', info: 'bg-muted', manual: 'bg-info-violet',
 };
 /** Texto coloreado (sin fondo). */
 export const TONE_TEXT_CLASS: Record<MaturityTone, string> = {
-  good: 'text-accent-ink', warn: 'text-warn', bad: 'text-neg', info: 'text-muted',
+  good: 'text-accent-ink', warn: 'text-warn', bad: 'text-neg', info: 'text-muted', manual: 'text-info-violet',
 };
 /** Badge: texto + fondo suave + borde. */
 export const TONE_BADGE_CLASS: Record<MaturityTone, string> = {
@@ -119,6 +119,7 @@ export const TONE_BADGE_CLASS: Record<MaturityTone, string> = {
   warn: 'bg-warn-soft text-warn border-transparent',
   bad:  'bg-neg-soft text-neg border-transparent',
   info: 'bg-surface-2 text-muted border-line-2',
+  manual: 'bg-info-violet-soft text-info-violet border-transparent',
 };
 
 // ── Tipos de input flexibles ────────────────────────────────────────────────
