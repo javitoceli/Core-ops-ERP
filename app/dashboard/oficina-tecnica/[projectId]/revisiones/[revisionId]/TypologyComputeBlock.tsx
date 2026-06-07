@@ -124,7 +124,6 @@ export default function TypologyComputeBlock({
       <ComputeOmnibar catalogData={catalogData} onAdd={onOmnibarAdd} disabled={locked} />
       <CategoryChips
         sections={computeSections}
-        itemsCountBySection={{}}
         activeKey={activeSectionKey}
         onSelect={onSelectSection}
         itemCount={items.length}

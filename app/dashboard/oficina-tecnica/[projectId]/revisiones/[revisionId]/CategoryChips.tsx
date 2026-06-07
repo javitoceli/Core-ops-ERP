@@ -4,16 +4,12 @@ import type { ComputeSection } from '@/lib/constants';
 
 export default function CategoryChips({
   sections,
-  // Reservado para conteos por sección (futuro). Se recibe pero aún no se
-  // muestra en los chips; el resumen usa `itemCount`/`sections.length`.
-  itemsCountBySection: _itemsCountBySection,
   activeKey,
   onSelect,
   itemCount,
   rightAddSlot,
 }: {
   sections: ComputeSection[];
-  itemsCountBySection: Record<string, number>;
   activeKey: string | null;
   onSelect: (key: string) => void;
   itemCount: number;

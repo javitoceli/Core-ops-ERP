@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { Table2, LayoutGrid, Layers, CalendarClock, User, Settings, type LucideIcon } from 'lucide-react';
 
-type RailKey = 'home' | 'computo' | 'compuestos' | 'obra';
+type RailKey = 'home' | 'computo' | 'compuestos' | 'obra' | 'perfil' | 'config';
 
 type RailItem = {
   key: RailKey;
@@ -74,8 +74,8 @@ export default function IconRail({ activeKey }: { activeKey: RailKey }) {
       </div>
 
       <div className="flex flex-col items-center gap-1.5 border-t border-line pt-3">
-        <RailIcon item={{ key: 'home', label: 'Perfil', href: '#', icon: User }} active={false} />
-        <RailIcon item={{ key: 'home', label: 'Configuración', href: '#', icon: Settings }} active={false} />
+        <RailIcon item={{ key: 'perfil', label: 'Perfil', href: '#', icon: User }} active={false} />
+        <RailIcon item={{ key: 'config', label: 'Configuración', href: '#', icon: Settings }} active={false} />
       </div>
     </nav>
   );

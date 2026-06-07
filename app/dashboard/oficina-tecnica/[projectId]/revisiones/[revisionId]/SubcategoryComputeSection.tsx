@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, useTransition } from 'react';
 import { createPortal } from 'react-dom';
+import { ChevronDown, ChevronUp, TriangleAlert } from 'lucide-react';
 import { updateSectionVariosPct } from './actions';
 import { matchesQuery } from '@/lib/textSearch';
 import { maturityLabel, type PriceMaturity } from '@/lib/priceMaturity';
@@ -401,7 +402,7 @@ function UnitSelectorInline({
         aria-expanded={open}
         tabIndex={-1}
       >
-        ▾
+        <ChevronDown size={12} strokeWidth={2} aria-hidden />
       </button>
       {open && pos && createPortal(
         <div
@@ -549,7 +550,7 @@ function BrandSelectorInline({
         aria-expanded={open}
         tabIndex={-1}
       >
-        ▾
+        <ChevronDown size={12} strokeWidth={2} aria-hidden />
       </button>
       {open && pos && createPortal(
         <div
@@ -681,7 +682,7 @@ function RecipeSelectorInline({
         data-testid="recipe-selector-trigger"
       >
         <span className="truncate max-w-[14rem]">{label}</span>
-        <span className="text-faint">▾</span>
+        <ChevronDown size={12} strokeWidth={2} className="text-faint shrink-0" aria-hidden />
       </button>
       {open && pos && createPortal(
         <div
@@ -1261,15 +1262,18 @@ export default function SubcategoryComputeSection({
           <span className={`truncate text-ui-base font-semibold ${open ? 'text-fg' : 'text-muted'}`}>{subcategoryLabel}</span>
           <span className="shrink-0 text-ui-label text-faint">{items.length} ítems</span>
           {missingInSection > 0 && (
-            <span className="shrink-0 rounded-chip bg-warn-soft px-1.5 py-0.5 text-ui-label text-warn">
-              ⚠ {missingInSection} sin precio
+            <span className="shrink-0 inline-flex items-center gap-1 rounded-chip bg-warn-soft px-1.5 py-0.5 text-ui-label text-warn">
+              <TriangleAlert size={12} strokeWidth={2} aria-hidden />
+              {missingInSection} sin precio
             </span>
           )}
         </span>
         <span className="flex w-[150px] items-center justify-end gap-2 text-ui-sm text-muted tabular-nums">
           <span className="text-faint">Subtotal</span>
           <span className="font-semibold text-fg">{fmtPesos(totalBase + variosBase)}</span>
-          <span className="w-3 text-center text-faint">{open ? '▴' : '▾'}</span>
+          <span className="flex items-center justify-center w-3.5 text-faint">
+            {open ? <ChevronUp size={14} strokeWidth={2} aria-hidden /> : <ChevronDown size={14} strokeWidth={2} aria-hidden />}
+          </span>
         </span>
       </button>
 

@@ -40,7 +40,7 @@ export default function GaugeSemi({
         <text
           x="40" y="38"
           textAnchor="middle"
-          className="fill-fg"
+          style={{ fill: 'var(--text)' }}
           fontSize="11"
           fontWeight="700"
         >

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ChevronLeft, Calculator, FileText, Focus } from 'lucide-react';
+import { ChevronLeft, Calculator, FileText, Focus, PanelRight, PanelRightClose, X } from 'lucide-react';
 import IconRail from '@/components/layout/IconRail';
 import { ThemeToggle } from '@/components/theme/ThemeToggle';
 import { supabase as supabaseBrowser } from '@/lib/supabase/client';
@@ -917,7 +917,9 @@ export default function RevisionWorkspace({
           <button type="button" onClick={() => setGadgetOpen((p) => !p)}
             className="inline-flex items-center rounded-input px-2 py-1 text-ui-base text-muted transition-theme hover:bg-raise hover:text-fg"
             title={gadgetOpen ? 'Ocultar panel' : 'Mostrar panel'} aria-pressed={gadgetOpen}>
-            {gadgetOpen ? '⊙' : '○'}
+            {gadgetOpen
+              ? <PanelRightClose size={18} strokeWidth={2} aria-hidden />
+              : <PanelRight size={18} strokeWidth={2} aria-hidden />}
           </button>
           <button
             type="button"
@@ -1074,7 +1076,7 @@ export default function RevisionWorkspace({
                 className="text-faint hover:text-fg text-sm transition-theme px-2 py-1 rounded hover:bg-raise"
                 aria-label="Cerrar resumen"
               >
-                ✕
+                <X size={16} strokeWidth={2} aria-hidden />
               </button>
             </div>
 

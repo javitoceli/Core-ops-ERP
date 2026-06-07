@@ -85,9 +85,9 @@ export default function InsightGadget({
   }, [rows, sections, items]);
 
   return (
-    <aside className="flex w-60 shrink-0 flex-col overflow-y-auto border-l border-line bg-surface">
+    <aside className="flex w-60 shrink-0 flex-col overflow-y-auto border-l border-line bg-surface transition-theme">
       {/* Total */}
-      <div className="border-b border-line px-4 py-3">
+      <div className="border-b border-line px-4 py-3 transition-theme">
         <div className="mb-1.5 flex items-center justify-between">
           <span className="text-ui-label font-semibold uppercase tracking-label text-faint">Total cómputo</span>
           <span className="flex overflow-hidden rounded-input border border-line-2 text-ui-label">
@@ -100,7 +100,7 @@ export default function InsightGadget({
       </div>
 
       {/* Cobertura de precios */}
-      <div className="border-b border-line px-4 py-3">
+      <div className="border-b border-line px-4 py-3 transition-theme">
         <p className="mb-2.5 text-ui-label font-semibold uppercase tracking-label text-faint">Cobertura de precios</p>
         <div className="flex items-center gap-3.5">
           <Donut
@@ -120,7 +120,7 @@ export default function InsightGadget({
       </div>
 
       {/* M.O. vs Material */}
-      <div className="border-b border-line px-4 py-3">
+      <div className="border-b border-line px-4 py-3 transition-theme">
         <p className="mb-2.5 text-ui-label font-semibold uppercase tracking-label text-faint">M.O. vs Material</p>
         <div className="flex items-center gap-3.5">
           <GaugeSemi value={total > 0 ? matl / total : 0} centerLabel={`${pct(matl, total)}%`} />
@@ -133,7 +133,7 @@ export default function InsightGadget({
 
       {/* Peso por rubro */}
       {weightBySection.length > 0 && (
-        <div className="border-b border-line px-4 py-3">
+        <div className="border-b border-line px-4 py-3 transition-theme">
           <p className="mb-2.5 text-ui-label font-semibold uppercase tracking-label text-faint">Peso por rubro</p>
           <BarsRanking bars={weightBySection} />
         </div>
