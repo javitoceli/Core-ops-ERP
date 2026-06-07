@@ -16,54 +16,21 @@ import { useRouter } from 'next/navigation';
 import {
   buildAnalysisRows, summarizeAnalysis,
   MATURITY_LABEL, MATURITY_TONE, maturityLabel, maturityTone,
-  compositeState, compositeLabel, compositeTone, type CompositeState,
+  compositeLabel, compositeTone, type CompositeState,
   TONE_DOT_CLASS, TONE_TEXT_CLASS, TONE_BADGE_CLASS,
-  type PriceMaturity, type AnalysisCatalogLookup,
-  type TypologyMultiplierMap, type AnalysisItem,
+  type PriceMaturity, type AnalysisCatalogLookup, type TypologyMultiplierMap,
+  type AnalysisItem,
 } from '@/lib/priceMaturity';
 import type {
   PriceRequestStatus, PriceRequestItemStatus, PriceRequestItemSource,
 } from '@/types';
 import { createPriceReviewRequest, cancelRevisionRequest, cancelRevisionRequestItem } from './actions';
-import type { ManualItemRow, CatalogData, ComponentResolved } from './SubcategoryComputeSection';
+import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
 import { CompositeIconTooltip } from './CompositeTooltip';
 import RevisionRequestsTab from './RevisionRequestsTab';
 import { normalizeIdentity } from '@/lib/textSearch';
 import { Tab } from '@/components/ui/Tabs';
-
-// Fase 2.D.4 — madurez derivada de un compuesto a partir de sus componentes
-// resueltos. El estado del compuesto es el PEOR estado entre sus componentes,
-// con la jerarquía oficial > manual_ot > proyectado > sugerido > sin_precio.
-// Así coincide con lo que _compute_recipe_impl (mig 035) usó para el precio:
-// si el cálculo de la receta cayó a manual_ot como fallback (no había oficial
-// vigente del componente), el compuesto se muestra 'manual_ot' — no se fuerza
-// a sin_precio. price_state de componente 'manual' (mig 035) ≙ 'manual_ot'.
-const COMPONENT_STATE_TO_MATURITY: Record<ComponentResolved['price_state'], PriceMaturity> = {
-  oficial:    'oficial',
-  manual:     'manual_ot',
-  proyectado: 'proyectado',
-  sugerido:   'sugerido',
-  sin_precio: 'sin_precio',
-};
-// Rank: mayor = peor (menos confiable). Define qué componente "gana" como
-// estado del compuesto.
-const MATURITY_RANK: Record<PriceMaturity, number> = {
-  oficial: 0, manual_ot: 1, proyectado: 2, sugerido: 3, sin_precio: 4,
-};
-// §5 — peor estado entre componentes (alimenta el breakdown) + estado canónico
-// de 3 valores del compuesto (display): compositeState sobre las madureces de
-// TODOS los componentes (recursivo: components ya viene resuelto recursivamente).
-function deriveCompositeMaturity(components: ComponentResolved[]): { worst: PriceMaturity; state: CompositeState } {
-  if (components.length === 0) return { worst: 'sin_precio', state: 'sin_precio' };
-  let worst: PriceMaturity = 'oficial';
-  const maturities: PriceMaturity[] = [];
-  for (const c of components) {
-    const m = c.missing ? 'sin_precio' : COMPONENT_STATE_TO_MATURITY[c.price_state];
-    maturities.push(m);
-    if (MATURITY_RANK[m] > MATURITY_RANK[worst]) worst = m;
-  }
-  return { worst, state: compositeState(maturities) };
-}
+import { buildRevisionLookup, buildMultipliers } from '@/lib/revisionMaturity';
 
 // ── Tipos locales ───────────────────────────────────────────────────────────────
 
@@ -361,50 +328,10 @@ export default function RevisionAnalysisPanel({
 
   // ── Lookups ──────────────────────────────────────────────────────────────────
 
-  const lookup = useMemo<AnalysisCatalogLookup>(() => {
-    const categoriesById: Record<string, string> = {};
-    if (catalogData) for (const c of catalogData.categories) categoriesById[c.id] = c.name;
-    const familyNameById: Record<string, string> = {};
-    if (catalogData) for (const f of catalogData.families) familyNameById[f.id] = f.name;
-    const unitSymbolById: Record<string, string> = catalogData?.unitMap ?? {};
-    const catalogItemsById: Record<string, { category_id: string | null; family_id: string | null; unit_id: string | null }> = {};
-    if (catalogData) {
-      for (const ci of catalogData.items) {
-        catalogItemsById[ci.id] = {
-          category_id: ci.category_id ?? null,
-          family_id:   ci.family_id   ?? null,
-          unit_id:     ci.unit_id     ?? null,
-        };
-      }
-    }
-    const bestPriceSourceById: Record<string, 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido'> = {};
-    if (catalogData) {
-      for (const [id, bp] of Object.entries(catalogData.bestPrices)) {
-        bestPriceSourceById[id] = bp.source ?? 'oficial';
-      }
-    }
-    // V1.2.3 — supplier_price_id → source. Permite que derivadas pinneadas
-    // a un oficial (catalog_item_id=null, supplier_price_id=oficial) se
-    // resuelvan como 'oficial' en el bucket de madurez en lugar de 'manual_ot'.
-    const supplierPriceSourceById = catalogData?.supplierPriceSourceById ?? {};
-    // Fase 2.D.3 — madurez derivada por receta (compuestos). Live para
-    // borrador/aprobada, snapshot para enviada/aceptada (ambos vienen en
-    // recipePricesById desde page.tsx).
-    const recipeMaturityById: Record<string, PriceMaturity> = {};
-    const recipeCompositeStateById: Record<string, CompositeState> = {};
-    if (catalogData?.recipePricesById) {
-      for (const [rid, rp] of Object.entries(catalogData.recipePricesById)) {
-        const { worst, state } = deriveCompositeMaturity(rp.components_resolved ?? []);
-        recipeMaturityById[rid] = worst;
-        recipeCompositeStateById[rid] = state;
-      }
-    }
-    return {
-      categoriesById, familyNameById, unitSymbolById,
-      catalogItemsById, bestPriceSourceById, supplierPriceSourceById,
-      recipeMaturityById, recipeCompositeStateById,
-    };
-  }, [catalogData]);
+  const lookup = useMemo<AnalysisCatalogLookup>(
+    () => buildRevisionLookup(catalogData),
+    [catalogData],
+  );
 
   // Nombre de receta por recipe_id (header del tooltip de compuesto).
   const recipeNameById = useMemo<Record<string, string>>(() => {
@@ -417,16 +344,10 @@ export default function RevisionAnalysisPanel({
     return out;
   }, [catalogData]);
 
-  const multipliers = useMemo<TypologyMultiplierMap>(() => {
-    const out: TypologyMultiplierMap = {};
-    for (const lvl of levels) {
-      const lvlMult = parseFloat(String(lvl.multiplier));
-      for (const typ of lvl.budget_typologies) {
-        out[typ.id] = { typMult: parseFloat(String(typ.multiplier)), lvlMult };
-      }
-    }
-    return out;
-  }, [levels]);
+  const multipliers = useMemo<TypologyMultiplierMap>(
+    () => buildMultipliers(levels),
+    [levels],
+  );
 
   // notes lookup por budget_item_id (para pre-rellenar observación)
   const notesById = useMemo<Record<string, string | null>>(
