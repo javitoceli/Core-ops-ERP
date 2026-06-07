@@ -41,6 +41,8 @@ const config: Config = {
         "accent-soft": "var(--accent-soft)",
         "warn-soft": "var(--warn-soft)",
         "neg-soft": "var(--neg-soft)",
+        "info-violet": "var(--info-violet)",
+        "info-violet-soft": "var(--info-violet-soft)",
         "bar-track": "var(--bar-track)",
         "bar-fill": "var(--bar-fill)",
       },

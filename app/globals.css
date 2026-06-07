@@ -75,6 +75,8 @@
     --accent-soft: rgba(168, 232, 58, .13);
     --warn-soft: rgba(227, 177, 58, .13);
     --neg-soft: rgba(232, 104, 90, .13);
+    --info-violet: #a78bfa;
+    --info-violet-soft: rgba(167, 139, 250, .16);
 
     --bar-track: rgba(255, 255, 255, .07);
     --bar-fill: rgba(255, 255, 255, .22);
@@ -109,6 +111,8 @@
     --accent-soft: rgba(163, 223, 60, .14);
     --warn-soft: rgba(223, 176, 73, .14);
     --neg-soft: rgba(224, 115, 101, .14);
+    --info-violet: #b29bff;
+    --info-violet-soft: rgba(178, 155, 255, .16);
 
     --bar-track: rgba(255, 255, 255, .08);
     --bar-fill: rgba(255, 255, 255, .24);
@@ -143,6 +147,8 @@
     --accent-soft: rgba(132, 187, 36, .15);
     --warn-soft: rgba(176, 125, 30, .13);
     --neg-soft: rgba(193, 72, 60, .11);
+    --info-violet: #6d4fcb;
+    --info-violet-soft: rgba(109, 79, 203, .13);
 
     --bar-track: rgba(30, 38, 28, .09);
     --bar-fill: rgba(30, 38, 28, .32);
