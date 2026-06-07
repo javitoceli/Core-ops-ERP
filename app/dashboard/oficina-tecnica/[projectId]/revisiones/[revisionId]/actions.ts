@@ -160,7 +160,10 @@ export async function addRevisionComputeSection(
     .limit(1)
     .maybeSingle();
 
-  const { error } = await supabase
+  // Aditivo: devolvemos el id de la sección creada para que el alta optimista
+  // del omnibar pueda construir la sección temporal con su sectionId real
+  // (Tanda 4). No cambia el comportamiento ni la firma de entrada.
+  const { data: createdSection, error } = await supabase
     .from('budget_revision_compute_sections')
     .insert({
       organization_id: orgId,
@@ -170,7 +173,9 @@ export async function addRevisionComputeSection(
       display_order: last ? last.display_order + 1 : 0,
       // Default 15% Varios para material, 0 para resto.
       varios_pct: costType === 'material' ? 0.15 : 0,
-    });
+    })
+    .select('id')
+    .single();
 
   if (error) {
     if (error.code === '23505')
@@ -179,7 +184,7 @@ export async function addRevisionComputeSection(
   }
 
   revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
-  return { success: true };
+  return { success: true, sectionId: createdSection.id as string };
 }
 
 // ── updateSectionVariosPct ───────────────────────────────────────────────────

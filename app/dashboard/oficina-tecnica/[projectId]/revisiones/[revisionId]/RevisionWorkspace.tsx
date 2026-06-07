@@ -19,7 +19,7 @@ import type {
   NewItemFields,
   EditItemPatch,
 } from './SubcategoryComputeSection';
-import { createBudgetItem, updateBudgetItem, deleteBudgetItem, updateBudgetItemRecipe } from './actions';
+import { createBudgetItem, updateBudgetItem, deleteBudgetItem, updateBudgetItemRecipe, addRevisionComputeSection } from './actions';
 
 // ── Tipos ─────────────────────────────────────────────────────────────────────
 
@@ -120,6 +120,11 @@ export default function RevisionWorkspace({
   //  · resyncing por `revisionId` cuando se navega a otra revisión.
   const [itemsState, setItemsState] = useState<ManualItemRow[]>(items);
   const [sectionsState, setSectionsState] = useState<ComputeSection[]>(computeSections);
+  // Tanda 4 — categoría/sección activa (chips + scroll). La setea el omnibar al
+  // cargar un ítem para enfocar su categoría destino. `activeSectionKey` se
+  // consume en la Task 9 (CategoryChips + montaje en TypologyComputeBlock).
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const [activeSectionKey, setActiveSectionKey] = useState<string | null>(null);
   useEffect(() => { setItemsState(items); }, [items, revisionId]);
   useEffect(() => { setSectionsState(computeSections); }, [computeSections, revisionId]);
 
@@ -567,6 +572,62 @@ export default function RevisionWorkspace({
   const displayTypology = displayTypologies.find((t) => t.id === displayTypologyId) ?? null;
 
   const revLocked = REVISION_LOCKED_STATUSES.includes(revision.status);
+
+  // Tanda 4 — alta rápida desde el omnibar. Resuelve la sección de la categoría
+  // del ítem; si no existe, la crea (operación estructural → única espera
+  // permitida) y luego alta optimista del ítem. Si la sección ya existe, todo el
+  // flujo es 100% optimista (reusa onItemCreate con su ciclo __draftStatus).
+  // Se monta en la Task 9 (omnibar dentro de TypologyComputeBlock).
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const onOmnibarAdd = useCallback(
+    async (catalogItemId: string, fields: NewItemFields) => {
+      if (!displayTypology) return { error: 'No hay tipología seleccionada' };
+      const item = effectiveCatalogData?.items.find((i) => i.id === catalogItemId);
+      const categoryId = item?.category_id ?? null;
+      // Sección existente para esa categoría (subcategory_key === catalog_category_id).
+      let section = sectionsState.find((s) => s.catalogCategoryId === categoryId);
+      if (!section && categoryId) {
+        // Crear sección material por default (las de M.O. se crean por "+ Categoría").
+        const fd = new FormData();
+        fd.set('catalog_category_id', categoryId);
+        fd.set('cost_type', 'material');
+        const res = await addRevisionComputeSection(projectId, revisionId, fd);
+        if ('error' in res && res.error) return { error: res.error };
+        // revalidatePath del server refresca props → sectionsState se resincroniza;
+        // para no esperar el round-trip completo, empujamos una sección optimista.
+        const tempSection: ComputeSection = {
+          key: categoryId,
+          label: catalogData?.categories.find((c) => c.id === categoryId)?.name ?? categoryId,
+          costType: 'material',
+          catalogCategoryId: categoryId,
+          // Si el server devolvió el id, lo usamos; si no, null y el resync de
+          // props reconcilia (el ítem optimista cae en key=categoryId, que coincide
+          // con el subcategory_key que asigna el server).
+          sectionId: 'sectionId' in res ? (res.sectionId as string) : null,
+          variosPct: 0.15,
+        };
+        setSectionsState((prev) =>
+          prev.some((s) => s.key === categoryId) ? prev : [...prev, tempSection],
+        );
+        section = tempSection;
+      }
+      if (!section) return { error: 'No se pudo resolver la categoría del ítem' };
+      // Alta optimista del ítem (NO bloquea la UI: el padre pinta la draft row
+      // con __draftStatus='saving' y reconcilia cuando vuelve la respuesta).
+      onItemCreate(displayTypology.id, section.key, fields);
+      setActiveSectionKey(section.key);
+      return { ok: true };
+    },
+    [
+      effectiveCatalogData,
+      sectionsState,
+      catalogData,
+      projectId,
+      revisionId,
+      onItemCreate,
+      displayTypology,
+    ],
+  );
 
   // ── Totales calculados (memoizados) ───────────────────────────────────────
   // Antes: cada render recomputaba TODO. Cada sumVariosApplied/Base era
