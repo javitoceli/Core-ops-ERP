@@ -10,6 +10,7 @@ import { supabase as supabaseBrowser } from '@/lib/supabase/client';
 import type { RevisionStatus } from '@/types';
 import { REVISION_LOCKED_STATUSES, REV_STATUS_LABEL, type ComputeSection } from '@/lib/constants';
 import StructureColumn from './StructureColumn';
+import InsightGadget from './InsightGadget';
 import TypologyComputeBlock from './TypologyComputeBlock';
 import RevisionFlowControls from './RevisionFlowControls';
 import RevisionAnalysisPanel, { type OtRequestRow, type OtRequestItemRow } from './RevisionAnalysisPanel';
@@ -107,7 +108,7 @@ export default function RevisionWorkspace({
   // El gadget de tipología ya no se togglea desde la topbar (Tanda 2): se muestra
   // siempre que haya una tipología seleccionada. Se conserva el flag para la
   // condición de render y para reintroducir un toggle en una tanda posterior.
-  const [gadgetOpen] = useState(true);
+  const [gadgetOpen, setGadgetOpen] = useState(true);
   const [showSummary, setShowSummary] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
@@ -848,10 +849,9 @@ export default function RevisionWorkspace({
 
   const {
     revisionTotal, totalMatl, totalLabor,
-    levelTotal, typologyBase, typologyTimesN, typBaseMatl, typBaseLabor,
-    revMissingCount, typMissingCount,
+    revMissingCount,
     levelSummary, sectionSummary,
-    typItemCount, typCatsWithCompute, typSectionBase, typologySummary,
+    typologySummary,
   } = totals;
 
   function handleSelectLevel(level: LevelRow) {
@@ -914,6 +914,11 @@ export default function RevisionWorkspace({
             <FileText size={16} strokeWidth={2} aria-hidden /> Resumen
           </button>
           <ThemeToggle />
+          <button type="button" onClick={() => setGadgetOpen((p) => !p)}
+            className="inline-flex items-center rounded-input px-2 py-1 text-ui-base text-muted transition-theme hover:bg-raise hover:text-fg"
+            title={gadgetOpen ? 'Ocultar panel' : 'Mostrar panel'} aria-pressed={gadgetOpen}>
+            {gadgetOpen ? '⊙' : '○'}
+          </button>
           <button
             type="button"
             onClick={() => setFocusMode((p) => !p)}
@@ -1016,134 +1021,19 @@ export default function RevisionWorkspace({
           )}
         </main>
 
-        {/* ── Gadget lateral: tipología activa ─────────────────────────── */}
-        {gadgetOpen && displayTypology && (
-          <aside className="w-60 shrink-0 flex flex-col bg-surface border-l border-line overflow-y-auto">
-            {/* Cabecera: identidad de la tipología */}
-            <div className="px-3 py-2.5 border-b border-line shrink-0">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-0.5">
-                Tipología activa
-              </p>
-              <p className="text-xs font-medium text-fg truncate">{displayTypology.name}</p>
-              <p className="text-[10px] text-muted mt-0.5">
-                {displayLevel?.name}
-                <span className="mx-1 text-faint">·</span>
-                <span className="font-mono">{fmtMult(displayLevel?.multiplier ?? 1)}</span>
-              </p>
-            </div>
-
-            <div className="px-3 py-3 space-y-4 text-xs flex-1">
-
-              {/* Composición Mat / MdO */}
-              <div>
-                <p className="text-[10px] font-medium text-muted mb-1.5">Composición</p>
-                {typologyBase > 0 ? (
-                  <>
-                    {/* Barra apilada */}
-                    <div className="h-2 rounded overflow-hidden flex bg-bar-track mb-1.5">
-                      <div
-                        className="h-full bg-blue-400"
-                        style={{ width: `${Math.round((typBaseMatl / typologyBase) * 100)}%` }}
-                      />
-                      <div
-                        className="h-full bg-emerald-400"
-                        style={{ width: `${Math.round((typBaseLabor / typologyBase) * 100)}%` }}
-                      />
-                    </div>
-                    <div className="flex justify-between text-[10px]">
-                      <span className="text-blue-600">■ Mat {pctStr(typBaseMatl, typologyBase)}</span>
-                      <span className="text-emerald-600">■ MdO {pctStr(typBaseLabor, typologyBase)}</span>
-                    </div>
-                    <div className="flex justify-between text-[10px] text-faint mt-0.5">
-                      <span>{fmtCurrency(typBaseMatl)}</span>
-                      <span>{fmtCurrency(typBaseLabor)}</span>
-                    </div>
-                  </>
-                ) : (
-                  <p className="text-[10px] text-faint">Sin ítems con precio</p>
-                )}
-              </div>
-
-              {/* Cadena de multiplicación */}
-              <div className="border-t border-line pt-3 space-y-1.5">
-                <p className="text-[10px] font-medium text-muted mb-1.5">Aplicación</p>
-                <div className="flex justify-between items-baseline">
-                  <span className="text-faint">Base tip.</span>
-                  <span className="font-medium text-fg tabular-nums">{fmtCurrency(typologyBase)}</span>
-                </div>
-                <div className="flex justify-between items-baseline">
-                  <span className="text-faint">× tip. {fmtMult(displayTypology.multiplier)}</span>
-                  <span className="font-medium text-fg tabular-nums">{fmtCurrency(typologyTimesN)}</span>
-                </div>
-                <div className="flex justify-between items-baseline">
-                  <span className="text-faint">× nivel {fmtMult(displayLevel?.multiplier ?? 1)}</span>
-                  <span className="font-semibold text-fg tabular-nums">{fmtCurrency(levelTotal)}</span>
-                </div>
-                <div className="flex justify-between items-baseline border-t border-line pt-1.5 mt-1">
-                  <span className="text-muted font-medium">Total rev.</span>
-                  <span className="text-sm font-bold text-fg tabular-nums">{fmtCurrency(revisionTotal)}</span>
-                </div>
-              </div>
-
-              {/* Secciones cargadas — barras proporcionales */}
-              {typSectionBase.length > 0 && (
-                <div className="border-t border-line pt-3">
-                  <p className="text-[10px] font-medium text-muted mb-2">Secciones cargadas</p>
-                  <div className="space-y-2">
-                    {[...typSectionBase]
-                      .sort((a, b) => {
-                        const aLab = a.sec.costType === 'labor';
-                        const bLab = b.sec.costType === 'labor';
-                        if (aLab !== bLab) return aLab ? 1 : -1;
-                        return b.base - a.base;
-                      })
-                      .map(({ sec, base }, idx, arr) => {
-                        const showSep = sec.costType === 'labor' && idx > 0 && arr[idx - 1].sec.costType !== 'labor';
-                        return (
-                          <div key={sec.key}>
-                            {showSep && <div className="border-t border-line my-1" />}
-                            <div className="flex justify-between text-[10px] mb-0.5">
-                              <span className="text-muted truncate max-w-[130px]">{sec.label}</span>
-                              <span className="text-faint shrink-0 tabular-nums ml-1">
-                                {pctStr(base, typologyBase)}
-                              </span>
-                            </div>
-                            <div className="h-1 rounded bg-bar-track overflow-hidden">
-                              <div
-                                className={`h-full rounded ${
-                                  sec.costType === 'material' ? 'bg-blue-300' : 'bg-emerald-300'
-                                }`}
-                                style={{ width: typologyBase > 0 ? `${Math.round((base / typologyBase) * 100)}%` : '0%' }}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-                  </div>
-                </div>
-              )}
-
-              {/* Contadores + alertas */}
-              <div className="border-t border-line pt-3">
-                <div className="flex gap-5">
-                  <div>
-                    <p className="text-[10px] text-faint">Ítems</p>
-                    <p className="font-semibold text-fg">{typItemCount}</p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] text-faint">Categ. activas</p>
-                    <p className="font-semibold text-fg">{typCatsWithCompute}</p>
-                  </div>
-                </div>
-                {typMissingCount > 0 && (
-                  <p className="text-[10px] font-medium text-warn mt-2">
-                    ⚠ {typMissingCount} ítem{typMissingCount !== 1 ? 's' : ''} sin precio
-                  </p>
-                )}
-              </div>
-
-            </div>
-          </aside>
+        {/* ── Gadget lateral: insight de revisión ──────────────────────── */}
+        {gadgetOpen && (
+          <InsightGadget
+            revisionTotal={revisionTotal}
+            totalMatl={totalMatl}
+            totalLabor={totalLabor}
+            items={itemsState}
+            levels={levels}
+            catalogData={effectiveCatalogData}
+            sections={sectionsState}
+            displayTypologyId={displayTypologyId}
+            revMissingCount={revMissingCount}
+          />
         )}
 
       </div>
@@ -1207,7 +1097,7 @@ export default function RevisionWorkspace({
                     <p className="text-[10px] text-muted mb-1.5">{pctStr(totalMatl, revisionTotal)}</p>
                     <div className="h-1 rounded bg-bar-track overflow-hidden">
                       <div
-                        className="h-full rounded bg-blue-400 transition-all"
+                        className="h-full rounded bg-accent transition-theme"
                         style={{ width: revisionTotal > 0 ? `${Math.round((totalMatl / revisionTotal) * 100)}%` : '0%' }}
                       />
                     </div>
@@ -1218,7 +1108,7 @@ export default function RevisionWorkspace({
                     <p className="text-[10px] text-muted mb-1.5">{pctStr(totalLabor, revisionTotal)}</p>
                     <div className="h-1 rounded bg-bar-track overflow-hidden">
                       <div
-                        className="h-full rounded bg-emerald-400 transition-all"
+                        className="h-full rounded bg-muted transition-theme"
                         style={{ width: revisionTotal > 0 ? `${Math.round((totalLabor / revisionTotal) * 100)}%` : '0%' }}
                       />
                     </div>
