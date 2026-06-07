@@ -21,7 +21,7 @@ export default function EditLevelInline({
   onSelect,
   projectId,
   revisionId,
-  locked,
+  locked: _locked, // reservado para uso futuro del modo vista
   startEditing = false,
   onDone,
 }: {
@@ -103,12 +103,13 @@ export default function EditLevelInline({
     );
   }
 
+  // modo vista — no se usa desde StructureColumn (siempre startEditing), pero se mantiene por robustez
   return (
     <div className="relative">
       <button
         type="button"
         onClick={onSelect}
-        className={`w-full text-left px-4 py-2.5 pr-14 transition-theme ${
+        className={`w-full text-left px-4 py-2.5 transition-theme ${
           isActive ? 'bg-raise text-fg' : 'text-fg hover:bg-row-hover'
         }`}
       >
@@ -122,17 +123,6 @@ export default function EditLevelInline({
           {fmtMult(level.multiplier)} · {level.budget_typologies.length} tip.
         </p>
       </button>
-      {!locked && (
-        <button
-          type="button"
-          onClick={() => setEditing(true)}
-          className={`absolute right-2 top-2 text-[10px] px-1.5 py-0.5 rounded hover:bg-black/10 transition-theme ${
-            isActive ? 'text-faint hover:text-fg' : 'text-faint hover:text-muted'
-          }`}
-        >
-          editar
-        </button>
-      )}
     </div>
   );
 }
