@@ -9,11 +9,8 @@ import { ThemeToggle } from '@/components/theme/ThemeToggle';
 import { supabase as supabaseBrowser } from '@/lib/supabase/client';
 import type { RevisionStatus } from '@/types';
 import { REVISION_LOCKED_STATUSES, REV_STATUS_LABEL, type ComputeSection } from '@/lib/constants';
-import NewLevelForm from './NewLevelForm';
-import NewTypologyForm from './NewTypologyForm';
+import StructureColumn from './StructureColumn';
 import TypologyComputeBlock from './TypologyComputeBlock';
-import EditLevelInline from './EditLevelInline';
-import EditTypologyInline from './EditTypologyInline';
 import RevisionFlowControls from './RevisionFlowControls';
 import RevisionAnalysisPanel, { type OtRequestRow, type OtRequestItemRow } from './RevisionAnalysisPanel';
 import type {
@@ -107,7 +104,6 @@ export default function RevisionWorkspace({
   // null = sin selección explícita; la derivación usa el primer elemento disponible
   const [selectedLevelId, setSelectedLevelId] = useState<string | null>(null);
   const [selectedTypologyId, setSelectedTypologyId] = useState<string | null>(null);
-  const [navCollapsed, setNavCollapsed] = useState(false);
   // El gadget de tipología ya no se togglea desde la topbar (Tanda 2): se muestra
   // siempre que haya una tipología seleccionada. Se conserva el flag para la
   // condición de render y para reintroducir un toggle en una tanda posterior.
@@ -878,101 +874,18 @@ export default function RevisionWorkspace({
       <div className="flex flex-1 min-h-0 overflow-hidden">
         {!focusMode && <IconRail activeKey="computo" />}
 
-        {/* ── Panel izquierdo: Niveles ──────────────────────────────────── */}
-        {!navCollapsed && !focusMode && (
-          <aside className="w-56 shrink-0 flex flex-col bg-surface border-r border-line overflow-hidden">
-            <div className="px-4 py-3 border-b border-line shrink-0">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-faint">
-                Niveles
-              </p>
-            </div>
-
-            <ul className="flex-1 overflow-y-auto py-1">
-              {levels.length === 0 ? (
-                <li className="px-4 py-4 text-xs text-faint">Sin niveles.</li>
-              ) : (
-                levels.map((level) => (
-                  <li key={level.id}>
-                    <EditLevelInline
-                      level={level}
-                      isActive={displayLevelId === level.id}
-                      onSelect={() => handleSelectLevel(level)}
-                      projectId={projectId}
-                      revisionId={revisionId}
-                      locked={revLocked}
-                    />
-                  </li>
-                ))
-              )}
-            </ul>
-
-            <div className="border-t border-line px-3 py-3 shrink-0">
-              <NewLevelForm projectId={projectId} revisionId={revisionId} />
-            </div>
-          </aside>
-        )}
-
-        {/* ── Panel central: Tipologías ─────────────────────────────────── */}
-        {!navCollapsed && !focusMode && (
-          <aside className="w-52 shrink-0 flex flex-col bg-surface border-r border-line overflow-hidden">
-            <div className="px-4 py-3 border-b border-line shrink-0">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-faint">
-                Tipologías
-              </p>
-              {displayLevel ? (
-                <p className="text-xs text-muted mt-0.5 truncate">{displayLevel.name}</p>
-              ) : (
-                <p className="text-xs text-faint mt-0.5">—</p>
-              )}
-            </div>
-
-            <ul className="flex-1 overflow-y-auto py-1">
-              {!displayLevel ? (
-                <li className="px-4 py-4 text-xs text-faint">Seleccioná un nivel.</li>
-              ) : displayTypologies.length === 0 ? (
-                <li className="px-4 py-4 text-xs text-faint">Sin tipologías.</li>
-              ) : (
-                displayTypologies.map((typ) => (
-                  <li key={typ.id}>
-                    <EditTypologyInline
-                      typology={typ}
-                      isActive={displayTypologyId === typ.id}
-                      onSelect={() => handleSelectTypology(typ)}
-                      projectId={projectId}
-                      revisionId={revisionId}
-                      locked={revLocked}
-                    />
-                  </li>
-                ))
-              )}
-            </ul>
-
-            {displayLevel && (
-              <div className="border-t border-line px-3 py-3 shrink-0">
-                <NewTypologyForm
-                  projectId={projectId}
-                  revisionId={revisionId}
-                  levelId={displayLevel.id}
-                />
-              </div>
-            )}
-          </aside>
-        )}
-
-        {/* ── Strip de colapso de nav (borde entre nav y cómputo) ─────── */}
+        {/* ── Columna Estructura (niveles + tipologías anidadas) ────────── */}
         {!focusMode && (
-          <button
-            type="button"
-            onClick={() => setNavCollapsed((p) => !p)}
-            className="w-4 shrink-0 flex items-center justify-center bg-surface border-r border-line hover:bg-row-hover transition-theme group cursor-col-resize"
-            title={navCollapsed ? 'Expandir paneles de navegación' : 'Contraer paneles de navegación'}
-            aria-label={navCollapsed ? 'Expandir paneles de navegación' : 'Contraer paneles de navegación'}
-            aria-expanded={!navCollapsed}
-          >
-            <span className="text-[10px] text-faint group-hover:text-muted select-none">
-              {navCollapsed ? '›' : '‹'}
-            </span>
-          </button>
+          <StructureColumn
+            levels={levels}
+            displayLevelId={displayLevelId}
+            displayTypologyId={displayTypologyId}
+            onSelectLevel={handleSelectLevel}
+            onSelectTypology={handleSelectTypology}
+            projectId={projectId}
+            revisionId={revisionId}
+            locked={revLocked}
+          />
         )}
 
         {/* ── Panel principal: Cómputo ──────────────────────────────────── */}

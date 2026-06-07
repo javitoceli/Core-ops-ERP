@@ -22,6 +22,8 @@ export default function EditLevelInline({
   projectId,
   revisionId,
   locked,
+  startEditing = false,
+  onDone,
 }: {
   level: LevelData;
   isActive: boolean;
@@ -29,8 +31,10 @@ export default function EditLevelInline({
   projectId: string;
   revisionId: string;
   locked: boolean;
+  startEditing?: boolean;
+  onDone?: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(startEditing);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
@@ -41,7 +45,7 @@ export default function EditLevelInline({
     startTransition(async () => {
       const result = await updateLevel(projectId, revisionId, level.id, new FormData(form));
       if (result.error) setError(result.error);
-      else setEditing(false);
+      else { setEditing(false); onDone?.(); }
     });
   }
 
@@ -88,7 +92,7 @@ export default function EditLevelInline({
             </button>
             <button
               type="button"
-              onClick={() => { setEditing(false); setError(null); }}
+              onClick={() => { setEditing(false); setError(null); onDone?.(); }}
               className="text-[10px] text-muted hover:text-fg transition-theme"
             >
               Cancelar

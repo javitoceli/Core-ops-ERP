@@ -1,0 +1,171 @@
+'use client';
+
+import { useState } from 'react';
+import { ChevronRight, ChevronDown, Plus } from 'lucide-react';
+import EditLevelInline from './EditLevelInline';
+import EditTypologyInline from './EditTypologyInline';
+import NewLevelForm from './NewLevelForm';
+import NewTypologyModal from './NewTypologyModal';
+
+type TypologyRow = { id: string; name: string; description: string | null; multiplier: number; display_order: number };
+type LevelRow = { id: string; name: string; description: string | null; multiplier: number; display_order: number; budget_typologies: TypologyRow[] };
+
+function fmtMult(m: number | string) { return `×${parseFloat(String(m))}`; }
+
+export default function StructureColumn({
+  levels,
+  displayLevelId,
+  displayTypologyId,
+  onSelectLevel,
+  onSelectTypology,
+  projectId,
+  revisionId,
+  locked,
+}: {
+  levels: LevelRow[];
+  displayLevelId: string | null;
+  displayTypologyId: string | null;
+  onSelectLevel: (level: LevelRow) => void;
+  onSelectTypology: (typ: TypologyRow) => void;
+  projectId: string;
+  revisionId: string;
+  locked: boolean;
+}) {
+  const [editingLevelId, setEditingLevelId] = useState<string | null>(null);
+  const [editingTypId, setEditingTypId] = useState<string | null>(null);
+  const [newTypOpen, setNewTypOpen] = useState(false);
+
+  return (
+    <aside className="flex w-56 shrink-0 flex-col overflow-hidden border-r border-line bg-surface">
+      <div className="flex items-center justify-between border-b border-line px-4 py-3">
+        <p className="text-ui-label font-semibold uppercase tracking-label text-faint">Estructura</p>
+      </div>
+
+      <ul className="flex-1 overflow-y-auto py-1.5">
+        {levels.length === 0 ? (
+          <li className="px-4 py-4 text-ui-base text-faint">Sin niveles.</li>
+        ) : (
+          levels.map((level) => {
+            const isActiveLevel = displayLevelId === level.id;
+            if (editingLevelId === level.id) {
+              return (
+                <li key={level.id}>
+                  <EditLevelInline
+                    level={level}
+                    isActive={isActiveLevel}
+                    onSelect={() => onSelectLevel(level)}
+                    projectId={projectId}
+                    revisionId={revisionId}
+                    locked={locked}
+                    startEditing
+                    onDone={() => setEditingLevelId(null)}
+                  />
+                </li>
+              );
+            }
+            return (
+              <li key={level.id}>
+                {/* Fila de NIVEL (vista nueva) */}
+                <div className="group relative flex items-center gap-2 px-3 py-2">
+                  <button
+                    type="button"
+                    onClick={() => onSelectLevel(level)}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  >
+                    {isActiveLevel
+                      ? <ChevronDown size={13} strokeWidth={2} className="shrink-0 text-accent-ink" aria-hidden />
+                      : <ChevronRight size={13} strokeWidth={2} className="shrink-0 text-faint" aria-hidden />}
+                    <span className={`truncate text-ui-base font-semibold ${isActiveLevel ? 'text-accent-ink' : 'text-fg'}`} title={level.name}>
+                      {level.name}
+                    </span>
+                    <span className="ml-auto shrink-0 font-mono text-ui-label text-faint">{fmtMult(level.multiplier)}</span>
+                  </button>
+                  {!locked && (
+                    <button type="button" onClick={() => setEditingLevelId(level.id)}
+                      className="text-ui-label text-faint opacity-0 transition-theme hover:text-fg group-hover:opacity-100">
+                      editar
+                    </button>
+                  )}
+                </div>
+
+                {/* Tipologías del nivel activo (indentadas + guía gris) */}
+                {isActiveLevel && (
+                  <div className="ml-[22px] border-l border-line-2/60 py-0.5">
+                    {level.budget_typologies.length === 0 ? (
+                      <p className="px-3 py-1.5 text-ui-sm text-faint">Sin tipologías.</p>
+                    ) : (
+                      level.budget_typologies.map((typ) => {
+                        const on = displayTypologyId === typ.id;
+                        if (editingTypId === typ.id) {
+                          return (
+                            <EditTypologyInline
+                              key={typ.id}
+                              typology={typ}
+                              isActive={on}
+                              onSelect={() => onSelectTypology(typ)}
+                              projectId={projectId}
+                              revisionId={revisionId}
+                              locked={locked}
+                              startEditing
+                              onDone={() => setEditingTypId(null)}
+                            />
+                          );
+                        }
+                        return (
+                          <div key={typ.id} className="group relative">
+                            <button
+                              type="button"
+                              onClick={() => onSelectTypology(typ)}
+                              className={`relative flex w-full items-center gap-2 rounded-r-input py-1.5 pl-4 pr-3 text-left text-ui-sm transition-theme ${
+                                on ? 'bg-raise font-semibold text-accent-ink' : 'text-muted hover:bg-row-hover hover:text-fg'
+                              }`}
+                            >
+                              {on && (
+                                <span aria-hidden className="absolute -left-px top-1.5 bottom-1.5 w-[2.5px] rounded bg-accent animate-navglow" />
+                              )}
+                              <span className="truncate" title={typ.name}>{typ.name}</span>
+                              <span className={`ml-auto shrink-0 font-mono text-ui-label ${on ? 'text-muted' : 'text-faint'}`}>{fmtMult(typ.multiplier)}</span>
+                            </button>
+                            {!locked && (
+                              <button type="button" onClick={() => setEditingTypId(typ.id)}
+                                className="absolute right-2 top-1.5 text-ui-label text-faint opacity-0 transition-theme hover:text-fg group-hover:opacity-100">
+                                editar
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                    {!locked && (
+                      <button type="button" onClick={() => setNewTypOpen(true)}
+                        className="flex items-center gap-1 py-1.5 pl-4 pr-3 text-ui-sm text-faint transition-theme hover:text-fg">
+                        <Plus size={13} strokeWidth={2} aria-hidden /> Nueva tipología
+                      </button>
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })
+        )}
+      </ul>
+
+      {!locked && (
+        <div className="border-t border-line px-3 py-3">
+          <NewLevelForm projectId={projectId} revisionId={revisionId} />
+        </div>
+      )}
+
+      {displayLevelId && (
+        <NewTypologyModal
+          open={newTypOpen}
+          onClose={() => setNewTypOpen(false)}
+          projectId={projectId}
+          revisionId={revisionId}
+          levelId={displayLevelId}
+          levels={levels}
+        />
+      )}
+    </aside>
+  );
+}
