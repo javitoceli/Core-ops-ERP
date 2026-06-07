@@ -41,9 +41,9 @@ export function ExecutionStage(props: {
 
   if (!unlocked) {
     return (
-      <div className="rounded-lg border border-amber-200 bg-amber-50/40 px-5 py-8 text-center">
-        <p className="text-[12px] font-semibold text-amber-800">🔒 Ejecución bloqueada</p>
-        <p className="mt-1 text-[11px] text-amber-700">
+      <div className="rounded-lg border border-warn bg-warn-soft px-5 py-8 text-center">
+        <p className="text-[12px] font-semibold text-warn">🔒 Ejecución bloqueada</p>
+        <p className="mt-1 text-[11px] text-warn">
           La ejecución se habilita después de aprobar estrategia.
         </p>
       </div>
@@ -52,7 +52,7 @@ export function ExecutionStage(props: {
 
   if (approved.length === 0) {
     return (
-      <p className="rounded-md border border-dashed border-gray-200 bg-white py-10 text-center text-[11px] text-gray-400 italic">
+      <p className="rounded-md border border-dashed border-line bg-surface-2 py-10 text-center text-[11px] text-faint italic">
         No hay ítems aprobados todavía. Aprobá la estrategia para generar el snapshot.
       </p>
     );
@@ -119,17 +119,17 @@ export function ExecutionStage(props: {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         {/* ── Col izq: Pendiente de compra ─────────────────────────────────── */}
-        <div className="rounded-lg border border-gray-200 bg-white">
-          <div className="px-4 py-2.5 border-b border-gray-100 flex items-baseline justify-between">
-            <h3 className="text-[12px] font-semibold text-gray-800">Pendiente de compra</h3>
-            <span className="text-[10px] text-gray-400 tabular-nums">
+        <div className="rounded-lg border border-line bg-surface-2">
+          <div className="px-4 py-2.5 border-b border-line flex items-baseline justify-between">
+            <h3 className="text-[12px] font-semibold text-fg">Pendiente de compra</h3>
+            <span className="text-[10px] text-faint tabular-nums">
               {pendingRows.filter((r) => !r.completed).length} de {pendingRows.length}
             </span>
           </div>
-          <div className="divide-y divide-gray-100 max-h-[700px] overflow-y-auto">
+          <div className="divide-y divide-line max-h-[700px] overflow-y-auto">
             {Array.from(groupedPending.entries()).map(([cat, rows]) => (
               <div key={cat}>
-                <div className="px-4 py-1.5 bg-gray-50 text-[10px] font-medium text-gray-600 uppercase tracking-wider">{cat}</div>
+                <div className="px-4 py-1.5 bg-inset text-[10px] font-medium text-muted uppercase tracking-wider">{cat}</div>
                 {rows.map((r) => (
                   <PendingItemRow key={r.id} row={r} />
                 ))}
@@ -141,13 +141,13 @@ export function ExecutionStage(props: {
         {/* ── Col der: Bloques de compra ──────────────────────────────────── */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-[12px] font-semibold text-gray-800">Bloques de compra</h3>
+            <h3 className="text-[12px] font-semibold text-fg">Bloques de compra</h3>
             {!noBatches && (
               <NewBatchButton caseId={purchaseCase.id} suppliers={suppliers} isPending={isPending} onAction={onAction} />
             )}
           </div>
           {batches.length === 0 ? (
-            <p className="rounded-md border border-dashed border-gray-200 bg-white py-8 text-center text-[11px] text-gray-400 italic">
+            <p className="rounded-md border border-dashed border-line bg-surface-2 py-8 text-center text-[11px] text-faint italic">
               Sin bloques. Generá los iniciales por proveedor.
             </p>
           ) : (
@@ -173,14 +173,14 @@ function PendingItemRow({ row }: { row: ApprovedItemRow & { pendingQty: number; 
   return (
     <div className={[
       'px-4 py-2 text-[11px]',
-      row.completed ? 'bg-gray-50/60 text-gray-400' : 'bg-white',
+      row.completed ? 'bg-inset text-faint' : 'bg-surface-2',
     ].join(' ')}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <div className={['truncate', row.completed ? 'line-through' : 'text-gray-900 font-medium'].join(' ')}>
+          <div className={['truncate', row.completed ? 'line-through' : 'text-fg font-medium'].join(' ')}>
             {row.designation_snapshot}
           </div>
-          <div className="text-[10px] text-gray-400 mt-0.5">
+          <div className="text-[10px] text-faint mt-0.5">
             {row.supplier_name_snapshot ?? '—'}{row.brand_snapshot ? ` · ${row.brand_snapshot}` : ''}
           </div>
         </div>
@@ -188,12 +188,12 @@ function PendingItemRow({ row }: { row: ApprovedItemRow & { pendingQty: number; 
           <div className="tabular-nums text-[11px]">{fmt(totalAprob)}</div>
           <div className="text-[9px] mt-0.5 tabular-nums">
             {row.completed ? (
-              <span className="text-emerald-600">✓ Completo</span>
+              <span className="text-accent-ink">✓ Completo</span>
             ) : (
               <>
-                <span className="text-gray-500">{fmtQty(row.pendingQty)}</span>
-                <span className="text-gray-300"> / </span>
-                <span className="text-gray-400">{fmtQty(row.quantity_approved)} {row.unit_symbol_snapshot ?? ''}</span>
+                <span className="text-muted">{fmtQty(row.pendingQty)}</span>
+                <span className="text-faint"> / </span>
+                <span className="text-faint">{fmtQty(row.quantity_approved)} {row.unit_symbol_snapshot ?? ''}</span>
               </>
             )}
           </div>
@@ -244,7 +244,7 @@ function NewBatchButton({ caseId, suppliers, isPending, onAction }: {
           const s = suppliers.find((s) => s.id === id);
           if (s) setSupName(s.name);
         }}
-        className="rounded border border-gray-200 px-1.5 py-1 text-[10px]"
+        className="rounded border border-line px-1.5 py-1 text-[10px]"
       >
         <option value="">— proveedor —</option>
         {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -253,7 +253,7 @@ function NewBatchButton({ caseId, suppliers, isPending, onAction }: {
         value={supName}
         onChange={(e) => setSupName(e.target.value)}
         placeholder="o nombre"
-        className="rounded border border-gray-200 px-1.5 py-1 text-[10px] w-32"
+        className="rounded border border-line px-1.5 py-1 text-[10px] w-32"
       />
       <button
         type="button"
@@ -283,7 +283,7 @@ function NewBatchButton({ caseId, suppliers, isPending, onAction }: {
       <button
         type="button"
         onClick={() => { setShow(false); setSupId(''); setSupName(''); }}
-        className="text-[10px] text-gray-500"
+        className="text-[10px] text-muted"
       >×</button>
     </div>
   );
@@ -346,39 +346,39 @@ function BatchCard(props: {
     setEditMeta(false);
   }
 
-  const diffColor = batch.difference_level === 'major' ? 'text-red-600'
-                  : batch.difference_level === 'medium' ? 'text-amber-700'
-                  : 'text-gray-500';
+  const diffColor = batch.difference_level === 'major' ? 'text-neg'
+                  : batch.difference_level === 'medium' ? 'text-warn'
+                  : 'text-muted';
 
   return (
-    <div className="rounded-lg border border-gray-200 bg-white">
+    <div className="rounded-lg border border-line bg-surface-2">
       {/* Header */}
-      <div className="px-4 py-2.5 border-b border-gray-100">
+      <div className="px-4 py-2.5 border-b border-line">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <button onClick={() => setOpen((v) => !v)} className="text-left w-full">
               <div className="flex items-center gap-2">
-                <span className="text-[12px] font-semibold text-gray-900 truncate">{batch.title}</span>
+                <span className="text-[12px] font-semibold text-fg truncate">{batch.title}</span>
                 <span className={[
                   'rounded px-1.5 py-0.5 border text-[9px]',
-                  batch.status === 'draft'                ? 'bg-gray-100 text-gray-600 border-gray-200' :
+                  batch.status === 'draft'                ? 'bg-raise text-muted border-line' :
                   batch.status === 'ordered'              ? 'bg-blue-50 text-blue-700 border-blue-200' :
-                  batch.status === 'partially_purchased'  ? 'bg-amber-50 text-amber-700 border-amber-200' :
-                  batch.status === 'purchased'            ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
-                                                            'bg-red-50 text-red-700 border-red-200',
+                  batch.status === 'partially_purchased'  ? 'bg-warn-soft text-warn border-warn' :
+                  batch.status === 'purchased'            ? 'bg-accent-soft text-accent-ink border-accent' :
+                                                            'bg-neg-soft text-neg border-neg',
                 ].join(' ')}>{BATCH_STATUS_LABEL[batch.status]}</span>
                 {supplierChanged && (
-                  <span className="rounded bg-amber-100 text-amber-800 border border-amber-200 px-1.5 py-0.5 text-[9px]">
+                  <span className="rounded bg-warn-soft text-warn border border-warn px-1.5 py-0.5 text-[9px]">
                     Proveedor distinto al aprobado
                   </span>
                 )}
                 {batch.gerencia_alert_required && (
-                  <span className="rounded bg-red-100 text-red-800 border border-red-300 px-1.5 py-0.5 text-[9px] font-semibold">
+                  <span className="rounded bg-neg-soft text-neg border border-neg px-1.5 py-0.5 text-[9px] font-semibold">
                     ⚠ Diferencia grande — avisar a Gerencia
                   </span>
                 )}
               </div>
-              <div className="mt-1 text-[10px] text-gray-500 flex items-center gap-3 flex-wrap">
+              <div className="mt-1 text-[10px] text-muted flex items-center gap-3 flex-wrap">
                 <span>{items.length} ítem{items.length === 1 ? '' : 's'}</span>
                 <span className="tabular-nums">aprobado {fmt(batch.planned_total_ars)}</span>
                 <span className="tabular-nums">real {fmt(batch.actual_total_ars)}</span>
@@ -394,14 +394,14 @@ function BatchCard(props: {
             </button>
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            <button onClick={() => setEditMeta((v) => !v)} className="text-[10px] text-gray-500 hover:text-gray-900">{editMeta ? 'Cancelar' : 'Editar'}</button>
+            <button onClick={() => setEditMeta((v) => !v)} className="text-[10px] text-muted hover:text-fg">{editMeta ? 'Cancelar' : 'Editar'}</button>
             <button
               onClick={() => {
                 if (confirm(`Eliminar bloque "${batch.title}"? Los ítems aprobados quedan en pendientes.`)) {
                   onAction(() => deleteExecutionBatch(batch.id), () => mut.removeBatch(batch.id));
                 }
               }}
-              className="text-[10px] text-red-500 hover:text-red-700"
+              className="text-[10px] text-neg hover:brightness-110"
             >Eliminar</button>
           </div>
         </div>
@@ -409,56 +409,56 @@ function BatchCard(props: {
 
       {/* Editor de metadata */}
       {editMeta && (
-        <div className="px-4 py-3 bg-gray-50/40 border-b border-gray-100">
+        <div className="px-4 py-3 bg-inset border-b border-line">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-[11px]">
             <div>
-              <label className="text-[9px] text-gray-400 block">Proveedor (real)</label>
+              <label className="text-[9px] text-faint block">Proveedor (real)</label>
               <input
                 list={`sup-list-${batch.id}`}
                 value={supplierName}
                 onChange={(e) => setSupplierName(e.target.value)}
-                className="w-full rounded border border-gray-200 bg-white px-1.5 py-1 text-[11px]"
+                className="w-full rounded border border-line bg-surface-2 px-1.5 py-1 text-[11px]"
               />
               <datalist id={`sup-list-${batch.id}`}>
                 {suppliers.map((s) => <option key={s.id} value={s.name} />)}
               </datalist>
             </div>
             <div>
-              <label className="text-[9px] text-gray-400 block">Estado</label>
-              <select value={batchStatus} onChange={(e) => setBatchStatus(e.target.value as ExecutionBatchRow['status'])} className="w-full rounded border border-gray-200 bg-white px-1.5 py-1 text-[11px]">
+              <label className="text-[9px] text-faint block">Estado</label>
+              <select value={batchStatus} onChange={(e) => setBatchStatus(e.target.value as ExecutionBatchRow['status'])} className="w-full rounded border border-line bg-surface-2 px-1.5 py-1 text-[11px]">
                 {Object.entries(BATCH_STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </div>
             <div>
-              <label className="text-[9px] text-gray-400 block">Fecha compra</label>
-              <input type="date" value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} className="w-full rounded border border-gray-200 bg-white px-1.5 py-1 text-[11px]" />
+              <label className="text-[9px] text-faint block">Fecha compra</label>
+              <input type="date" value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} className="w-full rounded border border-line bg-surface-2 px-1.5 py-1 text-[11px]" />
             </div>
             <div>
-              <label className="text-[9px] text-gray-400 block">ETA entrega</label>
-              <input type="date" value={etaDate} onChange={(e) => setEtaDate(e.target.value)} className="w-full rounded border border-gray-200 bg-white px-1.5 py-1 text-[11px]" />
+              <label className="text-[9px] text-faint block">ETA entrega</label>
+              <input type="date" value={etaDate} onChange={(e) => setEtaDate(e.target.value)} className="w-full rounded border border-line bg-surface-2 px-1.5 py-1 text-[11px]" />
             </div>
             <div>
-              <label className="text-[9px] text-gray-400 block">N° factura</label>
-              <input value={invoice} onChange={(e) => setInvoice(e.target.value)} className="w-full rounded border border-gray-200 bg-white px-1.5 py-1 text-[11px]" />
+              <label className="text-[9px] text-faint block">N° factura</label>
+              <input value={invoice} onChange={(e) => setInvoice(e.target.value)} className="w-full rounded border border-line bg-surface-2 px-1.5 py-1 text-[11px]" />
             </div>
             <div>
-              <label className="text-[9px] text-gray-400 block">N° remito</label>
-              <input value={remito} onChange={(e) => setRemito(e.target.value)} className="w-full rounded border border-gray-200 bg-white px-1.5 py-1 text-[11px]" />
+              <label className="text-[9px] text-faint block">N° remito</label>
+              <input value={remito} onChange={(e) => setRemito(e.target.value)} className="w-full rounded border border-line bg-surface-2 px-1.5 py-1 text-[11px]" />
             </div>
             <div className="col-span-2">
-              <label className="text-[9px] text-gray-400 block">
+              <label className="text-[9px] text-faint block">
                 Factura/Remito — link o referencia
-                <span className="text-[8px] text-amber-600 ml-1">(deuda: upload real con Storage pendiente)</span>
+                <span className="text-[8px] text-warn ml-1">(deuda: upload real con Storage pendiente)</span>
               </label>
-              <input value={attachUrl} onChange={(e) => setAttachUrl(e.target.value)} placeholder="https://… o ref interna" className="w-full rounded border border-gray-200 bg-white px-1.5 py-1 text-[11px]" />
+              <input value={attachUrl} onChange={(e) => setAttachUrl(e.target.value)} placeholder="https://… o ref interna" className="w-full rounded border border-line bg-surface-2 px-1.5 py-1 text-[11px]" />
             </div>
             <div className="col-span-2 md:col-span-4">
-              <label className="text-[9px] text-gray-400 block">Observación</label>
-              <input value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full rounded border border-gray-200 bg-white px-1.5 py-1 text-[11px]" />
+              <label className="text-[9px] text-faint block">Observación</label>
+              <input value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full rounded border border-line bg-surface-2 px-1.5 py-1 text-[11px]" />
             </div>
             {(batch.difference_level === 'medium' || batch.difference_level === 'major') && (
               <div className="col-span-2 md:col-span-4">
-                <label className={`text-[9px] block font-semibold ${batch.difference_level === 'major' ? 'text-red-700' : 'text-amber-700'}`}>
+                <label className={`text-[9px] block font-semibold ${batch.difference_level === 'major' ? 'text-neg' : 'text-warn'}`}>
                   Motivo obligatorio (diferencia {batch.difference_level === 'major' ? 'grande' : 'media'})
                 </label>
                 <textarea
@@ -466,20 +466,20 @@ function BatchCard(props: {
                   placeholder="Proveedor cambió precio / promo vencida / urgencia / sin stock / compra en otro proveedor / decisión coordinada con Gerencia"
                   className={[
                     'w-full rounded border px-1.5 py-1 text-[11px]',
-                    batch.difference_level === 'major' ? 'border-red-200 bg-red-50/40' : 'border-amber-200 bg-amber-50/40',
+                    batch.difference_level === 'major' ? 'border-neg bg-neg-soft' : 'border-warn bg-warn-soft',
                   ].join(' ')}
                 />
               </div>
             )}
           </div>
-          <div className="mt-2 flex items-center justify-between text-[9px] text-gray-400">
+          <div className="mt-2 flex items-center justify-between text-[9px] text-faint">
             <span>
               Umbrales: menor ≤{DIFF_MINOR_PCT}% o ≤${DIFF_MINOR_ARS.toLocaleString('es-AR')} · grande &gt;{DIFF_MAJOR_PCT}% o &gt;${DIFF_MAJOR_ARS.toLocaleString('es-AR')}
             </span>
             <button
               type="button" disabled={isPending}
               onClick={handleSaveMeta}
-              className="rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-50 text-white text-[11px] font-medium px-3 py-1"
+              className="rounded bg-raise hover:brightness-110 disabled:opacity-50 text-white text-[11px] font-medium px-3 py-1"
             >Guardar bloque</button>
           </div>
         </div>
@@ -490,7 +490,7 @@ function BatchCard(props: {
         <div className="px-2 py-2 overflow-x-auto">
           <table className="w-full text-[10px]">
             <thead>
-              <tr className="text-gray-500 border-b border-gray-200">
+              <tr className="text-muted border-b border-line">
                 <th className="text-left px-2 py-1 font-medium">Ítem</th>
                 <th className="text-right px-1 py-1 font-medium">Cant. aprob.</th>
                 <th className="text-right px-1 py-1 font-medium">Cant. plan.</th>
@@ -512,7 +512,7 @@ function BatchCard(props: {
         </div>
       )}
       {open && items.length === 0 && (
-        <p className="px-4 py-3 text-[10px] text-gray-400 italic">Bloque vacío. (Aún no soportamos agregar ítems manualmente al bloque — deuda V1.9)</p>
+        <p className="px-4 py-3 text-[10px] text-faint italic">Bloque vacío. (Aún no soportamos agregar ítems manualmente al bloque — deuda V1.9)</p>
       )}
     </div>
   );
@@ -533,8 +533,8 @@ function BatchItemRow({ item, isPending, onAction }: {
 
   const diff = (item.real_subtotal_ars ?? 0) - item.approved_subtotal_ars;
   const diffPct = item.approved_subtotal_ars > 0 ? (diff / item.approved_subtotal_ars) * 100 : 0;
-  const diffColor = Math.abs(diffPct) > DIFF_MAJOR_PCT ? 'text-red-600'
-                  : Math.abs(diffPct) > DIFF_MINOR_PCT ? 'text-amber-700' : 'text-gray-500';
+  const diffColor = Math.abs(diffPct) > DIFF_MAJOR_PCT ? 'text-neg'
+                  : Math.abs(diffPct) > DIFF_MINOR_PCT ? 'text-warn' : 'text-muted';
 
   function save() {
     const plannedN = parseFloat(planned) || 0;
@@ -562,26 +562,26 @@ function BatchItemRow({ item, isPending, onAction }: {
     return (
       <tr className="bg-blue-50/40">
         <td className="px-2 py-1">
-          <div className="text-[10px] font-medium text-gray-900 truncate max-w-[260px]">{item.designation_snapshot}</div>
-          <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="notas" className="mt-1 w-full rounded border border-gray-200 px-1 py-0.5 text-[9px]" />
+          <div className="text-[10px] font-medium text-fg truncate max-w-[260px]">{item.designation_snapshot}</div>
+          <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="notas" className="mt-1 w-full rounded border border-line px-1 py-0.5 text-[9px]" />
         </td>
-        <td className="px-1 py-1 text-right tabular-nums text-gray-500">{fmtQty(item.approved_quantity)}</td>
-        <td className="px-1 py-1"><input value={planned} onChange={(e) => setPlanned(e.target.value)} className="w-16 rounded border border-gray-200 px-1 py-0.5 text-[10px] text-right tabular-nums" /></td>
-        <td className="px-1 py-1"><input value={bought} onChange={(e) => setBought(e.target.value)} className="w-16 rounded border border-gray-200 px-1 py-0.5 text-[10px] text-right tabular-nums" /></td>
-        <td className="px-1 py-1 text-right tabular-nums text-gray-500">{fmt(item.approved_unit_price_ars)}</td>
-        <td className="px-1 py-1"><input value={realUp} onChange={(e) => setRealUp(e.target.value)} placeholder={String(item.approved_unit_price_ars)} className="w-20 rounded border border-gray-200 px-1 py-0.5 text-[10px] text-right tabular-nums" /></td>
-        <td className="px-1 py-1 text-right tabular-nums text-gray-500">{fmt(item.approved_subtotal_ars)}</td>
-        <td className="px-1 py-1 text-right tabular-nums text-gray-700">
+        <td className="px-1 py-1 text-right tabular-nums text-muted">{fmtQty(item.approved_quantity)}</td>
+        <td className="px-1 py-1"><input value={planned} onChange={(e) => setPlanned(e.target.value)} className="w-16 rounded border border-line px-1 py-0.5 text-[10px] text-right tabular-nums" /></td>
+        <td className="px-1 py-1"><input value={bought} onChange={(e) => setBought(e.target.value)} className="w-16 rounded border border-line px-1 py-0.5 text-[10px] text-right tabular-nums" /></td>
+        <td className="px-1 py-1 text-right tabular-nums text-muted">{fmt(item.approved_unit_price_ars)}</td>
+        <td className="px-1 py-1"><input value={realUp} onChange={(e) => setRealUp(e.target.value)} placeholder={String(item.approved_unit_price_ars)} className="w-20 rounded border border-line px-1 py-0.5 text-[10px] text-right tabular-nums" /></td>
+        <td className="px-1 py-1 text-right tabular-nums text-muted">{fmt(item.approved_subtotal_ars)}</td>
+        <td className="px-1 py-1 text-right tabular-nums text-fg">
           {realUp && bought ? fmt(parseFloat(realUp) * parseFloat(bought)) : '—'}
         </td>
-        <td className="px-1 py-1 text-right text-gray-300">—</td>
+        <td className="px-1 py-1 text-right text-faint">—</td>
         <td className="px-1 py-1">
-          <select value={status} onChange={(e) => setStatus(e.target.value as ExecutionBatchItemRow['status'])} className="rounded border border-gray-200 px-1 py-0.5 text-[9px]">
+          <select value={status} onChange={(e) => setStatus(e.target.value as ExecutionBatchItemRow['status'])} className="rounded border border-line px-1 py-0.5 text-[9px]">
             {Object.entries(ITEM_STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
           <div className="mt-1 flex gap-1">
-            <button type="button" disabled={isPending} onClick={save} className="rounded bg-gray-800 text-white text-[9px] px-2 py-0.5 disabled:opacity-50">Guardar</button>
-            <button type="button" onClick={() => setEditing(false)} className="text-[9px] text-gray-500">Cancelar</button>
+            <button type="button" disabled={isPending} onClick={save} className="rounded bg-raise text-white text-[9px] px-2 py-0.5 disabled:opacity-50">Guardar</button>
+            <button type="button" onClick={() => setEditing(false)} className="text-[9px] text-muted">Cancelar</button>
           </div>
         </td>
       </tr>
@@ -589,28 +589,28 @@ function BatchItemRow({ item, isPending, onAction }: {
   }
 
   return (
-    <tr className="border-b border-gray-100 hover:bg-gray-50/50 cursor-pointer" onClick={() => setEditing(true)}>
+    <tr className="border-b border-line hover:bg-row-hover cursor-pointer" onClick={() => setEditing(true)}>
       <td className="px-2 py-1">
-        <div className="text-[10px] font-medium text-gray-900 truncate max-w-[260px]">{item.designation_snapshot}</div>
-        {item.notes && <div className="text-[9px] text-gray-400 truncate max-w-[260px]">{item.notes}</div>}
+        <div className="text-[10px] font-medium text-fg truncate max-w-[260px]">{item.designation_snapshot}</div>
+        {item.notes && <div className="text-[9px] text-faint truncate max-w-[260px]">{item.notes}</div>}
       </td>
-      <td className="px-1 py-1 text-right tabular-nums text-gray-500">{fmtQty(item.approved_quantity)} {item.unit_snapshot ?? ''}</td>
-      <td className="px-1 py-1 text-right tabular-nums text-gray-700">{fmtQty(item.planned_quantity)}</td>
-      <td className="px-1 py-1 text-right tabular-nums text-gray-900 font-medium">{fmtQty(item.purchased_quantity)}</td>
-      <td className="px-1 py-1 text-right tabular-nums text-gray-500">{fmt(item.approved_unit_price_ars)}</td>
-      <td className="px-1 py-1 text-right tabular-nums">{item.real_unit_price_ars != null ? fmt(item.real_unit_price_ars) : <span className="text-gray-300">—</span>}</td>
-      <td className="px-1 py-1 text-right tabular-nums text-gray-500">{fmt(item.approved_subtotal_ars)}</td>
-      <td className="px-1 py-1 text-right tabular-nums">{item.real_subtotal_ars != null ? fmt(item.real_subtotal_ars) : <span className="text-gray-300">—</span>}</td>
+      <td className="px-1 py-1 text-right tabular-nums text-muted">{fmtQty(item.approved_quantity)} {item.unit_snapshot ?? ''}</td>
+      <td className="px-1 py-1 text-right tabular-nums text-fg">{fmtQty(item.planned_quantity)}</td>
+      <td className="px-1 py-1 text-right tabular-nums text-fg font-medium">{fmtQty(item.purchased_quantity)}</td>
+      <td className="px-1 py-1 text-right tabular-nums text-muted">{fmt(item.approved_unit_price_ars)}</td>
+      <td className="px-1 py-1 text-right tabular-nums">{item.real_unit_price_ars != null ? fmt(item.real_unit_price_ars) : <span className="text-faint">—</span>}</td>
+      <td className="px-1 py-1 text-right tabular-nums text-muted">{fmt(item.approved_subtotal_ars)}</td>
+      <td className="px-1 py-1 text-right tabular-nums">{item.real_subtotal_ars != null ? fmt(item.real_subtotal_ars) : <span className="text-faint">—</span>}</td>
       <td className={`px-1 py-1 text-right tabular-nums ${diffColor}`}>
         {item.real_subtotal_ars != null && diff !== 0 ? `${diff > 0 ? '+' : '−'}${fmt(Math.abs(diff))}` : '—'}
       </td>
       <td className="px-1 py-1">
         <span className={[
           'rounded px-1 py-0.5 border text-[9px]',
-          item.status === 'pending'   ? 'bg-gray-100 text-gray-600 border-gray-200' :
-          item.status === 'partial'   ? 'bg-amber-50 text-amber-700 border-amber-200' :
-          item.status === 'purchased' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
-                                         'bg-red-50 text-red-700 border-red-200',
+          item.status === 'pending'   ? 'bg-raise text-muted border-line' :
+          item.status === 'partial'   ? 'bg-warn-soft text-warn border-warn' :
+          item.status === 'purchased' ? 'bg-accent-soft text-accent-ink border-accent' :
+                                         'bg-neg-soft text-neg border-neg',
         ].join(' ')}>{ITEM_STATUS_LABEL[item.status]}</span>
       </td>
     </tr>

@@ -7,7 +7,7 @@
 > criterio entre módulos: un mismo problema se resuelve con un mismo patrón en
 > toda la app, salvo excepción declarada.
 >
-> **Versión:** v1 · **Última edición:** 2026-05-28
+> **Versión:** v1 · **Última edición:** 2026-06-06
 
 ---
 
@@ -287,6 +287,17 @@ establecido a mantener.
 - **Estructura por módulo:** patrón uniforme (componente de servidor que obtiene
   datos + componente cliente interactivo + acciones de servidor co-localizadas).
   La lógica genuinamente compartida reside en las carpetas comunes.
+- **Capa de tokens de identidad (white-label):** la identidad visual de la app
+  vive en una capa de tokens por **rol**, no en colores concretos dispersos por los
+  componentes (cambio consciente respecto del estadio previo de "Tailwind nativo sin
+  tokens"). Los tokens se definen en `app/globals.css` (tres temas: oscuro/grey/claro)
+  y se exponen como utilidades Tailwind semánticas en `tailwind.config.ts`
+  (`bg-surface`, `text-fg`, `text-accent`, `border-line`, …). Los componentes
+  consumen tokens por rol; **está prohibido introducir colores crudos** de la paleta
+  Tailwind en UI nueva o re-skineada. Cambiar la identidad/acento a futuro es
+  re-apuntar valores de tokens, sin tocar componentes. El criterio fino (tipografía,
+  iconografía, componentes, gráficos, anti-bug de theming) está en
+  `docs/DESIGN_SYSTEM.md` — **lectura obligatoria para cualquier cambio de UI**.
 
 ---
 

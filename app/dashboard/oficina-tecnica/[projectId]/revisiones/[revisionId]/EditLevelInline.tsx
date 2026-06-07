@@ -47,7 +47,7 @@ export default function EditLevelInline({
 
   if (editing) {
     return (
-      <div className="px-3 py-3 border-b border-gray-100 bg-white">
+      <div className="px-3 py-3 border-b border-line bg-surface">
         <form onSubmit={handleSubmit} className="space-y-2">
           <input
             name="name"
@@ -57,7 +57,7 @@ export default function EditLevelInline({
             defaultValue={level.name}
             autoFocus
             placeholder="Nombre *"
-            className="w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
+            className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
           />
           <input
             name="description"
@@ -65,7 +65,7 @@ export default function EditLevelInline({
             maxLength={300}
             defaultValue={level.description ?? ''}
             placeholder="Descripción"
-            className="w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
+            className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
           />
           <div className="flex items-center gap-2">
             <input
@@ -73,23 +73,23 @@ export default function EditLevelInline({
               type="text"
               inputMode="decimal"
               defaultValue={String(level.multiplier)}
-              className="w-20 rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
+              className="w-20 rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
             />
-            <span className="text-[10px] text-gray-400">multiplicador</span>
+            <span className="text-[10px] text-faint">multiplicador</span>
           </div>
-          {error && <p className="text-[10px] text-red-600">{error}</p>}
+          {error && <p className="text-[10px] text-neg">{error}</p>}
           <div className="flex items-center gap-2">
             <button
               type="submit"
               disabled={isPending}
-              className="rounded bg-gray-900 px-2.5 py-1 text-[10px] font-medium text-white hover:bg-gray-700 disabled:opacity-50 transition-colors"
+              className="rounded bg-cta-bg border border-cta-border px-2.5 py-1 text-[10px] font-medium text-white hover:brightness-110 disabled:opacity-50 transition-theme"
             >
               {isPending ? 'Guardando…' : 'Guardar'}
             </button>
             <button
               type="button"
               onClick={() => { setEditing(false); setError(null); }}
-              className="text-[10px] text-gray-500 hover:text-gray-900 transition-colors"
+              className="text-[10px] text-muted hover:text-fg transition-theme"
             >
               Cancelar
             </button>
@@ -104,17 +104,17 @@ export default function EditLevelInline({
       <button
         type="button"
         onClick={onSelect}
-        className={`w-full text-left px-4 py-2.5 pr-14 transition-colors ${
-          isActive ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-50'
+        className={`w-full text-left px-4 py-2.5 pr-14 transition-theme ${
+          isActive ? 'bg-raise text-fg' : 'text-fg hover:bg-row-hover'
         }`}
       >
         <p className="text-xs font-medium leading-snug">{level.name}</p>
         {level.description && (
-          <p className={`text-[11px] mt-0.5 leading-snug ${isActive ? 'text-gray-400' : 'text-gray-400'}`}>
+          <p className={`text-[11px] mt-0.5 leading-snug text-faint`}>
             {level.description}
           </p>
         )}
-        <p className={`text-[10px] mt-0.5 ${isActive ? 'text-gray-500' : 'text-gray-300'}`}>
+        <p className={`text-[10px] mt-0.5 ${isActive ? 'text-muted' : 'text-faint'}`}>
           {fmtMult(level.multiplier)} · {level.budget_typologies.length} tip.
         </p>
       </button>
@@ -122,8 +122,8 @@ export default function EditLevelInline({
         <button
           type="button"
           onClick={() => setEditing(true)}
-          className={`absolute right-2 top-2 text-[10px] px-1.5 py-0.5 rounded hover:bg-black/10 transition-colors ${
-            isActive ? 'text-gray-400 hover:text-gray-200' : 'text-gray-300 hover:text-gray-600'
+          className={`absolute right-2 top-2 text-[10px] px-1.5 py-0.5 rounded hover:bg-black/10 transition-theme ${
+            isActive ? 'text-faint hover:text-fg' : 'text-faint hover:text-muted'
           }`}
         >
           editar

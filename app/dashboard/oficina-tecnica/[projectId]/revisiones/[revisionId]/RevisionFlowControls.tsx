@@ -74,9 +74,9 @@ export default function RevisionFlowControls({ projectId, revisionId, status }: 
   const [showAdmin, setShowAdmin] = useState(false);
 
   return (
-    <div className="rounded-md border border-gray-200 bg-white px-4 py-3 mb-4">
+    <div className="rounded-md border border-line bg-surface px-4 py-3 mb-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
           Flujo de revisión
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -124,17 +124,17 @@ export default function RevisionFlowControls({ projectId, revisionId, status }: 
       </div>
 
       {error && (
-        <div className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</div>
+        <div className="mt-2 rounded-md border border-neg bg-neg-soft px-3 py-2 text-xs text-neg">{error}</div>
       )}
 
       {/* Acciones Gerencia — separadas del flujo normal de Oficina Técnica.
           DEUDA: gatear server-side por rol cuando exista RBAC. */}
       {canApprove && (
-        <div className="mt-3 border-t border-gray-100 pt-2">
+        <div className="mt-3 border-t border-line pt-2">
           <button
             type="button"
             onClick={() => setShowAdmin((v) => !v)}
-            className="text-[10px] text-gray-400 hover:text-gray-700 underline"
+            className="text-[10px] text-faint hover:text-fg underline"
           >
             {showAdmin ? '▼' : '▶'} Acciones Gerencia (admin / testing)
           </button>
@@ -143,7 +143,7 @@ export default function RevisionFlowControls({ projectId, revisionId, status }: 
               <Btn variant="emerald" onClick={() => setShowApprove((v) => !v)} disabled={isPending}>
                 ✓ Aprobar p/ enviar al cliente
               </Btn>
-              <span className="ml-2 text-[10px] text-gray-400">
+              <span className="ml-2 text-[10px] text-faint">
                 Cierra el número comercial (snapshot inmutable). Sólo Gerencia/Admin.
               </span>
             </div>
@@ -162,7 +162,7 @@ export default function RevisionFlowControls({ projectId, revisionId, status }: 
           }, comment))}
           disabled={isPending}
         >
-          <p className="text-[11px] text-gray-500">
+          <p className="text-[11px] text-muted">
             Crea snapshot comercial. Datos por defecto vienen de Gerencia/V2; ajustá si corresponde.
           </p>
           <div className="grid grid-cols-2 gap-3">
@@ -229,13 +229,13 @@ export default function RevisionFlowControls({ projectId, revisionId, status }: 
           onSubmit={() => run(() => recotizarRevision(revisionId, comment))}
           disabled={isPending || comment.trim().length < 20}
         >
-          <p className="text-[11px] text-gray-500">
+          <p className="text-[11px] text-muted">
             La revisión vuelve a <strong>Borrador</strong> para re-trabajarla. Los snapshots enviados al cliente quedan como histórico; el cómputo vuelve a leer del catálogo vivo.
           </p>
           <Field label="Motivo (obligatorio, mínimo 20 caracteres)">
             <textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={3} className={inputCls} />
           </Field>
-          <p className="text-[10px] text-gray-400">{comment.trim().length}/20</p>
+          <p className="text-[10px] text-faint">{comment.trim().length}/20</p>
         </Form>
       )}
 
@@ -254,7 +254,7 @@ export default function RevisionFlowControls({ projectId, revisionId, status }: 
           })}
           disabled={isPending || !comment.trim()}
         >
-          <p className="text-[11px] text-gray-500">
+          <p className="text-[11px] text-muted">
             Duplica esta revisión a una nueva en Borrador. La original queda <strong>reemplazada</strong> y su caso de Compras B (si existe) queda pausado/superseded.
           </p>
           <Field label="Motivo del reemplazo (obligatorio)">
@@ -268,12 +268,12 @@ export default function RevisionFlowControls({ projectId, revisionId, status }: 
 
 // ── UI helpers ──────────────────────────────────────────────────────────────
 
-const inputCls = 'mt-0.5 w-full rounded border border-gray-300 px-2 py-1 text-xs focus:border-gray-500 focus:outline-none';
+const inputCls = 'mt-0.5 w-full rounded border border-line-2 px-2 py-1 text-xs focus:border-accent focus:outline-none';
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="block">
-      <span className="text-[10px] font-medium uppercase tracking-wider text-gray-500">{label}</span>
+      <span className="text-[10px] font-medium uppercase tracking-wider text-muted">{label}</span>
       {children}
     </label>
   );
@@ -290,14 +290,14 @@ function Form({
   children: React.ReactNode;
 }) {
   return (
-    <div className="mt-3 rounded-md border border-gray-200 bg-gray-50 px-3 py-3 space-y-2">
-      <div className="text-xs font-semibold text-gray-700">{title}</div>
+    <div className="mt-3 rounded-md border border-line bg-inset px-3 py-3 space-y-2">
+      <div className="text-xs font-semibold text-fg">{title}</div>
       {children}
       <div className="flex justify-end gap-2 pt-1">
         <button
           type="button"
           onClick={onCancel}
-          className="text-[11px] text-gray-500 hover:text-gray-800 px-2.5 py-1 rounded"
+          className="text-[11px] text-muted hover:text-fg px-2.5 py-1 rounded"
         >
           Cancelar
         </button>
@@ -305,7 +305,7 @@ function Form({
           type="button"
           onClick={onSubmit}
           disabled={disabled}
-          className="text-[11px] font-medium bg-gray-900 text-white px-3 py-1.5 rounded hover:bg-gray-800 disabled:opacity-50"
+          className="text-[11px] font-medium bg-cta-bg border border-cta-border text-white px-3 py-1.5 rounded hover:brightness-110 disabled:opacity-50 transition-theme"
         >
           {submitLabel}
         </button>
@@ -323,19 +323,19 @@ function Btn({
   variant?: 'default' | 'emerald' | 'amber' | 'red' | 'teal' | 'gray';
 }) {
   const v: Record<string, string> = {
-    default: 'border-gray-300 text-gray-700 hover:bg-gray-50',
-    emerald: 'border-emerald-300 text-emerald-700 hover:bg-emerald-50',
-    amber:   'border-amber-300 text-amber-700 hover:bg-amber-50',
-    red:     'border-red-300 text-red-700 hover:bg-red-50',
+    default: 'border-line-2 text-fg hover:bg-row-hover',
+    emerald: 'border-accent text-accent-ink hover:bg-accent-soft',
+    amber:   'border-warn text-warn hover:bg-warn-soft',
+    red:     'border-neg text-neg hover:bg-neg-soft',
     teal:    'border-teal-300 text-teal-700 hover:bg-teal-50',
-    gray:    'border-gray-200 text-gray-500 hover:bg-gray-50',
+    gray:    'border-line text-muted hover:bg-row-hover',
   };
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`text-[11px] font-medium border rounded px-2.5 py-1 transition-colors disabled:opacity-50 ${v[variant]}`}
+      className={`text-[11px] font-medium border rounded px-2.5 py-1 transition-theme disabled:opacity-50 ${v[variant]}`}
     >
       {children}
     </button>

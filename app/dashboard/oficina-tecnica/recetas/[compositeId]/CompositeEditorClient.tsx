@@ -105,9 +105,9 @@ const STATE_LABEL: Record<RecipeState, string> = {
   borrador: 'Borrador', pendiente: 'Pendiente', listo: 'Listo',
 };
 const STATE_CLASS: Record<RecipeState, string> = {
-  borrador:  'text-gray-600 bg-gray-100 border-gray-200',
-  pendiente: 'text-amber-700 bg-amber-50 border-amber-200',
-  listo:     'text-emerald-700 bg-emerald-50 border-emerald-200',
+  borrador:  'text-muted bg-raise border-transparent',
+  pendiente: 'text-warn bg-warn-soft border-transparent',
+  listo:     'text-accent-ink bg-accent-soft border-transparent',
 };
 const STATE_ORDER: Record<RecipeState, number> = {
   borrador: 0, pendiente: 1, listo: 2,
@@ -499,7 +499,7 @@ export default function CompositeEditorClient({
         {/* Back */}
         <Link
           href="/dashboard/oficina-tecnica/recetas"
-          className="inline-flex items-center gap-1 text-xs text-gray-400 hover:text-gray-700 mb-4"
+          className="inline-flex items-center gap-1 text-xs text-faint hover:text-fg mb-4"
         >
           ← Ítems compuestos
         </Link>
@@ -507,12 +507,12 @@ export default function CompositeEditorClient({
         {/* Header */}
         <div className="flex items-start justify-between gap-4 mb-5">
           <div className="flex items-center gap-2 min-w-0">
-            <EditIcon className="w-5 h-5 text-gray-500" />
+            <EditIcon className="w-5 h-5 text-muted" />
             <div className="min-w-0">
-              <h1 className="text-lg font-semibold text-gray-900 truncate">
+              <h1 className="text-lg font-semibold text-fg truncate">
                 Editar compuesto · {composite.designation}
               </h1>
-              <p className="mt-0.5 text-xs text-gray-500">
+              <p className="mt-0.5 text-xs text-muted">
                 {catName[composite.category_id] ?? '—'}
                 {composite.family_id && ` · ${famName[composite.family_id] ?? '—'}`}
               </p>
@@ -529,16 +529,16 @@ export default function CompositeEditorClient({
         </div>
 
         {headerError && (
-          <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+          <div className="mb-4 rounded-md border border-neg bg-neg-soft px-3 py-2 text-xs text-neg">
             {headerError}
           </div>
         )}
 
         {/* Form de ítem */}
-        <div className="rounded-lg border border-gray-200 bg-white px-4 py-3 mb-6">
+        <div className="rounded-lg border border-line bg-surface-2 px-4 py-3 mb-6">
           <div className="grid grid-cols-1 sm:grid-cols-[2fr_1fr_auto] gap-3 items-end">
             <div>
-              <label className="block text-[10px] font-medium uppercase tracking-wider text-gray-400 mb-1">
+              <label className="block text-[10px] font-medium uppercase tracking-wider text-faint mb-1">
                 Designación
               </label>
               <input
@@ -546,17 +546,17 @@ export default function CompositeEditorClient({
                 value={designation}
                 onChange={(e) => setDesignation(e.target.value)}
                 maxLength={300}
-                className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-gray-400"
+                className="w-full rounded border border-line-2 px-2 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent"
               />
             </div>
             <div>
-              <label className="block text-[10px] font-medium uppercase tracking-wider text-gray-400 mb-1">
+              <label className="block text-[10px] font-medium uppercase tracking-wider text-faint mb-1">
                 Unidad
               </label>
               <select
                 value={unitId}
                 onChange={(e) => setUnitId(e.target.value)}
-                className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm bg-white focus:outline-none focus:ring-1 focus:ring-gray-400"
+                className="w-full rounded border border-line-2 px-2 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent"
               >
                 <option value="">— Sin unidad —</option>
                 {units.map((u) => (
@@ -568,12 +568,12 @@ export default function CompositeEditorClient({
               type="button"
               onClick={saveItemFields}
               disabled={!dirty || pending}
-              className="rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700 disabled:opacity-40 transition-colors"
+              className="rounded bg-cta-bg border border-cta-border px-3 py-1.5 text-xs font-medium text-white hover:brightness-110 disabled:opacity-40 transition-theme"
             >
               Guardar
             </button>
           </div>
-          <div className="mt-2 flex items-center gap-2 text-[11px] text-gray-400">
+          <div className="mt-2 flex items-center gap-2 text-[11px] text-faint">
             <StackIcon className="w-3.5 h-3.5 text-blue-600" />
             <span>kind = composite (no editable)</span>
           </div>
@@ -581,29 +581,29 @@ export default function CompositeEditorClient({
 
         {/* Fase 2.D — banner de cambios sin avisar a Compras */}
         {hasUnsentChanges && (
-          <div className="mb-4 flex items-center gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
-            <span className="text-xs text-amber-800 flex-1">
+          <div className="mb-4 flex items-center gap-3 rounded-md border border-warn bg-warn-soft px-3 py-2">
+            <span className="text-xs text-warn flex-1">
               Tenés cambios sin avisar a Compras en esta composición.
             </span>
             <button
               type="button"
               onClick={() => { setNotifyReason(''); setNotifyModalOpen(true); }}
               disabled={pending}
-              className="shrink-0 rounded bg-amber-600 px-3 py-1 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-40 transition-colors"
+              className="shrink-0 rounded bg-warn px-3 py-1 text-xs font-medium text-white hover:brightness-110 disabled:opacity-40 transition-theme"
             >
               Avisar actualización
             </button>
           </div>
         )}
         {toast && (
-          <div className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+          <div className="mb-4 rounded-md border border-accent bg-accent-soft px-3 py-2 text-xs text-accent-ink">
             {toast}
           </div>
         )}
 
         {/* Sección recetas */}
         <div className="flex items-center justify-between mb-2">
-          <h2 className="text-sm font-semibold text-gray-900">Composiciones del compuesto</h2>
+          <h2 className="text-sm font-semibold text-fg">Composiciones del compuesto</h2>
           <button
             type="button"
             onClick={() => setNewRecipeOpen(true)}
@@ -616,11 +616,11 @@ export default function CompositeEditorClient({
 
         {/* Tabs de recetas */}
         {recipes.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-gray-200 bg-white py-8 text-center mb-4">
-            <p className="text-xs text-gray-500">Sin composiciones. Creá la primera con &quot;+ Nueva composición&quot;.</p>
+          <div className="rounded-lg border border-dashed border-line bg-surface-2 py-8 text-center mb-4">
+            <p className="text-xs text-muted">Sin composiciones. Creá la primera con &quot;+ Nueva composición&quot;.</p>
           </div>
         ) : (
-          <div className="flex gap-1 mb-3 border-b border-gray-200 overflow-x-auto">
+          <div className="flex gap-1 mb-3 border-b border-line overflow-x-auto">
             {recipes.map((r) => {
               const active = r.id === activeRecipeId;
               return (
@@ -628,23 +628,23 @@ export default function CompositeEditorClient({
                   key={r.id}
                   onClick={() => setActiveRecipeId(r.id)}
                   className={[
-                    'flex items-center gap-2 px-3 py-2 text-xs font-medium border-b-2 transition-colors -mb-px shrink-0',
+                    'flex items-center gap-2 px-3 py-2 text-xs font-medium border-b-2 transition-theme -mb-px shrink-0',
                     active
                       ? 'border-blue-600 text-blue-700 bg-blue-50'
-                      : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300',
+                      : 'border-transparent text-muted hover:text-fg hover:border-line-2',
                   ].join(' ')}
                 >
                   <span
                     className={[
                       'w-1.5 h-1.5 rounded-full',
-                      r.state === 'borrador'  ? 'bg-gray-400'    :
-                      r.state === 'pendiente' ? 'bg-amber-500'   :
-                                                'bg-emerald-500',
+                      r.state === 'borrador'  ? 'bg-bar-fill'    :
+                      r.state === 'pendiente' ? 'bg-warn'        :
+                                                'bg-pos',
                     ].join(' ')}
                   />
                   <span>{recipeDisplayName(r)}</span>
                   {r.is_default && (
-                    <span className="text-[9px] uppercase tracking-wider text-gray-400">default</span>
+                    <span className="text-[9px] uppercase tracking-wider text-faint">default</span>
                   )}
                 </button>
               );
@@ -655,24 +655,24 @@ export default function CompositeEditorClient({
         {/* Acciones de receta activa */}
         {activeRecipe && (
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <div className="flex items-center gap-3 text-xs text-gray-500">
+            <div className="flex items-center gap-3 text-xs text-muted">
               <span>
-                Composición <strong className="text-gray-700">{recipeDisplayName(activeRecipe)}</strong>
+                Composición <strong className="text-fg">{recipeDisplayName(activeRecipe)}</strong>
                 {' · '}
                 <span className={['inline-block text-[10px] font-medium border rounded px-1.5 py-0.5',
                   STATE_CLASS[activeRecipe.state]].join(' ')}>
                   {STATE_LABEL[activeRecipe.state]}
                 </span>
                 {' · '}
-                <span className="text-[10px] text-gray-400" data-testid="recipe-author">
+                <span className="text-[10px] text-faint" data-testid="recipe-author">
                   Elaborado por {activeRecipe.created_by_role === 'compras' ? 'Compras' : 'Oficina Técnica'}
                 </span>
               </span>
               {activeComponents.length > 0 && (
                 <span>
-                  Total: <strong className="text-gray-900">{fmtArs(localTotal)}</strong>
+                  Total: <strong className="text-fg">{fmtArs(localTotal)}</strong>
                   {localMissingCount > 0 && (
-                    <span className="ml-1 text-amber-700">
+                    <span className="ml-1 text-warn">
                       · {localMissingCount} sin precio
                     </span>
                   )}
@@ -686,7 +686,7 @@ export default function CompositeEditorClient({
                   setRenamingId(activeRecipe.id);
                   setRenameValue(recipeDisplayName(activeRecipe));
                 }}
-                className="text-[11px] text-gray-500 hover:text-gray-900"
+                className="text-[11px] text-muted hover:text-fg"
               >
                 Renombrar
               </button>
@@ -695,7 +695,7 @@ export default function CompositeEditorClient({
                   type="button"
                   onClick={() => runAction(() => setDefaultRecipe(activeRecipe.id))}
                   disabled={pending}
-                  className="text-[11px] text-gray-500 hover:text-gray-900 disabled:opacity-40"
+                  className="text-[11px] text-muted hover:text-fg disabled:opacity-40"
                 >
                   Marcar como default
                 </button>
@@ -729,7 +729,7 @@ export default function CompositeEditorClient({
                     });
                   }}
                   disabled={pending}
-                  className="text-[11px] text-red-600 hover:text-red-800 disabled:opacity-40"
+                  className="text-[11px] text-neg hover:text-neg disabled:opacity-40"
                 >
                   Borrar composición
                 </button>
@@ -741,8 +741,8 @@ export default function CompositeEditorClient({
         {/* Modal renombrar */}
         {renamingId && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
-            <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-sm">
-              <h3 className="text-sm font-semibold text-gray-900 mb-3">Renombrar composición</h3>
+            <div className="bg-surface-2 rounded-lg border border-line p-4 w-full max-w-sm">
+              <h3 className="text-sm font-semibold text-fg mb-3">Renombrar composición</h3>
               <input
                 autoFocus
                 value={renameValue}
@@ -755,12 +755,12 @@ export default function CompositeEditorClient({
                     setRenamingId(null);
                   }
                 }}
-                className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm mb-3 focus:outline-none focus:ring-1 focus:ring-gray-400"
+                className="w-full rounded border border-line-2 px-2 py-1.5 text-sm mb-3 focus:outline-none focus:ring-1 focus:ring-accent"
               />
               <div className="flex justify-end gap-2">
                 <button
                   onClick={() => setRenamingId(null)}
-                  className="text-xs text-gray-500 hover:text-gray-900"
+                  className="text-xs text-muted hover:text-fg"
                 >
                   Cancelar
                 </button>
@@ -769,7 +769,7 @@ export default function CompositeEditorClient({
                     void renameRecipeOptimistic(renamingId!, renameValue);
                     setRenamingId(null);
                   }}
-                  className="rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700"
+                  className="rounded bg-cta-bg border border-cta-border px-3 py-1.5 text-xs font-medium text-white hover:brightness-110"
                 >
                   Guardar
                 </button>
@@ -780,16 +780,16 @@ export default function CompositeEditorClient({
 
         {/* Tabla de componentes de la receta activa */}
         {activeRecipe && (
-          <div className="rounded-lg bg-gray-50 border border-gray-200 p-3 mb-4">
+          <div className="rounded-lg bg-inset border border-line p-3 mb-4">
             {activeComponents.length === 0 ? (
-              <p className="text-xs text-gray-400 italic px-2 py-4 text-center">
+              <p className="text-xs text-faint italic px-2 py-4 text-center">
                 Sin componentes. Agregá el primero con &quot;+ Agregar componente&quot; abajo.
               </p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead>
-                    <tr className="text-left text-[10px] font-medium uppercase tracking-wider text-gray-400 border-b border-gray-200">
+                    <tr className="text-left text-[10px] font-medium uppercase tracking-wider text-faint border-b border-line">
                       <th className="py-1.5 pl-2 pr-2">Componente</th>
                       <th className="py-1.5 px-2 text-right w-20">Cant.</th>
                       <th className="py-1.5 px-2 w-52">Marca</th>
@@ -848,14 +848,14 @@ export default function CompositeEditorClient({
             {/* Selector jerárquico para agregar — sólo en recetas de OT. Las
                 variantes de Compras (estructura congelada) no agregan componentes. */}
             {structureFrozen ? (
-              <div className="mt-3 pt-3 border-t border-gray-200">
+              <div className="mt-3 pt-3 border-t border-line">
                 <p className="text-[11px] text-blue-700 bg-blue-50/60 border border-blue-100 rounded px-2 py-1.5" data-testid="frozen-structure-note">
                   Variante de <strong>Compras</strong> — estructura congelada (la define Oficina Técnica).
                   Acá sólo se eligen marcas/precios de los componentes; no se agregan, quitan ni cambian cantidades.
                 </p>
               </div>
             ) : (
-              <div className="mt-3 pt-3 border-t border-gray-200">
+              <div className="mt-3 pt-3 border-t border-line">
                 <HierarchicalComponentSelector
                   recipeId={activeRecipe.id}
                   composite={composite}
@@ -892,7 +892,7 @@ export default function CompositeEditorClient({
                   });
                 }}
                 disabled={pending || activeComponents.length === 0}
-                className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-40 transition-colors"
+                className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-40 transition-theme"
               >
                 Crear y solicitar precios
               </button>
@@ -919,7 +919,7 @@ export default function CompositeEditorClient({
                   });
                 }}
                 disabled={pending}
-                className="rounded bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-40 transition-colors"
+                className="rounded bg-warn px-3 py-1.5 text-xs font-medium text-white hover:brightness-110 disabled:opacity-40 transition-theme"
               >
                 Solicitar actualización de precio
               </button>
@@ -960,12 +960,12 @@ export default function CompositeEditorClient({
       {/* Fase 2.D — modal "Avisar actualización" */}
       {notifyModalOpen && activeRecipe && (
         <ModalOverlay onClickOutside={() => setNotifyModalOpen(false)}>
-          <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-md">
-            <h3 className="text-sm font-semibold text-gray-900 mb-1">Avisar actualización a Compras</h3>
-            <p className="text-xs text-gray-500 mb-3">
+          <div className="bg-surface-2 rounded-lg border border-line p-4 w-full max-w-md">
+            <h3 className="text-sm font-semibold text-fg mb-1">Avisar actualización a Compras</h3>
+            <p className="text-xs text-muted mb-3">
               Se notifican los cambios estructurales (marca, alta/baja de componentes) de esta composición. Compras verá los componentes afectados para recargar precios.
             </p>
-            <label className="block text-[10px] font-medium uppercase tracking-wider text-gray-400 mb-1">
+            <label className="block text-[10px] font-medium uppercase tracking-wider text-faint mb-1">
               Motivo del cambio (opcional)
             </label>
             <textarea
@@ -974,12 +974,12 @@ export default function CompositeEditorClient({
               onChange={(e) => setNotifyReason(e.target.value)}
               rows={3}
               placeholder="Ej: el pliego pide una marca específica…"
-              className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm mb-3 focus:outline-none focus:ring-1 focus:ring-gray-400"
+              className="w-full rounded border border-line-2 px-2 py-1.5 text-sm mb-3 focus:outline-none focus:ring-1 focus:ring-accent"
             />
             <div className="flex justify-end gap-2">
               <button
                 onClick={() => setNotifyModalOpen(false)}
-                className="text-xs text-gray-500 hover:text-gray-900 px-2 py-1.5"
+                className="text-xs text-muted hover:text-fg px-2 py-1.5"
               >
                 Cancelar
               </button>
@@ -1000,7 +1000,7 @@ export default function CompositeEditorClient({
                   });
                 }}
                 disabled={pending}
-                className="rounded bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-40"
+                className="rounded bg-warn px-3 py-1.5 text-xs font-medium text-white hover:brightness-110 disabled:opacity-40"
               >
                 Avisar
               </button>
@@ -1034,13 +1034,13 @@ function ConfirmModal({
   if (!state) return null;
   return (
     <ModalOverlay onClickOutside={onClose}>
-      <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-sm">
-        <h3 className="text-sm font-semibold text-gray-900 mb-2">{state.title}</h3>
-        <p className="text-xs text-gray-600 mb-4">{state.message}</p>
+      <div className="bg-surface-2 rounded-lg border border-line p-4 w-full max-w-sm">
+        <h3 className="text-sm font-semibold text-fg mb-2">{state.title}</h3>
+        <p className="text-xs text-muted mb-4">{state.message}</p>
         <div className="flex justify-end gap-2">
           <button
             onClick={onClose}
-            className="text-xs text-gray-500 hover:text-gray-900 px-2 py-1.5"
+            className="text-xs text-muted hover:text-fg px-2 py-1.5"
           >
             Cancelar
           </button>
@@ -1048,10 +1048,10 @@ function ConfirmModal({
             onClick={() => { state.onConfirm(); onClose(); }}
             autoFocus
             className={[
-              'rounded px-3 py-1.5 text-xs font-medium text-white transition-colors',
+              'rounded px-3 py-1.5 text-xs font-medium text-white transition-theme',
               state.danger
-                ? 'bg-red-600 hover:bg-red-700'
-                : 'bg-gray-900 hover:bg-gray-700',
+                ? 'bg-neg hover:brightness-110'
+                : 'bg-cta-bg border border-cta-border hover:brightness-110',
             ].join(' ')}
           >
             {state.confirmLabel}
@@ -1101,10 +1101,10 @@ function NewRecipeModal({
 
   return (
     <ModalOverlay onClickOutside={onCancel}>
-      <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-md">
-        <h3 className="text-sm font-semibold text-gray-900 mb-3">Nueva composición</h3>
+      <div className="bg-surface-2 rounded-lg border border-line p-4 w-full max-w-md">
+        <h3 className="text-sm font-semibold text-fg mb-3">Nueva composición</h3>
 
-        <label className="block text-[10px] font-medium uppercase tracking-wider text-gray-400 mb-1">
+        <label className="block text-[10px] font-medium uppercase tracking-wider text-faint mb-1">
           Nombre
         </label>
         <input
@@ -1116,11 +1116,11 @@ function NewRecipeModal({
             else if (e.key === 'Escape') onCancel();
           }}
           placeholder="Ej: Teclastar, Vision, Cambre…"
-          className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm mb-4 focus:outline-none focus:ring-1 focus:ring-gray-400"
+          className="w-full rounded border border-line-2 px-2 py-1.5 text-sm mb-4 focus:outline-none focus:ring-1 focus:ring-accent"
         />
 
         <div className="space-y-2 mb-4">
-          <label className="flex items-start gap-2 cursor-pointer text-xs text-gray-700">
+          <label className="flex items-start gap-2 cursor-pointer text-xs text-fg">
             <input
               type="radio"
               name="recipe-mode"
@@ -1130,7 +1130,7 @@ function NewRecipeModal({
             />
             <span>
               <span className="font-medium">Crear composición vacía</span>
-              <span className="block text-[10px] text-gray-400">
+              <span className="block text-[10px] text-faint">
                 Sin componentes. Se agregan después manualmente.
               </span>
             </span>
@@ -1139,7 +1139,7 @@ function NewRecipeModal({
           <label
             className={[
               'flex items-start gap-2 text-xs',
-              canReplicate ? 'cursor-pointer text-gray-700' : 'cursor-not-allowed text-gray-300',
+              canReplicate ? 'cursor-pointer text-fg' : 'cursor-not-allowed text-faint',
             ].join(' ')}
             title={canReplicate ? undefined : 'No hay composiciones previas para replicar'}
           >
@@ -1153,14 +1153,14 @@ function NewRecipeModal({
             />
             <span className="flex-1 min-w-0">
               <span className="font-medium">Replicar composición existente</span>
-              <span className="block text-[10px] text-gray-400 mb-1">
+              <span className="block text-[10px] text-faint mb-1">
                 Copia todos los componentes (cantidad, marca, observación) de la composición origen.
               </span>
               <select
                 value={sourceId}
                 onChange={(e) => setSourceId(e.target.value)}
                 disabled={!canReplicate || mode !== 'replicate'}
-                className="w-full rounded border border-gray-300 px-2 py-1 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-gray-400 disabled:bg-gray-50 disabled:opacity-50"
+                className="w-full rounded border border-line-2 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-inset disabled:opacity-50"
               >
                 {existingRecipes.map((r) => (
                   <option key={r.id} value={r.id}>{r.name}</option>
@@ -1176,14 +1176,14 @@ function NewRecipeModal({
         <div className="flex justify-end gap-2">
           <button
             onClick={onCancel}
-            className="text-xs text-gray-500 hover:text-gray-900 px-2 py-1.5"
+            className="text-xs text-muted hover:text-fg px-2 py-1.5"
           >
             Cancelar
           </button>
           <button
             onClick={submit}
             disabled={!canSubmit}
-            className="rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700 disabled:opacity-40"
+            className="rounded bg-cta-bg border border-cta-border px-3 py-1.5 text-xs font-medium text-white hover:brightness-110 disabled:opacity-40"
           >
             {mode === 'replicate' ? 'Crear y replicar' : 'Crear'}
           </button>
@@ -1222,11 +1222,11 @@ function RecipeUsageBlockedModal({
   const revCount = state.usage.length;
   return (
     <ModalOverlay onClickOutside={onClose}>
-      <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-lg">
-        <h3 className="text-sm font-semibold text-gray-900 mb-2">
+      <div className="bg-surface-2 rounded-lg border border-line p-4 w-full max-w-lg">
+        <h3 className="text-sm font-semibold text-fg mb-2">
           No se puede borrar esta composición
         </h3>
-        <p className="text-xs text-gray-600 mb-3">
+        <p className="text-xs text-muted mb-3">
           La composición <strong>{state.recipeName}</strong> está siendo usada en{' '}
           <strong>{totalItems}</strong> ítem{totalItems === 1 ? '' : 's'} de{' '}
           <strong>{revCount}</strong> revisión{revCount === 1 ? '' : 'es'}. Para
@@ -1234,29 +1234,29 @@ function RecipeUsageBlockedModal({
           composición) o esperar a que las revisiones cierren.
         </p>
         <div className="mb-3">
-          <p className="text-[10px] font-medium uppercase tracking-wider text-gray-400 mb-1.5">
+          <p className="text-[10px] font-medium uppercase tracking-wider text-faint mb-1.5">
             ¿Dónde se usa?
           </p>
-          <div className="max-h-56 overflow-y-auto border border-gray-200 rounded">
+          <div className="max-h-56 overflow-y-auto border border-line rounded">
             {state.usage.map((u) => (
               <a
                 key={u.revisionId}
                 href={`/dashboard/oficina-tecnica/${u.projectId}/revisiones/${u.revisionId}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-between gap-2 px-3 py-2 border-b border-gray-100 last:border-0 hover:bg-gray-50 text-xs"
+                className="flex items-center justify-between gap-2 px-3 py-2 border-b border-line last:border-0 hover:bg-row-hover text-xs"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="text-gray-900 truncate">{u.projectName}</div>
-                  <div className="text-[10px] text-gray-500 truncate">
+                  <div className="text-fg truncate">{u.projectName}</div>
+                  <div className="text-[10px] text-muted truncate">
                     {u.revisionLabel}
-                    <span className="ml-1 text-gray-400">· {u.revisionStatus}</span>
+                    <span className="ml-1 text-faint">· {u.revisionStatus}</span>
                   </div>
                 </div>
-                <span className="shrink-0 text-[10px] text-gray-500">
+                <span className="shrink-0 text-[10px] text-muted">
                   {u.itemCount} ítem{u.itemCount === 1 ? '' : 's'}
                 </span>
-                <span className="shrink-0 text-[10px] text-gray-400">↗</span>
+                <span className="shrink-0 text-[10px] text-faint">↗</span>
               </a>
             ))}
           </div>
@@ -1265,7 +1265,7 @@ function RecipeUsageBlockedModal({
           <button
             onClick={onClose}
             autoFocus
-            className="rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700"
+            className="rounded bg-cta-bg border border-cta-border px-3 py-1.5 text-xs font-medium text-white hover:brightness-110"
           >
             Cerrar
           </button>
@@ -1368,10 +1368,10 @@ function ComponentRow({
   //   saving → opacity 60%; failed → tinte rojo. Sin disabled en inputs
   //   para permitir edición continua.
   const rowCls = isFailed
-    ? 'border-b border-red-200 bg-red-50/40 last:border-0'
+    ? 'border-b border-neg bg-neg-soft last:border-0'
     : isSaving
-    ? 'border-b border-gray-100 last:border-0 opacity-60'
-    : 'border-b border-gray-100 last:border-0 hover:bg-white';
+    ? 'border-b border-line last:border-0 opacity-60'
+    : 'border-b border-line last:border-0 hover:bg-surface-2';
 
   return (
     <tr className={rowCls}>
@@ -1387,7 +1387,7 @@ function ComponentRow({
             </svg>
           )}
           <div className="min-w-0">
-            <div className="text-gray-900 truncate flex items-center gap-1.5">
+            <div className="text-fg truncate flex items-center gap-1.5">
               <span className="truncate">{item?.designation ?? '— ítem desconocido —'}</span>
               {item && isManualItem && (
                 <InlineManualItemEditor
@@ -1403,13 +1403,13 @@ function ComponentRow({
                 />
               )}
             </div>
-            <div className="text-[10px] text-gray-400">
+            <div className="text-[10px] text-faint">
               [{item ? (catName[item.category_id] ?? '—') : '—'}]
               {item?.unit_id && ` · u. base ${unitSym[item.unit_id] ?? '—'}`}
               {isManualItem && <span className="ml-1 text-blue-600">· manual</span>}
             </div>
             {isFailed && component.__draftError && (
-              <div className="text-[10px] text-red-600 mt-0.5">
+              <div className="text-[10px] text-neg mt-0.5">
                 ✕ {component.__draftError}
               </div>
             )}
@@ -1420,7 +1420,7 @@ function ComponentRow({
       {/* Cantidad — readonly en variantes de Compras (estructura congelada). */}
       <td className="py-2 px-2 text-right">
         {structureFrozen ? (
-          <span className="inline-block w-16 px-1.5 py-1 text-xs text-right text-gray-600 tabular-nums" data-testid="component-quantity-frozen">
+          <span className="inline-block w-16 px-1.5 py-1 text-xs text-right text-muted tabular-nums" data-testid="component-quantity-frozen">
             {component.quantity}
           </span>
         ) : (
@@ -1445,7 +1445,7 @@ function ComponentRow({
               if (n !== component.quantity) onUpdate({ quantity: n });
             }}
             data-testid="component-quantity-input"
-            className="w-16 rounded border border-gray-300 px-1.5 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400"
+            className="w-16 rounded border border-line-2 px-1.5 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-accent"
           />
         )}
       </td>
@@ -1465,7 +1465,7 @@ function ComponentRow({
               }}
               title="Elegí qué receta del compuesto anidado usar (default = la receta default)"
               data-testid="component-recipe-select"
-              className="w-full rounded border border-gray-300 px-1 py-1 text-[11px] bg-white focus:outline-none focus:ring-1 focus:ring-gray-400"
+              className="w-full rounded border border-line-2 px-1 py-1 text-[11px] focus:outline-none focus:ring-1 focus:ring-accent"
             >
               <option value="">
                 Default{(() => { const d = nestedRecipes.find((r) => r.isDefault); return d ? ` · ${d.name}` : ''; })()}
@@ -1475,7 +1475,7 @@ function ComponentRow({
               ))}
             </select>
           ) : (
-            <span className="text-[10px] text-gray-400">— receta única —</span>
+            <span className="text-[10px] text-faint">— receta única —</span>
           )
         ) : (
           <div className="space-y-1">
@@ -1494,7 +1494,7 @@ function ComponentRow({
                   }
                 }}
                 placeholder="Tipear marca (opcional)"
-                className="flex-1 min-w-0 rounded border border-gray-300 px-1.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
+                className="flex-1 min-w-0 rounded border border-line-2 px-1.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
               />
               {brands.length > 0 && (
                 <datalist id={`brands-${component.id}`}>
@@ -1504,7 +1504,7 @@ function ComponentRow({
               <label
                 className={[
                   'flex items-center gap-1 text-[10px] shrink-0 select-none',
-                  !brandText.trim() ? 'text-gray-300' : 'text-gray-600 cursor-pointer',
+                  !brandText.trim() ? 'text-faint' : 'text-muted cursor-pointer',
                 ].join(' ')}
                 title={!brandText.trim()
                   ? 'Tipeá una marca antes de poder fijarla'
@@ -1531,7 +1531,7 @@ function ComponentRow({
                 }}
                 title="Elegí qué precio/marca usa este componente (default = más barato)"
                 data-testid="component-price-select"
-                className="w-full rounded border border-gray-300 px-1 py-1 text-[11px] bg-white focus:outline-none focus:ring-1 focus:ring-gray-400"
+                className="w-full rounded border border-line-2 px-1 py-1 text-[11px] focus:outline-none focus:ring-1 focus:ring-accent"
               >
                 <option value="">Más barato (default) · {cheapestBrand ?? 'sin marca'}</option>
                 {offeredPrices.map((p) => (
@@ -1555,7 +1555,7 @@ function ComponentRow({
             if (v !== prev) onUpdate({ notes: v || null });
           }}
           placeholder="Notas para Compras (opcional)"
-          className="w-full rounded border border-gray-300 px-1.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
+          className="w-full rounded border border-line-2 px-1.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
         />
       </td>
 
@@ -1565,7 +1565,7 @@ function ComponentRow({
           precio unitario en una línea tenue debajo para evitar confusión. */}
       <td className="py-2 px-2 text-right" data-testid="component-subtotal">
         {missing || resolvedUnitPrice == null ? (
-          <span className="text-amber-700 text-[11px]">Sin precio</span>
+          <span className="text-warn text-[11px]">Sin precio</span>
         ) : (() => {
             const parsed = parseFloat(quantity.replace(',', '.'));
             const liveQty = Number.isFinite(parsed) && parsed > 0
@@ -1573,11 +1573,11 @@ function ComponentRow({
               : component.quantity;
             return (
               <div className="leading-tight">
-                <span className="text-gray-900 font-mono text-xs">
+                <span className="text-fg font-mono text-xs">
                   {fmtArs(resolvedUnitPrice * liveQty)}
                 </span>
                 <div
-                  className="text-[10px] text-gray-400 font-mono"
+                  className="text-[10px] text-faint font-mono"
                   data-testid="component-unit-price"
                 >
                   {liveQty.toLocaleString('es-AR', { maximumFractionDigits: 2 })} × {fmtArs(resolvedUnitPrice)}
@@ -1593,7 +1593,7 @@ function ComponentRow({
           <button
             type="button"
             onClick={onDismissFailure}
-            className="text-red-600 hover:text-red-800 text-[10px] font-medium"
+            className="text-neg hover:text-neg text-[10px] font-medium"
             title="Descartar error"
           >
             ✕
@@ -1602,7 +1602,7 @@ function ComponentRow({
           <button
             type="button"
             onClick={onRemove}
-            className="text-gray-400 hover:text-red-600"
+            className="text-faint hover:text-neg"
             title="Eliminar componente"
           >
             <TrashIcon className="w-3.5 h-3.5" />

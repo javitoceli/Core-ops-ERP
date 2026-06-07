@@ -38,8 +38,8 @@ const AREA_LABEL: Record<AreaId, string> = AREAS.reduce(
 function fmtRev(n: number): string { return `Rev. ${String(n).padStart(2, '0')}`; }
 
 const PROJ_DOT: Record<string, string> = {
-  activo: 'bg-emerald-400', pausado: 'bg-amber-400',
-  finalizado: 'bg-gray-300', cancelado: 'bg-red-400',
+  activo: 'bg-pos', pausado: 'bg-warn',
+  finalizado: 'bg-bar-fill', cancelado: 'bg-neg',
 };
 
 // ── Component ────────────────────────────────────────────────────────────────
@@ -210,11 +210,11 @@ export default function GerenciaClient(props: {
 
   // T2 (E1) — aviso de error de sincronización (banner flotante, no bloqueante).
   const syncErrorToast = syncError ? (
-    <div className="fixed top-4 right-4 z-[60] flex items-center gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700 shadow-sm">
+    <div className="fixed top-4 right-4 z-[60] flex items-center gap-2 rounded-md border border-neg bg-neg-soft px-3 py-2 text-[11px] text-neg shadow-sm">
       <span>{syncError}</span>
       <button
         onClick={() => setSyncError(null)}
-        className="text-red-400 hover:text-red-700"
+        className="text-neg hover:brightness-110"
         aria-label="Cerrar aviso"
       >
         ✕
@@ -225,7 +225,7 @@ export default function GerenciaClient(props: {
   // Modo foco: solo dashboard a ancho completo + breadcrumb
   if (focus && selectedProject && selectedRevision) {
     return (
-      <div className="min-h-screen bg-gray-50">
+      <div className="min-h-screen bg-bg">
         {syncErrorToast}
         <FocusHeader
           area={AREA_LABEL[area]}
@@ -272,14 +272,14 @@ export default function GerenciaClient(props: {
   }
 
   return (
-    <div className="min-h-[calc(100vh-3rem)] bg-gray-50">
+    <div className="min-h-[calc(100vh-3rem)] bg-bg">
       {syncErrorToast}
       <div className="grid grid-cols-[200px_280px_1fr] gap-0 min-h-[calc(100vh-3rem)]">
 
         {/* ── Columna 1: Áreas ─────────────────────────────────────────── */}
-        <aside className="border-r border-gray-200 bg-white px-3 py-5">
+        <aside className="border-r border-line bg-surface-2 px-3 py-5">
           <div className="px-2 mb-3">
-            <h2 className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+            <h2 className="text-[10px] font-semibold uppercase tracking-wider text-faint">
               Gerencia
             </h2>
           </div>
@@ -291,14 +291,14 @@ export default function GerenciaClient(props: {
                   key={a.id}
                   onClick={() => { setArea(a.id); setProjectId(null); setRevisionId(null); }}
                   className={[
-                    'w-full text-left px-2.5 py-2 rounded-md transition-colors',
+                    'w-full text-left px-2.5 py-2 rounded-md transition-theme',
                     active
-                      ? 'bg-gray-900 text-white'
-                      : 'text-gray-600 hover:bg-gray-100',
+                      ? 'bg-raise text-fg'
+                      : 'text-muted hover:bg-raise',
                   ].join(' ')}
                 >
                   <div className="text-[12px] font-medium leading-tight">{a.label}</div>
-                  <div className={`text-[10px] mt-0.5 ${active ? 'text-gray-300' : 'text-gray-400'}`}>
+                  <div className={`text-[10px] mt-0.5 ${active ? 'text-faint' : 'text-faint'}`}>
                     {a.helper}
                   </div>
                 </button>
@@ -308,22 +308,22 @@ export default function GerenciaClient(props: {
         </aside>
 
         {/* ── Columna 2: Lista de proyectos ─────────────────────────────── */}
-        <aside className="border-r border-gray-200 bg-white">
-          <div className="px-4 py-4 border-b border-gray-100">
-            <h2 className="text-[11px] font-semibold text-gray-700">{AREA_LABEL[area]}</h2>
-            <p className="text-[10px] text-gray-400 mt-0.5">
+        <aside className="border-r border-line bg-surface-2">
+          <div className="px-4 py-4 border-b border-line">
+            <h2 className="text-[11px] font-semibold text-fg">{AREA_LABEL[area]}</h2>
+            <p className="text-[10px] text-faint mt-0.5">
               {filteredProjects.length} proyecto{filteredProjects.length !== 1 ? 's' : ''}
             </p>
           </div>
           <div className="overflow-y-auto" style={{ maxHeight: 'calc(100vh - 9rem)' }}>
             {sortedFiltered.length === 0 ? (
-              <p className="px-4 py-10 text-center text-[11px] text-gray-400 italic">
+              <p className="px-4 py-10 text-center text-[11px] text-faint italic">
                 {area === 'compras_b'
                   ? 'Sin casos de compra. Compras B aún no envió estrategias para aprobar.'
                   : 'Sin proyectos en esta vista.'}
               </p>
             ) : (
-              <ul className="divide-y divide-gray-100">
+              <ul className="divide-y divide-line">
                 {sortedFiltered.map((p) => {
                   const lr     = latestRevByProject[p.id];
                   const total  = lr ? itemTotalsByRev[lr.id] ?? 0 : 0;
@@ -334,25 +334,25 @@ export default function GerenciaClient(props: {
                       <button
                         onClick={() => selectProject(p.id)}
                         className={[
-                          'w-full text-left px-4 py-3 transition-colors',
-                          active ? 'bg-gray-900/[0.04]' : 'hover:bg-gray-50',
+                          'w-full text-left px-4 py-3 transition-theme',
+                          active ? 'bg-raise' : 'hover:bg-row-hover',
                         ].join(' ')}
                       >
                         <div className="flex items-start gap-2">
-                          <span className={`mt-1.5 shrink-0 w-1.5 h-1.5 rounded-full ${PROJ_DOT[p.status] ?? 'bg-gray-300'}`} />
+                          <span className={`mt-1.5 shrink-0 w-1.5 h-1.5 rounded-full ${PROJ_DOT[p.status] ?? 'bg-bar-fill'}`} />
                           <div className="min-w-0 flex-1">
-                            <div className="text-[12px] font-medium text-gray-900 truncate">{p.name}</div>
+                            <div className="text-[12px] font-medium text-fg truncate">{p.name}</div>
                             {p.client && (
-                              <div className="text-[10px] text-gray-400 mt-0.5 truncate">{p.client}</div>
+                              <div className="text-[10px] text-faint mt-0.5 truncate">{p.client}</div>
                             )}
                             <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                               {lr ? (
-                                <span className="text-[10px] font-mono text-gray-500">{fmtRev(lr.revision_number)}</span>
+                                <span className="text-[10px] font-mono text-muted">{fmtRev(lr.revision_number)}</span>
                               ) : (
-                                <span className="text-[10px] text-gray-300 italic">sin revisiones</span>
+                                <span className="text-[10px] text-faint italic">sin revisiones</span>
                               )}
                               {total > 0 && (
-                                <span className="text-[10px] tabular-nums text-gray-500">
+                                <span className="text-[10px] tabular-nums text-muted">
                                   · {fmtCompact(total)}
                                 </span>
                               )}
@@ -372,7 +372,7 @@ export default function GerenciaClient(props: {
         </aside>
 
         {/* ── Columna 3: Dashboard ──────────────────────────────────────── */}
-        <main className="bg-gray-50 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 3rem)' }}>
+        <main className="bg-bg overflow-y-auto" style={{ maxHeight: 'calc(100vh - 3rem)' }}>
           {!selectedProject || !selectedRevision ? (
             <EmptyDashboard
               hasProjects={filteredProjects.length > 0}
@@ -382,18 +382,18 @@ export default function GerenciaClient(props: {
             <div className="px-6 py-5">
               {/* Breadcrumb + foco */}
               <div className="flex items-center justify-between gap-3 mb-5">
-                <div className="text-[11px] text-gray-500">
-                  <span className="text-gray-400">Gerencia</span>
-                  <span className="mx-1.5 text-gray-300">/</span>
-                  <span className="text-gray-500">{AREA_LABEL[area]}</span>
-                  <span className="mx-1.5 text-gray-300">/</span>
-                  <span className="text-gray-700 font-medium">{selectedProject.name}</span>
-                  <span className="mx-1.5 text-gray-300">/</span>
-                  <span className="text-gray-700 font-mono">{fmtRev(selectedRevision.revision_number)}</span>
+                <div className="text-[11px] text-muted">
+                  <span className="text-faint">Gerencia</span>
+                  <span className="mx-1.5 text-faint">/</span>
+                  <span className="text-muted">{AREA_LABEL[area]}</span>
+                  <span className="mx-1.5 text-faint">/</span>
+                  <span className="text-fg font-medium">{selectedProject.name}</span>
+                  <span className="mx-1.5 text-faint">/</span>
+                  <span className="text-fg font-mono">{fmtRev(selectedRevision.revision_number)}</span>
                 </div>
                 <button
                   onClick={() => setFocus(true)}
-                  className="text-[10px] font-medium text-gray-500 hover:text-gray-900 px-2.5 py-1 rounded border border-gray-200 hover:border-gray-300 transition-colors"
+                  className="text-[10px] font-medium text-muted hover:text-fg px-2.5 py-1 rounded border border-line hover:border-line-2 transition-theme"
                   title="Modo foco — colapsa columnas laterales"
                 >
                   Modo foco ⤢
@@ -445,19 +445,19 @@ function FocusHeader({
   area, projectName, revisionLabel, onExit,
 }: { area: string; projectName: string; revisionLabel: string; onExit: () => void }) {
   return (
-    <div className="sticky top-0 z-10 bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-between">
-      <div className="text-[11px] text-gray-500">
-        <span className="text-gray-400">Gerencia</span>
-        <span className="mx-1.5 text-gray-300">/</span>
+    <div className="sticky top-0 z-10 bg-surface-2 border-b border-line px-6 py-3 flex items-center justify-between">
+      <div className="text-[11px] text-muted">
+        <span className="text-faint">Gerencia</span>
+        <span className="mx-1.5 text-faint">/</span>
         <span>{area}</span>
-        <span className="mx-1.5 text-gray-300">/</span>
-        <span className="text-gray-700 font-medium">{projectName}</span>
-        <span className="mx-1.5 text-gray-300">/</span>
-        <span className="text-gray-700 font-mono">{revisionLabel}</span>
+        <span className="mx-1.5 text-faint">/</span>
+        <span className="text-fg font-medium">{projectName}</span>
+        <span className="mx-1.5 text-faint">/</span>
+        <span className="text-fg font-mono">{revisionLabel}</span>
       </div>
       <button
         onClick={onExit}
-        className="text-[10px] font-medium text-gray-500 hover:text-gray-900 px-2.5 py-1 rounded border border-gray-200 hover:border-gray-300 transition-colors"
+        className="text-[10px] font-medium text-muted hover:text-fg px-2.5 py-1 rounded border border-line hover:border-line-2 transition-theme"
       >
         Salir foco ⤡
       </button>
@@ -469,11 +469,11 @@ function EmptyDashboard({ hasProjects, areaLabel }: { hasProjects: boolean; area
   return (
     <div className="h-full flex items-center justify-center px-8 py-20">
       <div className="max-w-sm text-center">
-        <div className="mx-auto w-10 h-10 rounded-full bg-gray-100 mb-4" />
-        <h3 className="text-sm font-medium text-gray-700">
+        <div className="mx-auto w-10 h-10 rounded-full bg-raise mb-4" />
+        <h3 className="text-sm font-medium text-fg">
           {hasProjects ? 'Seleccioná un proyecto' : 'Sin proyectos en esta área'}
         </h3>
-        <p className="mt-1 text-[11px] text-gray-400 leading-relaxed">
+        <p className="mt-1 text-[11px] text-faint leading-relaxed">
           {hasProjects
             ? `Mostrando "${areaLabel}". Elegí un proyecto en la columna central para ver su dashboard ejecutivo.`
             : `No hay proyectos clasificados como "${areaLabel}". Probá otra área.`}
@@ -481,7 +481,7 @@ function EmptyDashboard({ hasProjects, areaLabel }: { hasProjects: boolean; area
         <div className="mt-6">
           <Link
             href="/dashboard"
-            className="text-[10px] text-gray-400 hover:text-gray-700 font-medium"
+            className="text-[10px] text-faint hover:text-fg font-medium"
           >
             ← Volver al panel general
           </Link>
@@ -493,14 +493,14 @@ function EmptyDashboard({ hasProjects, areaLabel }: { hasProjects: boolean; area
 
 function CaseStatusPill({ status }: { status: string }) {
   const map: Record<string, { label: string; cls: string }> = {
-    pending_pricing:   { label: 'Carga precios', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+    pending_pricing:   { label: 'Carga precios', cls: 'bg-warn-soft text-warn border-transparent' },
     strategy_review:   { label: 'Pendiente',     cls: 'bg-blue-50 text-blue-700 border-blue-200' },
-    strategy_approved: { label: 'Aprobada',      cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+    strategy_approved: { label: 'Aprobada',      cls: 'bg-accent-soft text-accent-ink border-transparent' },
     tracking:          { label: 'Seguim.',       cls: 'bg-teal-50 text-teal-700 border-teal-200' },
-    closed:            { label: 'Cerrado',       cls: 'bg-gray-100 text-gray-500 border-gray-200' },
-    superseded:        { label: 'Reemplazado',   cls: 'bg-amber-100 text-amber-800 border-amber-300' },
+    closed:            { label: 'Cerrado',       cls: 'bg-raise text-muted border-line' },
+    superseded:        { label: 'Reemplazado',   cls: 'bg-warn-soft text-warn border-transparent' },
   };
-  const m = map[status] ?? { label: status, cls: 'bg-gray-50 text-gray-500 border-gray-200' };
+  const m = map[status] ?? { label: status, cls: 'bg-surface text-muted border-line' };
   return <span className={`text-[9px] rounded px-1.5 py-0.5 border ${m.cls}`}>{m.label}</span>;
 }
 

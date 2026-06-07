@@ -8,11 +8,11 @@ Core Ops ERP es una aplicación web modular para presupuestos de obras eléctric
 
 ## Stack y convenciones técnicas
 
-- Next.js 15 (App Router) · React · TypeScript estricto sin `any` · Tailwind nativo (no hay tokens custom todavía).
+- Next.js 15 (App Router) · React · TypeScript estricto sin `any` · Tailwind con **capa de tokens de identidad por rol** (white-label; tres temas oscuro/grey/claro). Ver `docs/DESIGN_SYSTEM.md`: los componentes consumen utilidades semánticas (`bg-surface`, `text-fg`, `text-accent`, `border-line`…), **nunca colores crudos** de la paleta Tailwind. La paleta default queda sólo como compatibilidad transitoria en los call-sites aún no re-skineados.
 - Supabase (Postgres + RLS) · Server Actions para mutaciones.
 - Patrón visual general: sobrio, profesional, denso de información sin sentirse cargado.
 - Sin nuevas dependencias salvo que el usuario apruebe explícitamente. Si pensás que una dep nueva es necesaria, frená y preguntá.
-- SVG inline para iconos puntuales. No hay librería de iconos instalada.
+- Íconos: **Lucide** (`lucide-react`). Trazo 2px, 18–20px, `text-muted`/`text-faint` en reposo y `text-accent-ink` en activo/acción (ver `docs/DESIGN_SYSTEM.md` §6). SVG inline sólo para marcas/ilustraciones puntuales.
 - No usar `window.prompt`, `window.confirm` ni `alert` nativos. Usar modales in-app siguiendo el patrón del proyecto.
 
 ## 0. Prioridad de instrucciones y criterio de testing
@@ -23,9 +23,11 @@ Core Ops ERP es una aplicación web modular para presupuestos de obras eléctric
 
 **Criterio de testing.** Los tests se escriben por tanda: el alcance de tests de cada cambio se decide caso por caso, no por una regla fija. NO rige un gate de "sin test no se mergea". Los tests que se escriban deben ser robustos, no frágiles (que no rompan ante cambios cosméticos, de orden o de timing). El TDD estricto —test antes que código, ciclo red/green— que Superpowers promueve por defecto NO es obligatorio en este proyecto; se aplica solo si se acuerda explícitamente para una tanda puntual.
 
-## 1. Lectura obligatoria del Master Plan
+## 1. Lectura obligatoria del Master Plan (y del Design System para UI)
 
 Antes de modificar código, leer `docs/MASTER_PLAN.md` e identificar qué sección aplica al cambio solicitado. Si la aplicación ya resuelve ese patrón, reutilizar el patrón existente. Si el cambio no encaja en ninguna sección vigente, no improvisar criterio: plantear la duda y acordar el criterio antes de implementar. Las excepciones a una regla del Master Plan son válidas pero deben declararse explícitamente.
+
+**Para cualquier cambio de UI** (un componente, un color, un ícono, un chip, una tabla, un gráfico), leer además `docs/DESIGN_SYSTEM.md` — es lectura obligatoria al mismo nivel que el Master Plan. Define la capa de tokens (white-label), tipografía, iconografía, componentes, gráficos y el anti-bug de theming. Regla dura: consumir tokens por rol mediante utilidades semánticas, nunca colores crudos de la paleta Tailwind. Ante conflicto entre una recomendación de skill y el Design System, prevalece el Design System.
 
 ## 2. Planificar antes de ejecutar (para tareas no triviales)
 

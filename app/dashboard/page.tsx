@@ -5,8 +5,8 @@ export default function DashboardPage() {
   return (
     <div className="px-6 py-8">
       <div className="mx-auto max-w-5xl">
-        <h1 className="text-xl font-semibold text-gray-900">Panel General</h1>
-        <p className="mt-1 text-sm text-gray-500">
+        <h1 className="text-xl font-semibold text-fg">Panel General</h1>
+        <p className="mt-1 text-sm text-muted">
           Seleccioná un área para comenzar a trabajar.
         </p>
 
@@ -24,25 +24,25 @@ function AreaCard({ title, description, href, available }: DashboardArea) {
   const card = (
     <div
       className={[
-        'rounded-lg border p-5 h-full transition-colors',
+        'rounded-lg border p-5 h-full transition-theme',
         available
-          ? 'border-gray-200 bg-white hover:border-gray-300 hover:shadow-sm cursor-pointer'
-          : 'border-gray-100 bg-gray-50 opacity-50 cursor-not-allowed',
+          ? 'border-line bg-surface-2 hover:border-line-2 hover:shadow-sm cursor-pointer'
+          : 'border-line bg-inset opacity-50 cursor-not-allowed',
       ].join(' ')}
     >
       <div className="flex items-start justify-between gap-2">
-        <h2 className="text-sm font-semibold text-gray-900 leading-snug">{title}</h2>
+        <h2 className="text-sm font-semibold text-fg leading-snug">{title}</h2>
         {available ? (
-          <span className="shrink-0 text-[10px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5">
+          <span className="shrink-0 text-[10px] font-medium text-accent-ink bg-accent-soft border border-transparent rounded px-1.5 py-0.5">
             Disponible
           </span>
         ) : (
-          <span className="shrink-0 text-[10px] font-medium text-gray-400 bg-gray-100 rounded px-1.5 py-0.5">
+          <span className="shrink-0 text-[10px] font-medium text-faint bg-raise rounded px-1.5 py-0.5">
             Próximamente
           </span>
         )}
       </div>
-      <p className="mt-2 text-xs text-gray-500 leading-relaxed">{description}</p>
+      <p className="mt-2 text-xs text-muted leading-relaxed">{description}</p>
     </div>
   );
 

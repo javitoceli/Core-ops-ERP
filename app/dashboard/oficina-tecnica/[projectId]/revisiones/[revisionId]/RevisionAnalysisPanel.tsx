@@ -787,7 +787,7 @@ export default function RevisionAnalysisPanel({
     const memberCount = g.members.length;
     return (
       <Fragment key={g.key}>
-        <tr className={`hover:bg-gray-50/40 ${checked ? 'bg-indigo-50/40' : ''}`}>
+        <tr className={`hover:bg-row-hover ${checked ? 'bg-indigo-50/40' : ''}`}>
           <td className="px-2 py-1.5">
             <input
               type="checkbox" checked={checked} onChange={() => toggle(g)}
@@ -796,7 +796,7 @@ export default function RevisionAnalysisPanel({
               className="cursor-pointer disabled:cursor-not-allowed"
             />
           </td>
-          <td className="px-3 py-1.5 text-gray-900">
+          <td className="px-3 py-1.5 text-fg">
             {g.is_composite && g.recipe_id && (
               <span className="inline-flex items-center align-middle mr-1">
                 <CompositeIconTooltip
@@ -807,12 +807,12 @@ export default function RevisionAnalysisPanel({
               </span>
             )}
             {g.designation}
-            {!g.hasLink && <span className="ml-1.5 text-[9px] text-gray-400 italic">(libre)</span>}
+            {!g.hasLink && <span className="ml-1.5 text-[9px] text-faint italic">(libre)</span>}
             {g.has_derived && (
               <span className="ml-1.5 text-[9px] text-violet-700 italic">(derivada)</span>
             )}
             {memberCount > 1 && (
-              <span className="ml-1.5 text-[9px] text-gray-400">×{memberCount}</span>
+              <span className="ml-1.5 text-[9px] text-faint">×{memberCount}</span>
             )}
             {/* Tanda 2 — fila parcial: algunos miembros ya enviados a Compras
                (el resto sigue enviable). Indicador discreto; el detalle vive en
@@ -823,21 +823,21 @@ export default function RevisionAnalysisPanel({
               </span>
             )}
           </td>
-          <td className="px-3 py-1.5 text-gray-500 whitespace-nowrap">
+          <td className="px-3 py-1.5 text-muted whitespace-nowrap">
             {g.category_name || '—'}
-            {g.family_code && <span className="text-gray-400"> · {g.family_code}</span>}
+            {g.family_code && <span className="text-faint"> · {g.family_code}</span>}
           </td>
-          <td className="px-3 py-1.5 font-mono text-gray-500 whitespace-nowrap">{g.unit_symbol || '—'}</td>
-          <td className="px-3 py-1.5 text-gray-500 whitespace-nowrap">{g.brand || '—'}</td>
+          <td className="px-3 py-1.5 font-mono text-muted whitespace-nowrap">{g.unit_symbol || '—'}</td>
+          <td className="px-3 py-1.5 text-muted whitespace-nowrap">{g.brand || '—'}</td>
           <td className="px-3 py-1.5">
             <span className={`text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[tone]}`}>
               {g.is_composite ? compositeLabel(g.composite_state) : maturityLabel(g.source)}
             </span>
           </td>
-          <td className="px-3 py-1.5 font-mono text-gray-700 text-right whitespace-nowrap">
+          <td className="px-3 py-1.5 font-mono text-fg text-right whitespace-nowrap">
             {g.unit_price != null ? fmtCurrency(g.unit_price) : '—'}
           </td>
-          <td className="px-3 py-1.5 font-mono font-medium text-gray-900 text-right whitespace-nowrap">
+          <td className="px-3 py-1.5 font-mono font-medium text-fg text-right whitespace-nowrap">
             {fmtCurrency(g.impact_ars_sum)}
           </td>
         </tr>
@@ -851,7 +851,7 @@ export default function RevisionAnalysisPanel({
                 onChange={(e) => setNote(g.key, e.target.value)}
                 placeholder="Observación para Compras (ej: marca por pliego, urgente…)"
                 maxLength={200}
-                className="w-full rounded border border-gray-200 px-2 py-1 text-[11px] focus:outline-none focus:ring-1 focus:ring-indigo-300"
+                className="w-full rounded border border-line px-2 py-1 text-[11px] focus:outline-none focus:ring-1 focus:ring-indigo-300"
               />
             </td>
           </tr>
@@ -870,22 +870,22 @@ export default function RevisionAnalysisPanel({
       onClick={onClose}
     >
       <div
-        className="h-full w-full max-w-5xl bg-white shadow-2xl flex flex-col"
+        className="h-full w-full max-w-5xl bg-surface shadow-2xl flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3 border-b border-gray-100 shrink-0">
+        <div className="flex items-center justify-between px-5 py-3 border-b border-line shrink-0">
           <div>
-            <p className="text-sm font-semibold text-gray-800">
+            <p className="text-sm font-semibold text-fg">
               Análisis de revisión — {revisionLabel}
             </p>
-            <p className="text-[11px] text-gray-500 mt-0.5">
+            <p className="text-[11px] text-muted mt-0.5">
               Cobertura y confiabilidad de precios. Seleccioná ítems para pedir revisión a Compras A.
             </p>
           </div>
           <button
             type="button" onClick={onClose}
-            className="text-gray-400 hover:text-gray-700 text-sm px-2 py-1 rounded hover:bg-gray-100"
+            className="text-faint hover:text-fg text-sm px-2 py-1 rounded hover:bg-raise"
           >
             ✕
           </button>
@@ -893,7 +893,7 @@ export default function RevisionAnalysisPanel({
 
         {/* Tabs (Tanda 3) — Análisis (dashboard, solo lo no enviado) vs.
             Solicitudes (globos enviados a Compras + línea de tiempo). */}
-        <div className="flex items-center gap-1 px-5 pt-2 border-b border-gray-100 shrink-0">
+        <div className="flex items-center gap-1 px-5 pt-2 border-b border-line shrink-0">
           {([
             ['analysis', 'Análisis'] as const,
             ['requests', `Solicitudes${activeRequestCount > 0 ? ` (${activeRequestCount})` : ''}`] as const,
@@ -913,12 +913,12 @@ export default function RevisionAnalysisPanel({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
 
             {/* A) Cobertura por cantidad */}
-            <div className="rounded-md border border-gray-200 bg-gray-50/40 p-3">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
+            <div className="rounded-md border border-line bg-inset p-3">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-2">
                 A · Cobertura por cantidad de ítems
               </p>
               {countBreakdown.totalCount === 0 ? (
-                <p className="text-[11px] text-gray-400 italic">Sin ítems.</p>
+                <p className="text-[11px] text-faint italic">Sin ítems.</p>
               ) : (
                 <div className="space-y-1.5">
                   {MATURITY_ORDER.map((b) => {
@@ -929,10 +929,10 @@ export default function RevisionAnalysisPanel({
                       <div key={b} className="flex items-center gap-2">
                         <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${TONE_DOT_CLASS[tone]}`} />
                         <span className={`flex-1 ${TONE_TEXT_CLASS[tone]}`}>{MATURITY_LABEL[b]}</span>
-                        <span className="font-mono text-gray-800 tabular-nums">
+                        <span className="font-mono text-fg tabular-nums">
                           {bucket.count} ítem{bucket.count !== 1 ? 's' : ''}
                         </span>
-                        <span className="text-gray-400 w-8 text-right tabular-nums">
+                        <span className="text-faint w-8 text-right tabular-nums">
                           {pct(bucket.count, countBreakdown.totalCount)}
                         </span>
                       </div>
@@ -943,14 +943,14 @@ export default function RevisionAnalysisPanel({
             </div>
 
             {/* B) Confiabilidad por monto conocido */}
-            <div className="rounded-md border border-gray-200 bg-gray-50/40 p-3">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
+            <div className="rounded-md border border-line bg-inset p-3">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-2">
                 B · Confiabilidad sobre monto conocido
               </p>
               {knownBreakdown.totalWeight > 0 ? (
                 <>
                   {/* Barra apilada (sin_precio excluido) */}
-                  <div className="h-2 rounded overflow-hidden flex bg-gray-100 mb-2">
+                  <div className="h-2 rounded overflow-hidden flex bg-bar-track mb-2">
                     {MATURITY_ORDER.filter((b) => b !== 'sin_precio').map((b) => {
                       const w = knownBreakdown[b].weight;
                       if (w === 0) return null;
@@ -973,8 +973,8 @@ export default function RevisionAnalysisPanel({
                         <div key={b} className="flex items-center gap-2">
                           <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${TONE_DOT_CLASS[tone]}`} />
                           <span className={`flex-1 ${TONE_TEXT_CLASS[tone]}`}>{MATURITY_LABEL[b]}</span>
-                          <span className="font-mono text-gray-800 tabular-nums">{fmtCurrency(bucket.weight)}</span>
-                          <span className="text-gray-400 w-8 text-right tabular-nums">
+                          <span className="font-mono text-fg tabular-nums">{fmtCurrency(bucket.weight)}</span>
+                          <span className="text-faint w-8 text-right tabular-nums">
                             {pct(bucket.weight, knownBreakdown.totalWeight)}
                           </span>
                         </div>
@@ -982,14 +982,14 @@ export default function RevisionAnalysisPanel({
                     })}
                   </div>
                   {sinPrecioCount > 0 && (
-                    <p className="mt-2 text-[10px] text-amber-700 border-t border-amber-100 pt-1.5">
+                    <p className="mt-2 text-[10px] text-warn border-t border-warn pt-1.5">
                       ↳ {sinPrecioCount} ítem{sinPrecioCount !== 1 ? 's' : ''} sin precio no
                       incluido{sinPrecioCount !== 1 ? 's' : ''} en el monto. Riesgo económico no cuantificado.
                     </p>
                   )}
                 </>
               ) : (
-                <p className="text-[11px] text-gray-400 italic">
+                <p className="text-[11px] text-faint italic">
                   Sin ítems con precio.
                   {sinPrecioCount > 0 && ` (${sinPrecioCount} sin precio)`}
                 </p>
@@ -999,22 +999,22 @@ export default function RevisionAnalysisPanel({
 
           {/* ── Alertas de riesgo ──────────────────────────────────────────────── */}
           {showRiskAlerts && (
-            <div className="rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2.5 space-y-1">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-600 mb-1">
+            <div className="rounded-md border border-warn bg-warn-soft px-3 py-2.5 space-y-1">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-warn mb-1">
                 Alertas de riesgo
               </p>
               {sinPrecioCount > 0 && (
-                <p className="text-[11px] text-amber-800">
+                <p className="text-[11px] text-warn">
                   ⚠ {sinPrecioCount} ítem{sinPrecioCount !== 1 ? 's' : ''} sin precio — riesgo económico no cuantificado.
                 </p>
               )}
               {nonOfficialMonetaryPct > 30 && (
-                <p className="text-[11px] text-amber-800">
+                <p className="text-[11px] text-warn">
                   ⚠ {Math.round(nonOfficialMonetaryPct)}% del monto conocido es no oficial.
                 </p>
               )}
               {criticalCategories.length > 0 && (
-                <p className="text-[11px] text-amber-800">
+                <p className="text-[11px] text-warn">
                   ⚠ Categorías con &gt;60% no oficial: {criticalCategories.join(', ')}.
                 </p>
               )}
@@ -1024,13 +1024,13 @@ export default function RevisionAnalysisPanel({
           {/* ── Controles de lista ─────────────────────────────────────────────── */}
           <div className="flex items-center flex-wrap gap-2">
             {/* Modo de listado */}
-            <div className="flex rounded border border-gray-200 overflow-hidden shrink-0">
+            <div className="flex rounded border border-line overflow-hidden shrink-0">
               {(['by_impact', 'by_category'] as const).map((m) => (
                 <button
                   key={m} type="button"
                   onClick={() => setListMode(m)}
-                  className={`text-[10px] px-2.5 py-1 transition-colors ${
-                    listMode === m ? 'bg-gray-900 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'
+                  className={`text-[10px] px-2.5 py-1 transition-theme ${
+                    listMode === m ? 'bg-raise text-fg' : 'bg-surface-2 text-muted hover:bg-row-hover'
                   }`}
                 >
                   {m === 'by_impact' ? 'Mayor impacto' : 'Por categoría'}
@@ -1049,10 +1049,10 @@ export default function RevisionAnalysisPanel({
                   <button
                     key={b} type="button"
                     onClick={() => setFilterSrc((c) => c === b ? 'all' : b)}
-                    className={`text-[10px] border rounded px-2 py-0.5 transition-colors ${
+                    className={`text-[10px] border rounded px-2 py-0.5 transition-theme ${
                       active
-                        ? TONE_BADGE_CLASS[tone] + ' ring-1 ring-offset-1 ring-gray-300'
-                        : 'border-gray-200 text-gray-600 hover:bg-gray-50'
+                        ? TONE_BADGE_CLASS[tone] + ' ring-1 ring-offset-1 ring-accent'
+                        : 'border-line text-muted hover:bg-row-hover'
                     }`}
                   >
                     {MATURITY_LABEL[b]} ({count})
@@ -1062,7 +1062,7 @@ export default function RevisionAnalysisPanel({
               {filterSrc !== 'all' && (
                 <button
                   type="button" onClick={() => setFilterSrc('all')}
-                  className="text-[10px] text-gray-400 underline hover:text-gray-600"
+                  className="text-[10px] text-faint underline hover:text-muted"
                 >
                   limpiar
                 </button>
@@ -1073,14 +1073,14 @@ export default function RevisionAnalysisPanel({
             <div className="flex gap-1.5">
               <button
                 type="button" onClick={selectAllVisible}
-                className="text-[10px] rounded border border-gray-200 px-2 py-0.5 text-gray-600 hover:bg-gray-50"
+                className="text-[10px] rounded border border-line px-2 py-0.5 text-muted hover:bg-row-hover"
               >
                 Sel. visibles
               </button>
               {sendAllCandidates.length > 0 && (
                 <button
                   type="button" onClick={handleSendAll}
-                  className="text-[10px] rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-amber-700 hover:bg-amber-100"
+                  className="text-[10px] rounded border border-warn bg-warn-soft px-2 py-0.5 text-warn hover:brightness-110"
                 >
                   Enviar todo ({sendAllCandidates.length})
                 </button>
@@ -1088,14 +1088,14 @@ export default function RevisionAnalysisPanel({
               <button
                 type="button" onClick={clearSelection}
                 disabled={selected.size === 0}
-                className="text-[10px] rounded border border-gray-200 px-2 py-0.5 text-gray-600 hover:bg-gray-50 disabled:opacity-40"
+                className="text-[10px] rounded border border-line px-2 py-0.5 text-muted hover:bg-row-hover disabled:opacity-40"
               >
                 Limpiar sel.
               </button>
             </div>
           </div>
 
-          <p className="text-[10px] text-gray-400 -mt-2">
+          <p className="text-[10px] text-faint -mt-2">
             {filterSrc === 'all'
               ? `${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''} operativo${filteredRows.length !== 1 ? 's' : ''} · oficiales excluidos`
               : `Filtro: ${MATURITY_LABEL[filterSrc]} · ${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''}`}
@@ -1104,20 +1104,20 @@ export default function RevisionAnalysisPanel({
 
           {/* ── Tabla ──────────────────────────────────────────────────────────── */}
           {filteredRows.length === 0 ? (
-            <div className="rounded-md border border-dashed border-gray-200 py-8 text-center">
-              <p className="text-xs text-gray-400 italic">Sin ítems para mostrar.</p>
+            <div className="rounded-md border border-dashed border-line py-8 text-center">
+              <p className="text-xs text-faint italic">Sin ítems para mostrar.</p>
             </div>
           ) : listMode === 'by_category' && categoryGroups ? (
             // ── Modo: Por categoría ──────────────────────────────────────────────
             <div className="space-y-3">
               {categoryGroups.map((g) => (
-                <div key={g.name} className="rounded-md border border-gray-200 overflow-hidden bg-white">
-                  <div className="bg-gray-50 px-3 py-1.5 flex items-center justify-between border-b border-gray-100">
-                    <span className="text-[11px] font-medium text-gray-700">{g.name}</span>
-                    <span className="text-[10px] font-mono text-gray-400">{fmtCurrency(g.totalImpact)}</span>
+                <div key={g.name} className="rounded-md border border-line overflow-hidden bg-surface">
+                  <div className="bg-inset px-3 py-1.5 flex items-center justify-between border-b border-line">
+                    <span className="text-[11px] font-medium text-fg">{g.name}</span>
+                    <span className="text-[10px] font-mono text-faint">{fmtCurrency(g.totalImpact)}</span>
                   </div>
                   <table className="w-full">
-                    <tbody className="divide-y divide-gray-100">
+                    <tbody className="divide-y divide-line">
                       {g.rows.map(renderRow)}
                     </tbody>
                   </table>
@@ -1126,10 +1126,10 @@ export default function RevisionAnalysisPanel({
             </div>
           ) : (
             // ── Modo: Mayor impacto global ───────────────────────────────────────
-            <div className="rounded-md border border-gray-200 overflow-hidden bg-white">
+            <div className="rounded-md border border-line overflow-hidden bg-surface">
               <table className="w-full">
                 <thead>
-                  <tr className="bg-gray-50 text-gray-500 text-left">
+                  <tr className="bg-inset text-muted text-left">
                     <th className="px-2 py-1.5 w-8" />
                     <th className="px-3 py-1.5 font-medium">Designación</th>
                     <th className="px-3 py-1.5 font-medium whitespace-nowrap">Categoría · Familia</th>
@@ -1140,7 +1140,7 @@ export default function RevisionAnalysisPanel({
                     <th className="px-3 py-1.5 font-medium whitespace-nowrap text-right">Impacto</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-100">
+                <tbody className="divide-y divide-line">
                   {filteredRows.map(renderRow)}
                 </tbody>
               </table>
@@ -1149,17 +1149,17 @@ export default function RevisionAnalysisPanel({
         </div>
 
         {/* Footer */}
-        <div className="shrink-0 border-t border-gray-200 bg-gray-50/60 px-5 py-3 space-y-2">
+        <div className="shrink-0 border-t border-line bg-inset px-5 py-3 space-y-2">
           {/* Aviso "Enviar todo" no bloqueante */}
           {showSendAllWarn && (
-            <div className="flex items-start justify-between gap-2 rounded border border-amber-200 bg-amber-50 px-3 py-2">
-              <p className="text-[11px] text-amber-800">
+            <div className="flex items-start justify-between gap-2 rounded border border-warn bg-warn-soft px-3 py-2">
+              <p className="text-[11px] text-warn">
                 💡 Enviar todos los ítems puede generar más carga para Compras.
                 Priorizar por impacto suele acelerar la respuesta.
               </p>
               <button
                 type="button" onClick={() => setShowSendAllWarn(false)}
-                className="shrink-0 text-[10px] text-amber-600 hover:text-amber-800 mt-0.5"
+                className="shrink-0 text-[10px] text-warn hover:brightness-110 mt-0.5"
               >
                 ✕
               </button>
@@ -1168,42 +1168,42 @@ export default function RevisionAnalysisPanel({
           {feedback && (
             <p className={`text-[11px] rounded px-2 py-1 ${
               feedback.kind === 'ok'
-                ? 'text-emerald-700 bg-emerald-50 border border-emerald-200'
-                : 'text-red-700 bg-red-50 border border-red-200'
+                ? 'text-accent-ink bg-accent-soft border border-accent'
+                : 'text-neg bg-neg-soft border border-neg'
             }`}>
               {feedback.msg}
             </p>
           )}
           <div className="flex items-end gap-3">
             <div className="flex-1 min-w-0">
-              <label className="block text-[10px] font-medium text-gray-500 mb-1">
+              <label className="block text-[10px] font-medium text-muted mb-1">
                 Nota de la solicitud (opcional)
               </label>
               <input
                 type="text" value={requestNote} onChange={(e) => setRequestNote(e.target.value)}
                 placeholder='Ej: "Revisión rápida por adjudicación próxima"'
                 maxLength={300}
-                className="w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-400"
+                className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-400"
               />
             </div>
             <div className="w-40 shrink-0">
-              <label className="block text-[10px] font-medium text-gray-500 mb-1">
+              <label className="block text-[10px] font-medium text-muted mb-1">
                 Fecha objetivo
               </label>
               <input
                 type="date" value={targetDate} onChange={(e) => setTargetDate(e.target.value)}
-                className="w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-400"
+                className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-400"
               />
             </div>
             <button
               type="button" onClick={handleSubmit}
               disabled={pending || selected.size === 0}
-              className="rounded bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors"
+              className="rounded bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50 transition-theme"
             >
               {pending ? 'Enviando…' : `Solicitar${selected.size > 0 ? ` (${selected.size})` : ''}`}
             </button>
           </div>
-          <p className="text-[10px] text-gray-400">
+          <p className="text-[10px] text-faint">
             Al enviar, los ítems quedan registrados en Compras A. Al cargar precio oficial, se cierran automáticamente.
           </p>
         </div>

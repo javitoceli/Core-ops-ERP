@@ -60,7 +60,7 @@ export default function NewRevisionForm({
     return (
       <button
         onClick={() => setOpen(true)}
-        className="inline-flex items-center gap-1 rounded-md bg-gray-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-gray-700 transition-colors"
+        className="inline-flex items-center gap-1 rounded-md bg-cta-bg border border-cta-border px-3 py-1.5 text-sm font-medium text-white hover:brightness-110 transition-theme"
       >
         + Nueva revisión
       </button>
@@ -74,8 +74,8 @@ export default function NewRevisionForm({
   ];
 
   return (
-    <div className="mb-4 rounded-lg border border-gray-200 bg-white p-5 max-w-2xl">
-      <h3 className="text-sm font-semibold text-gray-900 mb-4">Nueva revisión</h3>
+    <div className="mb-4 rounded-lg border border-line bg-surface-2 p-5 max-w-2xl">
+      <h3 className="text-sm font-semibold text-fg mb-4">Nueva revisión</h3>
 
       {/* Selector de modo */}
       <div className="grid grid-cols-3 gap-2 mb-4">
@@ -84,42 +84,42 @@ export default function NewRevisionForm({
             key={opt.id}
             type="button"
             onClick={() => { setMode(opt.id); setError(null); }}
-            className={`rounded border px-3 py-2 text-left transition-colors ${
+            className={`rounded border px-3 py-2 text-left transition-theme ${
               mode === opt.id
-                ? 'border-gray-700 bg-gray-50'
-                : 'border-gray-200 hover:border-gray-300'
+                ? 'border-line-2 bg-raise'
+                : 'border-line hover:border-line-2'
             }`}
           >
-            <div className="text-xs font-semibold text-gray-900">{opt.label}</div>
-            <div className="text-[10px] text-gray-500 mt-0.5">{opt.subtitle}</div>
+            <div className="text-xs font-semibold text-fg">{opt.label}</div>
+            <div className="text-[10px] text-muted mt-0.5">{opt.subtitle}</div>
           </button>
         ))}
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-3">
         <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1">
-            Etiqueta <span className="text-gray-400 font-normal">(opcional)</span>
+          <label className="block text-xs font-medium text-muted mb-1">
+            Etiqueta <span className="text-faint font-normal">(opcional)</span>
           </label>
           <input
             name="name"
             type="text"
             maxLength={120}
             placeholder="Ej: Primera entrega, Ajuste de precios…"
-            className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-400"
+            className="w-full rounded-md border border-line-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
           />
-          <p className="mt-1 text-xs text-gray-400">
+          <p className="mt-1 text-xs text-faint">
             El número de revisión se asigna automáticamente.
           </p>
         </div>
 
         {mode === 'from_template' && (
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">
-              Plantilla <span className="text-red-500">*</span>
+            <label className="block text-xs font-medium text-muted mb-1">
+              Plantilla <span className="text-neg">*</span>
             </label>
             {templates.length === 0 ? (
-              <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
+              <p className="rounded border border-warn bg-warn-soft px-3 py-2 text-xs text-warn">
                 No hay plantillas activas en la organización. Pedile a un administrador
                 que cree una plantilla en Catálogo, o ejecutá{' '}
                 <code className="font-mono">create_default_iec_template(org_id)</code>{' '}
@@ -130,7 +130,7 @@ export default function NewRevisionForm({
                 name="template_id"
                 required
                 defaultValue=""
-                className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-gray-400"
+                className="w-full rounded-md border border-line-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
               >
                 <option value="" disabled>Seleccionar plantilla…</option>
                 {templates.map((t) => (
@@ -143,11 +143,11 @@ export default function NewRevisionForm({
 
         {mode === 'duplicate' && (
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">
-              Revisión a duplicar <span className="text-red-500">*</span>
+            <label className="block text-xs font-medium text-muted mb-1">
+              Revisión a duplicar <span className="text-neg">*</span>
             </label>
             {existingRevisions.length === 0 ? (
-              <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
+              <p className="rounded border border-warn bg-warn-soft px-3 py-2 text-xs text-warn">
                 Este proyecto todavía no tiene revisiones para duplicar.
               </p>
             ) : (
@@ -155,7 +155,7 @@ export default function NewRevisionForm({
                 name="source_revision_id"
                 required
                 defaultValue=""
-                className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-gray-400"
+                className="w-full rounded-md border border-line-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
               >
                 <option value="" disabled>Seleccionar revisión fuente…</option>
                 {existingRevisions.map((r) => (
@@ -166,13 +166,13 @@ export default function NewRevisionForm({
                 ))}
               </select>
             )}
-            <p className="mt-1 text-xs text-gray-400">
+            <p className="mt-1 text-xs text-faint">
               Se copian niveles, tipologías e ítems. La plantilla del origen se hereda.
             </p>
           </div>
         )}
 
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        {error && <p className="text-sm text-neg">{error}</p>}
 
         <div className="flex items-center gap-3 pt-1">
           <button
@@ -182,14 +182,14 @@ export default function NewRevisionForm({
               (mode === 'from_template' && templates.length === 0) ||
               (mode === 'duplicate'    && existingRevisions.length === 0)
             }
-            className="rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-700 disabled:opacity-50 transition-colors"
+            className="rounded-md bg-cta-bg border border-cta-border px-4 py-2 text-sm font-medium text-white hover:brightness-110 disabled:opacity-50 transition-theme"
           >
             {isPending ? 'Creando…' : 'Crear revisión'}
           </button>
           <button
             type="button"
             onClick={() => { setOpen(false); reset(); }}
-            className="text-sm text-gray-500 hover:text-gray-900"
+            className="text-sm text-muted hover:text-fg"
           >
             Cancelar
           </button>

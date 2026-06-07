@@ -122,7 +122,7 @@ export default function InlineManualItemEditor({
         ref={anchorRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="shrink-0 text-gray-400 hover:text-blue-600 transition-colors"
+        className="shrink-0 text-faint hover:text-blue-600 transition-theme"
         title="Editar ítem manual"
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
@@ -140,29 +140,29 @@ export default function InlineManualItemEditor({
             onClick={() => setOpen(false)}
           />
           <div
-            className="fixed z-50 w-[340px] rounded-md border border-gray-200 bg-white shadow-lg p-3"
+            className="fixed z-50 w-[340px] rounded-md border border-line bg-surface-2 shadow-lg p-3"
             style={{ top: pos.top, left: pos.left }}
             onClick={(e) => e.stopPropagation()}
           >
-            <h4 className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
+            <h4 className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-2">
               Editar ítem manual
             </h4>
 
             <div className="space-y-2">
               <div>
-                <label className="block text-[10px] text-gray-400 mb-0.5">Designación</label>
+                <label className="block text-[10px] text-faint mb-0.5">Designación</label>
                 <input
                   autoFocus
                   type="text"
                   value={designation}
                   onChange={(e) => setDesignation(e.target.value)}
                   maxLength={300}
-                  className="w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
+                  className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
                 />
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-[10px] text-gray-400 mb-0.5">Categoría</label>
+                  <label className="block text-[10px] text-faint mb-0.5">Categoría</label>
                   <select
                     value={categoryId}
                     onChange={(e) => {
@@ -172,7 +172,7 @@ export default function InlineManualItemEditor({
                         setFamilyId('');
                       }
                     }}
-                    className="w-full rounded border border-gray-300 px-2 py-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-gray-400"
+                    className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
                   >
                     {categories.map((c) => (
                       <option key={c.id} value={c.id}>{c.name}</option>
@@ -180,11 +180,11 @@ export default function InlineManualItemEditor({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[10px] text-gray-400 mb-0.5">Familia</label>
+                  <label className="block text-[10px] text-faint mb-0.5">Familia</label>
                   <select
                     value={familyId}
                     onChange={(e) => setFamilyId(e.target.value)}
-                    className="w-full rounded border border-gray-300 px-2 py-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-gray-400"
+                    className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
                   >
                     <option value="">— Sin familia —</option>
                     {familyOptions.map((f) => (
@@ -196,11 +196,11 @@ export default function InlineManualItemEditor({
                 </div>
               </div>
               <div>
-                <label className="block text-[10px] text-gray-400 mb-0.5">Unidad</label>
+                <label className="block text-[10px] text-faint mb-0.5">Unidad</label>
                 <select
                   value={unitId}
                   onChange={(e) => setUnitId(e.target.value)}
-                  className="w-full rounded border border-gray-300 px-2 py-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-gray-400"
+                  className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
                 >
                   <option value="">— Sin unidad —</option>
                   {units.map((u) => (
@@ -211,7 +211,7 @@ export default function InlineManualItemEditor({
             </div>
 
             {error && (
-              <div className="mt-2 rounded border border-red-200 bg-red-50 px-2 py-1 text-[11px] text-red-700">
+              <div className="mt-2 rounded border border-neg bg-neg-soft px-2 py-1 text-[11px] text-neg">
                 {error}
               </div>
             )}
@@ -220,7 +220,7 @@ export default function InlineManualItemEditor({
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="text-[11px] text-gray-500 hover:text-gray-900"
+                className="text-[11px] text-muted hover:text-fg"
               >
                 Cancelar
               </button>
@@ -228,7 +228,7 @@ export default function InlineManualItemEditor({
                 type="button"
                 onClick={submit}
                 disabled={pending}
-                className="rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700 disabled:opacity-40"
+                className="rounded bg-cta-bg border border-cta-border px-3 py-1.5 text-xs font-medium text-white hover:brightness-110 disabled:opacity-40"
               >
                 {pending ? '…' : 'Guardar'}
               </button>

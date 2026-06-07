@@ -377,16 +377,16 @@ export default function ComprasBClient(props: Props) {
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
-    <div className="min-h-[calc(100vh-3rem)] bg-gray-50">
+    <div className="min-h-[calc(100vh-3rem)] bg-bg">
       <div
         className={`grid min-h-[calc(100vh-3rem)] ${focusMode ? 'grid-cols-[1fr]' : 'grid-cols-[200px_320px_1fr]'}`}
       >
 
         {/* Col 1 — Áreas */}
         {!focusMode && (
-        <aside className="border-r border-gray-200 bg-white px-3 py-5">
+        <aside className="border-r border-line bg-surface-2 px-3 py-5">
           <div className="px-2 mb-3">
-            <h2 className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Compras B</h2>
+            <h2 className="text-[10px] font-semibold uppercase tracking-wider text-faint">Compras B</h2>
           </div>
           <nav className="space-y-0.5">
             {AREAS.map((a) => {
@@ -396,12 +396,12 @@ export default function ComprasBClient(props: Props) {
                   key={a.id}
                   onClick={() => { setArea(a.id); setActiveRevId(null); }}
                   className={[
-                    'w-full text-left px-2.5 py-2 rounded-md transition-colors',
-                    active ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-100',
+                    'w-full text-left px-2.5 py-2 rounded-md transition-theme',
+                    active ? 'bg-raise text-white' : 'text-muted hover:bg-raise',
                   ].join(' ')}
                 >
                   <div className="text-[12px] font-medium leading-tight">{a.label}</div>
-                  <div className={`text-[10px] mt-0.5 ${active ? 'text-gray-300' : 'text-gray-400'}`}>{a.helper}</div>
+                  <div className={`text-[10px] mt-0.5 ${active ? 'text-faint' : 'text-faint'}`}>{a.helper}</div>
                 </button>
               );
             })}
@@ -411,21 +411,21 @@ export default function ComprasBClient(props: Props) {
 
         {/* Col 2 — Lista de obras/revisiones habilitadas */}
         {!focusMode && (
-        <aside className="border-r border-gray-200 bg-white">
-          <div className="px-4 py-4 border-b border-gray-100">
-            <h2 className="text-[11px] font-semibold text-gray-700">Obras habilitadas</h2>
-            <p className="text-[10px] text-gray-400 mt-0.5">
+        <aside className="border-r border-line bg-surface-2">
+          <div className="px-4 py-4 border-b border-line">
+            <h2 className="text-[11px] font-semibold text-fg">Obras habilitadas</h2>
+            <p className="text-[10px] text-faint mt-0.5">
               {filteredRevisions.length} revisión{filteredRevisions.length !== 1 ? 'es' : ''}
             </p>
           </div>
           <div className="overflow-y-auto" style={{ maxHeight: 'calc(100vh - 9rem)' }}>
             {filteredRevisions.length === 0 ? (
-              <p className="px-4 py-10 text-center text-[11px] text-gray-400 italic">
+              <p className="px-4 py-10 text-center text-[11px] text-faint italic">
                 Sin obras habilitadas.<br/>
                 <span className="text-[10px]">(operativo sólo con revisiones aceptadas por el cliente)</span>
               </p>
             ) : (
-              <ul className="divide-y divide-gray-100">
+              <ul className="divide-y divide-line">
                 {filteredRevisions.map((rev) => {
                   const p = projMap.get(rev.project_id);
                   const pc = caseByRevision.get(rev.id);
@@ -437,25 +437,25 @@ export default function ComprasBClient(props: Props) {
                       <button
                         onClick={() => handleOpenCase(rev.id)}
                         className={[
-                          'w-full text-left px-4 py-3 transition-colors',
-                          isActive ? 'bg-gray-900/[0.04]' : 'hover:bg-gray-50',
+                          'w-full text-left px-4 py-3 transition-theme',
+                          isActive ? 'bg-row-hover' : 'hover:bg-row-hover',
                         ].join(' ')}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
-                            <div className="text-[12px] font-medium text-gray-900 truncate">{p?.name ?? '—'}</div>
-                            {p?.client && <div className="text-[10px] text-gray-400 truncate mt-0.5">{p.client}</div>}
+                            <div className="text-[12px] font-medium text-fg truncate">{p?.name ?? '—'}</div>
+                            {p?.client && <div className="text-[10px] text-faint truncate mt-0.5">{p.client}</div>}
                             <div className="flex items-center gap-2 mt-1.5 text-[10px]">
-                              <span className="font-mono text-gray-500">{fmtRev(rev.revision_number)}</span>
-                              <span className="text-gray-300">·</span>
+                              <span className="font-mono text-muted">{fmtRev(rev.revision_number)}</span>
+                              <span className="text-faint">·</span>
                               <span className={[
                                 'rounded px-1 py-0.5 border text-[9px]',
-                                pc?.status === 'pending_pricing'   ? 'bg-amber-50 text-amber-700 border-amber-200' :
+                                pc?.status === 'pending_pricing'   ? 'bg-warn-soft text-warn border-warn' :
                                 pc?.status === 'strategy_review'   ? 'bg-blue-50 text-blue-700 border-blue-200'    :
-                                pc?.status === 'strategy_approved' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
+                                pc?.status === 'strategy_approved' ? 'bg-accent-soft text-accent-ink border-accent' :
                                 pc?.status === 'tracking'          ? 'bg-teal-50 text-teal-700 border-teal-200'   :
-                                pc?.status === 'closed'            ? 'bg-gray-100 text-gray-500 border-gray-200'  :
-                                                                     'bg-gray-50 text-gray-500 border-gray-200',
+                                pc?.status === 'closed'            ? 'bg-raise text-muted border-line'  :
+                                                                     'bg-inset text-muted border-line',
                               ].join(' ')}>
                                 {!pc ? 'Nuevo' :
                                  pc.status === 'pending_pricing'   ? 'Carga precios' :
@@ -464,21 +464,21 @@ export default function ComprasBClient(props: Props) {
                                  pc.status === 'tracking'          ? 'Seguimiento' :
                                  pc.status === 'closed'            ? 'Cerrado' : pc.status}
                               </span>
-                              {okGerencia && <span className="text-emerald-600 text-[9px]" title="OK Gerencia">✓</span>}
-                              {pc?.urgent_authorization_at && <span className="text-amber-600 text-[9px]" title="Autorización urgente">⚡</span>}
-                              {rev.replaces_revision_id && <span className="text-amber-600 text-[9px]" title="Revisión de reemplazo">↻</span>}
+                              {okGerencia && <span className="text-accent-ink text-[9px]" title="OK Gerencia">✓</span>}
+                              {pc?.urgent_authorization_at && <span className="text-warn text-[9px]" title="Autorización urgente">⚡</span>}
+                              {rev.replaces_revision_id && <span className="text-warn text-[9px]" title="Revisión de reemplazo">↻</span>}
                             </div>
                             {s && s.materialTotal > 0 && (
                               <div className="mt-2">
-                                <div className="flex items-baseline justify-between text-[9px] text-gray-500">
+                                <div className="flex items-baseline justify-between text-[9px] text-muted">
                                   <span>{fmt(s.materialTotal)}</span>
                                   <span className="tabular-nums">{pctStr(s.progressPct)}</span>
                                 </div>
-                                <div className="mt-1 h-1 rounded-full overflow-hidden bg-gray-100">
-                                  <div className="h-full bg-emerald-400" style={{ width: `${Math.min(100, s.progressPct)}%` }} />
+                                <div className="mt-1 h-1 rounded-full overflow-hidden bg-bar-track">
+                                  <div className="h-full bg-pos" style={{ width: `${Math.min(100, s.progressPct)}%` }} />
                                 </div>
                                 {s.diff !== 0 && s.pricedTotal > 0 && (
-                                  <div className={`text-[9px] mt-1 ${s.diff < 0 ? 'text-emerald-600' : 'text-red-500'}`}>
+                                  <div className={`text-[9px] mt-1 ${s.diff < 0 ? 'text-accent-ink' : 'text-neg'}`}>
                                     {s.diff < 0 ? '−' : '+'}{fmt(Math.abs(s.diff))} vs cotizado
                                   </div>
                                 )}
@@ -497,23 +497,23 @@ export default function ComprasBClient(props: Props) {
         )}
 
         {/* Col 3 — Panel principal */}
-        <main className="bg-gray-50 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 3rem)' }}>
+        <main className="bg-bg overflow-y-auto" style={{ maxHeight: 'calc(100vh - 3rem)' }}>
           {error && (
-            <div className="m-4 rounded-md border border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700">{error}</div>
+            <div className="m-4 rounded-md border border-neg bg-neg-soft px-4 py-2 text-xs text-neg">{error}</div>
           )}
           {!activeRev || !activeProject ? (
             <div className="h-full flex items-center justify-center px-8 py-20">
               <div className="max-w-sm text-center">
-                <div className="mx-auto w-10 h-10 rounded-full bg-gray-100 mb-4" />
-                <h3 className="text-sm font-medium text-gray-700">Compras B — Compras para Obra</h3>
-                <p className="mt-1 text-[11px] text-gray-400 leading-relaxed">
+                <div className="mx-auto w-10 h-10 rounded-full bg-raise mb-4" />
+                <h3 className="text-sm font-medium text-fg">Compras B — Compras para Obra</h3>
+                <p className="mt-1 text-[11px] text-faint leading-relaxed">
                   Seleccioná una obra habilitada en la columna central para empezar a cargar precios y armar la estrategia de compra.
                 </p>
               </div>
             </div>
           ) : !activeCase ? (
             <div className="h-full flex items-center justify-center px-8 py-20">
-              <p className="text-[11px] text-gray-500 italic">
+              <p className="text-[11px] text-muted italic">
                 {opening ? 'Abriendo caso de compra…' : 'Seleccionando…'}
               </p>
             </div>

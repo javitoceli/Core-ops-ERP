@@ -8,23 +8,23 @@ export function EmptySection({ categories }: { categories: Cat[] }) {
     <div className="p-6">
       {categories.length === 0 ? (
         <div className="py-16 text-center">
-          <p className="text-sm font-medium text-gray-700">Sin categorías en el catálogo</p>
-          <p className="mt-1 text-xs text-gray-400">
+          <p className="text-sm font-medium text-fg">Sin categorías en el catálogo</p>
+          <p className="mt-1 text-xs text-faint">
             Creá categorías y familias en el módulo Catálogo antes de gestionar precios.
           </p>
           <a
             href="/dashboard/catalogo"
-            className="mt-3 inline-block text-xs text-gray-900 underline underline-offset-2 hover:text-gray-600"
+            className="mt-3 inline-block text-xs text-fg underline underline-offset-2 hover:text-muted"
           >
             Ir a Catálogo →
           </a>
         </div>
       ) : (
         <>
-          <p className="text-sm text-gray-500 mb-6">
+          <p className="text-sm text-muted mb-6">
             Seleccioná una categoría y familia para ver y gestionar sus precios.
           </p>
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-3">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-3">
             Próximamente
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-2xl">
@@ -44,11 +44,11 @@ export function EmptySection({ categories }: { categories: Cat[] }) {
             ] as const).map((f) => (
               <div
                 key={f.title}
-                className="rounded-lg border border-dashed border-gray-200 bg-white p-4 opacity-60"
+                className="rounded-lg border border-dashed border-line bg-surface-2 p-4 opacity-60"
               >
-                <p className="text-xs font-medium text-gray-600">{f.title}</p>
-                <p className="mt-1 text-[10px] text-gray-400 leading-relaxed">{f.desc}</p>
-                <span className="mt-2 inline-block text-[10px] text-gray-300 border border-gray-200 rounded px-1.5 py-0.5">
+                <p className="text-xs font-medium text-muted">{f.title}</p>
+                <p className="mt-1 text-[10px] text-faint leading-relaxed">{f.desc}</p>
+                <span className="mt-2 inline-block text-[10px] text-faint border border-line rounded px-1.5 py-0.5">
                   Próximamente
                 </span>
               </div>

@@ -36,15 +36,15 @@ export function FlowPanel(props: {
   };
 
   return (
-    <div className="mb-3 rounded-lg border border-gray-200 bg-white px-4 py-3">
+    <div className="mb-3 rounded-lg border border-line bg-surface-2 px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 flex-wrap">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">Flujo de revisión</span>
-          <span className="text-[10px] rounded px-2 py-0.5 border bg-gray-50 text-gray-700 border-gray-200">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-muted">Flujo de revisión</span>
+          <span className="text-[10px] rounded px-2 py-0.5 border bg-inset text-fg border-line">
             {statusLabel[purchaseCase.status] ?? purchaseCase.status}
           </span>
           {purchaseCase.urgent_authorization_at && (
-            <span className="text-[10px] rounded px-2 py-0.5 border bg-amber-50 text-amber-700 border-amber-200">
+            <span className="text-[10px] rounded px-2 py-0.5 border bg-warn-soft text-warn border-warn">
               ⚡ Autorización urgente
             </span>
           )}
@@ -64,7 +64,7 @@ export function FlowPanel(props: {
               type="button"
               disabled={isPending || approved}
               onClick={() => setShowUrgent((v) => !v)}
-              className="rounded-md bg-amber-100 hover:bg-amber-200 text-amber-800 text-[11px] font-medium px-2.5 py-1 disabled:opacity-50"
+              className="rounded-md bg-warn-soft hover:brightness-110 text-warn text-[11px] font-medium px-2.5 py-1 disabled:opacity-50"
               title="Habilita seguimiento sin OK formal de Gerencia"
             >
               ⚡ Autorización urgente
@@ -72,33 +72,33 @@ export function FlowPanel(props: {
             <button
               type="button"
               onClick={() => setShowAdminActions((v) => !v)}
-              className="text-[10px] text-gray-400 hover:text-gray-700 underline"
+              className="text-[10px] text-faint hover:text-fg underline"
             >
               {showAdminActions ? '▼' : '▶'} Admin
             </button>
           </div>
         )}
         {showAdminActions && !isSuperseded && (
-          <div className="mt-2 flex items-center gap-2 pt-2 border-t border-gray-100">
+          <div className="mt-2 flex items-center gap-2 pt-2 border-t border-line">
             <button
               type="button"
               disabled={isPending || approved}
               onClick={() => onAction(() => approveStrategy(purchaseCase.id, globalUsdRate))}
-              className="rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-medium px-2.5 py-1"
+              className="rounded-md bg-accent-deep hover:brightness-110 disabled:opacity-50 text-white text-[11px] font-medium px-2.5 py-1"
               title="Genera el snapshot inmutable de aprobación. Sólo Gerencia/Admin."
             >
               ✓ Aprobar estrategia (Gerencia)
             </button>
-            <span className="text-[10px] text-gray-400">Snapshot inmutable — sólo Gerencia/Admin. DEUDA: RBAC.</span>
+            <span className="text-[10px] text-faint">Snapshot inmutable — sólo Gerencia/Admin. DEUDA: RBAC.</span>
           </div>
         )}
       </div>
       {showUrgent && !approved && (
-        <div className="mt-3 rounded bg-amber-50 border border-amber-200 px-3 py-2">
-          <p className="text-[10px] text-amber-800 font-semibold mb-1">
+        <div className="mt-3 rounded bg-warn-soft border border-warn px-3 py-2">
+          <p className="text-[10px] text-warn font-semibold mb-1">
             Autorización urgente puntual — habilita seguimiento sin OK Gerencia formal
           </p>
-          <p className="text-[10px] text-amber-700 mb-2">
+          <p className="text-[10px] text-warn mb-2">
             DEUDA: a futuro, vincular esta autorización a ítems específicos en lugar de mensaje libre.
           </p>
           <textarea
@@ -106,21 +106,21 @@ export function FlowPanel(props: {
             onChange={(e) => setUrgentNote(e.target.value)}
             rows={2}
             placeholder="Motivo y alcance de la autorización"
-            className="w-full rounded border border-amber-200 px-2 py-1 text-[11px]"
+            className="w-full rounded border border-warn px-2 py-1 text-[11px]"
           />
           <div className="mt-2 flex gap-2">
             <button
               type="button"
               disabled={isPending || !urgentNote.trim()}
               onClick={() => { const note = urgentNote.trim() || null; onAction(() => setUrgentAuthorization(purchaseCase.id, urgentNote), () => mut.patchCase(purchaseCase.id, { urgent_authorization_at: new Date().toISOString(), urgent_authorization_note: note })); setShowUrgent(false); setUrgentNote(''); }}
-              className="rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-medium px-2.5 py-1 disabled:opacity-50"
+              className="rounded bg-warn hover:brightness-110 text-white text-[11px] font-medium px-2.5 py-1 disabled:opacity-50"
             >
               Registrar
             </button>
             <button
               type="button"
               onClick={() => { setShowUrgent(false); setUrgentNote(''); }}
-              className="text-[11px] text-gray-500 hover:text-gray-900"
+              className="text-[11px] text-muted hover:text-fg"
             >
               Cancelar
             </button>

@@ -47,16 +47,16 @@ export function useConfirmModal() {
 
   const confirmModal = pending ? (
     <Modal onClose={() => settle(false)} ariaLabel={pending.opts.title ?? 'Confirmar'}>
-      <div className="w-full max-w-sm rounded-lg border border-gray-200 bg-white p-4 shadow-xl">
+      <div className="w-full max-w-sm rounded-modal border border-line-2 bg-card p-4 shadow-modal">
         {pending.opts.title && (
-          <h3 className="mb-1 text-sm font-semibold text-gray-900">{pending.opts.title}</h3>
+          <h3 className="mb-1 text-ui-body font-semibold text-fg">{pending.opts.title}</h3>
         )}
-        <p className="mb-4 text-[12px] leading-relaxed text-gray-600">{pending.opts.message}</p>
+        <p className="mb-4 text-ui-base leading-relaxed text-muted">{pending.opts.message}</p>
         <div className="flex justify-end gap-2">
           <button
             type="button"
             onClick={() => settle(false)}
-            className="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-[12px] font-medium text-gray-600 hover:bg-gray-50"
+            className="rounded-btn border border-line-2 bg-surface-2 px-3 py-1.5 text-ui-base font-medium text-fg transition-theme duration-200 hover:bg-raise"
           >
             {pending.opts.cancelLabel ?? 'Cancelar'}
           </button>
@@ -64,8 +64,10 @@ export function useConfirmModal() {
             type="button"
             onClick={() => settle(true)}
             className={[
-              'rounded-md px-3 py-1.5 text-[12px] font-medium text-white',
-              pending.opts.danger ? 'bg-red-600 hover:bg-red-700' : 'bg-gray-900 hover:bg-gray-700',
+              'rounded-btn px-3 py-1.5 text-ui-base font-medium text-white transition-theme duration-200 hover:brightness-110',
+              pending.opts.danger
+                ? 'bg-neg'
+                : 'border border-cta-border bg-cta-bg',
             ].join(' ')}
           >
             {pending.opts.confirmLabel ?? 'Confirmar'}

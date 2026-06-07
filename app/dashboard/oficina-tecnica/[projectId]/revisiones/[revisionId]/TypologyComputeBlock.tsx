@@ -81,9 +81,9 @@ export default function TypologyComputeBlock({
     // sectionsOrigin === 'empty' → revisión sin secciones declaradas
     return (
       <div className="space-y-3">
-        <div className="rounded-lg border border-dashed border-gray-200 px-6 py-8 text-center text-sm text-gray-500">
-          <p className="font-medium text-gray-700">Esta revisión no tiene secciones de cómputo.</p>
-          <p className="mt-2 text-xs text-gray-500 max-w-md mx-auto">
+        <div className="rounded-lg border border-dashed border-line px-6 py-8 text-center text-sm text-muted">
+          <p className="font-medium text-fg">Esta revisión no tiene secciones de cómputo.</p>
+          <p className="mt-2 text-xs text-muted max-w-md mx-auto">
             Podés agregar una sección desde una categoría del Catálogo, o duplicar
             una revisión existente para heredar sus secciones.
           </p>
@@ -102,11 +102,11 @@ export default function TypologyComputeBlock({
   return (
     <div>
       <div className="flex items-center gap-2 mb-3">
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+        <p className="text-[10px] font-semibold uppercase tracking-wider text-faint">
           Cómputo
         </p>
         {sectionsOrigin === 'legacy_fallback' && (
-          <span className="text-[10px] font-medium border rounded px-1.5 py-0.5 text-amber-700 bg-amber-50 border-amber-200">
+          <span className="text-[10px] font-medium border rounded px-1.5 py-0.5 text-warn bg-warn-soft border-warn">
             Legacy — plantilla no asignada
           </span>
         )}
@@ -130,7 +130,7 @@ export default function TypologyComputeBlock({
             ?? costType;
           return (
             <div key={costType}>
-              <p className="text-xs font-semibold text-gray-600 mb-1.5">{groupLabel}</p>
+              <p className="text-xs font-semibold text-muted mb-1.5">{groupLabel}</p>
               <div className="space-y-1">
                 {secs.map((sec) => (
                   <SubcategoryComputeSection

@@ -30,20 +30,20 @@ export default function NewLevelForm({
       {!open && (
         <button
           onClick={() => setOpen(true)}
-          className="inline-flex items-center gap-1 rounded-md bg-gray-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-gray-700 transition-colors"
+          className="inline-flex items-center gap-1 rounded-md bg-cta-bg border border-cta-border px-3 py-1.5 text-sm font-medium text-white hover:brightness-110 transition-theme"
         >
           + Nuevo nivel
         </button>
       )}
 
       {open && (
-        <div className="mb-4 rounded-lg border border-gray-200 bg-white p-5">
-          <h3 className="text-sm font-semibold text-gray-900 mb-4">Nuevo nivel</h3>
+        <div className="mb-4 rounded-lg border border-line bg-surface p-5">
+          <h3 className="text-sm font-semibold text-fg mb-4">Nuevo nivel</h3>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid gap-4">
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">
-                  Nombre <span className="text-red-500">*</span>
+                <label className="block text-xs font-medium text-fg mb-1">
+                  Nombre <span className="text-neg">*</span>
                 </label>
                 <input
                   name="name"
@@ -52,11 +52,11 @@ export default function NewLevelForm({
                   autoFocus
                   maxLength={200}
                   placeholder="Ej: Planta Baja, Piso 1…"
-                  className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-400"
+                  className="w-full rounded-md border border-line-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">
+                <label className="block text-xs font-medium text-fg mb-1">
                   Multiplicador
                 </label>
                 <input
@@ -65,12 +65,12 @@ export default function NewLevelForm({
                   step="0.001"
                   min="0"
                   defaultValue="1"
-                  className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-400"
+                  className="w-full rounded-md border border-line-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
                 />
               </div>
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">
+              <label className="block text-xs font-medium text-fg mb-1">
                 Descripción
               </label>
               <input
@@ -78,24 +78,24 @@ export default function NewLevelForm({
                 type="text"
                 maxLength={300}
                 placeholder="Descripción breve del nivel"
-                className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-400"
+                className="w-full rounded-md border border-line-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
               />
             </div>
 
-            {error && <p className="text-sm text-red-600">{error}</p>}
+            {error && <p className="text-sm text-neg">{error}</p>}
 
             <div className="flex items-center gap-3">
               <button
                 type="submit"
                 disabled={isPending}
-                className="rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-700 disabled:opacity-50 transition-colors"
+                className="rounded-md bg-cta-bg border border-cta-border px-4 py-2 text-sm font-medium text-white hover:brightness-110 disabled:opacity-50 transition-theme"
               >
                 {isPending ? 'Guardando...' : 'Guardar nivel'}
               </button>
               <button
                 type="button"
                 onClick={() => { setOpen(false); setError(null); }}
-                className="text-sm text-gray-500 hover:text-gray-900"
+                className="text-sm text-muted hover:text-fg"
               >
                 Cancelar
               </button>

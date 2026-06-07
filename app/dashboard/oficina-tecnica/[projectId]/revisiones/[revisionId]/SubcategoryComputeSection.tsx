@@ -149,8 +149,8 @@ function calcPriceStatus(p: BestPriceEntry | undefined): PriceStatus {
 }
 
 // CSS shorthands (compact inputs)
-const IN_S  = 'w-full rounded border border-gray-300 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400';
-const SEL_S = 'w-full rounded border border-gray-300 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400 bg-white';
+const IN_S  = 'w-full rounded border border-line-2 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-accent';
+const SEL_S = 'w-full rounded border border-line-2 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-accent bg-surface-2';
 
 export type ManualItemRow = {
   id: string;
@@ -369,7 +369,7 @@ function UnitSelectorInline({
         form={form}
         name={name}
         aria-label="Unidad"
-        className="w-20 rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
+        className="w-20 rounded border border-line-2 bg-surface-2 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
       />
     );
   }
@@ -385,7 +385,7 @@ function UnitSelectorInline({
         form={form}
         name={name}
         aria-label="Unidad"
-        className="w-20 rounded border border-gray-300 bg-white px-2 py-1 pr-5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
+        className="w-20 rounded border border-line-2 bg-surface-2 px-2 py-1 pr-5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
       />
       <button
         type="button"
@@ -395,7 +395,7 @@ function UnitSelectorInline({
           if (p) setPos(p);
           setOpen(true);
         }}
-        className="absolute right-1 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 text-xs leading-none"
+        className="absolute right-1 top-1/2 -translate-y-1/2 text-faint hover:text-fg text-xs leading-none"
         title={`${formats.length} formatos oficiales disponibles`}
         aria-label={`${formats.length} formatos oficiales disponibles`}
         aria-expanded={open}
@@ -405,10 +405,10 @@ function UnitSelectorInline({
       </button>
       {open && pos && createPortal(
         <div
-          className="fixed z-[9999] overflow-y-auto rounded border border-gray-200 bg-white shadow-lg"
+          className="fixed z-[9999] overflow-y-auto rounded border border-line bg-surface shadow-lg"
           style={{ top: pos.top, left: pos.left, width: pos.width, maxHeight: pos.maxHeight }}
         >
-          <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-gray-400 border-b border-gray-100 bg-gray-50">
+          <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-faint border-b border-line bg-inset">
             Formato / unidad de venta · {formats.length}
           </div>
           {formats.map((f) => (
@@ -420,11 +420,11 @@ function UnitSelectorInline({
                 onPickFormat(f);
                 setOpen(false);
               }}
-              className="w-full text-left px-3 py-1.5 text-xs hover:bg-emerald-50 border-b border-gray-50 last:border-0"
+              className="w-full text-left px-3 py-1.5 text-xs hover:bg-accent-soft border-b border-line last:border-0"
             >
-              <span className="font-mono text-gray-800">{f.unitSymbol}</span>
+              <span className="font-mono text-fg">{f.unitSymbol}</span>
               {f.isBase && (
-                <span className="ml-1 text-[9px] text-emerald-700">(base)</span>
+                <span className="ml-1 text-[9px] text-accent-ink">(base)</span>
               )}
             </button>
           ))}
@@ -543,7 +543,7 @@ function BrandSelectorInline({
           if (p) setPos(p);
           setOpen(true);
         }}
-        className="absolute right-1 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 text-xs leading-none"
+        className="absolute right-1 top-1/2 -translate-y-1/2 text-faint hover:text-fg text-xs leading-none"
         title={`${options.length} opciones oficiales disponibles`}
         aria-label={`${options.length} opciones oficiales disponibles`}
         aria-expanded={open}
@@ -553,10 +553,10 @@ function BrandSelectorInline({
       </button>
       {open && pos && createPortal(
         <div
-          className="fixed z-[9999] overflow-y-auto rounded border border-gray-200 bg-white shadow-lg"
+          className="fixed z-[9999] overflow-y-auto rounded border border-line bg-surface shadow-lg"
           style={{ top: pos.top, left: pos.left, width: pos.width, maxHeight: pos.maxHeight }}
         >
-          <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-gray-400 border-b border-gray-100 bg-gray-50">
+          <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-faint border-b border-line bg-inset">
             Opciones oficiales · {options.length}
           </div>
           {options.map((o) => {
@@ -574,22 +574,22 @@ function BrandSelectorInline({
                   onPickOption(o);
                   setOpen(false);
                 }}
-                className="w-full text-left px-3 py-1.5 text-xs hover:bg-emerald-50 border-b border-gray-50 last:border-0"
+                className="w-full text-left px-3 py-1.5 text-xs hover:bg-accent-soft border-b border-line last:border-0"
               >
                 <div>
-                  <span className="font-medium text-gray-800">{o.brand ?? 'Sin marca'}</span>
-                  <span className="text-gray-500"> · {o.supplier_name ?? 'Sin proveedor'}</span>
+                  <span className="font-medium text-fg">{o.brand ?? 'Sin marca'}</span>
+                  <span className="text-muted"> · {o.supplier_name ?? 'Sin proveedor'}</span>
                   {formatLabel && (
                     <span className="text-violet-700"> · {formatLabel}</span>
                   )}
                 </div>
-                <div className="font-mono text-[11px] text-gray-700 mt-0.5">
+                <div className="font-mono text-[11px] text-fg mt-0.5">
                   $ {fmtArs(o.net_price_ars)}
                   {o.currency === 'USD' && (
-                    <span className="text-[10px] text-gray-400"> (USD {fmtArs(o.net_price)})</span>
+                    <span className="text-[10px] text-faint"> (USD {fmtArs(o.net_price)})</span>
                   )}
                   {hasPack && (
-                    <span className="text-[10px] text-emerald-700 ml-2">
+                    <span className="text-[10px] text-accent-ink ml-2">
                       ≈ $ {fmtArs(o.per_base_ars)}/unidad base
                     </span>
                   )}
@@ -662,7 +662,7 @@ function RecipeSelectorInline({
 
   // 1 sola receta → texto plano, no interactivo.
   if (recipes.length <= 1) {
-    return <span className="text-xs text-gray-700" data-testid="recipe-selector-trigger">{label}</span>;
+    return <span className="text-xs text-fg" data-testid="recipe-selector-trigger">{label}</span>;
   }
 
   return (
@@ -675,20 +675,20 @@ function RecipeSelectorInline({
           if (p) setPos(p);
           setOpen(true);
         }}
-        className="text-xs text-gray-700 hover:text-gray-900 inline-flex items-center gap-1"
+        className="text-xs text-fg hover:text-fg inline-flex items-center gap-1"
         title={`${recipes.length} composiciones disponibles`}
         aria-expanded={open}
         data-testid="recipe-selector-trigger"
       >
         <span className="truncate max-w-[14rem]">{label}</span>
-        <span className="text-gray-400">▾</span>
+        <span className="text-faint">▾</span>
       </button>
       {open && pos && createPortal(
         <div
-          className="fixed z-[9999] overflow-y-auto rounded border border-gray-200 bg-white shadow-lg"
+          className="fixed z-[9999] overflow-y-auto rounded border border-line bg-surface shadow-lg"
           style={{ top: pos.top, left: pos.left, width: pos.width, maxHeight: pos.maxHeight }}
         >
-          <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-gray-400 border-b border-gray-100 bg-gray-50">
+          <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-faint border-b border-line bg-inset">
             Composición · {recipes.length} disponibles
           </div>
           {recipes.map((r) => {
@@ -703,19 +703,19 @@ function RecipeSelectorInline({
                   setOpen(false);
                 }}
                 className={[
-                  'w-full text-left px-3 py-1.5 text-xs hover:bg-blue-50 border-b border-gray-50 last:border-0 flex items-center gap-2',
+                  'w-full text-left px-3 py-1.5 text-xs hover:bg-blue-50 border-b border-line last:border-0 flex items-center gap-2',
                   isActive ? 'bg-blue-50' : '',
                 ].join(' ')}
               >
                 <span
                   className={[
                     'w-1.5 h-1.5 rounded-full shrink-0',
-                    r.state === 'listo' ? 'bg-emerald-500' : 'bg-amber-500',
+                    r.state === 'listo' ? 'bg-pos' : 'bg-warn',
                   ].join(' ')}
                 />
-                <span className="flex-1 text-gray-800 truncate">{r.name}</span>
+                <span className="flex-1 text-fg truncate">{r.name}</span>
                 {r.is_default && (
-                  <span className="text-[9px] uppercase tracking-wider text-gray-400">default</span>
+                  <span className="text-[9px] uppercase tracking-wider text-faint">default</span>
                 )}
               </button>
             );
@@ -1232,29 +1232,29 @@ export default function SubcategoryComputeSection({
   }
 
   return (
-    <div className="rounded-md border border-gray-200 overflow-hidden">
+    <div className="rounded-md border border-line overflow-hidden">
       {confirmModal}
       <button
         type="button"
         onClick={() => setOpen((p) => !p)}
-        className="w-full flex items-center justify-between px-3 py-2 bg-gray-50 hover:bg-gray-100 transition-colors text-left"
+        className="w-full flex items-center justify-between px-3 py-2 bg-inset hover:bg-raise transition-theme text-left"
         aria-expanded={open}
       >
-        <span className="text-xs font-medium text-gray-700">
+        <span className="text-xs font-medium text-fg">
           {subcategoryLabel}
           {items.length > 0 && (
-            <span className="ml-2 text-[10px] text-gray-400">({items.length})</span>
+            <span className="ml-2 text-[10px] text-faint">({items.length})</span>
           )}
         </span>
-        <span className="text-[10px] text-gray-400 ml-2">{open ? '▲' : '▼'}</span>
+        <span className="text-[10px] text-faint ml-2">{open ? '▲' : '▼'}</span>
       </button>
 
       {open && (
-        <div className="bg-white border-t border-gray-200">
+        <div className="bg-surface border-t border-line">
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
-                <tr className="bg-gray-50 text-gray-500">
+                <tr className="bg-inset text-muted">
                   {TABLE_HEADERS.map((h) => (
                     <th
                       key={h}
@@ -1272,7 +1272,7 @@ export default function SubcategoryComputeSection({
                   <tr>
                     <td
                       colSpan={TABLE_HEADERS.length}
-                      className="px-3 py-4 text-center text-gray-400 italic"
+                      className="px-3 py-4 text-center text-faint italic"
                     >
                       Sin ítems cargados.
                     </td>
@@ -1301,14 +1301,14 @@ export default function SubcategoryComputeSection({
 
                       if (editIsComposite) {
                         return (
-                          <tr key={item.id} className="border-t border-gray-100 bg-amber-50/40">
+                          <tr key={item.id} className="border-t border-line bg-warn-soft">
                             {/* family_code: read-only + hidden input para preservar el valor */}
-                            <td className="px-3 py-2 text-gray-700 whitespace-nowrap">
+                            <td className="px-3 py-2 text-fg whitespace-nowrap">
                               {item.family_code || '—'}
                               <input form={editFormId} name="family_code" type="hidden" value={item.family_code ?? ''} />
                             </td>
                             {/* Designación: read-only + hidden + nota */}
-                            <td className="px-3 py-2 text-gray-900">
+                            <td className="px-3 py-2 text-fg">
                               <div className="truncate">{item.free_description || '—'}</div>
                               <div className="text-[10px] text-blue-700 mt-0.5">
                                 Composición · cambiá componentes en Ítems compuestos
@@ -1320,38 +1320,38 @@ export default function SubcategoryComputeSection({
                               <input form={editFormId} name="quantity_base" type="text" inputMode="decimal"
                                 aria-label="Cantidad"
                                 defaultValue={String(item.quantity_base)}
-                                className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400" />
+                                className="w-24 rounded border border-line-2 bg-surface-2 px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-accent" />
                             </td>
                             {/* Unidad: read-only + hidden */}
-                            <td className="px-3 py-2 text-gray-700">
+                            <td className="px-3 py-2 text-fg">
                               {item.unit_symbol || '—'}
                               <input form={editFormId} name="unit_symbol" type="hidden" value={item.unit_symbol ?? ''} />
                             </td>
                             {/* Marca: read-only + hidden (la composición resuelve la marca por componente) */}
-                            <td className="px-3 py-2 text-gray-400 italic text-[11px]">
+                            <td className="px-3 py-2 text-faint italic text-[11px]">
                               —
                               <input form={editFormId} name="brand" type="hidden" value={item.brand ?? ''} />
                             </td>
                             {/* Precio: read-only + hidden (lo recalcula compute_recipe_unit_price) */}
-                            <td className="px-3 py-2 text-right text-gray-700 whitespace-nowrap">
+                            <td className="px-3 py-2 text-right text-fg whitespace-nowrap">
                               {fmtPesos(item.unit_price)}
                               <input form={editFormId} name="unit_price" type="hidden" value={item.unit_price ?? ''} />
                             </td>
-                            <td className="px-3 py-2 text-right text-gray-300 text-xs">—</td>
+                            <td className="px-3 py-2 text-right text-faint text-xs">—</td>
                             {/* Observación: editable */}
                             <td className="px-2 py-1.5">
                               <input form={editFormId} name="notes" type="text" maxLength={300}
                                 aria-label="Observación"
                                 defaultValue={item.notes ?? ''}
-                                className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400" />
+                                className="w-full rounded border border-line-2 bg-surface-2 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-accent" />
                             </td>
                             <td className="px-2 py-1.5 whitespace-nowrap">
                               <button form={editFormId} type="submit"
-                                className="rounded bg-gray-900 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-gray-700 transition-colors mr-1">
+                                className="rounded bg-cta-bg border border-cta-border px-2 py-0.5 text-[10px] font-medium text-white hover:brightness-110 transition-theme mr-1">
                                 Guardar
                               </button>
                               <button type="button" onClick={() => { setEditingId(null); setEditError(null); }}
-                                className="text-[10px] text-gray-500 hover:text-gray-900 transition-colors">
+                                className="text-[10px] text-muted hover:text-fg transition-theme">
                                 Cancelar
                               </button>
                             </td>
@@ -1359,24 +1359,24 @@ export default function SubcategoryComputeSection({
                         );
                       }
                       return (
-                        <tr key={item.id} className="border-t border-gray-100 bg-amber-50/40">
+                        <tr key={item.id} className="border-t border-line bg-warn-soft">
                           <td className="px-2 py-1.5">
                             <input form={editFormId} name="family_code" type="text" maxLength={50}
                               aria-label="Código / Familia"
                               defaultValue={item.family_code ?? ''}
-                              className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400" />
+                              className="w-full rounded border border-line-2 bg-surface-2 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-accent" />
                           </td>
                           <td className="px-2 py-1.5">
                             <input form={editFormId} name="free_description" type="text" required maxLength={300}
                               aria-label="Designación"
                               defaultValue={item.free_description ?? ''}
-                              className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400" />
+                              className="w-full rounded border border-line-2 bg-surface-2 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-accent" />
                           </td>
                           <td className="px-2 py-1.5 text-right">
                             <input form={editFormId} name="quantity_base" type="text" inputMode="decimal"
                               aria-label="Cantidad"
                               defaultValue={String(item.quantity_base)}
-                              className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400" />
+                              className="w-24 rounded border border-line-2 bg-surface-2 px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-accent" />
                           </td>
                           <td className="px-2 py-1.5">
                             {/* V2.3 — selector inline de unidad/formato oficial. */}
@@ -1463,22 +1463,22 @@ export default function SubcategoryComputeSection({
                                 if (editSupplierPriceId) setEditSupplierPriceId(null);
                               }}
                               placeholder="—"
-                              className="w-28 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400" />
+                              className="w-28 rounded border border-line-2 bg-surface-2 px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-accent" />
                           </td>
-                          <td className="px-2 py-1.5 text-right text-gray-300 text-xs">—</td>
+                          <td className="px-2 py-1.5 text-right text-faint text-xs">—</td>
                           <td className="px-2 py-1.5">
                             <input form={editFormId} name="notes" type="text" maxLength={300}
                               aria-label="Observación"
                               defaultValue={item.notes ?? ''}
-                              className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400" />
+                              className="w-full rounded border border-line-2 bg-surface-2 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-accent" />
                           </td>
                           <td className="px-2 py-1.5 whitespace-nowrap">
                             <button form={editFormId} type="submit"
-                              className="rounded bg-gray-900 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-gray-700 transition-colors mr-1">
+                              className="rounded bg-cta-bg border border-cta-border px-2 py-0.5 text-[10px] font-medium text-white hover:brightness-110 transition-theme mr-1">
                               Guardar
                             </button>
                             <button type="button" onClick={() => { setEditingId(null); setEditError(null); }}
-                              className="text-[10px] text-gray-500 hover:text-gray-900 transition-colors">
+                              className="text-[10px] text-muted hover:text-fg transition-theme">
                               Cancelar
                             </button>
                           </td>
@@ -1494,10 +1494,10 @@ export default function SubcategoryComputeSection({
                     const isDraftFailed = item.__draftStatus === 'failed';
                     const isTempItem    = item.id.startsWith('temp-');
                     const rowCls = isDraftFailed
-                      ? 'border-t border-red-200 bg-red-50/40'
+                      ? 'border-t border-neg bg-neg-soft'
                       : isDraftSaving
-                      ? 'border-t border-gray-100 opacity-60'
-                      : 'border-t border-gray-100';
+                      ? 'border-t border-line opacity-60'
+                      : 'border-t border-line';
 
                     // Fase 2.B — detección de composite y datos derivados.
                     const catalogItemForRow = item.catalog_item_id
@@ -1528,10 +1528,10 @@ export default function SubcategoryComputeSection({
                     const displayFamilyCode = liveFamilyName ?? item.family_code;
                     return (
                       <tr key={item.id} className={rowCls}>
-                        <td className="px-3 py-2 text-gray-700 whitespace-nowrap">
+                        <td className="px-3 py-2 text-fg whitespace-nowrap">
                           {displayFamilyCode || '—'}
                         </td>
-                        <td className="px-3 py-2 text-gray-900">
+                        <td className="px-3 py-2 text-fg">
                           {isComposite ? (
                             <CompositeDesignationCell
                               designation={item.free_description ?? '—'}
@@ -1544,17 +1544,17 @@ export default function SubcategoryComputeSection({
                             item.free_description || '—'
                           )}
                           {isDraftFailed && item.__draftError && (
-                            <div className="text-[10px] text-red-600 mt-0.5">
+                            <div className="text-[10px] text-neg mt-0.5">
                               ✕ {item.__draftError}
                             </div>
                           )}
                         </td>
-                        <td className="px-3 py-2 text-right text-gray-700 whitespace-nowrap">
+                        <td className="px-3 py-2 text-right text-fg whitespace-nowrap">
                           <div>{fmtNum(item.quantity_base)}</div>
-                          <div className="text-[10px] text-gray-400">Total: {fmtNum(qtyTotal)}</div>
+                          <div className="text-[10px] text-faint">Total: {fmtNum(qtyTotal)}</div>
                         </td>
-                        <td className="px-3 py-2 text-gray-700">{item.unit_symbol || '—'}</td>
-                        <td className="px-3 py-2 text-gray-700">
+                        <td className="px-3 py-2 text-fg">{item.unit_symbol || '—'}</td>
+                        <td className="px-3 py-2 text-fg">
                           {isComposite ? (
                             <RecipeSelectorInline
                               currentRecipeId={item.recipe_id ?? null}
@@ -1609,40 +1609,40 @@ export default function SubcategoryComputeSection({
                             }
                             const hasPrice = item.unit_price != null;
                             const cls = !hasPrice
-                              ? 'text-gray-400'
+                              ? 'text-faint'
                               : isOfficial
-                                ? 'text-gray-700'
-                                : 'text-gray-500 italic';
+                                ? 'text-fg'
+                                : 'text-muted italic';
                             return (
                               <span className={`${cls} inline-flex items-center gap-1`}>
                                 {fmtPesos(item.unit_price)}
                                 {hasPrice && !isOfficial && (
                                   <span
                                     title="Precio no oficial — ver Análisis de revisión"
-                                    className="inline-block h-1.5 w-1.5 rounded-full bg-amber-400"
+                                    className="inline-block h-1.5 w-1.5 rounded-full bg-warn"
                                   />
                                 )}
                               </span>
                             );
                           })()}
                         </td>
-                        <td className="px-3 py-2 text-right font-medium text-gray-900 whitespace-nowrap">
+                        <td className="px-3 py-2 text-right font-medium text-fg whitespace-nowrap">
                           {item.unit_price == null ? '—' : fmtPesos(itemBase)}
                         </td>
-                        <td className="px-3 py-2 text-gray-500">{item.notes || '—'}</td>
+                        <td className="px-3 py-2 text-muted">{item.notes || '—'}</td>
                         <td className="px-3 py-2 whitespace-nowrap">
                           {isDraftSaving ? (
-                            <span className="text-[10px] text-gray-400 italic">guardando…</span>
+                            <span className="text-[10px] text-faint italic">guardando…</span>
                           ) : isDraftFailed && isTempItem ? (
                             <div className="flex gap-2">
                               <button type="button"
                                 onClick={() => onItemRetryCreate(item.id)}
-                                className="text-[10px] text-amber-600 hover:text-amber-800 font-medium transition-colors">
+                                className="text-[10px] text-warn hover:brightness-110 font-medium transition-theme">
                                 Reintentar
                               </button>
                               <button type="button"
                                 onClick={() => onItemDiscardDraft(item.id)}
-                                className="text-[10px] text-gray-500 hover:text-gray-900 transition-colors">
+                                className="text-[10px] text-muted hover:text-fg transition-theme">
                                 Descartar
                               </button>
                             </div>
@@ -1650,7 +1650,7 @@ export default function SubcategoryComputeSection({
                             <div className="flex gap-2">
                               <button type="button"
                                 onClick={() => onItemDismissError(item.id)}
-                                className="text-[10px] text-gray-500 hover:text-gray-900 transition-colors">
+                                className="text-[10px] text-muted hover:text-fg transition-theme">
                                 Cerrar error
                               </button>
                             </div>
@@ -1668,12 +1668,12 @@ export default function SubcategoryComputeSection({
                                   setEditUnit(item.unit_symbol ?? '');
                                   setEditSupplierPriceId(item.supplier_price_id ?? null);
                                 }}
-                                className="text-[10px] text-gray-400 hover:text-gray-700 transition-colors">
+                                className="text-[10px] text-faint hover:text-fg transition-theme">
                                 Editar
                               </button>
                               <button type="button"
                                 onClick={() => handleDelete(item.id)}
-                                className="text-[10px] text-red-400 hover:text-red-600 transition-colors">
+                                className="text-[10px] text-neg hover:brightness-110 transition-theme">
                                 Eliminar
                               </button>
                             </div>
@@ -1686,14 +1686,14 @@ export default function SubcategoryComputeSection({
 
                 {/* ── Fila "Varios" automática ─────────────────────────────── */}
                 {showVarios && (
-                  <tr className="border-t border-gray-100 bg-emerald-50/30">
-                    <td className="px-3 py-1.5 text-gray-500 italic whitespace-nowrap">—</td>
-                    <td className="px-3 py-1.5 text-gray-700">
-                      Varios <span className="text-[10px] text-gray-400">(automático sobre subtotal categoría)</span>
+                  <tr className="border-t border-line bg-accent-soft">
+                    <td className="px-3 py-1.5 text-muted italic whitespace-nowrap">—</td>
+                    <td className="px-3 py-1.5 text-fg">
+                      Varios <span className="text-[10px] text-faint">(automático sobre subtotal categoría)</span>
                     </td>
-                    <td className="px-3 py-1.5 text-gray-300 italic">—</td>
-                    <td className="px-3 py-1.5 text-gray-300 italic">—</td>
-                    <td className="px-3 py-1.5 text-right text-gray-300">—</td>
+                    <td className="px-3 py-1.5 text-faint italic">—</td>
+                    <td className="px-3 py-1.5 text-faint italic">—</td>
+                    <td className="px-3 py-1.5 text-right text-faint">—</td>
                     <td className="px-3 py-1.5 text-right">
                       <div className="inline-flex items-center gap-0.5">
                         <input
@@ -1705,18 +1705,18 @@ export default function SubcategoryComputeSection({
                           onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
                           disabled={locked || variosPending}
                           aria-label="Porcentaje Varios"
-                          className="w-14 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400 disabled:opacity-50"
+                          className="w-14 rounded border border-line-2 bg-surface-2 px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-accent disabled:opacity-50"
                         />
-                        <span className="text-[11px] text-gray-500">%</span>
+                        <span className="text-[11px] text-muted">%</span>
                       </div>
                     </td>
-                    <td className="px-3 py-1.5 text-right font-medium text-gray-900 whitespace-nowrap">
+                    <td className="px-3 py-1.5 text-right font-medium text-fg whitespace-nowrap">
                       {variosBase > 0 ? fmtPesos(variosBase) : '—'}
                       {variosApplied > variosBase && (
-                        <div className="text-[10px] text-gray-400">Apl: {fmtPesos(variosApplied)}</div>
+                        <div className="text-[10px] text-faint">Apl: {fmtPesos(variosApplied)}</div>
                       )}
                     </td>
-                    <td className="px-3 py-1.5 text-gray-400 italic text-[10px]">
+                    <td className="px-3 py-1.5 text-faint italic text-[10px]">
                       Default 15% material — editable
                     </td>
                     <td className="px-3 py-1.5" />
@@ -1725,7 +1725,7 @@ export default function SubcategoryComputeSection({
 
                 {/* ── Fila unificada de carga ─────────────────────────────── */}
                 {!locked && (
-                  <tr className="border-t border-gray-200 bg-gray-50/60">
+                  <tr className="border-t border-line bg-inset">
 
                     {/* Código / Familia */}
                     <td className="px-2 py-1.5 min-w-[130px]">
@@ -1790,7 +1790,7 @@ export default function SubcategoryComputeSection({
                           />
                           {rowComboOpen && comboPos && createPortal(
                             <div
-                              className="fixed z-[9999] overflow-y-auto rounded border border-gray-200 bg-white shadow-lg min-w-[26rem]"
+                              className="fixed z-[9999] overflow-y-auto rounded border border-line bg-surface shadow-lg min-w-[26rem]"
                               style={{
                                 top:       comboPos.top,
                                 left:      comboPos.left,
@@ -1799,7 +1799,7 @@ export default function SubcategoryComputeSection({
                               }}
                             >
                               {rowFilteredItems.length === 0 ? (
-                                <div className="px-3 py-2 text-[11px] text-gray-400 italic">Sin coincidencias</div>
+                                <div className="px-3 py-2 text-[11px] text-faint italic">Sin coincidencias</div>
                               ) : (
                                 rowFilteredItems.map((i) => {
                                   const isComposite = i.kind === 'composite';
@@ -1816,7 +1816,7 @@ export default function SubcategoryComputeSection({
                                         handleItemChange(i.id);
                                         setRowComboOpen(false);
                                       }}
-                                      className="w-full text-left px-3 py-2.5 text-xs hover:bg-zinc-50 text-gray-800 border-b border-zinc-200 last:border-0 truncate flex items-center gap-2"
+                                      className="w-full text-left px-3 py-2.5 text-xs hover:bg-row-hover text-fg border-b border-line last:border-0 truncate flex items-center gap-2"
                                     >
                                       {isComposite && (
                                         <Stack2Icon className="w-3.5 h-3.5 shrink-0 text-blue-600" />
@@ -1824,7 +1824,7 @@ export default function SubcategoryComputeSection({
                                       <span className="truncate">
                                         {i.designation}
                                         {showRecipeName && (
-                                          <span className="text-gray-500"> ({defaultRecipe!.name})</span>
+                                          <span className="text-muted"> ({defaultRecipe!.name})</span>
                                         )}
                                       </span>
                                     </button>
@@ -1855,7 +1855,7 @@ export default function SubcategoryComputeSection({
                         value={rowQty}
                         onChange={(e) => setRowQty(e.target.value)}
                         aria-label="Cantidad"
-                        className="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400"
+                        className="w-24 rounded border border-line-2 bg-surface-2 px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-accent"
                       />
                     </td>
 
@@ -1895,7 +1895,7 @@ export default function SubcategoryComputeSection({
                             );
                           }
                           return (
-                            <span className="inline-flex items-center gap-1 text-xs text-gray-600">
+                            <span className="inline-flex items-center gap-1 text-xs text-muted">
                               <Stack2Icon className="w-3 h-3 text-blue-600 shrink-0" />
                               {rowBrand || '—'}
                             </span>
@@ -1933,7 +1933,7 @@ export default function SubcategoryComputeSection({
                           readOnly
                           title="Precio derivado de la composición (se calcula desde los componentes)"
                           aria-label="Precio unit."
-                          className="w-28 rounded border border-gray-200 bg-gray-100 px-2 py-1 text-xs text-right text-gray-600 cursor-not-allowed"
+                          className="w-28 rounded border border-line bg-inset px-2 py-1 text-xs text-right text-muted cursor-not-allowed"
                           data-testid="row-composite-price"
                         />
                       ) : (
@@ -1948,12 +1948,12 @@ export default function SubcategoryComputeSection({
                           }}
                           placeholder="0.00"
                           aria-label="Precio unit."
-                          className="w-28 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-gray-400"
+                          className="w-28 rounded border border-line-2 bg-surface-2 px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-accent"
                         />
                       )}
                       {rowSelItem && rowSelItem.kind !== 'composite' && rowStatus !== 'actualizado' && (
                         <div className={`text-[9px] mt-0.5 ${
-                          rowStatus === 'sin_precio' ? 'text-gray-400' : 'text-amber-600'
+                          rowStatus === 'sin_precio' ? 'text-faint' : 'text-warn'
                         }`}>
                           {maturityLabel(STATUS_TO_MATURITY[rowStatus])}
                         </div>
@@ -1961,7 +1961,7 @@ export default function SubcategoryComputeSection({
                     </td>
 
                     {/* Total base (placeholder) */}
-                    <td className="px-2 py-1.5 text-right text-gray-300">—</td>
+                    <td className="px-2 py-1.5 text-right text-faint">—</td>
 
                     {/* Observación */}
                     <td className="px-2 py-1.5">
@@ -1980,7 +1980,7 @@ export default function SubcategoryComputeSection({
                       <button
                         type="button"
                         onClick={handleUnifiedAdd}
-                        className="rounded bg-gray-800 px-2 py-1 text-[10px] font-medium text-white hover:bg-gray-700 transition-colors whitespace-nowrap"
+                        className="rounded bg-cta-bg border border-cta-border px-2 py-1 text-[10px] font-medium text-white hover:brightness-110 transition-theme whitespace-nowrap"
                       >
                         + Agregar
                       </button>
@@ -1992,31 +1992,31 @@ export default function SubcategoryComputeSection({
           </div>
 
           {error && (
-            <p className="px-3 py-1.5 text-[10px] text-red-600 border-t border-gray-100">{error}</p>
+            <p className="px-3 py-1.5 text-[10px] text-neg border-t border-line">{error}</p>
           )}
 
           {/* Formulario oculto para edición de ítem existente */}
           <form id={editFormId} onSubmit={handleEditSubmit} className="hidden" />
           {editError && (
-            <p className="px-3 pb-2 text-[10px] text-red-600">{editError}</p>
+            <p className="px-3 pb-2 text-[10px] text-neg">{editError}</p>
           )}
 
           {(items.length > 0 || (showVarios && variosBase > 0)) && (
-            <div className="flex items-center justify-end gap-6 border-t border-gray-100 bg-gray-50 px-4 py-2 text-xs">
+            <div className="flex items-center justify-end gap-6 border-t border-line bg-inset px-4 py-2 text-xs">
               <div className="flex items-baseline gap-1.5">
-                <span className="text-gray-400">Total base subcategoría:</span>
-                <span className="font-semibold text-gray-900">{fmtPesos(totalBase)}</span>
+                <span className="text-faint">Total base subcategoría:</span>
+                <span className="font-semibold text-fg">{fmtPesos(totalBase)}</span>
               </div>
               {showVarios && variosBase > 0 && (
                 <div className="flex items-baseline gap-1.5">
-                  <span className="text-gray-400">Varios:</span>
-                  <span className="font-semibold text-emerald-700">{fmtPesos(variosBase)}</span>
+                  <span className="text-faint">Varios:</span>
+                  <span className="font-semibold text-accent-ink">{fmtPesos(variosBase)}</span>
                 </div>
               )}
               {showVarios && (
                 <div className="flex items-baseline gap-1.5">
-                  <span className="text-gray-400">Subtotal cat. + Varios:</span>
-                  <span className="font-semibold text-gray-900">{fmtPesos(totalBase + variosBase)}</span>
+                  <span className="text-faint">Subtotal cat. + Varios:</span>
+                  <span className="font-semibold text-fg">{fmtPesos(totalBase + variosBase)}</span>
                 </div>
               )}
             </div>

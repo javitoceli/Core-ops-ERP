@@ -80,12 +80,12 @@ export function PriceEditForm({
 
   return (
     <div>
-      <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
+      <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-2">
         Editar precio
       </p>
       {shared && usage && (
         <p
-          className="mb-2 rounded border border-amber-200 bg-amber-50/60 px-2 py-1.5 text-[10px] text-amber-800"
+          className="mb-2 rounded border border-warn bg-warn-soft px-2 py-1.5 text-[10px] text-warn"
           data-testid="shared-component-warning"
         >
           Este ítem se usa en{usage.recipes > 0 ? ` ${usage.recipes} composición${usage.recipes !== 1 ? 'es' : ''}` : ''}
@@ -97,7 +97,7 @@ export function PriceEditForm({
       <form onSubmit={onSubmit}>
         <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
           <div className="col-span-2">
-            <label className="block text-[10px] text-gray-500 mb-1">Proveedor</label>
+            <label className="block text-[10px] text-muted mb-1">Proveedor</label>
             <select name="supplier_id" className={SEL} defaultValue={price.supplier_id ?? ''}>
               <option value="">Sin proveedor</option>
               {suppliers.filter((s) => s.active).map((s) => (
@@ -106,11 +106,11 @@ export function PriceEditForm({
             </select>
           </div>
           <div>
-            <label className="block text-[10px] text-gray-500 mb-1">Marca</label>
+            <label className="block text-[10px] text-muted mb-1">Marca</label>
             <input name="brand" maxLength={100} defaultValue={price.brand ?? ''} className={IN} />
           </div>
           <div>
-            <label className="block text-[10px] text-gray-500 mb-1">Moneda</label>
+            <label className="block text-[10px] text-muted mb-1">Moneda</label>
             <select
               name="currency"
               className={SEL}
@@ -122,7 +122,7 @@ export function PriceEditForm({
             </select>
           </div>
           <div>
-            <label className="block text-[10px] text-gray-500 mb-1">Precio informado *</label>
+            <label className="block text-[10px] text-muted mb-1">Precio informado *</label>
             <input
               name="unit_price"
               type="number"
@@ -135,7 +135,7 @@ export function PriceEditForm({
             />
           </div>
           <div>
-            <label className="block text-[10px] text-gray-500 mb-1">Desc. %</label>
+            <label className="block text-[10px] text-muted mb-1">Desc. %</label>
             <input
               name="discount_pct"
               type="number"
@@ -148,18 +148,18 @@ export function PriceEditForm({
             />
           </div>
           <div>
-            <label className="block text-[10px] text-gray-500 mb-1">Precio neto</label>
-            <div className="w-full rounded border border-gray-200 bg-gray-50 px-2 py-1.5 text-xs font-mono text-gray-700">
+            <label className="block text-[10px] text-muted mb-1">Precio neto</label>
+            <div className="w-full rounded border border-line bg-inset px-2 py-1.5 text-xs font-mono text-fg">
               {fmtPrice(netPrice, currency)}
             </div>
           </div>
         </div>
 
         {currency === 'USD' && (
-          <div className="mt-2 mb-2 flex gap-3 items-end rounded border border-amber-200 bg-amber-50/60 p-2">
+          <div className="mt-2 mb-2 flex gap-3 items-end rounded border border-warn bg-warn-soft p-2">
             <div className="w-36">
-              <label className="block text-[10px] text-gray-600 mb-1 font-medium">
-                Cotización USD * <span className="text-gray-400 font-normal">(ARS por USD)</span>
+              <label className="block text-[10px] text-muted mb-1 font-medium">
+                Cotización USD * <span className="text-faint font-normal">(ARS por USD)</span>
               </label>
               <input
                 name="usd_rate"
@@ -175,15 +175,15 @@ export function PriceEditForm({
                 <button
                   type="button"
                   onClick={() => setUsdRate(String(usdRateInfo.rate))}
-                  className="mt-1 text-[10px] text-amber-700 underline hover:text-amber-900"
+                  className="mt-1 text-[10px] text-warn underline hover:brightness-110"
                 >
                   Usar oficial: {usdRateInfo.rate}
                 </button>
               )}
             </div>
             <div className="flex-1">
-              <p className="text-[10px] text-gray-500 mb-1">Equivalente ARS (precio neto)</p>
-              <div className="w-full rounded border border-amber-300 bg-white px-2 py-1.5 text-xs font-mono font-medium text-amber-800">
+              <p className="text-[10px] text-muted mb-1">Equivalente ARS (precio neto)</p>
+              <div className="w-full rounded border border-warn bg-surface-2 px-2 py-1.5 text-xs font-mono font-medium text-warn">
                 {arsEquiv !== null ? fmtPrice(arsEquiv, 'ARS') : '—'}
               </div>
             </div>
@@ -192,7 +192,7 @@ export function PriceEditForm({
 
         <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
           <div>
-            <label className="block text-[10px] text-gray-500 mb-1">Fecha</label>
+            <label className="block text-[10px] text-muted mb-1">Fecha</label>
             <input
               name="price_date"
               type="date"
@@ -200,30 +200,30 @@ export function PriceEditForm({
               onChange={(e) => { setDateTouched(true); setPriceDate(e.target.value); }}
               className={IN}
             />
-            <p className="mt-0.5 text-[9px] text-gray-400">
+            <p className="mt-0.5 text-[9px] text-faint">
               {economicChangedLocal && !dateTouched
                 ? 'Cambió el monto → fecha actualizada a hoy.'
                 : 'Si solo cambia metadata, mantenemos esta fecha.'}
             </p>
           </div>
           <div className="col-span-2">
-            <label className="block text-[10px] text-gray-500 mb-1">Observación</label>
+            <label className="block text-[10px] text-muted mb-1">Observación</label>
             <input name="notes" maxLength={300} defaultValue={price.notes ?? ''} className={IN} />
           </div>
         </div>
 
         {/* V2.1 — variante / formato de venta del proveedor (opcional, desde catálogo). */}
-        <div className="mt-2 mb-1 grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4 rounded border border-gray-100 bg-gray-50/40 px-2 py-2">
-          <div className="col-span-full text-[10px] text-gray-600">
-            ¿El proveedor vende en pack/rollo/caja? <span className="text-gray-400 italic">(opcional)</span>
+        <div className="mt-2 mb-1 grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4 rounded border border-line bg-inset px-2 py-2">
+          <div className="col-span-full text-[10px] text-muted">
+            ¿El proveedor vende en pack/rollo/caja? <span className="text-faint italic">(opcional)</span>
             {itemUnitSymbol && (
-              <span className="text-gray-400">
+              <span className="text-faint">
                 {' '}— si vende por {itemUnitSymbol} suelto, dejá &ldquo;Por unidad base&rdquo;.
               </span>
             )}
           </div>
           <div className="col-span-2">
-            <label className="block text-[10px] text-gray-500 mb-1">Formato de venta</label>
+            <label className="block text-[10px] text-muted mb-1">Formato de venta</label>
             <select name="pack_unit_id" defaultValue={price.pack_unit_id ?? ''} className={SEL}>
               <option value="">— Por unidad base —</option>
               {units.map((u) => (
@@ -231,14 +231,14 @@ export function PriceEditForm({
               ))}
             </select>
             {price.pack_size_label && !price.pack_unit_id && (
-              <p className="mt-0.5 text-[9px] text-amber-600">
+              <p className="mt-0.5 text-[9px] text-warn">
                 Legacy: &ldquo;{price.pack_size_label}&rdquo;. Elegí unidad para migrar.
               </p>
             )}
           </div>
           <div className="col-span-2">
-            <label className="block text-[10px] text-gray-500 mb-1">
-              ¿Cuántos <span className="font-mono text-gray-700">{itemUnitSymbol ?? 'u base'}</span> trae cada pack?
+            <label className="block text-[10px] text-muted mb-1">
+              ¿Cuántos <span className="font-mono text-fg">{itemUnitSymbol ?? 'u base'}</span> trae cada pack?
             </label>
             <input
               name="pack_quantity" type="number" step="0.01" min="0.01"
@@ -246,7 +246,7 @@ export function PriceEditForm({
               placeholder="ej: 100"
               className={IN}
             />
-            <p className="mt-0.5 text-[9px] text-gray-400">
+            <p className="mt-0.5 text-[9px] text-faint">
               Cambiarlo re-pinea budget_items en revisiones editables.
             </p>
           </div>

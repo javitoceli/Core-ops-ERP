@@ -8,6 +8,100 @@ const config: Config = {
   ],
   theme: {
     extend: {
+      // ── Color por ROL (white-label) ──────────────────────────────────────
+      // Cada utilidad apunta a un token CSS definido en app/globals.css (3 temas).
+      // Los componentes usan estos nombres semánticos, NUNCA un color concreto
+      // (nada de bg-gray-900 / text-emerald-700). Cambiar la identidad o el
+      // acento a futuro es re-apuntar el valor del token, sin tocar componentes.
+      // La paleta default de Tailwind (gray, emerald, …) sigue disponible para
+      // los call-sites aún no migrados; se elimina a medida que se re-skinea.
+      colors: {
+        bg: "var(--bg)",
+        surface: "var(--surface)",
+        "surface-2": "var(--surface-2)",
+        card: "var(--card)",
+        raise: "var(--raise)",
+        inset: "var(--inset)",
+        line: "var(--line)",
+        "line-2": "var(--line-2)",
+        fg: "var(--text)", // texto principal (alias de --text)
+        muted: "var(--muted)",
+        faint: "var(--faint)",
+        "row-hover": "var(--row-hover)",
+        "nav-on": "var(--nav-on)",
+        accent: "var(--accent)",
+        "accent-ink": "var(--accent-ink)",
+        "accent-deep": "var(--accent-deep)",
+        "accent-deeper": "var(--accent-deeper)",
+        "cta-bg": "var(--cta-bg)",
+        "cta-border": "var(--cta-border)",
+        pos: "var(--pos)",
+        neg: "var(--neg)",
+        warn: "var(--warn)",
+        "accent-soft": "var(--accent-soft)",
+        "warn-soft": "var(--warn-soft)",
+        "neg-soft": "var(--neg-soft)",
+        "bar-track": "var(--bar-track)",
+        "bar-fill": "var(--bar-fill)",
+      },
+
+      // Radios graduados (poco redondeados). Nombres semánticos para no pisar
+      // la escala default de Tailwind (rounded-sm/md/lg/xl).
+      borderRadius: {
+        chip: "var(--r-xs)",
+        input: "var(--r-sm)",
+        btn: "var(--r)",
+        card: "var(--r-lg)",
+        modal: "var(--r-xl)",
+      },
+
+      // Sombras muy suaves (en oscuro la elevación se da por la línea, no por sombra).
+      boxShadow: {
+        card: "var(--sh-sm)",
+        pop: "var(--sh-md)",
+        modal: "var(--sh-lg)",
+      },
+
+      fontFamily: {
+        sans: ["var(--font-ui)"],
+        mono: ["var(--font-mono)"],
+      },
+
+      // Tracking semántico del sistema (Design System §tipografía).
+      letterSpacing: {
+        ui: "-0.011em",      // cuerpo / UI general
+        "ui-tight": "-0.02em", // títulos y números grandes
+        label: "0.12em",     // labels / overline (uppercase)
+      },
+
+      // Transición segura para elementos pintados por token: excluye
+      // background-color a propósito (ver anti-bug de theming en globals.css).
+      transitionProperty: {
+        theme: "border-color, box-shadow, transform, color, filter",
+      },
+
+      transitionTimingFunction: {
+        ease: "cubic-bezier(.4, 0, .2, 1)",
+      },
+
+      keyframes: {
+        // Respiración del acento en la regla del ítem de nav activo.
+        navglow: {
+          "0%, 100%": { boxShadow: "0 0 7px rgba(168, 232, 58, .45)", opacity: "0.78" },
+          "50%": { boxShadow: "0 0 13px rgba(168, 232, 58, .85)", opacity: "1" },
+        },
+        // Halo difuso de alertas/pendientes.
+        breathe: {
+          "0%, 100%": { boxShadow: "0 0 0 0 rgba(227, 177, 58, 0)" },
+          "50%": { boxShadow: "0 0 0 4px rgba(227, 177, 58, .05), 0 0 18px rgba(227, 177, 58, .1)" },
+        },
+      },
+
+      animation: {
+        navglow: "navglow 3.4s ease-in-out infinite",
+        breathe: "breathe 4s ease infinite",
+      },
+
       // Escala tipográfica UI canónica (FD3). 5 pasos semánticos que reemplazan
       // gradualmente los `text-[Npx]` arbitrarios dispersos por la app. `ui-label`
       // y `ui-sm` no tienen equivalente en la escala default de Tailwind; `ui-base`

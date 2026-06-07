@@ -48,7 +48,7 @@ export default function AddSectionForm({
         onClick={() => setOpen(true)}
         disabled={available.length === 0}
         title={available.length === 0 ? 'No hay categorías disponibles' : ''}
-        className="text-xs text-gray-500 hover:text-gray-900 hover:bg-gray-100 rounded px-2 py-1 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+        className="text-xs text-muted hover:text-fg hover:bg-raise rounded px-2 py-1 disabled:opacity-40 disabled:cursor-not-allowed transition-theme"
       >
         + Agregar sección
       </button>
@@ -62,15 +62,15 @@ export default function AddSectionForm({
   return (
     <form
       onSubmit={handleSubmit}
-      className="rounded border border-gray-200 bg-gray-50 px-3 py-2.5 flex flex-wrap items-end gap-2"
+      className="rounded border border-line bg-inset px-3 py-2.5 flex flex-wrap items-end gap-2"
     >
       <div className="flex-1 min-w-[180px]">
-        <label className="block text-[10px] text-gray-500 mb-0.5">Categoría *</label>
+        <label className="block text-[10px] text-muted mb-0.5">Categoría *</label>
         <select
           name="catalog_category_id"
           required
           defaultValue=""
-          className="w-full rounded border border-gray-300 px-2 py-1 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-gray-400"
+          className="w-full rounded border border-line-2 px-2 py-1 text-xs bg-surface-2 focus:outline-none focus:ring-1 focus:ring-accent"
         >
           <option value="" disabled>Seleccionar…</option>
           {available.map((c) => (
@@ -79,12 +79,12 @@ export default function AddSectionForm({
         </select>
       </div>
       <div className="min-w-[140px]">
-        <label className="block text-[10px] text-gray-500 mb-0.5">Tipo de costo *</label>
+        <label className="block text-[10px] text-muted mb-0.5">Tipo de costo *</label>
         <select
           name="cost_type"
           required
           defaultValue="material"
-          className="w-full rounded border border-gray-300 px-2 py-1 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-gray-400"
+          className="w-full rounded border border-line-2 px-2 py-1 text-xs bg-surface-2 focus:outline-none focus:ring-1 focus:ring-accent"
         >
           {costTypes.map((c) => (
             <option key={c} value={c}>{COST_TYPE_GROUP_LABEL[c] ?? c}</option>
@@ -95,19 +95,19 @@ export default function AddSectionForm({
         <button
           type="submit"
           disabled={isPending}
-          className="rounded bg-gray-900 px-3 py-1 text-xs font-medium text-white hover:bg-gray-700 disabled:opacity-50"
+          className="rounded bg-cta-bg border border-cta-border px-3 py-1 text-xs font-medium text-white hover:brightness-110 disabled:opacity-50 transition-theme"
         >
           {isPending ? 'Agregando…' : 'Agregar'}
         </button>
         <button
           type="button"
           onClick={() => { setOpen(false); setError(null); }}
-          className="text-xs text-gray-500 hover:text-gray-900"
+          className="text-xs text-muted hover:text-fg"
         >
           Cancelar
         </button>
       </div>
-      {error && <p className="w-full text-[10px] text-red-600">{error}</p>}
+      {error && <p className="w-full text-[10px] text-neg">{error}</p>}
     </form>
   );
 }

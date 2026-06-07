@@ -99,23 +99,26 @@ export function compositeTone(s: CompositeState): MaturityTone {
   return s === 'actualizado' ? MATURITY_TONE.oficial : MATURITY_TONE.sin_precio;
 }
 
-// ── Tono → clases Tailwind (capa visual única) ────────────────────────────────
+// ── Tono → clases Tailwind (capa visual única, por tokens) ────────────────────
 // Antes duplicado en RevisionAnalysisPanel (TONE_BG/TONE_TEXT/TONE_BADGE) y en
 // Compras A (MAT_STYLE/STATUS_STYLE/NODE_STATE_STYLE). Fuente única acá.
+// Tokens por rol (Design System): good = acento de marca ("al día"); warn = ámbar
+// (atención); bad = negativo (sin precio/error); info = neutro muted (proyectado,
+// referencia de baja prominencia — el sistema no define un azul informativo).
 /** Relleno sólido (dot indicador, barra de proporción). */
 export const TONE_DOT_CLASS: Record<MaturityTone, string> = {
-  good: 'bg-emerald-500', warn: 'bg-amber-500', bad: 'bg-red-500', info: 'bg-sky-500',
+  good: 'bg-accent', warn: 'bg-warn', bad: 'bg-neg', info: 'bg-muted',
 };
 /** Texto coloreado (sin fondo). */
 export const TONE_TEXT_CLASS: Record<MaturityTone, string> = {
-  good: 'text-emerald-700', warn: 'text-amber-700', bad: 'text-red-700', info: 'text-sky-700',
+  good: 'text-accent-ink', warn: 'text-warn', bad: 'text-neg', info: 'text-muted',
 };
-/** Badge: texto + fondo claro + borde. */
+/** Badge: texto + fondo suave + borde. */
 export const TONE_BADGE_CLASS: Record<MaturityTone, string> = {
-  good: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  warn: 'bg-amber-50 text-amber-700 border-amber-200',
-  bad:  'bg-red-50 text-red-700 border-red-200',
-  info: 'bg-sky-50 text-sky-700 border-sky-200',
+  good: 'bg-accent-soft text-accent-ink border-transparent',
+  warn: 'bg-warn-soft text-warn border-transparent',
+  bad:  'bg-neg-soft text-neg border-transparent',
+  info: 'bg-surface-2 text-muted border-line-2',
 };
 
 // ── Tipos de input flexibles ────────────────────────────────────────────────
