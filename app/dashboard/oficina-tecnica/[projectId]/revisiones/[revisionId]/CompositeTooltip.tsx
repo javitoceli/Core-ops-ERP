@@ -37,9 +37,9 @@ const PRICE_STATE_TO_MATURITY: Record<ComponentResolved['price_state'], PriceMat
 };
 const STATE_PILL_CLASS: Record<ComponentResolved['price_state'], string> = {
   oficial:    'bg-accent-soft text-accent-ink',
-  manual:     'bg-warn-soft text-warn',
-  proyectado: 'bg-blue-500/20 text-blue-200',   // decorativo: compuesto
-  sugerido:   'bg-violet-500/20 text-violet-200', // decorativo: sugerido
+  manual:     'bg-info-violet-soft text-info-violet',
+  proyectado: 'bg-surface-2 text-muted',
+  sugerido:   'bg-warn-soft text-warn',
   sin_precio: 'bg-neg-soft text-neg',
 };
 
