@@ -69,14 +69,14 @@ export default function CatalogClient({
   return (
     <div className="max-w-5xl mx-auto px-6 py-8">
       <div className="mb-6">
-        <h1 className="text-lg font-semibold text-gray-900">Catálogo</h1>
-        <p className="text-sm text-gray-500 mt-0.5">
+        <h1 className="text-lg font-semibold text-fg">Catálogo</h1>
+        <p className="text-sm text-muted mt-0.5">
           Categorías · Familias / Códigos · Unidades · Presets de cómputo
         </p>
       </div>
 
       {/* Tab nav */}
-      <div className="flex border-b border-gray-200 mb-6">
+      <div className="flex border-b border-line mb-6">
         {TABS.map(({ id, label }) => (
           <Tab key={id} active={tab === id} onClick={() => setTab(id)} size="md">
             {label}
@@ -138,33 +138,33 @@ function CategoriasTab({
     <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
       {/* List */}
       <div className="lg:col-span-3">
-        <h2 className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-3">
+        <h2 className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-3">
           Categorías
           {categories.length > 0 && (
-            <span className="ml-2 font-normal text-gray-300">{categories.length}</span>
+            <span className="ml-2 font-normal text-faint">{categories.length}</span>
           )}
         </h2>
         {categories.length === 0 ? (
-          <p className="py-10 text-center text-sm text-gray-400 italic border border-dashed border-gray-200 rounded-lg">
+          <p className="py-10 text-center text-sm text-faint italic border border-dashed border-line rounded-lg">
             Sin categorías. Creá la primera.
           </p>
         ) : (
-          <div className="rounded-lg border border-gray-200 overflow-hidden">
+          <div className="rounded-lg border border-line overflow-hidden">
             <table className="w-full text-xs">
               <thead>
-                <tr className="bg-gray-50 text-gray-500 text-left">
+                <tr className="bg-inset text-muted text-left">
                   <th className="px-3 py-2 font-medium">Nombre</th>
                   <th className="px-3 py-2 font-medium">Estado</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100 bg-white">
+              <tbody className="divide-y divide-line bg-surface-2">
                 {categories.map((cat) => (
-                  <tr key={cat.id} className="hover:bg-gray-50/60">
-                    <td className="px-3 py-2 text-gray-800 font-medium">{cat.name}</td>
+                  <tr key={cat.id} className="hover:bg-row-hover">
+                    <td className="px-3 py-2 text-fg font-medium">{cat.name}</td>
                     <td className="px-3 py-2">
                       {cat.active
-                        ? <span className="text-[10px] text-emerald-700">Activo</span>
-                        : <span className="text-[10px] text-gray-400">Inactivo</span>
+                        ? <span className="text-[10px] text-accent-ink">Activo</span>
+                        : <span className="text-[10px] text-faint">Inactivo</span>
                       }
                     </td>
                   </tr>
@@ -178,8 +178,8 @@ function CategoriasTab({
       {/* Form */}
       <div className="lg:col-span-2">
         {isAdmin ? (
-          <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 space-y-2">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+          <div className="rounded-lg border border-line bg-surface-2 p-4 space-y-2">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-faint">
               Nueva categoría
             </p>
             <form onSubmit={onSubmit} className="space-y-2">
@@ -190,14 +190,14 @@ function CategoriasTab({
                 placeholder="Nombre *  (ej: Canalización)"
                 className={IN}
               />
-              {error && <p className="text-[10px] text-red-600">{error}</p>}
+              {error && <p className="text-[10px] text-neg">{error}</p>}
               <button type="submit" disabled={pending} className={BTN}>
                 {pending ? 'Guardando…' : '+ Agregar categoría'}
               </button>
             </form>
           </div>
         ) : (
-          <p className="text-xs text-gray-400 italic">
+          <p className="text-xs text-faint italic">
             Solo administradores pueden modificar categorías.
           </p>
         )}
@@ -246,14 +246,14 @@ function FamiliasTab({
     <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
       {/* List */}
       <div className="lg:col-span-3">
-        <h2 className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-3">
+        <h2 className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-3">
           Familias
           {families.length > 0 && (
-            <span className="ml-2 font-normal text-gray-300">{families.length}</span>
+            <span className="ml-2 font-normal text-faint">{families.length}</span>
           )}
         </h2>
         {families.length === 0 ? (
-          <p className="py-10 text-center text-sm text-gray-400 italic border border-dashed border-gray-200 rounded-lg">
+          <p className="py-10 text-center text-sm text-faint italic border border-dashed border-line rounded-lg">
             Sin familias. Creá la primera.
           </p>
         ) : (() => {
@@ -275,18 +275,18 @@ function FamiliasTab({
           return (
             <div className="space-y-4">
               {allGroups.map((catName) => (
-                <div key={catName} className="rounded-lg border border-gray-200 overflow-hidden">
-                  <div className="bg-gray-50 px-3 py-1.5 border-b border-gray-200">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">{catName}</span>
-                    <span className="ml-2 text-[10px] text-gray-300">{grouped[catName].length}</span>
+                <div key={catName} className="rounded-lg border border-line overflow-hidden">
+                  <div className="bg-inset px-3 py-1.5 border-b border-line">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted">{catName}</span>
+                    <span className="ml-2 text-[10px] text-faint">{grouped[catName].length}</span>
                   </div>
                   <table className="w-full text-xs">
-                    <tbody className="divide-y divide-gray-100 bg-white">
+                    <tbody className="divide-y divide-line bg-surface-2">
                       {grouped[catName].map((fam) => (
-                        <tr key={fam.id} className="hover:bg-gray-50/60">
-                          <td className="px-3 py-2 text-gray-800">{fam.name}</td>
+                        <tr key={fam.id} className="hover:bg-row-hover">
+                          <td className="px-3 py-2 text-fg">{fam.name}</td>
                           <td className="px-3 py-2 text-right">
-                            {!fam.active && <span className="text-[10px] text-gray-400">Inactiva</span>}
+                            {!fam.active && <span className="text-[10px] text-faint">Inactiva</span>}
                           </td>
                         </tr>
                       ))}
@@ -295,16 +295,16 @@ function FamiliasTab({
                 </div>
               ))}
               {uncategorized.length > 0 && (
-                <div className="rounded-lg border border-gray-200 overflow-hidden">
-                  <div className="bg-gray-50 px-3 py-1.5 border-b border-gray-200">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Sin categoría</span>
-                    <span className="ml-2 text-[10px] text-gray-300">{uncategorized.length}</span>
+                <div className="rounded-lg border border-line overflow-hidden">
+                  <div className="bg-inset px-3 py-1.5 border-b border-line">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-faint">Sin categoría</span>
+                    <span className="ml-2 text-[10px] text-faint">{uncategorized.length}</span>
                   </div>
                   <table className="w-full text-xs">
-                    <tbody className="divide-y divide-gray-100 bg-white">
+                    <tbody className="divide-y divide-line bg-surface-2">
                       {uncategorized.map((fam) => (
-                        <tr key={fam.id} className="hover:bg-gray-50/60">
-                          <td className="px-3 py-2 text-gray-800">{fam.name}</td>
+                        <tr key={fam.id} className="hover:bg-row-hover">
+                          <td className="px-3 py-2 text-fg">{fam.name}</td>
                           <td className="px-3 py-2" />
                         </tr>
                       ))}
@@ -320,8 +320,8 @@ function FamiliasTab({
       {/* Form */}
       <div className="lg:col-span-2">
         {isAdmin ? (
-          <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 space-y-2">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+          <div className="rounded-lg border border-line bg-surface-2 p-4 space-y-2">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-faint">
               Nueva familia
             </p>
             <form onSubmit={onSubmit} className="space-y-2">
@@ -338,14 +338,14 @@ function FamiliasTab({
                 placeholder="Nombre *  (ej: BPC perforada)"
                 className={IN}
               />
-              {error && <p className="text-[10px] text-red-600">{error}</p>}
+              {error && <p className="text-[10px] text-neg">{error}</p>}
               <button type="submit" disabled={pending} className={BTN}>
                 {pending ? 'Guardando…' : '+ Agregar familia'}
               </button>
             </form>
           </div>
         ) : (
-          <p className="text-xs text-gray-400 italic">
+          <p className="text-xs text-faint italic">
             Solo administradores pueden modificar familias.
           </p>
         )}
@@ -379,30 +379,30 @@ function UnidadesTab({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
       <div className="lg:col-span-3">
-        <h2 className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-3">
+        <h2 className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-3">
           Unidades de medida
           {units.length > 0 && (
-            <span className="ml-2 font-normal text-gray-300">{units.length}</span>
+            <span className="ml-2 font-normal text-faint">{units.length}</span>
           )}
         </h2>
         {units.length === 0 ? (
-          <p className="py-10 text-center text-sm text-gray-400 italic border border-dashed border-gray-200 rounded-lg">
+          <p className="py-10 text-center text-sm text-faint italic border border-dashed border-line rounded-lg">
             Sin unidades. Creá la primera.
           </p>
         ) : (
-          <div className="rounded-lg border border-gray-200 overflow-hidden">
+          <div className="rounded-lg border border-line overflow-hidden">
             <table className="w-full text-xs">
               <thead>
-                <tr className="bg-gray-50 text-gray-500 text-left">
+                <tr className="bg-inset text-muted text-left">
                   <th className="px-3 py-2 font-medium">Símbolo</th>
                   <th className="px-3 py-2 font-medium">Nombre</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100 bg-white">
+              <tbody className="divide-y divide-line bg-surface-2">
                 {units.map((u) => (
                   <tr key={u.id}>
-                    <td className="px-3 py-2 font-mono text-gray-700">{u.symbol}</td>
-                    <td className="px-3 py-2 text-gray-700">{u.name}</td>
+                    <td className="px-3 py-2 font-mono text-fg">{u.symbol}</td>
+                    <td className="px-3 py-2 text-fg">{u.name}</td>
                   </tr>
                 ))}
               </tbody>
@@ -413,8 +413,8 @@ function UnidadesTab({
 
       <div className="lg:col-span-2">
         {isAdmin ? (
-          <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 space-y-2">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+          <div className="rounded-lg border border-line bg-surface-2 p-4 space-y-2">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-faint">
               Nueva unidad
             </p>
             <form onSubmit={onSubmit} className="space-y-2">
@@ -432,14 +432,14 @@ function UnidadesTab({
                 placeholder="Nombre  (metro, kilogramo…) *"
                 className={IN}
               />
-              {error && <p className="text-[10px] text-red-600">{error}</p>}
+              {error && <p className="text-[10px] text-neg">{error}</p>}
               <button type="submit" disabled={pending} className={BTN}>
                 {pending ? 'Guardando…' : '+ Agregar unidad'}
               </button>
             </form>
           </div>
         ) : (
-          <p className="text-xs text-gray-400 italic">
+          <p className="text-xs text-faint italic">
             Solo administradores pueden crear unidades.
           </p>
         )}
@@ -523,29 +523,29 @@ function PresetsTab({
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
         <div className="lg:col-span-2 space-y-4">
           <div>
-            <h2 className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-3">
+            <h2 className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-3">
               Presets
               {presets.length > 0 && (
-                <span className="ml-2 font-normal text-gray-300">{presets.length}</span>
+                <span className="ml-2 font-normal text-faint">{presets.length}</span>
               )}
             </h2>
             {presets.length === 0 ? (
-              <p className="py-6 text-center text-xs text-gray-400 italic border border-dashed border-gray-200 rounded-lg">
+              <p className="py-6 text-center text-xs text-faint italic border border-dashed border-line rounded-lg">
                 Sin presets. Creá el primero abajo.
               </p>
             ) : (
-              <ul className="rounded-lg border border-gray-200 bg-white divide-y divide-gray-100">
+              <ul className="rounded-lg border border-line bg-surface-2 divide-y divide-line">
                 {presets.map((p) => (
                   <li key={p.id}>
                     <button
                       type="button"
                       onClick={() => setSelectedId(p.id)}
-                      className={`w-full text-left px-3 py-2 text-xs transition-colors ${
-                        selectedId === p.id ? 'bg-gray-50 font-medium text-gray-900' : 'hover:bg-gray-50/60 text-gray-700'
+                      className={`w-full text-left px-3 py-2 text-xs transition-theme duration-200 ${
+                        selectedId === p.id ? 'bg-raise font-medium text-fg' : 'hover:bg-row-hover text-muted'
                       }`}
                     >
                       {p.name}
-                      {!p.active && <span className="ml-2 text-[10px] text-gray-400">(inactivo)</span>}
+                      {!p.active && <span className="ml-2 text-[10px] text-faint">(inactivo)</span>}
                     </button>
                   </li>
                 ))}
@@ -554,8 +554,8 @@ function PresetsTab({
           </div>
 
           {isAdmin && (
-            <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 space-y-2">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+            <div className="rounded-lg border border-line bg-surface-2 p-3 space-y-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-faint">
                 Nuevo preset
               </p>
               <form onSubmit={handleCreatePreset} className="space-y-2">
@@ -576,39 +576,39 @@ function PresetsTab({
 
         <div className="lg:col-span-3">
           {!selectedId ? (
-            <p className="py-10 text-center text-xs text-gray-400 italic border border-dashed border-gray-200 rounded-lg">
+            <p className="py-10 text-center text-xs text-faint italic border border-dashed border-line rounded-lg">
               Seleccioná un preset para ver y editar sus secciones.
             </p>
           ) : (
             <div className="space-y-4">
               <div>
-                <h3 className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-3">
+                <h3 className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-3">
                   Secciones del preset
                   {sectionsOfSelected.length > 0 && (
-                    <span className="ml-2 font-normal text-gray-300">{sectionsOfSelected.length}</span>
+                    <span className="ml-2 font-normal text-faint">{sectionsOfSelected.length}</span>
                   )}
                 </h3>
                 {sectionsOfSelected.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-gray-400 italic border border-dashed border-gray-200 rounded-lg">
+                  <p className="py-6 text-center text-xs text-faint italic border border-dashed border-line rounded-lg">
                     Sin secciones. Agregá una abajo.
                   </p>
                 ) : (
-                  <div className="rounded-lg border border-gray-200 overflow-hidden">
+                  <div className="rounded-lg border border-line overflow-hidden">
                     <table className="w-full text-xs">
                       <thead>
-                        <tr className="bg-gray-50 text-gray-500 text-left">
+                        <tr className="bg-inset text-muted text-left">
                           <th className="px-3 py-2 font-medium w-12">#</th>
                           <th className="px-3 py-2 font-medium">Categoría</th>
                           <th className="px-3 py-2 font-medium">Tipo de costo</th>
                           <th className="px-3 py-2 font-medium" />
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-gray-100 bg-white">
+                      <tbody className="divide-y divide-line bg-surface-2">
                         {sectionsOfSelected.map((s, idx) => (
-                          <tr key={s.id} className="hover:bg-gray-50/60">
-                            <td className="px-3 py-2 font-mono text-gray-400">{idx + 1}</td>
-                            <td className="px-3 py-2 text-gray-800">{catMap[s.category_id] ?? '—'}</td>
-                            <td className="px-3 py-2 text-gray-600">
+                          <tr key={s.id} className="hover:bg-row-hover">
+                            <td className="px-3 py-2 font-mono text-faint">{idx + 1}</td>
+                            <td className="px-3 py-2 text-fg">{catMap[s.category_id] ?? '—'}</td>
+                            <td className="px-3 py-2 text-muted">
                               {COST_TYPE_GROUP_LABEL[s.cost_type] ?? s.cost_type}
                             </td>
                             <td className="px-3 py-2 text-right">
@@ -617,7 +617,7 @@ function PresetsTab({
                                   type="button"
                                   onClick={() => handleRemove(s.id)}
                                   disabled={pending}
-                                  className="text-[10px] text-red-400 hover:text-red-600 disabled:opacity-40"
+                                  className="text-[10px] text-neg hover:brightness-110 disabled:opacity-40"
                                 >
                                   Quitar
                                 </button>
@@ -632,8 +632,8 @@ function PresetsTab({
               </div>
 
               {isAdmin && (
-                <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
+                <div className="rounded-lg border border-line bg-surface-2 p-3">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-2">
                     Agregar sección al preset
                   </p>
                   <form onSubmit={handleAddSection} className="grid grid-cols-2 gap-2">
@@ -663,7 +663,7 @@ function PresetsTab({
             </div>
           )}
 
-          {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
+          {error && <p className="mt-2 text-xs text-neg">{error}</p>}
         </div>
       </div>
     </div>

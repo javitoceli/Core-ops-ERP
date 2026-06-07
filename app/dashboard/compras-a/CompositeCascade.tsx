@@ -128,30 +128,30 @@ function CascadeLeafPrices({
   }
 
   return (
-    <div className="rounded border border-gray-200 bg-white p-2 space-y-1.5" data-testid="cascade-leaf-prices">
+    <div className="rounded border border-line bg-surface-2 p-2 space-y-1.5" data-testid="cascade-leaf-prices">
       {node.brandLocked && node.brandText && (
         <p className="text-[10px] text-violet-700">Marca fijada por OT: <b>{node.brandText}</b> — sólo precios de esa marca.</p>
       )}
       {prices.length === 0 ? (
-        <p className="text-[11px] text-gray-400 italic">Sin precios cargados{lockedBrand ? ' de esa marca' : ''}. Cargá uno abajo.</p>
+        <p className="text-[11px] text-faint italic">Sin precios cargados{lockedBrand ? ' de esa marca' : ''}. Cargá uno abajo.</p>
       ) : (
         <div className="space-y-0.5">
           <label className="flex items-center gap-2 text-[11px] cursor-pointer py-0.5">
             <input type="radio" name={`sel-${node.componentId}`} checked={!selectedId} onChange={() => choose(null)} />
-            <span className="text-gray-600">
-              Más barato vigente <span className="text-[9px] text-gray-400">(default)</span>
-              {best && <span className="ml-1 text-[9px] text-gray-400">· {bestBrand ?? 'sin marca'}</span>}
+            <span className="text-muted">
+              Más barato vigente <span className="text-[9px] text-faint">(default)</span>
+              {best && <span className="ml-1 text-[9px] text-faint">· {bestBrand ?? 'sin marca'}</span>}
             </span>
           </label>
           {prices.map((p) => (
             <label key={p.id} className="flex items-center gap-2 text-[11px] cursor-pointer py-0.5" data-testid="cascade-price-option">
               <input type="radio" name={`sel-${node.componentId}`} checked={selectedId === p.id} onChange={() => choose(p.id)} />
-              <span className="flex-1 min-w-0 truncate text-gray-700">
+              <span className="flex-1 min-w-0 truncate text-fg">
                 {supName(p.supplier_id)} · {p.brand || '—'}
-                {p.id === defaultId && <span className="ml-1 text-[9px] text-emerald-600">(más barato)</span>}
+                {p.id === defaultId && <span className="ml-1 text-[9px] text-accent-ink">(más barato)</span>}
               </span>
               <span className="shrink-0"><MoneyDual p={p} inline /></span>
-              <span className="text-[9px] text-gray-400 shrink-0">{fmtDate(p.price_date)}</span>
+              <span className="text-[9px] text-faint shrink-0">{fmtDate(p.price_date)}</span>
             </label>
           ))}
         </div>
@@ -159,7 +159,7 @@ function CascadeLeafPrices({
       {!adding ? (
         <button onClick={() => setAdding(true)} className={BTN_S} data-testid="cascade-add-price">+ Cargar precio nuevo</button>
       ) : (
-        <div className="rounded border border-amber-100 bg-amber-50/20 p-2">
+        <div className="rounded border border-warn bg-warn-soft p-2">
           <PriceAddForm
             itemId={node.catalogItemId}
             suppliers={suppliers}
@@ -200,20 +200,20 @@ function CascadeNode({
   const pad = { paddingLeft: depth * 18 + 4 };
 
   // Fase 2.I (B6) — jerarquía visual: principal (nivel 0) vs interno (anidado).
-  const nameTone = depth === 0 ? 'font-medium text-gray-800' : 'text-gray-600';
+  const nameTone = depth === 0 ? 'font-medium text-fg' : 'text-muted';
 
   if (node.kind === 'composite') {
     const children = node.children ?? [];
     const disp = nodeDisplay(node, pricesByItem); // B2 — estado + precio del anidado
     return (
       <div data-testid="cascade-composite">
-        <div style={pad} className="flex items-center gap-1.5 py-1 text-[11px] border-b border-gray-50">
+        <div style={pad} className="flex items-center gap-1.5 py-1 text-[11px] border-b border-line">
           {/* B6 — flecha en columna fija (no empuja el nombre). */}
           {children.length > 0 ? (
             <button
               type="button"
               onClick={() => setExpanded((e) => !e)}
-              className="shrink-0 w-4 text-gray-400 hover:text-gray-700"
+              className="shrink-0 w-4 text-faint hover:text-fg"
               data-testid="cascade-expand"
               aria-label={expanded ? 'Colapsar' : 'Desplegar'}
             >
@@ -225,7 +225,7 @@ function CascadeNode({
           <Stack2Icon className="w-3 h-3 text-blue-500 shrink-0" />
           <span className={`flex-1 min-w-0 truncate ${nameTone}`}>
             {node.quantity}× {node.designation}
-            <span className="ml-1 text-[9px] text-gray-400">
+            <span className="ml-1 text-[9px] text-faint">
               · anidado{!expanded && children.length > 0 ? ` · ${children.length} comp.` : ''}
             </span>
           </span>
@@ -241,14 +241,14 @@ function CascadeNode({
               );
             })()}
           </span>
-          <span className="w-28 shrink-0 text-right font-mono text-gray-600">
-            {disp.ars != null ? fmtArsInt(disp.ars) : <span className="text-gray-400">—</span>}
+          <span className="w-28 shrink-0 text-right font-mono text-muted">
+            {disp.ars != null ? fmtArsInt(disp.ars) : <span className="text-faint">—</span>}
           </span>
           <span className="w-24 shrink-0" />
         </div>
         {expanded && children.length > 0 && (
           // Línea guía tipo carpeta: borde vertical que conecta los hijos del padre.
-          <div className="border-l border-gray-200" style={{ marginLeft: depth * 18 + 11 }}>
+          <div className="border-l border-line" style={{ marginLeft: depth * 18 + 11 }}>
             {children.map((ch, idx) => (
               <CascadeNode
                 key={cascadeNodeKey(pathKey, idx, ch.catalogItemId)}
@@ -279,7 +279,7 @@ function CascadeNode({
     : 'sin_precio';
   return (
     <div data-testid="cascade-leaf">
-      <div style={pad} className="flex items-center gap-1.5 py-1 text-[11px] border-b border-gray-50">
+      <div style={pad} className="flex items-center gap-1.5 py-1 text-[11px] border-b border-line">
         <span className="w-4 shrink-0" /> {/* B6 — alinear con la flecha de los anidados. */}
         <span className={`flex-1 min-w-0 truncate ${nameTone}`}>
           {node.quantity}× {node.designation}
@@ -298,7 +298,7 @@ function CascadeNode({
         <span className="w-28 shrink-0 text-right">
           {/* Fase 2.J (A) — USD DEBAJO del ARS (apilado), no al lado: el ARS
               queda alineado en la columna y el (USD x) en chico abajo. */}
-          {shown ? <MoneyDual p={shown} /> : <span className="font-mono text-gray-400">—</span>}
+          {shown ? <MoneyDual p={shown} /> : <span className="font-mono text-faint">—</span>}
         </span>
         <span className="w-24 shrink-0 text-right">
           <button onClick={() => setOpen((o) => !o)} className={BTN_S} data-testid="cascade-choose-price">
@@ -480,7 +480,7 @@ export function CompositeCascade({
       {/* Selector de composición (default + duplicadas) + acciones de Compras. */}
       {recipes.length > 0 && info.recipeId && (
         <div className="flex items-center gap-2 flex-wrap">
-          <label className="text-[10px] text-gray-500">Composición:</label>
+          <label className="text-[10px] text-muted">Composición:</label>
           <select
             value={selRecipeId ?? ''} onChange={(e) => onSelectRecipe(e.target.value)}
             className={SEL} style={{ width: 'auto' }} data-testid="cascade-recipe-selector"
@@ -498,21 +498,21 @@ export function CompositeCascade({
         </div>
       )}
       {renaming && (
-        <form onSubmit={handleRename} className="flex items-end gap-2 rounded border border-gray-200 bg-gray-50 p-2">
+        <form onSubmit={handleRename} className="flex items-end gap-2 rounded border border-line bg-inset p-2">
           <input value={renameVal} onChange={(e) => setRenameVal(e.target.value)} required maxLength={120} className={IN} />
           <button type="submit" disabled={busy || !renameVal.trim()} className={BTN}>Guardar</button>
           <button type="button" onClick={() => setRenaming(false)} className={BTN_S}>Cancelar</button>
         </form>
       )}
 
-      <p className="text-[10px] text-gray-500">
-        Composición <span className="font-medium text-gray-700">{view.recipeName ?? '—'}</span>
+      <p className="text-[10px] text-muted">
+        Composición <span className="font-medium text-fg">{view.recipeName ?? '—'}</span>
         {' · total '}<span className="font-mono">{fmtArsInt(view.total)}</span>
         {' · '}estructura definida por Oficina Técnica (readonly). Cargás precios/marcas de los componentes.
       </p>
       <div className="rounded border border-blue-100 bg-white px-2">
         {view.nodes.length === 0 ? (
-          <p className="text-[11px] text-gray-400 italic px-1 py-2">{loading ? 'Cargando…' : 'Sin componentes.'}</p>
+          <p className="text-[11px] text-faint italic px-1 py-2">{loading ? 'Cargando…' : 'Sin componentes.'}</p>
         ) : (
           view.nodes.map((n, idx) => (
             <CascadeNode
@@ -536,12 +536,12 @@ export function CompositeCascade({
               + Duplicar composición (otra marca)
             </button>
           ) : (
-            <form onSubmit={handleDup} className="flex items-end gap-2 flex-wrap rounded border border-gray-200 bg-gray-50 p-2">
+            <form onSubmit={handleDup} className="flex items-end gap-2 flex-wrap rounded border border-line bg-inset p-2">
               {/* Fase 2.J (B) — de cuál receta existente duplicar (trae sus
                   marcas/precios, desbloqueadas). */}
               {recipes.length > 1 && (
                 <div className="min-w-44">
-                  <label className="block text-[10px] text-gray-500 mb-1">Duplicar de</label>
+                  <label className="block text-[10px] text-muted mb-1">Duplicar de</label>
                   <select
                     value={dupSourceId ?? ''} onChange={(e) => setDupSourceId(e.target.value)}
                     className={SEL} data-testid="cascade-dup-source"
@@ -553,7 +553,7 @@ export function CompositeCascade({
                 </div>
               )}
               <div className="flex-1 min-w-48">
-                <label className="block text-[10px] text-gray-500 mb-1">Nombre de la composición nueva *</label>
+                <label className="block text-[10px] text-muted mb-1">Nombre de la composición nueva *</label>
                 <input
                   value={dupName} onChange={(e) => setDupName(e.target.value)}
                   required maxLength={120} placeholder="Ej: marca alternativa" className={IN}
@@ -567,12 +567,12 @@ export function CompositeCascade({
               </button>
             </form>
           )}
-          <p className="text-[10px] text-gray-400 mt-1">
+          <p className="text-[10px] text-faint mt-1">
             Duplicar copia la estructura (readonly) con nombre nuevo y queda editable acá mismo; OT la encuentra como composición alternativa al computar.
           </p>
         </div>
       )}
-      {err && <p className="text-[10px] text-red-600">{err}</p>}
+      {err && <p className="text-[10px] text-neg">{err}</p>}
     </div>
   );
 }

@@ -157,13 +157,13 @@ export default function HierarchicalComponentSelector({
       <div className="flex flex-wrap items-end gap-2">
         {/* Categoría */}
         <div className="flex-1 min-w-[140px]">
-          <label className="block text-[10px] font-medium uppercase tracking-wider text-gray-400 mb-1">
+          <label className="block text-[10px] font-medium uppercase tracking-wider text-faint mb-1">
             Categoría
           </label>
           <select
             value={categoryId}
             onChange={(e) => selectCategory(e.target.value)}
-            className="w-full rounded border border-gray-300 px-2 py-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-gray-400"
+            className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
           >
             <option value="">—</option>
             {categories.map((c) => (
@@ -174,14 +174,14 @@ export default function HierarchicalComponentSelector({
 
         {/* Familia */}
         <div className="flex-1 min-w-[140px]">
-          <label className="block text-[10px] font-medium uppercase tracking-wider text-gray-400 mb-1">
+          <label className="block text-[10px] font-medium uppercase tracking-wider text-faint mb-1">
             Familia
           </label>
           <select
             value={familyId}
             onChange={(e) => selectFamily(e.target.value)}
             disabled={!categoryId}
-            className="w-full rounded border border-gray-300 px-2 py-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-gray-400 disabled:bg-gray-50 disabled:opacity-50"
+            className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-inset disabled:opacity-50"
           >
             <option value="">—</option>
             {familyOptions.map((f) => (
@@ -194,7 +194,7 @@ export default function HierarchicalComponentSelector({
 
         {/* Ítem */}
         <div className="flex-[2] min-w-[200px]">
-          <label className="block text-[10px] font-medium uppercase tracking-wider text-gray-400 mb-1">
+          <label className="block text-[10px] font-medium uppercase tracking-wider text-faint mb-1">
             Ítem {isManual && <span className="text-blue-700 normal-case tracking-normal">· crear manual</span>}
           </label>
           <input
@@ -204,7 +204,7 @@ export default function HierarchicalComponentSelector({
             onChange={(e) => changeItem(e.target.value)}
             placeholder={familyId ? 'Elegir o tipear nuevo…' : 'Elegí familia primero'}
             disabled={!familyId}
-            className="w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400 disabled:bg-gray-50 disabled:opacity-50"
+            className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-inset disabled:opacity-50"
           />
           <datalist id={listId}>
             {itemOptions.map((i) => (
@@ -215,19 +215,19 @@ export default function HierarchicalComponentSelector({
 
         {/* Unidad */}
         <div className="flex-1 min-w-[110px]">
-          <label className="block text-[10px] font-medium uppercase tracking-wider text-gray-400 mb-1">
+          <label className="block text-[10px] font-medium uppercase tracking-wider text-faint mb-1">
             Unidad
           </label>
           {matchedItem ? (
-            <div className="rounded border border-gray-200 bg-gray-50 px-2 py-1.5 text-xs text-gray-700">
-              {matchedUnitSym} <span className="text-[10px] text-gray-400">(auto)</span>
+            <div className="rounded border border-line bg-inset px-2 py-1.5 text-xs text-fg">
+              {matchedUnitSym} <span className="text-[10px] text-faint">(auto)</span>
             </div>
           ) : (
             <select
               value={unitId}
               onChange={(e) => setUnitId(e.target.value)}
               disabled={!isManual}
-              className="w-full rounded border border-gray-300 px-2 py-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-gray-400 disabled:bg-gray-50 disabled:opacity-50"
+              className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-inset disabled:opacity-50"
             >
               <option value="">—</option>
               {units.map((u) => (
@@ -243,7 +243,7 @@ export default function HierarchicalComponentSelector({
             type="button"
             onClick={handleAdd}
             disabled={!canAdd || pending}
-            className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-40 transition-colors"
+            className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-40 transition-theme"
           >
             {pending ? '…' : 'Agregar'}
           </button>
@@ -251,7 +251,7 @@ export default function HierarchicalComponentSelector({
       </div>
 
       {/* Hint contextual */}
-      <p className="mt-1.5 text-[10px] text-gray-400">
+      <p className="mt-1.5 text-[10px] text-faint">
         {!familyId
           ? 'Elegí categoría y familia para ver los ítems disponibles.'
           : isManual
@@ -262,7 +262,7 @@ export default function HierarchicalComponentSelector({
       </p>
 
       {error && (
-        <div className="mt-2 rounded border border-red-200 bg-red-50 px-2 py-1 text-[11px] text-red-700">
+        <div className="mt-2 rounded border border-neg bg-neg-soft px-2 py-1 text-[11px] text-neg">
           {error}
         </div>
       )}

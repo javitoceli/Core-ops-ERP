@@ -45,13 +45,13 @@ function FilterBar({ filter, setFilter }: {
 }) {
   return (
     <div className="flex items-center gap-1.5">
-      <p className="text-[10px] text-gray-400">Filtro:</p>
+      <p className="text-[10px] text-faint">Filtro:</p>
       {(['active', 'all'] as const).map((f) => (
         <button key={f} onClick={() => setFilter(f)}
           className={`text-[10px] px-2 py-0.5 rounded border ${
             filter === f
-              ? 'bg-gray-900 text-white border-gray-900'
-              : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+              ? 'bg-raise text-fg border-line-2'
+              : 'bg-surface-2 text-muted border-line hover:bg-row-hover'
           }`}>
           {f === 'active' ? 'Activas' : 'Todas'}
         </button>
@@ -144,9 +144,9 @@ export function RequestsSection({
     return (
       <div className="p-6 max-w-4xl mx-auto">
         <div className="flex items-center gap-2 mb-4"><FilterBar filter={filter} setFilter={setFilter} /></div>
-        <div className="rounded-lg border border-dashed border-gray-200 bg-white py-12 text-center">
-          <p className="text-sm font-medium text-gray-700">Sin solicitudes</p>
-          <p className="mt-1 text-xs text-gray-400 max-w-md mx-auto">
+        <div className="rounded-lg border border-dashed border-line bg-surface-2 py-12 text-center">
+          <p className="text-sm font-medium text-fg">Sin solicitudes</p>
+          <p className="mt-1 text-xs text-faint max-w-md mx-auto">
             Cuando Oficina Técnica seleccione ítems para revisar precios o avise una
             actualización de composición, aparecerán acá.
           </p>
@@ -158,7 +158,7 @@ export function RequestsSection({
   return (
     <div className="p-4 max-w-5xl mx-auto space-y-5">
       <div className="flex items-center justify-between">
-        <p className="text-xs text-gray-600">
+        <p className="text-xs text-muted">
           {visibleRequests.length} de revisión
           {' · '}{visibleComposition.length} de compuestos
         </p>
@@ -172,7 +172,7 @@ export function RequestsSection({
           <div className="flex items-center gap-2 border-b border-blue-100 pb-1.5">
             <span className="text-blue-600"><Stack2Mini className="w-4 h-4" /></span>
             <p className="text-xs font-semibold text-blue-800">Compuestos · actualización de composiciones</p>
-            <span className="text-[10px] text-gray-400 ml-auto whitespace-nowrap">
+            <span className="text-[10px] text-faint ml-auto whitespace-nowrap">
               {visibleComposition.length} aviso{visibleComposition.length !== 1 ? 's' : ''}
             </span>
           </div>
@@ -197,12 +197,12 @@ export function RequestsSection({
                     type="button"
                     data-testid="request-card-toggle"
                     onClick={() => setOpenId((cur) => (cur === req.id ? null : req.id))}
-                    className="w-full text-left px-4 py-3 hover:bg-blue-50/40 transition-colors"
+                    className="w-full text-left px-4 py-3 hover:bg-blue-50/40 transition-theme"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 min-w-0">
                         <span className="text-blue-600 shrink-0"><Stack2Mini /></span>
-                        <span className="text-xs font-medium text-gray-800 truncate">
+                        <span className="text-xs font-medium text-fg truncate">
                           {meta?.designation ?? 'Compuesto'}
                         </span>
                       </span>
@@ -210,28 +210,28 @@ export function RequestsSection({
                         {STATUS_REQ_LABEL[req.status]}
                       </span>
                     </div>
-                    <p className="mt-0.5 text-[10px] text-gray-500">
+                    <p className="mt-0.5 text-[10px] text-muted">
                       Composición {meta?.recipeName ?? '—'} · {fmtDate(req.created_at.slice(0, 10))}
                     </p>
                     <div className="flex items-center gap-3 mt-1.5 text-[11px]">
-                      <span className="text-gray-600">
+                      <span className="text-muted">
                         {reqItems.length} componente{reqItems.length !== 1 ? 's' : ''}
                       </span>
                       {openItems > 0 && (
-                        <span className="text-amber-700">{openItems} sin precio</span>
+                        <span className="text-warn">{openItems} sin precio</span>
                       )}
                       {resolvedItems > 0 && (
-                        <span className="text-emerald-700">{resolvedItems} resuelto{resolvedItems !== 1 ? 's' : ''}</span>
+                        <span className="text-accent-ink">{resolvedItems} resuelto{resolvedItems !== 1 ? 's' : ''}</span>
                       )}
                       {cancelledItems > 0 && (
-                        <span className="text-gray-500">{cancelledItems} dado{cancelledItems !== 1 ? 's' : ''} de baja</span>
+                        <span className="text-muted">{cancelledItems} dado{cancelledItems !== 1 ? 's' : ''} de baja</span>
                       )}
                     </div>
                     {isCompleted && (
-                      <p className="mt-1.5 text-[10px] text-emerald-700">✓ Componentes resueltos</p>
+                      <p className="mt-1.5 text-[10px] text-accent-ink">✓ Componentes resueltos</p>
                     )}
                     {req.note && (
-                      <p className="mt-1.5 text-[11px] text-gray-500 italic line-clamp-2">&ldquo;{req.note}&rdquo;</p>
+                      <p className="mt-1.5 text-[11px] text-muted italic line-clamp-2">&ldquo;{req.note}&rdquo;</p>
                     )}
                   </button>
                   {isOpenCard && (
@@ -262,20 +262,20 @@ export function RequestsSection({
         return (
           <div key={g.key} className="space-y-2">
             {/* Cabecera del grupo */}
-            <div className="flex items-center gap-2 border-b border-gray-100 pb-1.5">
-              <p className="text-xs font-semibold text-gray-800 truncate">
+            <div className="flex items-center gap-2 border-b border-line pb-1.5">
+              <p className="text-xs font-semibold text-fg truncate">
                 {proj?.name ?? '—'}
               </p>
               {rev && (
                 <>
-                  <span className="text-gray-300">·</span>
-                  <span className="text-[10px] text-gray-500 whitespace-nowrap">
+                  <span className="text-faint">·</span>
+                  <span className="text-[10px] text-muted whitespace-nowrap">
                     Rev.{String(rev.revision_number).padStart(2, '0')}
                     {rev.name ? ` · ${rev.name}` : ''}
                   </span>
                 </>
               )}
-              <span className="text-[10px] text-gray-400 ml-auto whitespace-nowrap">
+              <span className="text-[10px] text-faint ml-auto whitespace-nowrap">
                 {g.reqs.length} lote{g.reqs.length !== 1 ? 's' : ''}
               </span>
             </div>
@@ -297,21 +297,21 @@ export function RequestsSection({
                 return (
                   <div
                     key={req.id}
-                    className={`rounded-lg border bg-white overflow-hidden transition-shadow ${
-                      isOpenCard ? 'border-indigo-300 shadow-md md:col-span-2' : 'border-gray-200 hover:shadow-sm'
+                    className={`rounded-lg border bg-surface-2 overflow-hidden transition-shadow ${
+                      isOpenCard ? 'border-indigo-300 shadow-md md:col-span-2' : 'border-line hover:shadow-sm'
                     }`}
                   >
                     <button
                       type="button"
                       data-testid="request-card-toggle"
                       onClick={() => setOpenId((cur) => (cur === req.id ? null : req.id))}
-                      className="w-full text-left px-4 py-3 hover:bg-gray-50/40 transition-colors"
+                      className="w-full text-left px-4 py-3 hover:bg-row-hover transition-theme"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <p className="text-[10px] text-gray-500">
+                        <p className="text-[10px] text-muted">
                           {fmtDate(req.created_at.slice(0, 10))}
                           {req.target_date && (
-                            <span className="ml-2 text-amber-600">
+                            <span className="ml-2 text-warn">
                               · necesario para {fmtDate(req.target_date)}
                             </span>
                           )}
@@ -321,31 +321,31 @@ export function RequestsSection({
                         </span>
                       </div>
                       <div className="flex items-center gap-3 mt-1.5 text-[11px]">
-                        <span className="text-gray-600">
+                        <span className="text-muted">
                           {reqItems.length} ítem{reqItems.length !== 1 ? 's' : ''}
                         </span>
                         {openItems > 0 && (
-                          <span className="text-amber-700">{openItems} abierto{openItems !== 1 ? 's' : ''}</span>
+                          <span className="text-warn">{openItems} abierto{openItems !== 1 ? 's' : ''}</span>
                         )}
                         {resolvedItems > 0 && (
-                          <span className="text-emerald-700">{resolvedItems} resuelto{resolvedItems !== 1 ? 's' : ''}</span>
+                          <span className="text-accent-ink">{resolvedItems} resuelto{resolvedItems !== 1 ? 's' : ''}</span>
                         )}
                         {cancelledItems > 0 && (
-                          <span className="text-gray-500">{cancelledItems} sin precio</span>
+                          <span className="text-muted">{cancelledItems} sin precio</span>
                         )}
                         {totalImpact > 0 && (
-                          <span className="ml-auto font-mono text-gray-700">
+                          <span className="ml-auto font-mono text-fg">
                             Impacto ≈ {fmtPrice(totalImpact)}
                           </span>
                         )}
                       </div>
                       {isCompleted && (
-                        <p className="mt-1.5 text-[10px] text-emerald-700">
+                        <p className="mt-1.5 text-[10px] text-accent-ink">
                           ✓ Lote completado
                         </p>
                       )}
                       {req.note && (
-                        <p className="mt-1.5 text-[11px] text-gray-500 italic line-clamp-2">
+                        <p className="mt-1.5 text-[11px] text-muted italic line-clamp-2">
                           &ldquo;{req.note}&rdquo;
                         </p>
                       )}
@@ -436,21 +436,21 @@ function CompositeRequestCard({
     <div className="rounded-md border border-blue-200 bg-blue-50/20 overflow-hidden" data-testid="composite-tree-card">
       <div className="flex items-center gap-2 px-3 py-2 bg-blue-50/60 border-b border-blue-100">
         <span className="text-blue-600"><Stack2Mini className="w-4 h-4" /></span>
-        <span className="text-xs font-medium text-gray-800">{tree.designation}</span>
-        <span className="text-[10px] text-gray-500">· compuesto</span>
+        <span className="text-xs font-medium text-fg">{tree.designation}</span>
+        <span className="text-[10px] text-muted">· compuesto</span>
         <span className={`ml-auto text-[10px] border rounded px-1.5 py-0.5 font-medium ${
           allOfficial
-            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-            : 'bg-amber-50 text-amber-700 border-amber-200'
+            ? 'bg-accent-soft text-accent-ink border-transparent'
+            : 'bg-warn-soft text-warn border-transparent'
         }`}>
           {allOfficial ? 'Componentes oficiales' : `Pendiente ${officialCount}/${total}`}
         </span>
       </div>
       {modifiedByOt && (
-        <div className="px-3 py-1.5 bg-amber-50 border-b border-amber-100 text-[10px] text-amber-800" data-testid="composition-modified-banner">
+        <div className="px-3 py-1.5 bg-warn-soft border-b border-warn text-[10px] text-warn" data-testid="composition-modified-banner">
           <p>⚠ Composición modificada por OT — algunos componentes ya no aplican (tachados) o se reemplazaron.</p>
           {otReasons.map((r) => (
-            <p key={r} className="mt-0.5 italic text-amber-700">↳ {r}</p>
+            <p key={r} className="mt-0.5 italic text-warn">↳ {r}</p>
           ))}
         </div>
       )}
@@ -506,8 +506,8 @@ function CompositeTreeNodeRow({
           className="flex items-center gap-1.5 py-1 border-l-2 border-blue-100 pl-2"
         >
           <span className="text-blue-600"><Stack2Mini /></span>
-          <span className="text-[11px] font-medium text-gray-700">{node.designation}</span>
-          <span className="text-[9px] text-gray-400">· {node.quantity}×</span>
+          <span className="text-[11px] font-medium text-fg">{node.designation}</span>
+          <span className="text-[9px] text-faint">· {node.quantity}×</span>
           {(() => {
             const cs = treeNodeState(node, items);
             return (
@@ -562,11 +562,11 @@ function CompositeTreeNodeRow({
     <div data-testid="composite-leaf" data-leaf-official={node.isOfficial ? '1' : '0'}>
       <div
         style={indent}
-        className="flex items-center gap-2 py-1 border-l-2 border-gray-100 pl-2"
+        className="flex items-center gap-2 py-1 border-l-2 border-line pl-2"
       >
-        <span className="flex-1 text-[11px] text-gray-800 truncate">
+        <span className="flex-1 text-[11px] text-fg truncate">
           {node.designation}
-          <span className="ml-1 text-[9px] text-gray-400">{node.quantity}×</span>
+          <span className="ml-1 text-[9px] text-faint">{node.quantity}×</span>
         </span>
         <span
           data-testid={node.isOfficial ? 'leaf-already-official' : undefined}
@@ -577,8 +577,8 @@ function CompositeTreeNodeRow({
         {(canLoad || canReQuote) && (
           <button
             onClick={() => setOpenLeaf(formOpen ? null : leafKey)}
-            className={`rounded px-2 py-0.5 text-[10px] font-medium text-white transition-colors ${
-              canReQuote ? 'bg-gray-500 hover:bg-gray-600' : 'bg-emerald-600 hover:bg-emerald-700'
+            className={`rounded px-2 py-0.5 text-[10px] font-medium text-white transition-theme ${
+              canReQuote ? 'bg-raise text-fg hover:bg-raise' : 'bg-accent-deep hover:brightness-110'
             }`}
           >
             {formOpen ? 'Cerrar' : canReQuote ? 'Re-cotizar' : 'Cargar oficial'}
@@ -586,9 +586,9 @@ function CompositeTreeNodeRow({
         )}
       </div>
       {formOpen && (
-        <div style={{ marginLeft: (depth + 1) * 24 }} className="my-1 rounded bg-emerald-50/30 border border-emerald-100 p-2">
+        <div style={{ marginLeft: (depth + 1) * 24 }} className="my-1 rounded bg-accent-soft border border-accent p-2">
           {depth >= 2 && (
-            <p className="text-[9px] text-gray-400 mb-1">{[...path, node.designation].join(' › ')}</p>
+            <p className="text-[9px] text-faint mb-1">{[...path, node.designation].join(' › ')}</p>
           )}
           <PriceAddForm
             itemId={node.catalogItemId}
@@ -854,10 +854,10 @@ function RequestDetail({
   }
 
   return (
-    <div className="border-t border-gray-100 bg-gray-50/40 px-4 py-3 space-y-3">
+    <div className="border-t border-line bg-inset px-4 py-3 space-y-3">
       {confirmModal}
       {err && (
-        <p className="text-[10px] text-red-600 bg-red-50 border border-red-200 rounded px-2 py-1">
+        <p className="text-[10px] text-neg bg-neg-soft border border-neg rounded px-2 py-1">
           {err}
         </p>
       )}
@@ -881,10 +881,10 @@ function RequestDetail({
       {flatItems.length > 0 && (
       // Fase 2.H (B13) — overflow-x-auto (no overflow-hidden): la tabla ancha de
       // ítems (estado / cargar oficial) ya no se corta; scrollea si no entra.
-      <div className="rounded-md border border-gray-200 overflow-x-auto bg-white">
+      <div className="rounded-md border border-line overflow-x-auto bg-surface-2">
         <table className="w-full text-xs">
           <thead>
-            <tr className="bg-gray-50 text-gray-500 text-left">
+            <tr className="bg-inset text-muted text-left">
               <th className="px-3 py-2 font-medium">Designación</th>
               <th className="px-3 py-2 font-medium whitespace-nowrap">Categoría · Familia</th>
               <th className="px-3 py-2 font-medium">Un.</th>
@@ -902,7 +902,7 @@ function RequestDetail({
               <th className="px-3 py-2 font-medium"></th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100">
+          <tbody className="divide-y divide-line">
             {groups.map((g) => {
               // V2.4 — el "showForm" se keya por group.key.
               const showForm = openItemForm === g.key;
@@ -929,33 +929,33 @@ function RequestDetail({
               const groupNote = g.members.find((m) => m.ot_note)?.ot_note ?? null;
               return (
                 <Fragment key={g.key}>
-                  <tr className={`hover:bg-gray-50/30 ${isResolved ? 'bg-emerald-50/20' : isCancelled ? 'opacity-50' : ''}`}>
+                  <tr className={`hover:bg-row-hover ${isResolved ? 'bg-accent-soft' : isCancelled ? 'opacity-50' : ''}`}>
                     <td
-                      className={`px-3 py-2 text-gray-900 ${diff.designation ? modCls : ''}`}
+                      className={`px-3 py-2 text-fg ${diff.designation ? modCls : ''}`}
                       title={diff.designation ? modTip : undefined}
                     >
                       {rep.designation_snapshot}
                       {memberCount > 1 && (
-                        <span className="ml-1.5 text-[10px] text-gray-400">×{memberCount}</span>
+                        <span className="ml-1.5 text-[10px] text-faint">×{memberCount}</span>
                       )}
                     </td>
-                    <td className="px-3 py-2 text-gray-500 whitespace-nowrap">
+                    <td className="px-3 py-2 text-muted whitespace-nowrap">
                       {rep.category_name_snapshot || '—'}
                       {rep.family_code_snapshot && (
-                        <span className="text-gray-400"> · {rep.family_code_snapshot}</span>
+                        <span className="text-faint"> · {rep.family_code_snapshot}</span>
                       )}
                     </td>
                     <td
-                      className={`px-3 py-2 font-mono whitespace-nowrap ${diff.unit ? modCls : 'text-gray-500'}`}
+                      className={`px-3 py-2 font-mono whitespace-nowrap ${diff.unit ? modCls : 'text-muted'}`}
                       title={diff.unit ? modTip : undefined}
                     >
                       {rep.unit_symbol_snapshot || '—'}
                     </td>
                     <td
-                      className={`px-3 py-2 whitespace-nowrap ${diff.brand ? modCls : 'text-gray-500'}`}
+                      className={`px-3 py-2 whitespace-nowrap ${diff.brand ? modCls : 'text-muted'}`}
                       title={diff.brand ? modTip : undefined}
                     >
-                      {rep.brand_snapshot || <span className="text-gray-300">—</span>}
+                      {rep.brand_snapshot || <span className="text-faint">—</span>}
                     </td>
                     <td className="px-3 py-2">
                       <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[MATURITY_TONE[itemSrc]]}`}>
@@ -971,7 +971,7 @@ function RequestDetail({
                       )}
                     </td>
                     <td
-                      className={`px-3 py-2 font-mono whitespace-nowrap ${diff.price ? modCls : 'text-gray-700'}`}
+                      className={`px-3 py-2 font-mono whitespace-nowrap ${diff.price ? modCls : 'text-fg'}`}
                       title={diff.price ? modTip : 'Snapshot del precio al crear la solicitud.'}
                     >
                       {rep.current_price_ars != null ? fmtPrice(Number(rep.current_price_ars)) : '—'}
@@ -986,33 +986,33 @@ function RequestDetail({
                         const ars = computeArs(resolvedPrice);
                         if (ars == null) return null;
                         return (
-                          <div className="text-[9px] text-emerald-700 font-normal">
+                          <div className="text-[9px] text-accent-ink font-normal">
                             ▸ oficial: {fmtPrice(ars)}
                           </div>
                         );
                       })()}
                     </td>
-                    <td className="px-3 py-2 font-mono text-gray-500 whitespace-nowrap">
+                    <td className="px-3 py-2 font-mono text-muted whitespace-nowrap">
                       {g.impactSum > 0 ? fmtPrice(g.impactSum) : '—'}
                     </td>
-                    <td className={`px-3 py-2 max-w-[220px] ${groupNote ? 'text-violet-800 bg-violet-50/50' : 'text-gray-600'}`}>
+                    <td className={`px-3 py-2 max-w-[220px] ${groupNote ? 'text-violet-800 bg-violet-50/50' : 'text-muted'}`}>
                       {groupNote ? (
                         <span className="text-[11px] italic">&ldquo;{groupNote}&rdquo;</span>
                       ) : (
-                        <span className="text-gray-300">—</span>
+                        <span className="text-faint">—</span>
                       )}
                     </td>
                     <td className="px-3 py-2 whitespace-nowrap">
                       {isResolved ? (
-                        <span className="inline-block text-[10px] text-emerald-700 border border-emerald-200 bg-emerald-50 rounded px-1.5 py-0.5 font-medium">
+                        <span className="inline-block text-[10px] text-accent-ink border border-transparent bg-accent-soft rounded px-1.5 py-0.5 font-medium">
                           Resuelto{memberCount > 1 ? ` (${resolvedCount}/${memberCount})` : ''}
                         </span>
                       ) : isCancelled ? (
-                        <span className="inline-block text-[10px] text-gray-500 border border-gray-200 bg-gray-50 rounded px-1.5 py-0.5 font-medium">
+                        <span className="inline-block text-[10px] text-muted border border-line bg-raise rounded px-1.5 py-0.5 font-medium">
                           Cerrado s/precio
                         </span>
                       ) : (
-                        <span className="inline-block text-[10px] text-amber-700 border border-amber-300 bg-amber-50 rounded px-1.5 py-0.5 font-medium">
+                        <span className="inline-block text-[10px] text-warn border border-transparent bg-warn-soft rounded px-1.5 py-0.5 font-medium">
                           Abierto{memberCount > 1 ? ` (${openCount}/${memberCount})` : ''}
                         </span>
                       )}
@@ -1025,21 +1025,21 @@ function RequestDetail({
                               onClick={() =>
                                 setOpenItemForm((cur) => (cur === g.key ? null : g.key))
                               }
-                              className="rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-emerald-700 transition-colors"
+                              className="rounded bg-accent-deep px-2 py-0.5 text-[10px] font-medium text-white hover:brightness-110 transition-theme"
                             >
                               {showForm ? 'Cerrar' : 'Cargar oficial'}
                             </button>
                             <button
                               onClick={() => handleCancelGroup(g)}
                               disabled={pending}
-                              className="rounded border border-gray-300 px-2 py-0.5 text-[10px] text-gray-600 hover:bg-gray-50 disabled:opacity-50 transition-colors"
+                              className="rounded border border-line-2 px-2 py-0.5 text-[10px] text-muted hover:bg-row-hover disabled:opacity-50 transition-theme"
                             >
                               Cerrar sin precio
                             </button>
                           </>
                         )}
                         {!canLoadPrice && isOpen && (
-                          <span className="text-[10px] text-gray-400 italic">
+                          <span className="text-[10px] text-faint italic">
                             Ítem sin link al catálogo
                           </span>
                         )}
@@ -1048,7 +1048,7 @@ function RequestDetail({
                   </tr>
                   {showForm && effectiveCatalogId && (
                     <tr>
-                      <td colSpan={10} className="px-4 py-3 bg-emerald-50/20 border-b border-emerald-100">
+                      <td colSpan={10} className="px-4 py-3 bg-accent-soft border-b border-accent">
                         <PriceAddForm
                           itemId={effectiveCatalogId}
                           requestItemId={openRep.id}
@@ -1088,8 +1088,8 @@ function RequestDetail({
             disabled={pending}
             className={`text-[10px] underline underline-offset-2 disabled:opacity-50 ${
               hasResolved
-                ? 'text-gray-600 hover:text-gray-900'
-                : 'text-red-600 hover:text-red-800'
+                ? 'text-muted hover:text-fg'
+                : 'text-neg hover:brightness-110'
             }`}
           >
             {closeLabel}

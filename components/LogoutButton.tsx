@@ -15,7 +15,7 @@ export default function LogoutButton() {
   return (
     <button
       onClick={handleLogout}
-      className="text-sm text-gray-500 hover:text-gray-900 transition-colors"
+      className="rounded-input px-2 py-1 text-ui-body text-muted transition-theme duration-200 hover:text-fg"
     >
       Cerrar sesión
     </button>

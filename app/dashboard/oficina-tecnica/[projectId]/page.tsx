@@ -15,10 +15,10 @@ const PROJECT_STATUS_LABEL: Record<ProjectStatus, string> = {
 };
 
 const PROJECT_STATUS_STYLE: Record<ProjectStatus, string> = {
-  activo: 'text-emerald-700 bg-emerald-50 border-emerald-200',
-  pausado: 'text-amber-700 bg-amber-50 border-amber-200',
-  finalizado: 'text-gray-500 bg-gray-100 border-gray-200',
-  cancelado: 'text-red-700 bg-red-50 border-red-200',
+  activo: 'text-accent-ink bg-accent-soft border-transparent',
+  pausado: 'text-warn bg-warn-soft border-transparent',
+  finalizado: 'text-muted bg-raise border-transparent',
+  cancelado: 'text-neg bg-neg-soft border-transparent',
 };
 
 function fmtRev(n: number) {
@@ -89,15 +89,15 @@ export default async function ProjectDetailPage({
         {/* Back */}
         <Link
           href="/dashboard/oficina-tecnica"
-          className="inline-flex items-center gap-1 text-xs text-gray-400 hover:text-gray-700 mb-6"
+          className="inline-flex items-center gap-1 text-xs text-faint hover:text-fg mb-6"
         >
           ← Oficina Técnica
         </Link>
 
         {/* Encabezado del proyecto */}
-        <div className="rounded-lg border border-gray-200 bg-white px-6 py-5 mb-8">
+        <div className="rounded-lg border border-line bg-surface-2 px-6 py-5 mb-8">
           <div className="flex items-start justify-between gap-4">
-            <h1 className="text-xl font-semibold text-gray-900 leading-snug">
+            <h1 className="text-xl font-semibold text-fg leading-snug">
               {project.name}
             </h1>
             <span
@@ -110,24 +110,24 @@ export default async function ProjectDetailPage({
           <dl className="mt-4 grid gap-x-8 gap-y-2 sm:grid-cols-3 text-xs">
             {project.client && (
               <div>
-                <dt className="text-gray-400">Cliente</dt>
-                <dd className="mt-0.5 text-gray-700 font-medium">{project.client}</dd>
+                <dt className="text-faint">Cliente</dt>
+                <dd className="mt-0.5 text-fg font-medium">{project.client}</dd>
               </div>
             )}
             {project.cotizante && (
               <div>
-                <dt className="text-gray-400">Cotizante</dt>
-                <dd className="mt-0.5 text-gray-700 font-medium">{project.cotizante}</dd>
+                <dt className="text-faint">Cotizante</dt>
+                <dd className="mt-0.5 text-fg font-medium">{project.cotizante}</dd>
               </div>
             )}
             <div>
-              <dt className="text-gray-400">Creado</dt>
-              <dd className="mt-0.5 text-gray-700 font-medium">{fmtDate(project.created_at)}</dd>
+              <dt className="text-faint">Creado</dt>
+              <dd className="mt-0.5 text-fg font-medium">{fmtDate(project.created_at)}</dd>
             </div>
             {project.description && (
               <div className="sm:col-span-3">
-                <dt className="text-gray-400">Descripción</dt>
-                <dd className="mt-0.5 text-gray-700">{project.description}</dd>
+                <dt className="text-faint">Descripción</dt>
+                <dd className="mt-0.5 text-fg">{project.description}</dd>
               </div>
             )}
           </dl>
@@ -136,9 +136,9 @@ export default async function ProjectDetailPage({
         {/* Sección revisiones */}
         <div className="flex items-center justify-between mb-4">
           <div>
-            <h2 className="text-base font-semibold text-gray-900">Revisiones</h2>
+            <h2 className="text-base font-semibold text-fg">Revisiones</h2>
             {revisions && revisions.length > 0 && (
-              <p className="text-xs text-gray-400 mt-0.5">
+              <p className="text-xs text-faint mt-0.5">
                 {revisions.length} {revisions.length === 1 ? 'revisión' : 'revisiones'}
               </p>
             )}
@@ -151,16 +151,16 @@ export default async function ProjectDetailPage({
         </div>
 
         {revError && (
-          <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="rounded-md border border-neg bg-neg-soft px-4 py-3 text-sm text-neg">
             Error al cargar revisiones: {revError.message}
           </div>
         )}
 
         {/* Estado vacío */}
         {!revError && (!revisions || revisions.length === 0) && (
-          <div className="rounded-lg border border-dashed border-gray-200 bg-white py-14 text-center">
-            <p className="text-sm font-medium text-gray-900">Sin revisiones</p>
-            <p className="mt-1 text-xs text-gray-500">
+          <div className="rounded-lg border border-dashed border-line bg-surface-2 py-14 text-center">
+            <p className="text-sm font-medium text-fg">Sin revisiones</p>
+            <p className="mt-1 text-xs text-muted">
               Creá la primera revisión con el botón &quot;+ Nueva revisión&quot;.
             </p>
           </div>
@@ -174,14 +174,14 @@ export default async function ProjectDetailPage({
               return (
                 <div
                   key={rev.id}
-                  className="flex items-center justify-between gap-4 rounded-lg border border-gray-200 bg-white px-5 py-3.5"
+                  className="flex items-center justify-between gap-4 rounded-lg border border-line bg-surface-2 px-5 py-3.5"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <span className="text-sm font-mono font-semibold text-gray-700 shrink-0">
+                    <span className="text-sm font-mono font-semibold text-fg shrink-0">
                       {fmtRev(rev.revision_number)}
                     </span>
                     {rev.name && (
-                      <span className="text-sm text-gray-600 truncate">{rev.name}</span>
+                      <span className="text-sm text-muted truncate">{rev.name}</span>
                     )}
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
@@ -190,10 +190,10 @@ export default async function ProjectDetailPage({
                     >
                       {REV_STATUS_LABEL[revStatus]}
                     </span>
-                    <span className="text-xs text-gray-400">{fmtDate(rev.created_at)}</span>
+                    <span className="text-xs text-faint">{fmtDate(rev.created_at)}</span>
                     <Link
                       href={`/dashboard/oficina-tecnica/${projectId}/revisiones/${rev.id}`}
-                      className="text-xs text-gray-500 hover:text-gray-900 font-medium transition-colors"
+                      className="text-xs text-muted hover:text-fg font-medium transition-theme"
                     >
                       Abrir →
                     </Link>

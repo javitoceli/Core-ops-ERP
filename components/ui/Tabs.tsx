@@ -2,10 +2,11 @@
 // Tab base reutilizable y FUENTE ÚNICA de tabs de la aplicación (Master Plan §5
 // convención visual / §7 lógica compartida + CLAUDE.md §4 componentes base).
 //
-// Unifica el acento de tab activo a gray-900 en toda la app: históricamente cada
-// módulo definía su propio color de tab activo (indigo en Análisis de OT, blue en
-// Recetas, gray-900 en Compras B / Catálogo). El acento canónico es gray-900, SIN
-// fondo de color. Cambiar el estilo acá lo cambia en todos los tab bars migrados.
+// Unifica el acento de tab activo en toda la app: históricamente cada módulo
+// definía su propio color (indigo en Análisis de OT, blue en Recetas, gray-900 en
+// Compras B / Catálogo). Re-skineado a tokens (Design System): activo = borde
+// inferior de acento + texto --text, SIN fondo de color. Cambiar el estilo acá lo
+// cambia en todos los tab bars migrados.
 //
 // Tamaños:
 //   · 'sm' (default) → sub-tabs densos (Compras B, Análisis OT, Recetas).
@@ -45,10 +46,10 @@ export function Tab({
       title={title}
       className={[
         SIZE_CLASS[size],
-        'font-medium border-b-2 -mb-px transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+        'font-medium border-b-2 -mb-px transition-theme duration-200 disabled:cursor-not-allowed disabled:opacity-50',
         active
-          ? 'border-gray-900 text-gray-900'
-          : 'border-transparent text-gray-500 hover:text-gray-900',
+          ? 'border-accent text-fg'
+          : 'border-transparent text-muted hover:text-fg',
       ].join(' ')}
     >
       {children}

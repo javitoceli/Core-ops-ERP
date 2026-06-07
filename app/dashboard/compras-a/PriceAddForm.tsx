@@ -116,18 +116,18 @@ export function PriceAddForm({
 
   return (
     <div>
-      <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
+      <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-2">
         {lockedSupplierId
-          ? <>Agregar formato / precio · <span className="text-gray-700 normal-case tracking-normal">{lockedSupplierName ?? 'proveedor'}</span></>
+          ? <>Agregar formato / precio · <span className="text-fg normal-case tracking-normal">{lockedSupplierName ?? 'proveedor'}</span></>
           : 'Agregar proveedor (con su primer formato/precio)'}
         {itemUnitSymbol && (
-          <span className="ml-2 text-gray-500 normal-case tracking-normal font-normal">
-            · unidad base del ítem: <span className="font-mono font-medium text-gray-700">{itemUnitSymbol}</span>
+          <span className="ml-2 text-muted normal-case tracking-normal font-normal">
+            · unidad base del ítem: <span className="font-mono font-medium text-fg">{itemUnitSymbol}</span>
           </span>
         )}
       </p>
       {!lockedSupplierId && suppliers.length === 0 && (
-        <p className="mb-2 text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+        <p className="mb-2 text-[10px] text-warn bg-warn-soft border border-warn rounded px-2 py-1">
           No hay proveedores. Cerrá este panel, abrí &quot;Proveedores&quot; y creá uno primero.
         </p>
       )}
@@ -141,7 +141,7 @@ export function PriceAddForm({
             <input type="hidden" name="supplier_id" value={lockedSupplierId} />
           ) : (
             <div className="col-span-2">
-              <label className="block text-[10px] text-gray-500 mb-1">Proveedor *</label>
+              <label className="block text-[10px] text-muted mb-1">Proveedor *</label>
               <select name="supplier_id" className={SEL} defaultValue="" required>
                 <option value="">— Elegí proveedor —</option>
                 {suppliers.filter((s) => s.active).map((s) => (
@@ -151,7 +151,7 @@ export function PriceAddForm({
             </div>
           )}
           <div className={lockedSupplierId ? 'col-span-2' : ''}>
-            <label className="block text-[10px] text-gray-500 mb-1">Marca</label>
+            <label className="block text-[10px] text-muted mb-1">Marca</label>
             {lockedBrand && !variantOn ? (
               // Marca pedida por OT — readonly. Si variantEligible, debajo se
               // muestra el toggle para asignar variante.
@@ -161,7 +161,7 @@ export function PriceAddForm({
                   value={lockedBrand}
                   readOnly
                   title="Marca fijada por Oficina Técnica"
-                  className={`${IN} bg-gray-100 text-gray-500 cursor-not-allowed`}
+                  className={`${IN} bg-raise text-muted cursor-not-allowed`}
                 />
               </>
             ) : variantEligible && variantOn ? (
@@ -198,7 +198,7 @@ export function PriceAddForm({
             <input type="hidden" name="variant" value={variantEligible && variantOn ? 'true' : 'false'} />
           </div>
           <div>
-            <label className="block text-[10px] text-gray-500 mb-1">Moneda</label>
+            <label className="block text-[10px] text-muted mb-1">Moneda</label>
             <select
               name="currency"
               className={SEL}
@@ -211,7 +211,7 @@ export function PriceAddForm({
           </div>
 
           <div>
-            <label className="block text-[10px] text-gray-500 mb-1">Precio informado *</label>
+            <label className="block text-[10px] text-muted mb-1">Precio informado *</label>
             <input
               name="unit_price"
               type="number"
@@ -225,7 +225,7 @@ export function PriceAddForm({
             />
           </div>
           <div>
-            <label className="block text-[10px] text-gray-500 mb-1">Desc. %</label>
+            <label className="block text-[10px] text-muted mb-1">Desc. %</label>
             <input
               name="discount_pct"
               type="number"
@@ -238,8 +238,8 @@ export function PriceAddForm({
             />
           </div>
           <div>
-            <label className="block text-[10px] text-gray-500 mb-1">Precio neto</label>
-            <div className="w-full rounded border border-gray-200 bg-gray-50 px-2 py-1.5 text-xs font-mono text-gray-700">
+            <label className="block text-[10px] text-muted mb-1">Precio neto</label>
+            <div className="w-full rounded border border-line bg-inset px-2 py-1.5 text-xs font-mono text-fg">
               {unitPrice ? fmtPrice(netPrice, currency) : '—'}
             </div>
           </div>
@@ -247,10 +247,10 @@ export function PriceAddForm({
 
         {/* Bloque cotización USD — solo visible cuando la moneda es USD */}
         {currency === 'USD' && (
-          <div className="mt-2 mb-2 flex gap-3 items-end rounded border border-amber-200 bg-amber-50/60 p-2">
+          <div className="mt-2 mb-2 flex gap-3 items-end rounded border border-warn bg-warn-soft p-2">
             <div className="w-36">
-              <label className="block text-[10px] text-gray-600 mb-1 font-medium">
-                Cotización USD * <span className="text-gray-400 font-normal">(ARS por USD)</span>
+              <label className="block text-[10px] text-muted mb-1 font-medium">
+                Cotización USD * <span className="text-faint font-normal">(ARS por USD)</span>
               </label>
               <input
                 name="usd_rate"
@@ -267,19 +267,19 @@ export function PriceAddForm({
                 <button
                   type="button"
                   onClick={() => setUsdRate(String(usdRateInfo.rate))}
-                  className="mt-1 text-[10px] text-amber-700 underline hover:text-amber-900"
+                  className="mt-1 text-[10px] text-warn underline hover:brightness-110"
                 >
                   Usar oficial: {usdRateInfo.rate}
                 </button>
               )}
             </div>
             <div className="flex-1">
-              <p className="text-[10px] text-gray-500 mb-1">Equivalente ARS (precio neto)</p>
-              <div className="w-full rounded border border-amber-300 bg-white px-2 py-1.5 text-xs font-mono font-medium text-amber-800">
+              <p className="text-[10px] text-muted mb-1">Equivalente ARS (precio neto)</p>
+              <div className="w-full rounded border border-warn bg-surface-2 px-2 py-1.5 text-xs font-mono font-medium text-warn">
                 {arsEquiv !== null && unitPrice ? fmtPrice(arsEquiv, 'ARS') : '—'}
               </div>
               {usdRateInfo.available && (
-                <p className="mt-1 text-[9px] text-gray-400">
+                <p className="mt-1 text-[9px] text-faint">
                   Oficial vigente: {usdRateInfo.source}
                 </p>
               )}
@@ -289,7 +289,7 @@ export function PriceAddForm({
 
         <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
           <div>
-            <label className="block text-[10px] text-gray-500 mb-1">Fecha *</label>
+            <label className="block text-[10px] text-muted mb-1">Fecha *</label>
             <input
               name="price_date"
               type="date"
@@ -300,7 +300,7 @@ export function PriceAddForm({
           </div>
 
           <div className="col-span-2">
-            <label className="block text-[10px] text-gray-500 mb-1">Observación</label>
+            <label className="block text-[10px] text-muted mb-1">Observación</label>
             <input name="notes" maxLength={300} placeholder="Opcional" className={IN} />
           </div>
         </div>
@@ -308,30 +308,30 @@ export function PriceAddForm({
         {/* V2.1 — variante / formato de venta del proveedor (opcional).
             El formato se elige desde Catálogo (catalog_units), no texto libre.
             Si la unidad que querés no existe, hay que crearla primero en Catálogo. */}
-        <div className="mt-2 mb-1 grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4 rounded border border-gray-100 bg-gray-50/40 px-2 py-2">
-          <div className="col-span-full text-[10px] text-gray-600">
-            ¿El proveedor vende en pack/rollo/caja? <span className="text-gray-400 italic">(opcional)</span>
+        <div className="mt-2 mb-1 grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4 rounded border border-line bg-inset px-2 py-2">
+          <div className="col-span-full text-[10px] text-muted">
+            ¿El proveedor vende en pack/rollo/caja? <span className="text-faint italic">(opcional)</span>
             {itemUnitSymbol && (
-              <span className="text-gray-400">
+              <span className="text-faint">
                 {' '}— si vende por {itemUnitSymbol} suelto, dejá &ldquo;Por unidad base&rdquo;.
               </span>
             )}
           </div>
           <div className="col-span-2">
-            <label className="block text-[10px] text-gray-500 mb-1">Formato de venta</label>
+            <label className="block text-[10px] text-muted mb-1">Formato de venta</label>
             <select name="pack_unit_id" defaultValue={defaultPackUnitId ?? ''} className={SEL}>
               <option value="">— Por unidad base —</option>
               {units.map((u) => (
                 <option key={u.id} value={u.id}>{u.symbol}</option>
               ))}
             </select>
-            <p className="mt-0.5 text-[9px] text-gray-400">
+            <p className="mt-0.5 text-[9px] text-faint">
               Desde catálogo. Si falta, crearla en Catálogo.
             </p>
           </div>
           <div className="col-span-2">
-            <label className="block text-[10px] text-gray-500 mb-1">
-              ¿Cuántos <span className="font-mono text-gray-700">{itemUnitSymbol ?? 'u base'}</span> trae cada pack?
+            <label className="block text-[10px] text-muted mb-1">
+              ¿Cuántos <span className="font-mono text-fg">{itemUnitSymbol ?? 'u base'}</span> trae cada pack?
             </label>
             <input
               name="pack_quantity" type="number" step="0.01" min="0.01"
@@ -351,7 +351,7 @@ export function PriceAddForm({
             </button>
           </div>
         </div>
-        {error && <p className="mt-1.5 text-[10px] text-red-600">{error}</p>}
+        {error && <p className="mt-1.5 text-[10px] text-neg">{error}</p>}
       </form>
     </div>
   );

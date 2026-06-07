@@ -1,14 +1,15 @@
 // ── lib/ui-classes.ts ───────────────────────────────────────────────────────
 // Clases Tailwind compartidas para controles densos de formulario (Master Plan
 // §7: fuente única). Antes estaban duplicadas en PurchasesClient y CatalogClient.
-// Prerequisito de los componentes base Button/Badge (T13), que envolverán estas
-// clases en componentes reutilizables.
+// Re-skineadas a tokens de identidad (Design System): inputs hundidos (--inset),
+// borde --line-2, foco en acento; botón primario = combo CTA (fondo --cta-bg,
+// texto blanco). Sin colores crudos de la paleta Tailwind.
 
-/** Input de texto denso: borde gris, foco con ring sutil. */
-export const IN = 'w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400';
+/** Input de texto denso: superficie hundida, borde, foco en acento. */
+export const IN = 'w-full rounded-input border border-line-2 bg-inset px-2 py-1.5 text-ui-base text-fg placeholder:text-faint transition-theme duration-200 focus:outline-none focus:border-accent';
 
-/** Select denso (= IN + fondo blanco). */
-export const SEL = 'w-full rounded border border-gray-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400 bg-white';
+/** Select denso (mismo tratamiento que IN). */
+export const SEL = 'w-full rounded-input border border-line-2 bg-inset px-2 py-1.5 text-ui-base text-fg transition-theme duration-200 focus:outline-none focus:border-accent';
 
-/** Botón de acción primaria (gray-900). */
-export const BTN = 'rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700 disabled:opacity-50 transition-colors';
+/** Botón de acción primaria (combo CTA: fondo verde oscuro + texto blanco). */
+export const BTN = 'inline-flex items-center justify-center gap-2 rounded-btn border border-cta-border bg-cta-bg px-3 py-1.5 text-ui-base font-semibold text-white transition-theme duration-200 hover:brightness-110 disabled:opacity-50';

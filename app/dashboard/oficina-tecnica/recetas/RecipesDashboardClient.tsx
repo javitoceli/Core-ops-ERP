@@ -39,9 +39,9 @@ const STATE_LABEL: Record<RecipeState, string> = {
   listo:     'Listo',
 };
 const STATE_CLASS: Record<RecipeState, string> = {
-  borrador:  'text-gray-600 bg-gray-100 border-gray-200',
-  pendiente: 'text-amber-700 bg-amber-50 border-amber-200',
-  listo:     'text-emerald-700 bg-emerald-50 border-emerald-200',
+  borrador:  'text-muted bg-raise border-transparent',
+  pendiente: 'text-warn bg-warn-soft border-transparent',
+  listo:     'text-accent-ink bg-accent-soft border-transparent',
 };
 
 const STATE_ORDER: Record<RecipeState, number> = {
@@ -252,11 +252,11 @@ export default function RecipesDashboardClient({
 
         {/* Notice banner */}
         {notice && (
-          <div className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 flex items-center justify-between">
+          <div className="mb-4 rounded-md border border-accent bg-accent-soft px-3 py-2 text-xs text-accent-deep flex items-center justify-between">
             <span>✓ {notice}</span>
             <button
               onClick={() => setNotice(null)}
-              className="text-emerald-700 hover:text-emerald-900 text-[14px] leading-none"
+              className="text-accent-ink hover:text-accent-deep text-[14px] leading-none"
               aria-label="Cerrar"
             >
               ×
@@ -268,11 +268,11 @@ export default function RecipesDashboardClient({
         <div className="flex items-start justify-between gap-4 mb-5">
           <div className="flex items-center gap-2">
             <StackIcon className="w-5 h-5 text-blue-600" />
-            <h1 className="text-lg font-semibold text-gray-900">Ítems compuestos</h1>
+            <h1 className="text-lg font-semibold text-fg">Ítems compuestos</h1>
           </div>
           <Link
             href="/dashboard/oficina-tecnica/recetas/nuevo"
-            className="rounded bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700 transition-colors"
+            className="rounded bg-cta-bg border border-cta-border px-3 py-1.5 text-xs font-medium text-white hover:brightness-110 transition-theme"
           >
             + Nuevo
           </Link>
@@ -280,18 +280,18 @@ export default function RecipesDashboardClient({
 
         {/* Buscador */}
         <div className="relative mb-3">
-          <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+          <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-faint" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Buscar compuesto por nombre…"
-            className="w-full rounded border border-gray-300 pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-gray-400"
+            className="w-full rounded border border-line-2 pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent"
           />
         </div>
 
         {/* Tabs de estado */}
-        <div className="flex gap-1 mb-6 border-b border-gray-200">
+        <div className="flex gap-1 mb-6 border-b border-line">
           {FILTER_TABS.map((tab) => (
             <Tab
               key={tab.key}
@@ -305,13 +305,13 @@ export default function RecipesDashboardClient({
 
         {/* Empty state */}
         {grouped.length === 0 && (
-          <div className="rounded-lg border border-dashed border-gray-200 bg-white py-14 text-center">
-            <p className="text-sm font-medium text-gray-900">
+          <div className="rounded-lg border border-dashed border-line bg-surface-2 py-14 text-center">
+            <p className="text-sm font-medium text-fg">
               {composites.length === 0
                 ? 'Sin compuestos todavía'
                 : 'Ningún compuesto coincide con los filtros'}
             </p>
-            <p className="mt-1 text-xs text-gray-500">
+            <p className="mt-1 text-xs text-muted">
               {composites.length === 0
                 ? 'Creá el primer compuesto con el botón "+ Nuevo".'
                 : 'Probá cambiar el filtro de estado o el texto del buscador.'}
@@ -322,12 +322,12 @@ export default function RecipesDashboardClient({
         {/* Lista agrupada */}
         {grouped.map((cat) => (
           <div key={cat.catId} className="mb-6">
-            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
+            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-faint mb-2">
               {cat.catName}
             </h2>
             {cat.families.map((fam) => (
               <div key={fam.famId ?? 'none'} className="mb-3">
-                <h3 className="text-[10px] font-medium uppercase tracking-wider text-gray-400 pl-2 mb-1.5">
+                <h3 className="text-[10px] font-medium uppercase tracking-wider text-faint pl-2 mb-1.5">
                   {fam.famName}
                 </h3>
                 <ul className="space-y-1">
@@ -335,19 +335,19 @@ export default function RecipesDashboardClient({
                     <li key={c.id}>
                       <Link
                         href={`/dashboard/oficina-tecnica/recetas/${c.id}`}
-                        className="flex items-center gap-3 rounded border border-gray-200 bg-white px-3 py-2.5 hover:bg-gray-50 transition-colors"
+                        className="flex items-center gap-3 rounded border border-line bg-surface-2 px-3 py-2.5 hover:bg-row-hover transition-theme"
                       >
                         <StackIcon className="w-[18px] h-[18px] text-blue-600 shrink-0" />
                         <div className="min-w-0 flex-1">
-                          <p className="text-sm font-medium text-gray-900 truncate">
+                          <p className="text-sm font-medium text-fg truncate">
                             {c.designation}
                             {c.unit_id && (
-                              <span className="ml-2 text-[11px] font-normal text-gray-400">
+                              <span className="ml-2 text-[11px] font-normal text-faint">
                                 · {unitSym[c.unit_id] ?? '—'}
                               </span>
                             )}
                           </p>
-                          <p className="mt-0.5 text-[11px] text-gray-500 truncate">
+                          <p className="mt-0.5 text-[11px] text-muted truncate">
                             {c.recipes.length === 1
                               ? `1 composición · ${c.recipes[0].name} · ${componentsByRecipe[c.recipes[0].id] ?? 0} componentes`
                               : `${c.recipes.length} composiciones · ${c.recipes.map((r) => r.name).join(', ')}`}

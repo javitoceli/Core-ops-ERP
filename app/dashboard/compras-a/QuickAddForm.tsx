@@ -85,16 +85,16 @@ export function QuickAddForm({
   }
 
   return (
-    <div className="rounded-lg border border-gray-200 bg-white p-3">
-      <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
+    <div className="rounded-lg border border-line bg-surface-2 p-3">
+      <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-2">
         Nuevos ítems en esta familia
       </p>
 
       {/* Cabecera de columnas */}
       <div className="flex gap-1.5 mb-1 px-0.5">
-        <span className="flex-1 min-w-40 text-[10px] text-gray-400">Designación *</span>
-        <span className="w-20 text-[10px] text-gray-400">Unidad</span>
-        <span className="w-36 text-[10px] text-gray-400">Tipo de costo</span>
+        <span className="flex-1 min-w-40 text-[10px] text-faint">Designación *</span>
+        <span className="w-20 text-[10px] text-faint">Unidad</span>
+        <span className="w-36 text-[10px] text-faint">Tipo de costo</span>
         <span className="w-14" />
       </div>
 
@@ -142,7 +142,7 @@ export function QuickAddForm({
                 type="button"
                 onClick={() => removeRow(idx)}
                 title="Eliminar fila"
-                className="rounded border border-red-200 px-2 py-0.5 text-[10px] text-red-500 hover:bg-red-50 transition-colors"
+                className="rounded border border-neg-soft px-2 py-0.5 text-[10px] text-neg hover:bg-neg-soft transition-theme"
               >
                 ✕
               </button>
@@ -169,7 +169,7 @@ export function QuickAddForm({
           Cancelar
         </button>
       </div>
-      {error && <p className="mt-1.5 text-[10px] text-red-600">{error}</p>}
+      {error && <p className="mt-1.5 text-[10px] text-neg">{error}</p>}
     </div>
   );
 }

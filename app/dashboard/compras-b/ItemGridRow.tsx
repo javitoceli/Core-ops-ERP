@@ -35,26 +35,26 @@ export function ItemGridRow(props: {
   // Badge 1: prices count (independent of selection)
   const priceBadge = (() => {
     const n = options.length;
-    if (n === 0) return { label: '0 prov.', cls: 'bg-gray-100 text-gray-400 border-gray-200' };
-    if (n === 1) return { label: '1 prov.', cls: 'bg-amber-50 text-amber-600 border-amber-200' };
+    if (n === 0) return { label: '0 prov.', cls: 'bg-raise text-faint border-line' };
+    if (n === 1) return { label: '1 prov.', cls: 'bg-warn-soft text-warn border-warn' };
     if (n === 2) return { label: '2 prov.', cls: 'bg-blue-50 text-blue-600 border-blue-200' };
-    return { label: '3 prov.', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+    return { label: '3 prov.', cls: 'bg-accent-soft text-accent-ink border-accent' };
   })();
 
   // Badge 2: selection mode (what was chosen and why) — usa neto efectivo
   const selBadge = (() => {
     if (!selection?.selected_option_id) {
       return options.length > 0
-        ? { label: 'Sin sel.', cls: 'bg-amber-50 text-amber-700 border-amber-200' }
+        ? { label: 'Sin sel.', cls: 'bg-warn-soft text-warn border-warn' }
         : null;
     }
     if (selection.fixed_manually && selection.reason)
       return { label: 'Fijado', cls: 'bg-purple-50 text-purple-700 border-purple-200' };
     const selEff = selOpt ? effectiveNetArs(selOpt, globalUsdRate) : 0;
     if (selOpt && minNet > 0 && selEff > minNet * 1.05)
-      return { label: 'Sobrecosto', cls: 'bg-red-50 text-red-700 border-red-200' };
+      return { label: 'Sobrecosto', cls: 'bg-neg-soft text-neg border-neg' };
     if (selOpt && (item.unit_price ?? 0) > 0 && selEff < (item.unit_price ?? 0) * 0.999)
-      return { label: 'Ahorro', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+      return { label: 'Ahorro', cls: 'bg-accent-soft text-accent-ink border-accent' };
     return { label: 'OK', cls: 'bg-blue-50 text-blue-700 border-blue-200' };
   })();
 
@@ -62,10 +62,10 @@ export function ItemGridRow(props: {
 
   return (
     <>
-      <tr className="border-t border-gray-100 hover:bg-gray-50/40">
-        <td className="px-2 py-1.5 sticky left-0 bg-white z-10">
+      <tr className="border-t border-line hover:bg-row-hover">
+        <td className="px-2 py-1.5 sticky left-0 bg-surface-2 z-10">
           <div className="flex items-center gap-1.5">
-            <div className="font-medium text-gray-900 truncate max-w-[220px]" title={item.free_description ?? ''}>
+            <div className="font-medium text-fg truncate max-w-[220px]" title={item.free_description ?? ''}>
               {item.free_description ?? '—'}
             </div>
             {item.grouped_count && item.grouped_count > 1 && (
@@ -78,31 +78,31 @@ export function ItemGridRow(props: {
             )}
           </div>
         </td>
-        <td className="px-1.5 py-1.5 text-right tabular-nums text-gray-700">
+        <td className="px-1.5 py-1.5 text-right tabular-nums text-fg">
           {Number.isInteger(item.applied_quantity) ? item.applied_quantity : item.applied_quantity.toFixed(2)}
         </td>
-        <td className="px-1 py-1.5 text-gray-500">{item.unit_symbol ?? ''}</td>
+        <td className="px-1 py-1.5 text-muted">{item.unit_symbol ?? ''}</td>
         {/* Zona referencia compacta — P. cot. visualmente más prominente */}
-        <td className="px-1.5 py-1.5 text-right tabular-nums text-gray-700 font-medium bg-gray-50/40">
+        <td className="px-1.5 py-1.5 text-right tabular-nums text-fg font-medium bg-inset">
           {item.unit_price != null ? fmt(item.unit_price) : '—'}
         </td>
-        <td className="px-1.5 py-1.5 text-right tabular-nums text-gray-400 bg-gray-50/40 italic">{fmt(item.subtotal)}</td>
-        <td className="px-1.5 py-1.5 text-gray-400 truncate max-w-[90px] bg-gray-50/40" title={item.quoted_supplier_name ?? ''}>
-          {item.quoted_supplier_name ?? <span className="text-gray-200">—</span>}
+        <td className="px-1.5 py-1.5 text-right tabular-nums text-faint bg-inset italic">{fmt(item.subtotal)}</td>
+        <td className="px-1.5 py-1.5 text-faint truncate max-w-[90px] bg-inset" title={item.quoted_supplier_name ?? ''}>
+          {item.quoted_supplier_name ?? <span className="text-faint">—</span>}
         </td>
-        <td className="px-1.5 py-1.5 text-gray-400 truncate max-w-[70px] bg-gray-50/40" title={item.quoted_brand ?? ''}>
+        <td className="px-1.5 py-1.5 text-faint truncate max-w-[70px] bg-inset" title={item.quoted_brand ?? ''}>
           {item.quoted_brand ?? '—'}
         </td>
-        <td className="px-1 py-1.5 text-center bg-gray-50/40">
+        <td className="px-1 py-1.5 text-center bg-inset">
           {item.notes ? (
             <span
               title={item.notes}
-              className="inline-block text-[8px] rounded px-1 py-0.5 bg-amber-100 text-amber-700 border border-amber-200 cursor-help"
+              className="inline-block text-[8px] rounded px-1 py-0.5 bg-warn-soft text-warn border border-warn cursor-help"
             >
               Obs.
             </span>
           ) : (
-            <span className="text-gray-200">—</span>
+            <span className="text-faint">—</span>
           )}
         </td>
         {[1, 2, 3].map((slot) => {
@@ -116,51 +116,51 @@ export function ItemGridRow(props: {
             <td
               key={slot}
               className={[
-                'px-2 py-1.5 border-l border-gray-100 cursor-pointer hover:bg-blue-50/40',
-                isSel ? 'bg-emerald-50/50' : '',
+                'px-2 py-1.5 border-l border-line cursor-pointer hover:bg-blue-50/40',
+                isSel ? 'bg-accent-soft' : '',
                 isEditingThis ? 'ring-2 ring-blue-400 ring-inset bg-blue-50/60' : '',
               ].join(' ')}
               onClick={() => !lockedCase && onEdit(slot)}
             >
               {opt ? (
                 <div className="space-y-0.5">
-                  <div className="font-medium text-gray-700 truncate max-w-[120px]">{opt.supplier_name_snapshot ?? '—'}</div>
+                  <div className="font-medium text-fg truncate max-w-[120px]">{opt.supplier_name_snapshot ?? '—'}</div>
                   {(opt.alt_brand || opt.brand) && (
-                    <div className="text-[9px] text-gray-500 truncate max-w-[120px]">
-                      {opt.alt_brand ? <span className="text-amber-600">↻ {opt.alt_brand}</span> : opt.brand}
+                    <div className="text-[9px] text-muted truncate max-w-[120px]">
+                      {opt.alt_brand ? <span className="text-warn">↻ {opt.alt_brand}</span> : opt.brand}
                     </div>
                   )}
-                  <div className="text-[10px] tabular-nums text-gray-700 font-medium">
+                  <div className="text-[10px] tabular-nums text-fg font-medium">
                     {fmt(eff)}
-                    {isMin && <span className="ml-1 text-emerald-600">★</span>}
+                    {isMin && <span className="ml-1 text-accent-ink">★</span>}
                   </div>
                   {opt.currency === 'USD' && (
                     <div
-                      className="text-[9px] tabular-nums text-gray-400"
+                      className="text-[9px] tabular-nums text-faint"
                       title={`Bruto: ${fmtUsd(opt.unit_price)} USD · Desc: ${opt.discount_pct ?? 0}% · Neto: ${fmtUsd(netUsdUnit(opt))} USD`}
                     >
                       ({usdTag(netUsdUnit(opt))}{effRate != null ? ` @ ${effRate} ${rateSourceLabel(opt, globalUsdMode)}` : ''})
                     </div>
                   )}
                   {opt.lead_time_days != null && (
-                    <div className="text-[9px] text-gray-400">{opt.lead_time_days}d</div>
+                    <div className="text-[9px] text-faint">{opt.lead_time_days}d</div>
                   )}
                 </div>
               ) : (
-                <span className="text-[10px] text-gray-300 italic">+ cargar</span>
+                <span className="text-[10px] text-faint italic">+ cargar</span>
               )}
             </td>
           );
         })}
-        <td className="px-2 py-1.5 border-l border-gray-200 bg-emerald-50/20">
+        <td className="px-2 py-1.5 border-l border-line bg-accent-soft">
           {selOpt ? (
             <div className="space-y-0.5">
-              <div className="font-medium text-gray-800 truncate max-w-[140px]">{selOpt.supplier_name_snapshot ?? '—'}</div>
-              <div className="text-[10px] tabular-nums text-gray-700">
+              <div className="font-medium text-fg truncate max-w-[140px]">{selOpt.supplier_name_snapshot ?? '—'}</div>
+              <div className="text-[10px] tabular-nums text-fg">
                 {fmt(effectiveNetArs(selOpt, globalUsdRate) * item.applied_quantity)}
               </div>
               {selOpt.currency === 'USD' && (
-                <div className="text-[9px] tabular-nums text-gray-400">
+                <div className="text-[9px] tabular-nums text-faint">
                   ({usdTag(netUsdUnit(selOpt) * item.applied_quantity)} · {rateSourceLabel(selOpt, globalUsdMode)})
                 </div>
               )}
@@ -169,7 +169,7 @@ export function ItemGridRow(props: {
               )}
             </div>
           ) : (
-            <span className="text-[10px] text-gray-300 italic">—</span>
+            <span className="text-[10px] text-faint italic">—</span>
           )}
         </td>
         <td className="px-2 py-1.5">
@@ -193,7 +193,7 @@ export function ItemGridRow(props: {
                   selected_option_id: null, fixed_manually: false, reason: null, reason_text: null,
                 })));
               })}
-              className="block mt-1 text-[9px] text-gray-400 hover:text-red-600 underline"
+              className="block mt-1 text-[9px] text-faint hover:text-neg underline"
               title="Limpiar selección y fijación"
             >
               Limpiar
@@ -203,7 +203,7 @@ export function ItemGridRow(props: {
       </tr>
       {isEditing && editing != null && (
         <tr>
-          <td colSpan={13} className="bg-gray-50 px-4 py-3 border-t border-gray-200">
+          <td colSpan={13} className="bg-inset px-4 py-3 border-t border-line">
             <SlotEditor
               key={`${item.id}-slot-${editing}`}
               slot={editing}

@@ -36,11 +36,11 @@ const PRICE_STATE_TO_MATURITY: Record<ComponentResolved['price_state'], PriceMat
   sin_precio: 'sin_precio',
 };
 const STATE_PILL_CLASS: Record<ComponentResolved['price_state'], string> = {
-  oficial:    'bg-emerald-500/20 text-emerald-200',
-  manual:     'bg-amber-500/20 text-amber-200',
-  proyectado: 'bg-blue-500/20 text-blue-200',
-  sugerido:   'bg-violet-500/20 text-violet-200',
-  sin_precio: 'bg-red-500/20 text-red-200',
+  oficial:    'bg-accent-soft text-accent-ink',
+  manual:     'bg-warn-soft text-warn',
+  proyectado: 'bg-blue-500/20 text-blue-200',   // decorativo: compuesto
+  sugerido:   'bg-violet-500/20 text-violet-200', // decorativo: sugerido
+  sin_precio: 'bg-neg-soft text-neg',
 };
 
 function fmtArs(n: number | null | undefined): string {
@@ -106,19 +106,19 @@ export function CompositeTooltip({
 
   return createPortal(
     <div
-      className="fixed z-[9999] w-[380px] rounded-md bg-gray-900 text-gray-100 shadow-lg border border-gray-800"
+      className="fixed z-[9999] w-[380px] rounded-md bg-card text-fg shadow-lg border border-line-2"
       style={{ top: pos.top, left: pos.left }}
       data-testid="composite-tooltip"
     >
-      <div className="px-3 py-1.5 border-b border-gray-800 text-[10px] uppercase tracking-wider text-gray-400">
+      <div className="px-3 py-1.5 border-b border-line-2 text-[10px] uppercase tracking-wider text-faint">
         Compuesto · composición {recipeName}
-        <span className="ml-1 normal-case tracking-normal text-gray-500">
+        <span className="ml-1 normal-case tracking-normal text-muted">
           · Elaborado por {authorRole === 'compras' ? 'Compras' : 'Oficina Técnica'}
         </span>
       </div>
       <div className="max-h-[300px] overflow-y-auto py-1">
         {components.length === 0 ? (
-          <div className="px-3 py-2 text-[11px] text-gray-500 italic">Sin componentes.</div>
+          <div className="px-3 py-2 text-[11px] text-muted italic">Sin componentes.</div>
         ) : (
           components.map((c) => {
             const qty = Number.isInteger(c.quantity)
@@ -127,12 +127,12 @@ export function CompositeTooltip({
             const brand = c.brand_resolved ?? c.brand_text;
             return (
               <div key={c.component_id} className="px-3 py-1 flex items-center gap-2 text-[11px]" data-testid="composite-component-row">
-                <span className="flex-1 truncate text-gray-100">
+                <span className="flex-1 truncate text-fg">
                   {qty}× {c.designation}
-                  {brand && <span className="text-gray-400"> ({brand})</span>}
+                  {brand && <span className="text-faint"> ({brand})</span>}
                 </span>
-                <span className="text-gray-100 tabular-nums shrink-0">
-                  {c.unit_price_ars != null ? fmtArs(c.unit_price_ars) : <span className="text-gray-500">—</span>}
+                <span className="text-fg tabular-nums shrink-0">
+                  {c.unit_price_ars != null ? fmtArs(c.unit_price_ars) : <span className="text-muted">—</span>}
                 </span>
                 <span className={[
                   'text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded shrink-0',

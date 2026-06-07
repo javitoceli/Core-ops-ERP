@@ -36,20 +36,20 @@ export function CompositeListRow({
   useEffect(() => { setLocalTotal(info.total); }, [info.total]);
   return (
     <Fragment>
-      <tr className="hover:bg-gray-50/60" data-testid="composite-catalog-row">
-        <td className="px-3 py-2 text-gray-900">
+      <tr className="hover:bg-row-hover" data-testid="composite-catalog-row">
+        <td className="px-3 py-2 text-fg">
           <span className="inline-flex items-center gap-1.5">
             <Stack2Icon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             {item.designation}
           </span>
         </td>
-        <td className="px-3 py-2 text-gray-500 whitespace-nowrap">
+        <td className="px-3 py-2 text-muted whitespace-nowrap">
           {catMap[item.category_id] ?? '—'}
           {item.family_id && famMap[item.family_id] && (
-            <span className="text-gray-400"> · {famMap[item.family_id].name}</span>
+            <span className="text-faint"> · {famMap[item.family_id].name}</span>
           )}
         </td>
-        <td className="px-3 py-2 font-mono text-gray-500 whitespace-nowrap">
+        <td className="px-3 py-2 font-mono text-muted whitespace-nowrap">
           {item.unit_id ? (unitMap[item.unit_id] ?? '—') : '—'}
         </td>
         <td className="px-3 py-2">
@@ -57,9 +57,9 @@ export function CompositeListRow({
             {compositeLabel(info.compositeState)}
           </span>
         </td>
-        <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{info.recipeName ?? '—'}</td>
-        <td className="px-3 py-2 font-mono font-medium text-gray-900 whitespace-nowrap">{fmtArsInt(localTotal)}</td>
-        <td className="px-3 py-2 text-gray-400 whitespace-nowrap">Compuesto</td>
+        <td className="px-3 py-2 text-muted whitespace-nowrap">{info.recipeName ?? '—'}</td>
+        <td className="px-3 py-2 font-mono font-medium text-fg whitespace-nowrap">{fmtArsInt(localTotal)}</td>
+        <td className="px-3 py-2 text-faint whitespace-nowrap">Compuesto</td>
         <td className="px-3 py-2 whitespace-nowrap text-right">
           <button onClick={onToggle} className={BTN_S} data-testid="ver-editar-composiciones">
             {expanded ? 'Cerrar' : 'Ver/Editar composiciones'}
@@ -101,26 +101,26 @@ export function CompositeItemRow({
   useEffect(() => { setLocalTotal(info.total); }, [info.total]);
   return (
     <Fragment>
-      <tr className="hover:bg-gray-50/40" data-testid="composite-catalog-row">
-        <td className="px-3 py-2 text-gray-900">
+      <tr className="hover:bg-row-hover" data-testid="composite-catalog-row">
+        <td className="px-3 py-2 text-fg">
           <span className="inline-flex items-center gap-1.5">
             <Stack2Icon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             {item.designation}
           </span>
         </td>
-        <td className="px-3 py-2 font-mono text-gray-500 whitespace-nowrap">
+        <td className="px-3 py-2 font-mono text-muted whitespace-nowrap">
           {item.unit_id ? (unitMap[item.unit_id] ?? '—') : '—'}
         </td>
-        <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{COST_LABEL[item.cost_type]}</td>
+        <td className="px-3 py-2 text-muted whitespace-nowrap">{COST_LABEL[item.cost_type]}</td>
         <td className="px-3 py-2">
           <span className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[compositeTone(info.compositeState)]}`}>
             {compositeLabel(info.compositeState)}
           </span>
         </td>
-        <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{info.recipeName ?? '—'}</td>
-        <td className="px-3 py-2 font-mono font-medium text-gray-900 whitespace-nowrap">{fmtArsInt(localTotal)}</td>
-        <td className="px-3 py-2 text-gray-400 whitespace-nowrap">Compuesto</td>
-        <td className="px-3 py-2 text-gray-300">—</td>
+        <td className="px-3 py-2 text-muted whitespace-nowrap">{info.recipeName ?? '—'}</td>
+        <td className="px-3 py-2 font-mono font-medium text-fg whitespace-nowrap">{fmtArsInt(localTotal)}</td>
+        <td className="px-3 py-2 text-faint whitespace-nowrap">Compuesto</td>
+        <td className="px-3 py-2 text-faint">—</td>
         <td className="px-3 py-2 whitespace-nowrap text-right">
           <button onClick={onToggle} className={BTN_S} data-testid="ver-editar-composiciones">
             {expanded ? 'Cerrar' : 'Ver/Editar composiciones'}
@@ -167,7 +167,7 @@ export function CompositesFilterSection({
 }) {
   const allComposites = items.filter((i) => i.kind === 'composite');
   if (allComposites.length === 0) {
-    return <div className="p-8 text-center"><p className="text-sm text-gray-400 italic">Sin compuestos en el catálogo.</p></div>;
+    return <div className="p-8 text-center"><p className="text-sm text-faint italic">Sin compuestos en el catálogo.</p></div>;
   }
   // Fase 2.H (B11B) — filtro por tokens (designación / familia / categoría).
   // Motor único lib/textSearch (matchesQuery): query vacío → matchea todo.
@@ -179,7 +179,7 @@ export function CompositesFilterSection({
   if (composites.length === 0) {
     return (
       <div className="p-8 text-center">
-        <p className="text-sm text-gray-400 italic">Sin compuestos que coincidan con «{q.trim()}».</p>
+        <p className="text-sm text-faint italic">Sin compuestos que coincidan con «{q.trim()}».</p>
       </div>
     );
   }
@@ -202,7 +202,7 @@ export function CompositesFilterSection({
 
   return (
     <div className="p-4 space-y-5">
-      <p className="text-[10px] text-gray-400">
+      <p className="text-[10px] text-faint">
         {composites.length} compuesto{composites.length !== 1 ? 's' : ''}
         {normalizeForSearch(q).length > 0 ? ` para «${q.trim()}»` : ''} · estructura definida por Oficina Técnica · cargás precios de los componentes
       </p>
@@ -210,19 +210,19 @@ export function CompositesFilterSection({
         const fams = Array.from(cg.fams.values()).sort((a, b) => a.famName.localeCompare(b.famName));
         return (
           <div key={cg.key} className="space-y-2">
-            <div className="flex items-center gap-1.5 border-b border-gray-200 pb-1">
+            <div className="flex items-center gap-1.5 border-b border-line pb-1">
               <Stack2Icon className="w-4 h-4 text-blue-600" />
-              <span className="text-xs font-semibold uppercase tracking-wider text-gray-700">{cg.catName}</span>
+              <span className="text-xs font-semibold uppercase tracking-wider text-fg">{cg.catName}</span>
             </div>
             {fams.map((fg) => (
-              <div key={fg.key} className="rounded-lg border border-gray-200 overflow-hidden bg-white">
-                <div className="bg-gray-50 px-3 py-1.5 border-b border-gray-100 flex items-center gap-1.5">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">{fg.famName}</span>
-                  <span className="text-[10px] text-gray-300">{fg.list.length}</span>
+              <div key={fg.key} className="rounded-lg border border-line overflow-hidden bg-surface-2">
+                <div className="bg-inset px-3 py-1.5 border-b border-line flex items-center gap-1.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-muted">{fg.famName}</span>
+                  <span className="text-[10px] text-faint">{fg.list.length}</span>
                 </div>
                 <table className="w-full text-xs">
                   <thead>
-                    <tr className="bg-gray-50/60 text-gray-500 text-left">
+                    <tr className="bg-inset text-muted text-left">
                       <th className="px-3 py-1.5 font-medium">Designación</th>
                       <th className="px-3 py-1.5 font-medium whitespace-nowrap">Categoría · Familia</th>
                       <th className="px-3 py-1.5 font-medium">Un.</th>
@@ -233,7 +233,7 @@ export function CompositesFilterSection({
                       <th className="px-3 py-1.5 font-medium"></th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-gray-100">
+                  <tbody className="divide-y divide-line">
                     {fg.list.map((item) => (
                       <CompositeListRow
                         key={item.id} item={item}

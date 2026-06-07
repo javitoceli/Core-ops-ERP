@@ -114,7 +114,7 @@ export function fmtUsdAmount(net: number): string {
   return 'USD ' + net.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 export function MoneyDual({ p, inline = false }: { p: Price | undefined; inline?: boolean }) {
-  if (!p) return <span className="font-mono text-gray-400">—</span>;
+  if (!p) return <span className="font-mono text-faint">—</span>;
   const net = p.net_price ?? p.unit_price ?? null;
   if (p.currency === 'USD') {
     const ars = comparableArs(p);
@@ -122,27 +122,27 @@ export function MoneyDual({ p, inline = false }: { p: Price | undefined; inline?
     const usdStr = net !== null ? fmtUsdAmount(net) : null;
     if (inline) {
       return (
-        <span className="font-mono text-gray-700" data-currency="usd">
-          {arsStr}{usdStr && <span className="ml-1 text-[9px] text-gray-400">({usdStr})</span>}
+        <span className="font-mono text-fg" data-currency="usd">
+          {arsStr}{usdStr && <span className="ml-1 text-[9px] text-faint">({usdStr})</span>}
         </span>
       );
     }
     return (
       <span className="inline-flex flex-col items-end leading-tight" data-currency="usd">
-        <span className="font-mono text-gray-700">{arsStr}</span>
-        {usdStr && <span className="text-[9px] text-gray-400">{usdStr}</span>}
+        <span className="font-mono text-fg">{arsStr}</span>
+        {usdStr && <span className="text-[9px] text-faint">{usdStr}</span>}
       </span>
     );
   }
   return (
-    <span className="font-mono text-gray-700">
+    <span className="font-mono text-fg">
       {net !== null ? '$ ' + Math.round(net).toLocaleString('es-AR') : '—'}
     </span>
   );
 }
 
 // ── Shared CSS (IN/SEL/BTN en lib/ui-classes — fuente única §7) ──────────────
-export const BTN_S = 'rounded border border-gray-200 px-2 py-0.5 text-[10px] text-gray-500 hover:bg-gray-100 transition-colors disabled:opacity-50';
+export const BTN_S = 'rounded border border-line px-2 py-0.5 text-[10px] text-muted hover:bg-row-hover transition-theme disabled:opacity-50';
 
 // Helper compartido: key estable para nodos de un árbol cascada cuando el mismo
 // catalog_item puede aparecer en más de una rama. UNA sola forma para todos los

@@ -17,7 +17,7 @@ export type BadgeProps = {
 export function Badge({ tone, children, className = '' }: BadgeProps) {
   return (
     <span
-      className={`inline-block text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[tone]} ${className}`}
+      className={`inline-block text-ui-label border rounded-chip px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[tone]} ${className}`}
     >
       {children}
     </span>

@@ -265,37 +265,37 @@ export default function CasePanel(props: Props) {
     <CaseMutateContext.Provider value={caseMutate}>
     <div className="px-6 py-5">
       {isSuperseded && (
-        <div className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-800">
+        <div className="mb-3 rounded-md border border-warn bg-warn-soft px-4 py-2 text-xs text-warn">
           <strong>Caso pausado por reemplazo:</strong> esta revisión fue reemplazada por una nueva por cambio de alcance.
           La carga histórica queda consultable pero las ediciones operativas están restringidas.
         </div>
       )}
       {isReplacement && !isSuperseded && (
-        <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-700">
+        <div className="mb-3 rounded-md border border-warn bg-warn-soft px-4 py-2 text-xs text-warn">
           Esta es una <strong>revisión de reemplazo</strong> de una revisión anterior.
         </div>
       )}
       {isApproved && (
-        <div className="mb-3 rounded-md border border-emerald-200 bg-emerald-50/60 px-4 py-2 text-[12px] text-emerald-800 flex items-center justify-between gap-3 flex-wrap">
+        <div className="mb-3 rounded-md border border-accent bg-accent-soft px-4 py-2 text-[12px] text-accent-ink flex items-center justify-between gap-3 flex-wrap">
           <span>
             <strong>Estrategia aprobada</strong> — los precios aprobados están congelados en el snapshot. Cambios al dólar o a las opciones <em>no</em> modifican esta aprobación.
           </span>
-          <span className="text-ui-label text-emerald-700">Pestaña Estrategia → Reabrir estrategia para editar.</span>
+          <span className="text-ui-label text-accent-ink">Pestaña Estrategia → Reabrir estrategia para editar.</span>
         </div>
       )}
       {/* Breadcrumb + Focus toggle */}
       <div className="flex items-center justify-between gap-3 mb-3">
-        <div className="text-ui-sm text-gray-500">
-          <span className="text-gray-400">Compras B</span>
-          <span className="mx-1.5 text-gray-300">/</span>
-          <span className="text-gray-700 font-medium">{project.name}</span>
-          <span className="mx-1.5 text-gray-300">/</span>
-          <span className="text-gray-700 font-mono">{fmtRev(revision.revision_number)}</span>
+        <div className="text-ui-sm text-muted">
+          <span className="text-faint">Compras B</span>
+          <span className="mx-1.5 text-faint">/</span>
+          <span className="text-fg font-medium">{project.name}</span>
+          <span className="mx-1.5 text-faint">/</span>
+          <span className="text-fg font-mono">{fmtRev(revision.revision_number)}</span>
         </div>
         <button
           type="button"
           onClick={onToggleFocus}
-          className="text-ui-sm text-gray-500 hover:text-gray-900 border border-gray-200 rounded px-2 py-1"
+          className="text-ui-sm text-muted hover:text-fg border border-line rounded px-2 py-1"
         >
           {focusMode ? '‹‹ Salir de foco' : '›› Modo foco'}
         </button>
@@ -356,7 +356,7 @@ export default function CasePanel(props: Props) {
       )}
 
       {/* Tabs */}
-      <div className="mb-4 border-b border-gray-200 flex gap-1">
+      <div className="mb-4 border-b border-line flex gap-1">
         <Tab active={stage === 'pricing'}  onClick={() => setStage('pricing')}>1. Cargar precios</Tab>
         <Tab active={stage === 'strategy'} onClick={() => setStage('strategy')}>2. Estrategia</Tab>
         <Tab active={stage === 'tracking'} onClick={() => setStage('tracking')} disabled={!trackingUnlocked}>
@@ -365,7 +365,7 @@ export default function CasePanel(props: Props) {
       </div>
 
       {error && (
-        <div className="mb-3 rounded-md border border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700">{error}</div>
+        <div className="mb-3 rounded-md border border-neg bg-neg-soft px-4 py-2 text-xs text-neg">{error}</div>
       )}
 
       {stage === 'pricing'  && (
@@ -425,12 +425,12 @@ export default function CasePanel(props: Props) {
 // ── UI atoms ────────────────────────────────────────────────────────────────
 
 function Card({ label, value, sub, accent }: { label: string; value: string; sub?: string; accent?: 'green' | 'red' | 'gray' }) {
-  const cls = accent === 'green' ? 'text-emerald-700' : accent === 'red' ? 'text-red-600' : 'text-gray-900';
+  const cls = accent === 'green' ? 'text-accent-ink' : accent === 'red' ? 'text-neg' : 'text-fg';
   return (
-    <div className="rounded-lg border border-gray-200 bg-white px-4 py-3">
-      <p className="text-ui-label text-gray-500 leading-none">{label}</p>
+    <div className="rounded-lg border border-line bg-surface-2 px-4 py-3">
+      <p className="text-ui-label text-muted leading-none">{label}</p>
       <p className={`mt-1.5 text-base font-semibold tabular-nums ${cls}`}>{value}</p>
-      {sub && <p className="mt-0.5 text-ui-label text-gray-400">{sub}</p>}
+      {sub && <p className="mt-0.5 text-ui-label text-faint">{sub}</p>}
     </div>
   );
 }
@@ -450,13 +450,13 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
   return (
     <div className={[
       'mb-3 rounded-lg border px-3 py-2 flex items-center gap-3 flex-wrap',
-      isApproved ? 'border-gray-200 bg-gray-50/60' : 'border-gray-200 bg-white',
+      isApproved ? 'border-line bg-inset' : 'border-line bg-surface-2',
     ].join(' ')}>
       <div className="flex items-center gap-1.5">
-        <span className="text-ui-label font-semibold uppercase tracking-wider text-gray-500">Dólar referencia</span>
+        <span className="text-ui-label font-semibold uppercase tracking-wider text-muted">Dólar referencia</span>
       </div>
       <div className={[
-        'flex items-center gap-1 rounded border border-gray-200 overflow-hidden',
+        'flex items-center gap-1 rounded border border-line overflow-hidden',
         isApproved ? 'opacity-60' : '',
       ].join(' ')}>
         <button
@@ -464,8 +464,8 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
           onClick={() => onChangeMode('auto')}
           disabled={!info.available || isApproved}
           className={[
-            'text-ui-label font-medium px-2 py-1 transition-colors disabled:opacity-40 disabled:cursor-not-allowed',
-            mode === 'auto' ? 'bg-blue-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50',
+            'text-ui-label font-medium px-2 py-1 transition-theme disabled:opacity-40 disabled:cursor-not-allowed',
+            mode === 'auto' ? 'bg-blue-600 text-white' : 'bg-surface-2 text-muted hover:bg-row-hover',
           ].join(' ')}
           title={info.available ? `Auto: ${info.source}` : 'Fuente automática no disponible'}
         >
@@ -476,8 +476,8 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
           onClick={() => onChangeMode('manual')}
           disabled={isApproved}
           className={[
-            'text-ui-label font-medium px-2 py-1 transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
-            mode === 'manual' ? 'bg-gray-700 text-white' : 'bg-white text-gray-600 hover:bg-gray-50',
+            'text-ui-label font-medium px-2 py-1 transition-theme disabled:opacity-50 disabled:cursor-not-allowed',
+            mode === 'manual' ? 'bg-raise text-white' : 'bg-surface-2 text-muted hover:bg-row-hover',
           ].join(' ')}
         >
           Manual
@@ -491,14 +491,14 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
           onChange={(e) => onChangeManualRate(e.target.value)}
           placeholder="rate"
           disabled={isApproved}
-          className="w-24 rounded border border-gray-200 px-2 py-1 text-ui-sm text-right tabular-nums disabled:bg-gray-100 disabled:text-gray-500"
+          className="w-24 rounded border border-line px-2 py-1 text-ui-sm text-right tabular-nums disabled:bg-inset disabled:text-muted"
         />
       ) : (
-        <span className="text-[12px] font-semibold tabular-nums text-gray-900">
+        <span className="text-[12px] font-semibold tabular-nums text-fg">
           ${effective != null ? effective.toLocaleString('es-AR') : '—'}
         </span>
       )}
-      <span className="text-ui-label text-gray-400">
+      <span className="text-ui-label text-faint">
         {isApproved
           ? 'Dólar actual — no modifica estrategia aprobada'
           : mode === 'auto'
@@ -506,7 +506,7 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
             : 'Aplicado a todos los slots USD sin override puntual'}
       </span>
       {!info.available && info.error && !isApproved && (
-        <span className="text-ui-label text-amber-700" title={info.error}>
+        <span className="text-ui-label text-warn" title={info.error}>
           No se pudo actualizar dólar automático.
         </span>
       )}
@@ -518,21 +518,21 @@ function ProgressCard({ pct, itemsTotal, itemsSelected, itemsNoPrices, itemsFixe
   pct: number; itemsTotal: number; itemsSelected: number; itemsNoPrices: number; itemsFixed: number;
 }) {
   const clamped = Math.max(0, Math.min(100, pct));
-  const barColor = pct >= 80 ? 'bg-emerald-500' : pct >= 40 ? 'bg-blue-500' : 'bg-amber-500';
+  const barColor = pct >= 80 ? 'bg-pos' : pct >= 40 ? 'bg-blue-500' : 'bg-warn';
   return (
-    <div className="rounded-lg border border-gray-200 bg-white px-4 py-3">
+    <div className="rounded-lg border border-line bg-surface-2 px-4 py-3">
       <div className="flex items-baseline justify-between">
-        <p className="text-ui-label text-gray-500 leading-none">Avance precios</p>
-        <p className="text-base font-semibold tabular-nums text-gray-900">
-          {Math.round(pct)}<span className="text-ui-sm text-gray-400">%</span>
+        <p className="text-ui-label text-muted leading-none">Avance precios</p>
+        <p className="text-base font-semibold tabular-nums text-fg">
+          {Math.round(pct)}<span className="text-ui-sm text-faint">%</span>
         </p>
       </div>
-      <div className="mt-2 h-1.5 rounded-full bg-gray-100 overflow-hidden">
+      <div className="mt-2 h-1.5 rounded-full bg-bar-track overflow-hidden">
         <div className={`h-full transition-all ${barColor}`} style={{ width: `${clamped}%` }} />
       </div>
-      <div className="mt-1.5 flex items-center gap-2 text-ui-label text-gray-500 flex-wrap">
-        <span><strong className="tabular-nums text-gray-700">{itemsSelected}</strong> de {itemsTotal} con sel.</span>
-        {itemsNoPrices > 0 && <span className="text-amber-600 tabular-nums">· {itemsNoPrices} sin precios</span>}
+      <div className="mt-1.5 flex items-center gap-2 text-ui-label text-muted flex-wrap">
+        <span><strong className="tabular-nums text-fg">{itemsSelected}</strong> de {itemsTotal} con sel.</span>
+        {itemsNoPrices > 0 && <span className="text-warn tabular-nums">· {itemsNoPrices} sin precios</span>}
         {itemsFixed > 0 && <span className="text-purple-600 tabular-nums">· {itemsFixed} fijados</span>}
       </div>
     </div>

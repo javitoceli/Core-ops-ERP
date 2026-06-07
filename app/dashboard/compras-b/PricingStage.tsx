@@ -45,18 +45,18 @@ export function PricingStage(props: {
     <div className="space-y-4">
       {/* Críticos pendientes */}
       {criticalPending.length > 0 && (
-        <div className="rounded-md border border-amber-200 bg-amber-50/50 px-3 py-2 text-[11px]">
-          <p className="font-semibold text-amber-800 mb-1">Críticos pendientes — top {criticalPending.length} por impacto</p>
-          <ul className="space-y-0.5 text-amber-900">
+        <div className="rounded-md border border-warn bg-warn-soft px-3 py-2 text-[11px]">
+          <p className="font-semibold text-warn mb-1">Críticos pendientes — top {criticalPending.length} por impacto</p>
+          <ul className="space-y-0.5 text-warn">
             {criticalPending.map((r) => (
-              <li key={r.id}>· {r.categoryName} — {r.free_description ?? '—'} <span className="text-amber-700 tabular-nums">{fmt(r.subtotal)}</span></li>
+              <li key={r.id}>· {r.categoryName} — {r.free_description ?? '—'} <span className="text-warn tabular-nums">{fmt(r.subtotal)}</span></li>
             ))}
           </ul>
         </div>
       )}
 
       {grouped.length === 0 ? (
-        <p className="rounded-md border border-dashed border-gray-200 bg-white py-8 text-center text-[11px] text-gray-400 italic">
+        <p className="rounded-md border border-dashed border-line bg-surface-2 py-8 text-center text-[11px] text-faint italic">
           Esta revisión no tiene ítems materiales cargados.
         </p>
       ) : grouped.map((g) => (
@@ -119,30 +119,30 @@ function CategoryGrid(props: {
   const lockedCase = purchaseCase.status === 'closed' || purchaseCase.status === 'strategy_approved' || purchaseCase.status === 'tracking' || (purchaseCase.status as string) === 'superseded';
 
   return (
-    <div className="rounded-lg border border-gray-200 bg-white overflow-hidden">
-      <div className="flex items-baseline justify-between px-4 py-2 bg-gray-50 border-b border-gray-200">
-        <h3 className="text-[12px] font-semibold text-gray-700">{category}</h3>
-        <span className="text-[10px] text-gray-500 tabular-nums">{fmt(catTotal)} · {items.length} ítems</span>
+    <div className="rounded-lg border border-line bg-surface-2 overflow-hidden">
+      <div className="flex items-baseline justify-between px-4 py-2 bg-inset border-b border-line">
+        <h3 className="text-[12px] font-semibold text-fg">{category}</h3>
+        <span className="text-[10px] text-muted tabular-nums">{fmt(catTotal)} · {items.length} ítems</span>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-[11px] border-collapse min-w-[1280px]">
           <thead>
-            <tr className="bg-gray-50/70 text-[9px] uppercase tracking-wider text-gray-500">
-              <th className="text-left px-2 py-1.5 font-semibold sticky left-0 bg-gray-50/70 z-10">Designación</th>
+            <tr className="bg-inset text-[9px] uppercase tracking-wider text-muted">
+              <th className="text-left px-2 py-1.5 font-semibold sticky left-0 bg-inset z-10">Designación</th>
               <th className="text-right px-1.5 py-1.5 font-semibold">Cant.</th>
               <th className="text-left px-1 py-1.5 font-semibold">Un.</th>
               {/* Zona referencia: compacta, P. cot. más prominente que Total cot. */}
-              <th className="text-right px-1.5 py-1.5 font-semibold text-gray-600 bg-gray-100/60">P. cot.</th>
-              <th className="text-right px-1.5 py-1.5 font-semibold text-gray-400 bg-gray-100/60 italic">Total</th>
-              <th className="text-left px-1.5 py-1.5 font-semibold text-gray-400 bg-gray-100/60">Prov.</th>
-              <th className="text-left px-1.5 py-1.5 font-semibold text-gray-400 bg-gray-100/60">Marca</th>
-              <th className="text-center px-1 py-1.5 font-semibold text-gray-400 bg-gray-100/60">Obs.</th>
+              <th className="text-right px-1.5 py-1.5 font-semibold text-muted bg-raise">P. cot.</th>
+              <th className="text-right px-1.5 py-1.5 font-semibold text-faint bg-raise italic">Total</th>
+              <th className="text-left px-1.5 py-1.5 font-semibold text-faint bg-raise">Prov.</th>
+              <th className="text-left px-1.5 py-1.5 font-semibold text-faint bg-raise">Marca</th>
+              <th className="text-center px-1 py-1.5 font-semibold text-faint bg-raise">Obs.</th>
               {[1, 2, 3].map((s) => (
-                <th key={s} className="text-left px-2 py-1.5 font-semibold border-l border-gray-200 bg-blue-50/30">
+                <th key={s} className="text-left px-2 py-1.5 font-semibold border-l border-line bg-blue-50/30">
                   Prov. {s}
                 </th>
               ))}
-              <th className="text-left px-2 py-1.5 font-semibold border-l border-gray-200 bg-emerald-50/30">Selección</th>
+              <th className="text-left px-2 py-1.5 font-semibold border-l border-line bg-accent-soft">Selección</th>
               <th className="text-left px-1.5 py-1.5 font-semibold">Estado</th>
             </tr>
           </thead>

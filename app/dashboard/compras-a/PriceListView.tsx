@@ -115,30 +115,30 @@ export function PriceListView({
   return (
     <div>
       <div className="flex items-baseline justify-between mb-2">
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+        <p className="text-[10px] font-semibold uppercase tracking-wider text-faint">
           Precios por proveedor
         </p>
         {itemUnitSymbol && (
-          <p className="text-[10px] text-gray-500">
-            Unidad base del ítem: <span className="font-mono font-medium text-gray-700">{itemUnitSymbol}</span>
-            <span className="text-gray-400"> · los formatos del proveedor (rollo/caja/etc.) no la reemplazan.</span>
+          <p className="text-[10px] text-muted">
+            Unidad base del ítem: <span className="font-mono font-medium text-fg">{itemUnitSymbol}</span>
+            <span className="text-faint"> · los formatos del proveedor (rollo/caja/etc.) no la reemplazan.</span>
           </p>
         )}
       </div>
-      {err && <p className="mb-2 text-[10px] text-red-600">{err}</p>}
+      {err && <p className="mb-2 text-[10px] text-neg">{err}</p>}
       {groups.length === 0 ? (
-        <p className="text-[11px] text-gray-400 italic">Sin precios cargados.</p>
+        <p className="text-[11px] text-faint italic">Sin precios cargados.</p>
       ) : (
         <div className="space-y-3">
           {groups.map((g) => (
-            <div key={g.id ?? '__none__'} className="rounded border border-gray-200 overflow-hidden">
-              <div className="px-3 py-1.5 bg-gray-50 border-b border-gray-200 flex items-center gap-2">
-                <span className="text-xs font-semibold text-gray-800">{g.name}</span>
-                <span className="text-[10px] text-gray-400">
+            <div key={g.id ?? '__none__'} className="rounded border border-line overflow-hidden">
+              <div className="px-3 py-1.5 bg-inset border-b border-line flex items-center gap-2">
+                <span className="text-xs font-semibold text-fg">{g.name}</span>
+                <span className="text-[10px] text-faint">
                   {g.rows.length} formato{g.rows.length !== 1 ? 's' : ''}
                 </span>
                 {g.rows.some((r) => r.is_min_price) && (
-                  <span className="text-[10px] text-emerald-600 font-medium">★ mejor precio</span>
+                  <span className="text-[10px] text-accent-ink font-medium">★ mejor precio</span>
                 )}
                 {g.id && itemId && (
                   <button
@@ -149,14 +149,14 @@ export function PriceListView({
                         addFormatFor?.supplierId === gid ? null : { supplierId: gid, supplierName: g.name }
                       );
                     }}
-                    className="ml-auto text-[10px] rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-emerald-700 hover:bg-emerald-100 transition-colors"
+                    className="ml-auto text-[10px] rounded border border-accent bg-accent-soft px-2 py-0.5 text-accent-ink hover:brightness-110 transition-theme"
                   >
                     {addFormatFor?.supplierId === g.id ? 'Cerrar' : '+ Formato'}
                   </button>
                 )}
               </div>
               {addFormatFor?.supplierId === g.id && itemId && (
-                <div className="px-3 py-3 bg-emerald-50/30 border-b border-emerald-100">
+                <div className="px-3 py-3 bg-accent-soft border-b border-accent">
                   <PriceAddForm
                     itemId={itemId}
                     suppliers={suppliers}
@@ -172,7 +172,7 @@ export function PriceListView({
               <div className="overflow-auto">
                 <table className="w-full text-xs">
                   <thead>
-                    <tr className="text-gray-400 text-left border-b border-gray-100">
+                    <tr className="text-faint text-left border-b border-line">
                       <th className="px-3 py-1 font-medium whitespace-nowrap">Formato</th>
                       <th className="px-3 py-1 font-medium">Marca</th>
                       <th className="px-3 py-1 font-medium">Mon.</th>
@@ -185,7 +185,7 @@ export function PriceListView({
                       <th className="px-3 py-1 font-medium"></th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-gray-100">
+                  <tbody className="divide-y divide-line">
                     {g.rows.map((p) => {
                       const isOficial = !p.source || p.source === 'oficial';
                       const subordinated = !isOficial && hasActiveOfficial;
@@ -199,10 +199,10 @@ export function PriceListView({
                         <Fragment key={p.id}>
                           <tr className={
                             p.is_min_price
-                              ? 'bg-emerald-50/40'
+                              ? 'bg-accent-soft'
                               : subordinated
-                                ? 'bg-gray-50/40 text-gray-400'
-                                : !isOficial ? 'bg-amber-50/30' : ''
+                                ? 'bg-raise text-faint'
+                                : !isOficial ? 'bg-warn-soft' : ''
                           }>
                             <td className="px-3 py-1.5 whitespace-nowrap">
                               {(() => {
@@ -214,7 +214,7 @@ export function PriceListView({
                                     <span className="text-violet-700 font-medium">
                                       {packSym}
                                       {p.pack_quantity && p.pack_quantity > 1 && (
-                                        <span className="text-gray-500"> × {p.pack_quantity}</span>
+                                        <span className="text-muted"> × {p.pack_quantity}</span>
                                       )}
                                     </span>
                                   );
@@ -223,55 +223,55 @@ export function PriceListView({
                                   return <span className="text-violet-700 font-medium">{p.pack_size_label}</span>;
                                 }
                                 if (itemUnitSymbol) {
-                                  return <span className="text-gray-600 font-mono">{itemUnitSymbol}</span>;
+                                  return <span className="text-muted font-mono">{itemUnitSymbol}</span>;
                                 }
-                                return <span className="text-gray-400 italic">simple</span>;
+                                return <span className="text-faint italic">simple</span>;
                               })()}
                               {p.is_min_price && (
-                                <span className="ml-1 text-[9px] text-emerald-600 font-bold">★</span>
+                                <span className="ml-1 text-[9px] text-accent-ink font-bold">★</span>
                               )}
                               {!isOficial && (
                                 <span className={`ml-1 text-[9px] border rounded px-1 py-0.5 font-medium ${
                                   subordinated
-                                    ? 'text-gray-500 border-gray-200 bg-gray-50'
-                                    : 'text-amber-700 border-amber-300 bg-amber-50'
+                                    ? 'text-muted border-line bg-raise'
+                                    : 'text-warn border-warn bg-warn-soft'
                                 }`}>
                                   {p.source === 'manual_ot' ? (subordinated ? 'OT (ref.)' : 'OT') : (p.source ?? '?')}
                                 </span>
                               )}
                             </td>
-                            <td className="px-3 py-1.5 text-gray-500">{p.brand || '—'}</td>
-                            <td className="px-3 py-1.5 font-mono text-gray-500">{p.currency}</td>
-                            <td className="px-3 py-1.5 font-mono text-gray-700 whitespace-nowrap">
+                            <td className="px-3 py-1.5 text-muted">{p.brand || '—'}</td>
+                            <td className="px-3 py-1.5 font-mono text-muted">{p.currency}</td>
+                            <td className="px-3 py-1.5 font-mono text-fg whitespace-nowrap">
                               {p.unit_price.toLocaleString('es-AR', {
                                 minimumFractionDigits: 2, maximumFractionDigits: 2,
                               })}
                             </td>
-                            <td className="px-3 py-1.5 text-gray-500">
+                            <td className="px-3 py-1.5 text-muted">
                               {p.discount_pct > 0 ? `${p.discount_pct}%` : '—'}
                             </td>
-                            <td className="px-3 py-1.5 font-mono font-medium text-gray-900 whitespace-nowrap">
+                            <td className="px-3 py-1.5 font-mono font-medium text-fg whitespace-nowrap">
                               {fmtPrice(p.net_price, p.currency)}
                               {p.currency === 'USD' && p.usd_rate && p.net_price !== null && (
-                                <div className="text-[9px] text-gray-400">
+                                <div className="text-[9px] text-faint">
                                   ≈ {fmtPrice(netArs, 'ARS')}
                                 </div>
                               )}
                             </td>
-                            <td className="px-3 py-1.5 font-mono text-emerald-700 whitespace-nowrap">
+                            <td className="px-3 py-1.5 font-mono text-accent-ink whitespace-nowrap">
                               {perBaseArs != null ? (
                                 <>
                                   <span>{fmtPrice(perBaseArs, 'ARS')}</span>
-                                  <span className="text-[9px] text-gray-400 ml-0.5">/u base</span>
+                                  <span className="text-[9px] text-faint ml-0.5">/u base</span>
                                 </>
                               ) : (
-                                <span className="text-gray-300">—</span>
+                                <span className="text-faint">—</span>
                               )}
                             </td>
-                            <td className="px-3 py-1.5 text-gray-400 whitespace-nowrap">
+                            <td className="px-3 py-1.5 text-faint whitespace-nowrap">
                               {fmtDate(p.price_date)}
                             </td>
-                            <td className="px-3 py-1.5 text-gray-400 max-w-[140px] truncate">
+                            <td className="px-3 py-1.5 text-faint max-w-[140px] truncate">
                               {p.notes || '—'}
                             </td>
                             <td className="px-3 py-1.5 whitespace-nowrap">
@@ -279,14 +279,14 @@ export function PriceListView({
                                 <button
                                   onClick={() => setEditingId((cur) => (cur === p.id ? null : p.id))}
                                   disabled={pending}
-                                  className="rounded border border-gray-300 px-2 py-0.5 text-[10px] text-gray-600 hover:bg-gray-50 transition-colors disabled:opacity-50"
+                                  className="rounded border border-line-2 px-2 py-0.5 text-[10px] text-muted hover:bg-row-hover transition-theme disabled:opacity-50"
                                 >
                                   {isEditing ? 'Cerrar' : 'Editar'}
                                 </button>
                                 <button
                                   onClick={() => setConfirmDeleteId(p.id)}
                                   disabled={pending}
-                                  className="rounded border border-red-200 px-2 py-0.5 text-[10px] text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
+                                  className="rounded border border-neg-soft px-2 py-0.5 text-[10px] text-neg hover:bg-neg-soft transition-theme disabled:opacity-50"
                                 >
                                   Eliminar
                                 </button>
@@ -295,7 +295,7 @@ export function PriceListView({
                           </tr>
                           {isEditing && (
                             <tr>
-                              <td colSpan={10} className="py-3 px-2 bg-amber-50/20 border-y border-amber-100">
+                              <td colSpan={10} className="py-3 px-2 bg-warn-soft border-y border-warn">
                                 <PriceEditForm
                                   price={p}
                                   suppliers={suppliers}
@@ -322,14 +322,14 @@ export function PriceListView({
       {/* Fase 2.H (B5) — confirmación de eliminación (reemplaza window.confirm). */}
       {confirmDeleteId && (
         <Modal onClose={() => setConfirmDeleteId(null)} ariaLabel="Eliminar precio">
-          <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-sm">
-            <h3 className="text-sm font-semibold text-gray-900 mb-1">Eliminar precio</h3>
-            <p className="text-xs text-gray-500 mb-3">
+          <div className="bg-surface-2 rounded-lg border border-line p-4 w-full max-w-sm">
+            <h3 className="text-sm font-semibold text-fg mb-1">Eliminar precio</h3>
+            <p className="text-xs text-muted mb-3">
               Se elimina el precio del catálogo. Si está en uso en alguna revisión, te avisamos antes.
             </p>
             <div className="flex justify-end gap-2">
-              <button onClick={() => setConfirmDeleteId(null)} className="text-xs text-gray-500 hover:text-gray-900 px-2 py-1.5">Cancelar</button>
-              <button onClick={confirmDelete} disabled={pending} className="rounded bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-40">Eliminar</button>
+              <button onClick={() => setConfirmDeleteId(null)} className="text-xs text-muted hover:text-fg px-2 py-1.5">Cancelar</button>
+              <button onClick={confirmDelete} disabled={pending} className="rounded bg-neg px-3 py-1.5 text-xs font-medium text-white hover:brightness-110 disabled:opacity-40">Eliminar</button>
             </div>
           </div>
         </Modal>
@@ -338,24 +338,24 @@ export function PriceListView({
       {/* Fase 2.H (B5) — alerta de uso: el precio está pinneado en revisiones. */}
       {inUseModal && (
         <Modal onClose={() => setInUseModal(null)} ariaLabel="Precio en uso">
-          <div className="bg-white rounded-lg border border-gray-200 p-4 w-full max-w-md">
-            <h3 className="text-sm font-semibold text-gray-900 mb-1">Precio en uso</h3>
-            <p className="text-xs text-gray-600 mb-2">
+          <div className="bg-surface-2 rounded-lg border border-line p-4 w-full max-w-md">
+            <h3 className="text-sm font-semibold text-fg mb-1">Precio en uso</h3>
+            <p className="text-xs text-muted mb-2">
               Este precio se usa en {inUseModal.count} ítem{inUseModal.count !== 1 ? 's' : ''} de revisión
               {inUseModal.revisions.length > 0 ? ':' : '.'} No se elimina silenciosamente.
             </p>
             {inUseModal.revisions.length > 0 && (
-              <ul className="mb-3 max-h-28 overflow-y-auto text-[11px] text-gray-500 list-disc pl-4">
+              <ul className="mb-3 max-h-28 overflow-y-auto text-[11px] text-muted list-disc pl-4">
                 {inUseModal.revisions.map((r) => <li key={r}>{r}</li>)}
               </ul>
             )}
-            <p className="text-[11px] text-gray-500 mb-3">
+            <p className="text-[11px] text-muted mb-3">
               Podés marcarlo como <strong>sin precio</strong> (se desactiva; los compuestos que lo usan quedan
               &ldquo;Incompletos&rdquo; y los técnicos lo ven al computar).
             </p>
             <div className="flex justify-end gap-2">
-              <button onClick={() => setInUseModal(null)} className="text-xs text-gray-500 hover:text-gray-900 px-2 py-1.5">Cancelar</button>
-              <button onClick={handleMarkNoPrice} disabled={pending} className="rounded bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-40">
+              <button onClick={() => setInUseModal(null)} className="text-xs text-muted hover:text-fg px-2 py-1.5">Cancelar</button>
+              <button onClick={handleMarkNoPrice} disabled={pending} className="rounded bg-warn px-3 py-1.5 text-xs font-medium text-white hover:brightness-110 disabled:opacity-40">
                 Marcar sin precio
               </button>
             </div>

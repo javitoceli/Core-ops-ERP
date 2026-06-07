@@ -803,31 +803,31 @@ export default function RevisionWorkspace({
   }
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden bg-gray-100">
+    <div className="h-screen flex flex-col overflow-hidden bg-raise">
 
       {/* ── Header ────────────────────────────────────────────────────────── */}
-      <header className="h-12 shrink-0 flex items-center gap-3 px-4 bg-white border-b border-gray-200 min-w-0">
+      <header className="h-12 shrink-0 flex items-center gap-3 px-4 bg-surface border-b border-line min-w-0">
         <Link
           href={`/dashboard/oficina-tecnica/${projectId}`}
-          className="shrink-0 text-sm text-gray-400 hover:text-gray-700 transition-colors"
+          className="shrink-0 text-sm text-faint hover:text-fg transition-theme"
           title={`Volver a ${project.name}`}
           aria-label={`Volver a ${project.name}`}
         >
           ←
         </Link>
 
-        <span className="text-sm font-medium text-gray-700 truncate min-w-0">
+        <span className="text-sm font-medium text-fg truncate min-w-0">
           {project.name}
         </span>
 
-        <span className="shrink-0 text-gray-300 text-sm">·</span>
+        <span className="shrink-0 text-faint text-sm">·</span>
 
-        <span className="shrink-0 text-sm font-mono font-semibold text-gray-900">
+        <span className="shrink-0 text-sm font-mono font-semibold text-fg">
           {fmtRev(revision.revision_number)}
         </span>
 
         {revision.name && (
-          <span className="text-sm text-gray-400 truncate min-w-0 hidden md:block">
+          <span className="text-sm text-faint truncate min-w-0 hidden md:block">
             {revision.name}
           </span>
         )}
@@ -842,7 +842,7 @@ export default function RevisionWorkspace({
           <button
             type="button"
             onClick={() => setShowAnalysis(true)}
-            className="text-xs text-gray-600 hover:text-gray-900 px-2.5 py-1 rounded hover:bg-gray-100 transition-colors"
+            className="text-xs text-muted hover:text-fg px-2.5 py-1 rounded hover:bg-raise transition-theme"
             title="Análisis de madurez de precios y solicitudes a Compras"
           >
             Análisis
@@ -850,17 +850,17 @@ export default function RevisionWorkspace({
           <button
             type="button"
             onClick={() => setShowSummary(true)}
-            className="text-xs text-gray-500 hover:text-gray-700 px-2.5 py-1 rounded hover:bg-gray-100 transition-colors"
+            className="text-xs text-muted hover:text-fg px-2.5 py-1 rounded hover:bg-raise transition-theme"
           >
             Resumen
           </button>
           <button
             type="button"
             onClick={() => setGadgetOpen((p) => !p)}
-            className={`text-xs px-2.5 py-1 rounded transition-colors ${
+            className={`text-xs px-2.5 py-1 rounded transition-theme ${
               gadgetOpen
-                ? 'text-gray-600 hover:text-gray-800 hover:bg-gray-100'
-                : 'text-gray-400 hover:text-gray-700 hover:bg-gray-100'
+                ? 'text-muted hover:text-fg hover:bg-raise'
+                : 'text-faint hover:text-fg hover:bg-raise'
             }`}
             title={gadgetOpen ? 'Ocultar panel de tipología' : 'Mostrar panel de tipología'}
             aria-label={gadgetOpen ? 'Ocultar panel de tipología' : 'Mostrar panel de tipología'}
@@ -871,10 +871,10 @@ export default function RevisionWorkspace({
           <button
             type="button"
             onClick={() => setFocusMode((p) => !p)}
-            className={`text-xs px-2.5 py-1 rounded transition-colors ${
+            className={`text-xs px-2.5 py-1 rounded transition-theme ${
               focusMode
-                ? 'bg-gray-100 text-gray-900 font-medium border border-gray-300'
-                : 'text-gray-500 hover:text-gray-700 hover:bg-gray-100'
+                ? 'bg-raise text-fg font-medium border border-line-2'
+                : 'text-muted hover:text-fg hover:bg-raise'
             }`}
             title={focusMode ? 'Salir de modo foco (mostrar paneles)' : 'Modo foco: solo cómputo, sin paneles'}
           >
@@ -888,16 +888,16 @@ export default function RevisionWorkspace({
 
         {/* ── Panel izquierdo: Niveles ──────────────────────────────────── */}
         {!navCollapsed && !focusMode && (
-          <aside className="w-56 shrink-0 flex flex-col bg-white border-r border-gray-200 overflow-hidden">
-            <div className="px-4 py-3 border-b border-gray-100 shrink-0">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+          <aside className="w-56 shrink-0 flex flex-col bg-surface border-r border-line overflow-hidden">
+            <div className="px-4 py-3 border-b border-line shrink-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-faint">
                 Niveles
               </p>
             </div>
 
             <ul className="flex-1 overflow-y-auto py-1">
               {levels.length === 0 ? (
-                <li className="px-4 py-4 text-xs text-gray-400">Sin niveles.</li>
+                <li className="px-4 py-4 text-xs text-faint">Sin niveles.</li>
               ) : (
                 levels.map((level) => (
                   <li key={level.id}>
@@ -914,7 +914,7 @@ export default function RevisionWorkspace({
               )}
             </ul>
 
-            <div className="border-t border-gray-100 px-3 py-3 shrink-0">
+            <div className="border-t border-line px-3 py-3 shrink-0">
               <NewLevelForm projectId={projectId} revisionId={revisionId} />
             </div>
           </aside>
@@ -922,23 +922,23 @@ export default function RevisionWorkspace({
 
         {/* ── Panel central: Tipologías ─────────────────────────────────── */}
         {!navCollapsed && !focusMode && (
-          <aside className="w-52 shrink-0 flex flex-col bg-white border-r border-gray-200 overflow-hidden">
-            <div className="px-4 py-3 border-b border-gray-100 shrink-0">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+          <aside className="w-52 shrink-0 flex flex-col bg-surface border-r border-line overflow-hidden">
+            <div className="px-4 py-3 border-b border-line shrink-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-faint">
                 Tipologías
               </p>
               {displayLevel ? (
-                <p className="text-xs text-gray-600 mt-0.5 truncate">{displayLevel.name}</p>
+                <p className="text-xs text-muted mt-0.5 truncate">{displayLevel.name}</p>
               ) : (
-                <p className="text-xs text-gray-300 mt-0.5">—</p>
+                <p className="text-xs text-faint mt-0.5">—</p>
               )}
             </div>
 
             <ul className="flex-1 overflow-y-auto py-1">
               {!displayLevel ? (
-                <li className="px-4 py-4 text-xs text-gray-400">Seleccioná un nivel.</li>
+                <li className="px-4 py-4 text-xs text-faint">Seleccioná un nivel.</li>
               ) : displayTypologies.length === 0 ? (
-                <li className="px-4 py-4 text-xs text-gray-400">Sin tipologías.</li>
+                <li className="px-4 py-4 text-xs text-faint">Sin tipologías.</li>
               ) : (
                 displayTypologies.map((typ) => (
                   <li key={typ.id}>
@@ -956,7 +956,7 @@ export default function RevisionWorkspace({
             </ul>
 
             {displayLevel && (
-              <div className="border-t border-gray-100 px-3 py-3 shrink-0">
+              <div className="border-t border-line px-3 py-3 shrink-0">
                 <NewTypologyForm
                   projectId={projectId}
                   revisionId={revisionId}
@@ -972,22 +972,22 @@ export default function RevisionWorkspace({
           <button
             type="button"
             onClick={() => setNavCollapsed((p) => !p)}
-            className="w-4 shrink-0 flex items-center justify-center bg-white border-r border-gray-200 hover:bg-gray-50 transition-colors group cursor-col-resize"
+            className="w-4 shrink-0 flex items-center justify-center bg-surface border-r border-line hover:bg-row-hover transition-theme group cursor-col-resize"
             title={navCollapsed ? 'Expandir paneles de navegación' : 'Contraer paneles de navegación'}
             aria-label={navCollapsed ? 'Expandir paneles de navegación' : 'Contraer paneles de navegación'}
             aria-expanded={!navCollapsed}
           >
-            <span className="text-[10px] text-gray-400 group-hover:text-gray-600 select-none">
+            <span className="text-[10px] text-faint group-hover:text-muted select-none">
               {navCollapsed ? '›' : '‹'}
             </span>
           </button>
         )}
 
         {/* ── Panel principal: Cómputo ──────────────────────────────────── */}
-        <main className="flex-1 overflow-y-auto bg-gray-50">
+        <main className="flex-1 overflow-y-auto bg-inset">
           {revision.replaces_revision_id && (
             <div className="px-6 pt-4">
-              <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
+              <div className="rounded-md border border-warn bg-warn-soft px-3 py-2 text-xs text-warn">
                 Esta es una <strong>revisión de reemplazo</strong>
                 {revision.replaces_revision_number != null && (
                   <> de <span className="font-mono">{fmtRev(revision.replaces_revision_number)}</span></>
@@ -998,7 +998,7 @@ export default function RevisionWorkspace({
           )}
           {!displayTypology ? (
             <div className="flex h-[40vh] items-center justify-center">
-              <p className="text-sm text-gray-400">
+              <p className="text-sm text-faint">
                 {levels.length === 0
                   ? 'Creá el primer nivel para comenzar.'
                   : displayTypologies.length === 0
@@ -1010,17 +1010,17 @@ export default function RevisionWorkspace({
             <div className="px-6 pb-5">
               {/* Ruta de contexto */}
               <div className="mb-5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
-                <span className="text-gray-500">{project.name}</span>
-                <span className="text-gray-300">›</span>
-                <span className="font-mono font-semibold text-gray-700">
+                <span className="text-muted">{project.name}</span>
+                <span className="text-faint">›</span>
+                <span className="font-mono font-semibold text-fg">
                   {fmtRev(revision.revision_number)}
                 </span>
-                <span className="text-gray-300">›</span>
-                <span className="text-gray-600">{displayLevel?.name}</span>
-                <span className="text-gray-300 text-[10px]">{fmtMult(displayLevel?.multiplier ?? 1)}</span>
-                <span className="text-gray-300">›</span>
-                <span className="font-medium text-gray-800">{displayTypology.name}</span>
-                <span className="text-gray-300 text-[10px]">{fmtMult(displayTypology.multiplier)}</span>
+                <span className="text-faint">›</span>
+                <span className="text-muted">{displayLevel?.name}</span>
+                <span className="text-faint text-[10px]">{fmtMult(displayLevel?.multiplier ?? 1)}</span>
+                <span className="text-faint">›</span>
+                <span className="font-medium text-fg">{displayTypology.name}</span>
+                <span className="text-faint text-[10px]">{fmtMult(displayTypology.multiplier)}</span>
               </div>
 
               <TypologyComputeBlock
@@ -1051,16 +1051,16 @@ export default function RevisionWorkspace({
 
         {/* ── Gadget lateral: tipología activa ─────────────────────────── */}
         {gadgetOpen && displayTypology && !focusMode && (
-          <aside className="w-60 shrink-0 flex flex-col bg-white border-l border-gray-200 overflow-y-auto">
+          <aside className="w-60 shrink-0 flex flex-col bg-surface border-l border-line overflow-y-auto">
             {/* Cabecera: identidad de la tipología */}
-            <div className="px-3 py-2.5 border-b border-gray-100 shrink-0">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-0.5">
+            <div className="px-3 py-2.5 border-b border-line shrink-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-0.5">
                 Tipología activa
               </p>
-              <p className="text-xs font-medium text-gray-800 truncate">{displayTypology.name}</p>
-              <p className="text-[10px] text-gray-500 mt-0.5">
+              <p className="text-xs font-medium text-fg truncate">{displayTypology.name}</p>
+              <p className="text-[10px] text-muted mt-0.5">
                 {displayLevel?.name}
-                <span className="mx-1 text-gray-300">·</span>
+                <span className="mx-1 text-faint">·</span>
                 <span className="font-mono">{fmtMult(displayLevel?.multiplier ?? 1)}</span>
               </p>
             </div>
@@ -1069,11 +1069,11 @@ export default function RevisionWorkspace({
 
               {/* Composición Mat / MdO */}
               <div>
-                <p className="text-[10px] font-medium text-gray-500 mb-1.5">Composición</p>
+                <p className="text-[10px] font-medium text-muted mb-1.5">Composición</p>
                 {typologyBase > 0 ? (
                   <>
                     {/* Barra apilada */}
-                    <div className="h-2 rounded overflow-hidden flex bg-gray-100 mb-1.5">
+                    <div className="h-2 rounded overflow-hidden flex bg-bar-track mb-1.5">
                       <div
                         className="h-full bg-blue-400"
                         style={{ width: `${Math.round((typBaseMatl / typologyBase) * 100)}%` }}
@@ -1087,41 +1087,41 @@ export default function RevisionWorkspace({
                       <span className="text-blue-600">■ Mat {pctStr(typBaseMatl, typologyBase)}</span>
                       <span className="text-emerald-600">■ MdO {pctStr(typBaseLabor, typologyBase)}</span>
                     </div>
-                    <div className="flex justify-between text-[10px] text-gray-400 mt-0.5">
+                    <div className="flex justify-between text-[10px] text-faint mt-0.5">
                       <span>{fmtCurrency(typBaseMatl)}</span>
                       <span>{fmtCurrency(typBaseLabor)}</span>
                     </div>
                   </>
                 ) : (
-                  <p className="text-[10px] text-gray-300">Sin ítems con precio</p>
+                  <p className="text-[10px] text-faint">Sin ítems con precio</p>
                 )}
               </div>
 
               {/* Cadena de multiplicación */}
-              <div className="border-t border-gray-100 pt-3 space-y-1.5">
-                <p className="text-[10px] font-medium text-gray-500 mb-1.5">Aplicación</p>
+              <div className="border-t border-line pt-3 space-y-1.5">
+                <p className="text-[10px] font-medium text-muted mb-1.5">Aplicación</p>
                 <div className="flex justify-between items-baseline">
-                  <span className="text-gray-400">Base tip.</span>
-                  <span className="font-medium text-gray-700 tabular-nums">{fmtCurrency(typologyBase)}</span>
+                  <span className="text-faint">Base tip.</span>
+                  <span className="font-medium text-fg tabular-nums">{fmtCurrency(typologyBase)}</span>
                 </div>
                 <div className="flex justify-between items-baseline">
-                  <span className="text-gray-400">× tip. {fmtMult(displayTypology.multiplier)}</span>
-                  <span className="font-medium text-gray-800 tabular-nums">{fmtCurrency(typologyTimesN)}</span>
+                  <span className="text-faint">× tip. {fmtMult(displayTypology.multiplier)}</span>
+                  <span className="font-medium text-fg tabular-nums">{fmtCurrency(typologyTimesN)}</span>
                 </div>
                 <div className="flex justify-between items-baseline">
-                  <span className="text-gray-400">× nivel {fmtMult(displayLevel?.multiplier ?? 1)}</span>
-                  <span className="font-semibold text-gray-900 tabular-nums">{fmtCurrency(levelTotal)}</span>
+                  <span className="text-faint">× nivel {fmtMult(displayLevel?.multiplier ?? 1)}</span>
+                  <span className="font-semibold text-fg tabular-nums">{fmtCurrency(levelTotal)}</span>
                 </div>
-                <div className="flex justify-between items-baseline border-t border-gray-100 pt-1.5 mt-1">
-                  <span className="text-gray-500 font-medium">Total rev.</span>
-                  <span className="text-sm font-bold text-gray-900 tabular-nums">{fmtCurrency(revisionTotal)}</span>
+                <div className="flex justify-between items-baseline border-t border-line pt-1.5 mt-1">
+                  <span className="text-muted font-medium">Total rev.</span>
+                  <span className="text-sm font-bold text-fg tabular-nums">{fmtCurrency(revisionTotal)}</span>
                 </div>
               </div>
 
               {/* Secciones cargadas — barras proporcionales */}
               {typSectionBase.length > 0 && (
-                <div className="border-t border-gray-100 pt-3">
-                  <p className="text-[10px] font-medium text-gray-500 mb-2">Secciones cargadas</p>
+                <div className="border-t border-line pt-3">
+                  <p className="text-[10px] font-medium text-muted mb-2">Secciones cargadas</p>
                   <div className="space-y-2">
                     {[...typSectionBase]
                       .sort((a, b) => {
@@ -1134,14 +1134,14 @@ export default function RevisionWorkspace({
                         const showSep = sec.costType === 'labor' && idx > 0 && arr[idx - 1].sec.costType !== 'labor';
                         return (
                           <div key={sec.key}>
-                            {showSep && <div className="border-t border-gray-100 my-1" />}
+                            {showSep && <div className="border-t border-line my-1" />}
                             <div className="flex justify-between text-[10px] mb-0.5">
-                              <span className="text-gray-600 truncate max-w-[130px]">{sec.label}</span>
-                              <span className="text-gray-400 shrink-0 tabular-nums ml-1">
+                              <span className="text-muted truncate max-w-[130px]">{sec.label}</span>
+                              <span className="text-faint shrink-0 tabular-nums ml-1">
                                 {pctStr(base, typologyBase)}
                               </span>
                             </div>
-                            <div className="h-1 rounded bg-gray-100 overflow-hidden">
+                            <div className="h-1 rounded bg-bar-track overflow-hidden">
                               <div
                                 className={`h-full rounded ${
                                   sec.costType === 'material' ? 'bg-blue-300' : 'bg-emerald-300'
@@ -1157,19 +1157,19 @@ export default function RevisionWorkspace({
               )}
 
               {/* Contadores + alertas */}
-              <div className="border-t border-gray-100 pt-3">
+              <div className="border-t border-line pt-3">
                 <div className="flex gap-5">
                   <div>
-                    <p className="text-[10px] text-gray-400">Ítems</p>
-                    <p className="font-semibold text-gray-900">{typItemCount}</p>
+                    <p className="text-[10px] text-faint">Ítems</p>
+                    <p className="font-semibold text-fg">{typItemCount}</p>
                   </div>
                   <div>
-                    <p className="text-[10px] text-gray-400">Categ. activas</p>
-                    <p className="font-semibold text-gray-900">{typCatsWithCompute}</p>
+                    <p className="text-[10px] text-faint">Categ. activas</p>
+                    <p className="font-semibold text-fg">{typCatsWithCompute}</p>
                   </div>
                 </div>
                 {typMissingCount > 0 && (
-                  <p className="text-[10px] font-medium text-amber-600 mt-2">
+                  <p className="text-[10px] font-medium text-warn mt-2">
                     ⚠ {typMissingCount} ítem{typMissingCount !== 1 ? 's' : ''} sin precio
                   </p>
                 )}
@@ -1202,19 +1202,19 @@ export default function RevisionWorkspace({
           onClick={() => setShowSummary(false)}
         >
           <div
-            className="h-full w-full max-w-3xl bg-white shadow-2xl flex flex-col"
+            className="h-full w-full max-w-3xl bg-surface shadow-2xl flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
-            <div className="flex items-center justify-between px-5 py-3 border-b border-gray-100 shrink-0">
-              <p className="text-sm font-semibold text-gray-800">
+            <div className="flex items-center justify-between px-5 py-3 border-b border-line shrink-0">
+              <p className="text-sm font-semibold text-fg">
                 Resumen — {fmtRev(revision.revision_number)}
-                {revision.name && <span className="font-normal text-gray-500 ml-1.5">{revision.name}</span>}
+                {revision.name && <span className="font-normal text-muted ml-1.5">{revision.name}</span>}
               </p>
               <button
                 type="button"
                 onClick={() => setShowSummary(false)}
-                className="text-gray-400 hover:text-gray-700 text-sm transition-colors px-2 py-1 rounded hover:bg-gray-100"
+                className="text-faint hover:text-fg text-sm transition-theme px-2 py-1 rounded hover:bg-raise"
                 aria-label="Cerrar resumen"
               >
                 ✕
@@ -1226,30 +1226,30 @@ export default function RevisionWorkspace({
 
               {/* Totales con barras */}
               <div>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-2">
                   Totales
                 </p>
-                <div className="rounded-md border border-gray-100 bg-gray-50 px-4 py-3 mb-3">
-                  <p className="text-[10px] text-gray-400 mb-0.5">Total cómputo</p>
-                  <p className="text-xl font-bold text-gray-900">{fmtCurrency(revisionTotal)}</p>
+                <div className="rounded-md border border-line bg-inset px-4 py-3 mb-3">
+                  <p className="text-[10px] text-faint mb-0.5">Total cómputo</p>
+                  <p className="text-xl font-bold text-fg">{fmtCurrency(revisionTotal)}</p>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-md border border-gray-100 bg-gray-50 px-3 py-2">
-                    <p className="text-[10px] text-gray-400">Materiales</p>
-                    <p className="text-sm font-semibold text-gray-800 mt-0.5">{fmtCurrency(totalMatl)}</p>
-                    <p className="text-[10px] text-gray-500 mb-1.5">{pctStr(totalMatl, revisionTotal)}</p>
-                    <div className="h-1 rounded bg-gray-200 overflow-hidden">
+                  <div className="rounded-md border border-line bg-inset px-3 py-2">
+                    <p className="text-[10px] text-faint">Materiales</p>
+                    <p className="text-sm font-semibold text-fg mt-0.5">{fmtCurrency(totalMatl)}</p>
+                    <p className="text-[10px] text-muted mb-1.5">{pctStr(totalMatl, revisionTotal)}</p>
+                    <div className="h-1 rounded bg-bar-track overflow-hidden">
                       <div
                         className="h-full rounded bg-blue-400 transition-all"
                         style={{ width: revisionTotal > 0 ? `${Math.round((totalMatl / revisionTotal) * 100)}%` : '0%' }}
                       />
                     </div>
                   </div>
-                  <div className="rounded-md border border-gray-100 bg-gray-50 px-3 py-2">
-                    <p className="text-[10px] text-gray-400">Mano de Obra</p>
-                    <p className="text-sm font-semibold text-gray-800 mt-0.5">{fmtCurrency(totalLabor)}</p>
-                    <p className="text-[10px] text-gray-500 mb-1.5">{pctStr(totalLabor, revisionTotal)}</p>
-                    <div className="h-1 rounded bg-gray-200 overflow-hidden">
+                  <div className="rounded-md border border-line bg-inset px-3 py-2">
+                    <p className="text-[10px] text-faint">Mano de Obra</p>
+                    <p className="text-sm font-semibold text-fg mt-0.5">{fmtCurrency(totalLabor)}</p>
+                    <p className="text-[10px] text-muted mb-1.5">{pctStr(totalLabor, revisionTotal)}</p>
+                    <div className="h-1 rounded bg-bar-track overflow-hidden">
                       <div
                         className="h-full rounded bg-emerald-400 transition-all"
                         style={{ width: revisionTotal > 0 ? `${Math.round((totalLabor / revisionTotal) * 100)}%` : '0%' }}
@@ -1261,12 +1261,12 @@ export default function RevisionWorkspace({
 
               {/* Niveles */}
               <div>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-1.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-1.5">
                   Niveles
                 </p>
                 <table className="w-full">
                   <thead>
-                    <tr className="bg-gray-50 text-gray-500">
+                    <tr className="bg-inset text-muted">
                       <th className="px-3 py-1.5 text-left font-medium">Nivel</th>
                       <th className="px-3 py-1.5 text-center font-medium">Mult</th>
                       <th className="px-3 py-1.5 text-right font-medium">Total</th>
@@ -1277,13 +1277,13 @@ export default function RevisionWorkspace({
                   </thead>
                   <tbody>
                     {levelSummary.map(({ lvl, mat, lab, total }) => (
-                      <tr key={lvl.id} className="border-t border-gray-100">
-                        <td className="px-3 py-1.5 text-gray-800">{lvl.name}</td>
-                        <td className="px-3 py-1.5 text-center text-gray-500">{fmtMult(lvl.multiplier)}</td>
-                        <td className="px-3 py-1.5 text-right font-medium text-gray-900">{fmtCurrency(total)}</td>
-                        <td className="px-3 py-1.5 text-right text-gray-500">{pctStr(total, revisionTotal)}</td>
-                        <td className="px-3 py-1.5 text-right text-gray-600">{fmtCurrency(mat)}</td>
-                        <td className="px-3 py-1.5 text-right text-gray-600">{fmtCurrency(lab)}</td>
+                      <tr key={lvl.id} className="border-t border-line">
+                        <td className="px-3 py-1.5 text-fg">{lvl.name}</td>
+                        <td className="px-3 py-1.5 text-center text-muted">{fmtMult(lvl.multiplier)}</td>
+                        <td className="px-3 py-1.5 text-right font-medium text-fg">{fmtCurrency(total)}</td>
+                        <td className="px-3 py-1.5 text-right text-muted">{pctStr(total, revisionTotal)}</td>
+                        <td className="px-3 py-1.5 text-right text-muted">{fmtCurrency(mat)}</td>
+                        <td className="px-3 py-1.5 text-right text-muted">{fmtCurrency(lab)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1293,7 +1293,7 @@ export default function RevisionWorkspace({
               {/* Tipologías por nivel — muestra la cadena base × mult = aplicado */}
               {typologySummary.some((ls) => ls.typologies.length > 0) && (
                 <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-2">
                     Tipologías
                   </p>
                   {typologySummary.map(({ lvl, lvlMult, typologies }) => {
@@ -1302,18 +1302,18 @@ export default function RevisionWorkspace({
                     return (
                       <div key={lvl.id} className="mb-5">
                         {/* Encabezado de nivel con su total */}
-                        <div className="flex items-baseline gap-2 mb-1.5 px-3 py-1.5 bg-gray-50 rounded">
-                          <span className="text-xs font-semibold text-gray-700">{lvl.name}</span>
-                          <span className="text-[10px] font-mono text-gray-400">{fmtMult(lvlMult)}</span>
-                          <span className="ml-auto text-xs font-bold text-gray-900 tabular-nums">
+                        <div className="flex items-baseline gap-2 mb-1.5 px-3 py-1.5 bg-inset rounded">
+                          <span className="text-xs font-semibold text-fg">{lvl.name}</span>
+                          <span className="text-[10px] font-mono text-faint">{fmtMult(lvlMult)}</span>
+                          <span className="ml-auto text-xs font-bold text-fg tabular-nums">
                             {fmtCurrency(levelTot)}
                           </span>
-                          <span className="text-[10px] text-gray-400">{pctStr(levelTot, revisionTotal)}</span>
+                          <span className="text-[10px] text-faint">{pctStr(levelTot, revisionTotal)}</span>
                         </div>
                         {/* Tipologías del nivel — cada una con su cadena de multiplicación */}
                         <table className="w-full">
                           <thead>
-                            <tr className="text-gray-400">
+                            <tr className="text-faint">
                               <th className="px-3 py-1 text-left font-normal text-[10px]">Tipología</th>
                               <th className="px-3 py-1 text-right font-normal text-[10px]">Base → Aplicado</th>
                               <th className="px-3 py-1 text-right font-normal text-[10px]">%</th>
@@ -1322,20 +1322,20 @@ export default function RevisionWorkspace({
                           </thead>
                           <tbody>
                             {typologies.map(({ typ, typMult, base, tot, effectiveMult, missing }) => (
-                              <tr key={typ.id} className="border-t border-gray-100">
+                              <tr key={typ.id} className="border-t border-line">
                                 <td className="px-3 py-2">
-                                  <span className="text-gray-800 font-medium">{typ.name}</span>
-                                  <span className="ml-1 text-[10px] font-mono text-gray-400">{fmtMult(typMult)}</span>
+                                  <span className="text-fg font-medium">{typ.name}</span>
+                                  <span className="ml-1 text-[10px] font-mono text-faint">{fmtMult(typMult)}</span>
                                 </td>
                                 <td className="px-3 py-2 text-right leading-snug">
-                                  <span className="text-gray-400 text-[10px] tabular-nums">{fmtCurrency(base)}</span>
-                                  <span className="text-gray-300 text-[10px] mx-1">×{effectiveMult % 1 === 0 ? effectiveMult.toFixed(0) : effectiveMult.toFixed(1)}→</span>
-                                  <span className="font-semibold text-gray-900 tabular-nums">{fmtCurrency(tot)}</span>
+                                  <span className="text-faint text-[10px] tabular-nums">{fmtCurrency(base)}</span>
+                                  <span className="text-faint text-[10px] mx-1">×{effectiveMult % 1 === 0 ? effectiveMult.toFixed(0) : effectiveMult.toFixed(1)}→</span>
+                                  <span className="font-semibold text-fg tabular-nums">{fmtCurrency(tot)}</span>
                                 </td>
-                                <td className="px-3 py-2 text-right text-[10px] text-gray-500 tabular-nums">
+                                <td className="px-3 py-2 text-right text-[10px] text-muted tabular-nums">
                                   {pctStr(tot, revisionTotal)}
                                 </td>
-                                <td className={`px-3 py-2 text-right text-[10px] ${missing > 0 ? 'text-amber-600 font-medium' : 'text-gray-300'}`}>
+                                <td className={`px-3 py-2 text-right text-[10px] ${missing > 0 ? 'text-warn font-medium' : 'text-faint'}`}>
                                   {missing > 0 ? `⚠ ${missing}` : '—'}
                                 </td>
                               </tr>
@@ -1351,12 +1351,12 @@ export default function RevisionWorkspace({
               {/* Secciones de cómputo */}
               {computeSections.length > 0 && (
                 <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-1.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-1.5">
                     Secciones de cómputo
                   </p>
                   <table className="w-full">
                     <thead>
-                      <tr className="bg-gray-50 text-gray-500">
+                      <tr className="bg-inset text-muted">
                         <th className="px-3 py-1.5 text-left font-medium">Sección</th>
                         <th className="px-3 py-1.5 text-center font-medium">Tipo</th>
                         <th className="px-3 py-1.5 text-right font-medium">Total</th>
@@ -1375,14 +1375,14 @@ export default function RevisionWorkspace({
                         .map(({ sec, tot, missing }, idx, arr) => {
                           const showSep = sec.costType === 'labor' && idx > 0 && arr[idx - 1].sec.costType !== 'labor';
                           return (
-                            <tr key={sec.key} className={`border-t ${showSep ? 'border-gray-300' : 'border-gray-100'}`}>
-                              <td className="px-3 py-1.5 text-gray-800">{sec.label}</td>
-                              <td className="px-3 py-1.5 text-center text-gray-500">
+                            <tr key={sec.key} className={`border-t ${showSep ? 'border-line-2' : 'border-line'}`}>
+                              <td className="px-3 py-1.5 text-fg">{sec.label}</td>
+                              <td className="px-3 py-1.5 text-center text-muted">
                                 {sec.costType === 'material' ? 'Mat' : 'MdO'}
                               </td>
-                              <td className="px-3 py-1.5 text-right font-medium text-gray-900">{fmtCurrency(tot)}</td>
-                              <td className="px-3 py-1.5 text-right text-gray-500">{pctStr(tot, revisionTotal)}</td>
-                              <td className={`px-3 py-1.5 text-right ${missing > 0 ? 'text-amber-600 font-medium' : 'text-gray-400'}`}>
+                              <td className="px-3 py-1.5 text-right font-medium text-fg">{fmtCurrency(tot)}</td>
+                              <td className="px-3 py-1.5 text-right text-muted">{pctStr(tot, revisionTotal)}</td>
+                              <td className={`px-3 py-1.5 text-right ${missing > 0 ? 'text-warn font-medium' : 'text-faint'}`}>
                                 {missing > 0 ? `⚠ ${missing}` : '—'}
                               </td>
                             </tr>
@@ -1394,8 +1394,8 @@ export default function RevisionWorkspace({
               )}
 
               {revMissingCount > 0 && (
-                <div className="rounded-md border border-amber-100 bg-amber-50 px-3 py-2">
-                  <p className="text-amber-700 font-medium">
+                <div className="rounded-md border border-warn bg-warn-soft px-3 py-2">
+                  <p className="text-warn font-medium">
                     ⚠ {revMissingCount} ítem{revMissingCount !== 1 ? 's' : ''} sin precio en toda la revisión
                   </p>
                 </div>
@@ -1403,8 +1403,8 @@ export default function RevisionWorkspace({
             </div>
 
             {/* Acciones de flujo — fijo al pie del panel */}
-            <div className="shrink-0 border-t border-gray-200 px-5 py-4 bg-gray-50">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
+            <div className="shrink-0 border-t border-line px-5 py-4 bg-inset">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-2">
                 Avanzar flujo
               </p>
               <RevisionFlowControls

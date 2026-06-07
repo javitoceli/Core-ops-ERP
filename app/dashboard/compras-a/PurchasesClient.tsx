@@ -175,22 +175,22 @@ export default function PurchasesClient({
 
   return (
     <PriceMutationContext.Provider value={mutatePrices}>
-    <div className="flex h-full overflow-hidden bg-white">
+    <div className="flex h-full overflow-hidden bg-surface-2">
 
       {/* ── Left: Categories ── */}
-      <div className="w-40 shrink-0 border-r border-gray-200 flex flex-col">
-        <div className="px-3 py-2.5 bg-gray-50 border-b border-gray-100 shrink-0">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+      <div className="w-40 shrink-0 border-r border-line flex flex-col">
+        <div className="px-3 py-2.5 bg-inset border-b border-line shrink-0">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-faint">
             Categorías
           </p>
         </div>
         <div className="flex-1 overflow-y-auto">
           <button
             onClick={() => selCat('')}
-            className={`w-full text-left px-3 py-2 text-xs transition-colors ${
+            className={`w-full text-left px-3 py-2 text-xs transition-theme ${
               !selectedCatId
-                ? 'bg-gray-900 text-white font-medium'
-                : 'text-gray-500 hover:bg-gray-50'
+                ? 'bg-raise text-fg font-medium'
+                : 'text-muted hover:bg-row-hover'
             }`}
           >
             Todas
@@ -199,10 +199,10 @@ export default function PurchasesClient({
             <button
               key={cat.id}
               onClick={() => selCat(cat.id)}
-              className={`w-full text-left px-3 py-2 text-xs leading-snug transition-colors ${
+              className={`w-full text-left px-3 py-2 text-xs leading-snug transition-theme ${
                 selectedCatId === cat.id
-                  ? 'bg-gray-900 text-white font-medium'
-                  : 'text-gray-700 hover:bg-gray-50'
+                  ? 'bg-raise text-fg font-medium'
+                  : 'text-fg hover:bg-row-hover'
               }`}
             >
               {cat.name}
@@ -212,15 +212,15 @@ export default function PurchasesClient({
       </div>
 
       {/* ── Center: Families ── */}
-      <div className="w-48 shrink-0 border-r border-gray-200 flex flex-col">
-        <div className="px-3 py-2.5 bg-gray-50 border-b border-gray-100 shrink-0">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+      <div className="w-48 shrink-0 border-r border-line flex flex-col">
+        <div className="px-3 py-2.5 bg-inset border-b border-line shrink-0">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-faint">
             Familias / Códigos
           </p>
         </div>
         <div className="flex-1 overflow-y-auto">
           {filteredFamilies.length === 0 ? (
-            <p className="px-3 py-4 text-[10px] text-gray-400 italic">
+            <p className="px-3 py-4 text-[10px] text-faint italic">
               {selectedCatId ? 'Sin familias en esta categoría.' : 'Sin familias.'}
             </p>
           ) : (
@@ -228,13 +228,13 @@ export default function PurchasesClient({
               <button
                 key={fam.id}
                 onClick={() => selFam(fam.id)}
-                className={`w-full text-left px-3 py-2 transition-colors ${
-                  selectedFamId === fam.id ? 'bg-gray-900 text-white' : 'hover:bg-gray-50'
+                className={`w-full text-left px-3 py-2 transition-theme ${
+                  selectedFamId === fam.id ? 'bg-raise text-fg' : 'hover:bg-row-hover'
                 }`}
               >
                 <span
                   className={`block text-xs truncate ${
-                    selectedFamId === fam.id ? 'text-white font-medium' : 'text-gray-700'
+                    selectedFamId === fam.id ? 'text-fg font-medium' : 'text-fg'
                   }`}
                 >
                   {fam.name}
@@ -248,17 +248,17 @@ export default function PurchasesClient({
       {/* ── Right: Workspace ── */}
       <div className="flex-1 flex flex-col overflow-hidden">
         {/* Toolbar */}
-        <div className="shrink-0 flex items-center gap-3 px-4 py-2 bg-white border-b border-gray-200">
+        <div className="shrink-0 flex items-center gap-3 px-4 py-2 bg-surface-2 border-b border-line">
           <div className="flex-1 min-w-0">
             {selectedFam ? (
               <p className="text-xs truncate">
-                <span className="font-medium text-gray-800">{selectedFam.name}</span>
+                <span className="font-medium text-fg">{selectedFam.name}</span>
                 {selectedCatId && (
-                  <span className="text-gray-400"> · {catMap[selectedCatId]}</span>
+                  <span className="text-faint"> · {catMap[selectedCatId]}</span>
                 )}
               </p>
             ) : (
-              <p className="text-xs text-gray-400">
+              <p className="text-xs text-faint">
                 Seleccioná una familia para gestionar precios
               </p>
             )}
@@ -271,7 +271,7 @@ export default function PurchasesClient({
               setSearchQuery(e.target.value);
               if (e.target.value) { setPriceViewId(null); setPriceFormId(null); }
             }}
-            className="w-64 rounded border border-gray-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-gray-400"
+            className="w-64 rounded border border-line-2 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
           />
           <button
             onClick={() => {
@@ -279,10 +279,10 @@ export default function PurchasesClient({
               setShowRequests(false);
               setShowSuppliers(false);
             }}
-            className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${
+            className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-theme inline-flex items-center gap-1.5 ${
               showCompositeFilter
                 ? 'bg-blue-600 text-white border-blue-600'
-                : 'border-gray-300 text-gray-600 hover:bg-gray-50'
+                : 'border-line-2 text-muted hover:bg-row-hover'
             }`}
             data-testid="filtro-compuestos"
           >
@@ -295,12 +295,12 @@ export default function PurchasesClient({
               setShowSuppliers(false);
               setShowCompositeFilter(false);
             }}
-            className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-colors ${
+            className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-theme ${
               showRequests
                 ? 'bg-indigo-600 text-white border-indigo-600'
                 : openRequestCount > 0
                   ? 'border-indigo-300 text-indigo-700 bg-indigo-50 hover:bg-indigo-100'
-                  : 'border-gray-300 text-gray-600 hover:bg-gray-50'
+                  : 'border-line-2 text-muted hover:bg-row-hover'
             }`}
           >
             Solicitudes{openRequestCount > 0 ? ` (${openRequestCount})` : ''}
@@ -311,10 +311,10 @@ export default function PurchasesClient({
               setShowRequests(false);
               setShowCompositeFilter(false);
             }}
-            className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-colors ${
+            className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-theme ${
               showSuppliers
-                ? 'bg-gray-900 text-white border-gray-900'
-                : 'border-gray-300 text-gray-600 hover:bg-gray-50'
+                ? 'bg-raise text-fg border-line-2'
+                : 'border-line-2 text-muted hover:bg-row-hover'
             }`}
           >
             Proveedores{suppliers.length > 0 ? ` (${suppliers.length})` : ''}
@@ -322,7 +322,7 @@ export default function PurchasesClient({
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto bg-gray-50">
+        <div className="flex-1 overflow-y-auto bg-inset">
           {showCompositeFilter ? (
             <CompositesFilterSection
               items={items}
