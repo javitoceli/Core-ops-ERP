@@ -580,7 +580,7 @@ function BrandSelectorInline({
                   <span className="font-medium text-fg">{o.brand ?? 'Sin marca'}</span>
                   <span className="text-muted"> · {o.supplier_name ?? 'Sin proveedor'}</span>
                   {formatLabel && (
-                    <span className="text-violet-700"> · {formatLabel}</span>
+                    <span className="text-info-violet"> · {formatLabel}</span>
                   )}
                 </div>
                 <div className="font-mono text-[11px] text-fg mt-0.5">
@@ -703,8 +703,8 @@ function RecipeSelectorInline({
                   setOpen(false);
                 }}
                 className={[
-                  'w-full text-left px-3 py-1.5 text-xs hover:bg-blue-50 border-b border-line last:border-0 flex items-center gap-2',
-                  isActive ? 'bg-blue-50' : '',
+                  'w-full text-left px-3 py-1.5 text-xs hover:bg-row-hover border-b border-line last:border-0 flex items-center gap-2',
+                  isActive ? 'bg-row-hover' : '',
                 ].join(' ')}
               >
                 <span
@@ -775,6 +775,8 @@ export default function SubcategoryComputeSection({
   onItemRecipeChange,
   onVariosChanged,
   allRevisionItems,
+  controlledOpen,
+  onToggleOpen,
 }: {
   subcategoryKey: string;
   subcategoryLabel: string;
@@ -807,9 +809,20 @@ export default function SubcategoryComputeSection({
   onVariosChanged: (sectionId: string, pct: number) => void;
   /** Todos los ítems de la revisión (cross-typology) para lookup de marca/precio provisional. */
   allRevisionItems?: ManualItemRow[];
+  /** Apertura controlada por el padre (chips de categoría). Si llega, manda
+   *  sobre el estado local; si no, la sección usa su propio useState. */
+  controlledOpen?: boolean;
+  onToggleOpen?: (key: string) => void;
 }) {
   const editFormId = useId();
-  const [open, setOpen]           = useState(false);
+  // Apertura: controlada por el padre (chips) si llega `onToggleOpen`; si no,
+  // estado local. `open` se deriva de `controlledOpen` cuando está presente.
+  const [openLocal, setOpenLocal] = useState(false);
+  const open = controlledOpen ?? openLocal;
+  const setOpen = (fn: (p: boolean) => boolean) => {
+    if (onToggleOpen) onToggleOpen(subcategoryKey);
+    else setOpenLocal(fn);
+  };
   const [error, setError]         = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
@@ -1231,22 +1244,33 @@ export default function SubcategoryComputeSection({
     onItemDelete(itemId);
   }
 
+  // Ítems sin precio cargado en la sección (chip de faltantes del encabezado).
+  const missingInSection = items.filter((i) => i.unit_price == null || i.unit_price === 0).length;
+
   return (
     <div className="rounded-md border border-line overflow-hidden">
       {confirmModal}
       <button
         type="button"
         onClick={() => setOpen((p) => !p)}
-        className="w-full flex items-center justify-between px-3 py-2 bg-inset hover:bg-raise transition-theme text-left"
+        className="grid w-full grid-cols-[3px_1fr_auto] items-center gap-2.5 px-3 py-2.5 text-left transition-theme hover:bg-row-hover"
         aria-expanded={open}
       >
-        <span className="text-xs font-medium text-fg">
-          {subcategoryLabel}
-          {items.length > 0 && (
-            <span className="ml-2 text-[10px] text-faint">({items.length})</span>
+        <span className={`h-4 w-[3px] rounded ${open ? 'bg-accent' : 'bg-line-2'}`} aria-hidden />
+        <span className="flex min-w-0 items-center gap-2.5">
+          <span className={`truncate text-ui-base font-semibold ${open ? 'text-fg' : 'text-muted'}`}>{subcategoryLabel}</span>
+          <span className="shrink-0 text-ui-label text-faint">{items.length} ítems</span>
+          {missingInSection > 0 && (
+            <span className="shrink-0 rounded-chip bg-warn-soft px-1.5 py-0.5 text-ui-label text-warn">
+              ⚠ {missingInSection} sin precio
+            </span>
           )}
         </span>
-        <span className="text-[10px] text-faint ml-2">{open ? '▲' : '▼'}</span>
+        <span className="flex w-[150px] items-center justify-end gap-2 text-ui-sm text-muted tabular-nums">
+          <span className="text-faint">Subtotal</span>
+          <span className="font-semibold text-fg">{fmtPesos(totalBase + variosBase)}</span>
+          <span className="w-3 text-center text-faint">{open ? '▴' : '▾'}</span>
+        </span>
       </button>
 
       {open && (
@@ -1310,7 +1334,7 @@ export default function SubcategoryComputeSection({
                             {/* Designación: read-only + hidden + nota */}
                             <td className="px-3 py-2 text-fg">
                               <div className="truncate">{item.free_description || '—'}</div>
-                              <div className="text-[10px] text-blue-700 mt-0.5">
+                              <div className="text-[10px] text-accent-ink mt-0.5">
                                 Composición · cambiá componentes en Ítems compuestos
                               </div>
                               <input form={editFormId} name="free_description" type="hidden" value={item.free_description ?? ''} />
@@ -1819,7 +1843,7 @@ export default function SubcategoryComputeSection({
                                       className="w-full text-left px-3 py-2.5 text-xs hover:bg-row-hover text-fg border-b border-line last:border-0 truncate flex items-center gap-2"
                                     >
                                       {isComposite && (
-                                        <Stack2Icon className="w-3.5 h-3.5 shrink-0 text-blue-600" />
+                                        <Stack2Icon className="w-3.5 h-3.5 shrink-0 text-accent-ink" />
                                       )}
                                       <span className="truncate">
                                         {i.designation}
@@ -1896,7 +1920,7 @@ export default function SubcategoryComputeSection({
                           }
                           return (
                             <span className="inline-flex items-center gap-1 text-xs text-muted">
-                              <Stack2Icon className="w-3 h-3 text-blue-600 shrink-0" />
+                              <Stack2Icon className="w-3 h-3 text-accent-ink shrink-0" />
                               {rowBrand || '—'}
                             </span>
                           );
