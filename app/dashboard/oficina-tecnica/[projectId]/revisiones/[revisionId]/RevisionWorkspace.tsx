@@ -3,9 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { ChevronLeft, Calculator, FileText, Focus } from 'lucide-react';
+import IconRail from '@/components/layout/IconRail';
+import { ThemeToggle } from '@/components/theme/ThemeToggle';
 import { supabase as supabaseBrowser } from '@/lib/supabase/client';
 import type { RevisionStatus } from '@/types';
-import { REVISION_LOCKED_STATUSES, REV_STATUS_LABEL, REV_STATUS_STYLE, type ComputeSection } from '@/lib/constants';
+import { REVISION_LOCKED_STATUSES, REV_STATUS_LABEL, type ComputeSection } from '@/lib/constants';
 import NewLevelForm from './NewLevelForm';
 import NewTypologyForm from './NewTypologyForm';
 import TypologyComputeBlock from './TypologyComputeBlock';
@@ -105,7 +108,10 @@ export default function RevisionWorkspace({
   const [selectedLevelId, setSelectedLevelId] = useState<string | null>(null);
   const [selectedTypologyId, setSelectedTypologyId] = useState<string | null>(null);
   const [navCollapsed, setNavCollapsed] = useState(false);
-  const [gadgetOpen, setGadgetOpen] = useState(true);
+  // El gadget de tipología ya no se togglea desde la topbar (Tanda 2): se muestra
+  // siempre que haya una tipología seleccionada. Se conserva el flag para la
+  // condición de render y para reintroducir un toggle en una tanda posterior.
+  const [gadgetOpen] = useState(true);
   const [showSummary, setShowSummary] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
@@ -805,86 +811,72 @@ export default function RevisionWorkspace({
   return (
     <div className="h-screen flex flex-col overflow-hidden bg-raise">
 
-      {/* ── Header ────────────────────────────────────────────────────────── */}
-      <header className="h-12 shrink-0 flex items-center gap-3 px-4 bg-surface border-b border-line min-w-0">
+      {/* ── Topbar ─────────────────────────────────────────────────────────── */}
+      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-surface px-4 min-w-0">
         <Link
           href={`/dashboard/oficina-tecnica/${projectId}`}
-          className="shrink-0 text-sm text-faint hover:text-fg transition-theme"
+          className="shrink-0 text-muted transition-theme hover:text-fg"
           title={`Volver a ${project.name}`}
           aria-label={`Volver a ${project.name}`}
         >
-          ←
+          <ChevronLeft size={18} strokeWidth={2} aria-hidden />
         </Link>
 
-        <span className="text-sm font-medium text-fg truncate min-w-0">
-          {project.name}
-        </span>
+        {/* Breadcrumb */}
+        <div className="flex min-w-0 items-center gap-2 text-ui-base">
+          <span className="truncate font-semibold text-fg">{project.name}</span>
+          <span className="shrink-0 text-faint">·</span>
+          <span className="shrink-0 font-mono font-semibold text-fg">{fmtRev(revision.revision_number)}</span>
+          {displayLevel && (
+            <span className="hidden shrink-0 items-center gap-1 rounded-chip border border-cta-border bg-surface-2 px-2 py-0.5 text-ui-sm text-accent-ink md:inline-flex">
+              <span className="text-faint">NIVEL</span> {displayLevel.name}
+            </span>
+          )}
+          {displayTypology && (
+            <span className="hidden shrink-0 items-center gap-1 rounded-chip border border-cta-border bg-surface-2 px-2 py-0.5 text-ui-sm text-accent-ink lg:inline-flex">
+              <span className="text-faint">TIP</span> {displayTypology.name}
+            </span>
+          )}
+        </div>
 
-        <span className="shrink-0 text-faint text-sm">·</span>
+        {/* Chip de estado (tokenizado; Borrador = warn) */}
+        <StatusChip status={revision.status} />
 
-        <span className="shrink-0 text-sm font-mono font-semibold text-fg">
-          {fmtRev(revision.revision_number)}
-        </span>
-
-        {revision.name && (
-          <span className="text-sm text-faint truncate min-w-0 hidden md:block">
-            {revision.name}
-          </span>
-        )}
-
-        <span
-          className={`shrink-0 text-[10px] font-medium border rounded px-1.5 py-0.5 ${REV_STATUS_STYLE[revision.status]}`}
-        >
-          {REV_STATUS_LABEL[revision.status]}
-        </span>
-
-        <div className="ml-auto flex items-center gap-1 shrink-0">
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={() => setShowAnalysis(true)}
-            className="text-xs text-muted hover:text-fg px-2.5 py-1 rounded hover:bg-raise transition-theme"
+            className="inline-flex items-center gap-1.5 rounded-input px-2.5 py-1 text-ui-base text-muted transition-theme hover:bg-raise hover:text-fg"
             title="Análisis de madurez de precios y solicitudes a Compras"
           >
-            Análisis
+            <Calculator size={16} strokeWidth={2} aria-hidden /> Análisis
           </button>
           <button
             type="button"
             onClick={() => setShowSummary(true)}
-            className="text-xs text-muted hover:text-fg px-2.5 py-1 rounded hover:bg-raise transition-theme"
+            className="inline-flex items-center gap-1.5 rounded-input px-2.5 py-1 text-ui-base text-muted transition-theme hover:bg-raise hover:text-fg"
           >
-            Resumen
+            <FileText size={16} strokeWidth={2} aria-hidden /> Resumen
           </button>
-          <button
-            type="button"
-            onClick={() => setGadgetOpen((p) => !p)}
-            className={`text-xs px-2.5 py-1 rounded transition-theme ${
-              gadgetOpen
-                ? 'text-muted hover:text-fg hover:bg-raise'
-                : 'text-faint hover:text-fg hover:bg-raise'
-            }`}
-            title={gadgetOpen ? 'Ocultar panel de tipología' : 'Mostrar panel de tipología'}
-            aria-label={gadgetOpen ? 'Ocultar panel de tipología' : 'Mostrar panel de tipología'}
-            aria-expanded={gadgetOpen}
-          >
-            {gadgetOpen ? '⊙' : '○'}
-          </button>
+          <ThemeToggle />
           <button
             type="button"
             onClick={() => setFocusMode((p) => !p)}
-            className={`text-xs px-2.5 py-1 rounded transition-theme ${
+            className={`inline-flex items-center gap-1.5 rounded-input px-2.5 py-1 text-ui-base transition-theme ${
               focusMode
-                ? 'bg-raise text-fg font-medium border border-line-2'
-                : 'text-muted hover:text-fg hover:bg-raise'
+                ? 'border border-line-2 bg-raise font-medium text-fg'
+                : 'text-muted hover:bg-raise hover:text-fg'
             }`}
-            title={focusMode ? 'Salir de modo foco (mostrar paneles)' : 'Modo foco: solo cómputo, sin paneles'}
+            title={focusMode ? 'Salir de modo foco' : 'Modo foco: solo cómputo y panel'}
           >
-            {focusMode ? '× Foco' : 'Foco'}
+            <Focus size={16} strokeWidth={2} aria-hidden /> {focusMode ? 'Salir' : 'Foco'}
           </button>
         </div>
       </header>
 
-      {/* ── Cuerpo: 3 paneles ─────────────────────────────────────────────── */}
+      {/* ── Cuerpo: rail + paneles ───────────────────────────────────────── */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
+        {!focusMode && <IconRail activeKey="computo" />}
 
         {/* ── Panel izquierdo: Niveles ──────────────────────────────────── */}
         {!navCollapsed && !focusMode && (
@@ -1050,7 +1042,7 @@ export default function RevisionWorkspace({
         </main>
 
         {/* ── Gadget lateral: tipología activa ─────────────────────────── */}
-        {gadgetOpen && displayTypology && !focusMode && (
+        {gadgetOpen && displayTypology && (
           <aside className="w-60 shrink-0 flex flex-col bg-surface border-l border-line overflow-y-auto">
             {/* Cabecera: identidad de la tipología */}
             <div className="px-3 py-2.5 border-b border-line shrink-0">
@@ -1417,5 +1409,23 @@ export default function RevisionWorkspace({
         </div>
       )}
     </div>
+  );
+}
+
+function StatusChip({ status }: { status: RevisionStatus }) {
+  // Tokenizado local (no toca REV_STATUS_STYLE legacy). Borrador = warn con punto;
+  // resto = neutro. La etiqueta sale del catálogo canónico.
+  const isDraft = status === 'borrador';
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-chip border px-2 py-0.5 text-ui-sm font-medium ${
+        isDraft
+          ? 'border-transparent bg-warn-soft text-warn'
+          : 'border-line-2 bg-surface-2 text-muted'
+      }`}
+    >
+      {isDraft && <span className="h-1.5 w-1.5 rounded-full bg-warn" aria-hidden />}
+      {REV_STATUS_LABEL[status]}
+    </span>
   );
 }
