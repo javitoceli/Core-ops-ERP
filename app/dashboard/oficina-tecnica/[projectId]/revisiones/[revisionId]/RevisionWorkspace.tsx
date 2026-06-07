@@ -121,9 +121,8 @@ export default function RevisionWorkspace({
   const [itemsState, setItemsState] = useState<ManualItemRow[]>(items);
   const [sectionsState, setSectionsState] = useState<ComputeSection[]>(computeSections);
   // Tanda 4 — categoría/sección activa (chips + scroll). La setea el omnibar al
-  // cargar un ítem para enfocar su categoría destino. `activeSectionKey` se
-  // consume en la Task 9 (CategoryChips + montaje en TypologyComputeBlock).
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  // cargar un ítem para enfocar su categoría destino; los chips de categoría la
+  // togglean para abrir/cerrar la sección correspondiente.
   const [activeSectionKey, setActiveSectionKey] = useState<string | null>(null);
   useEffect(() => { setItemsState(items); }, [items, revisionId]);
   useEffect(() => { setSectionsState(computeSections); }, [computeSections, revisionId]);
@@ -577,8 +576,7 @@ export default function RevisionWorkspace({
   // del ítem; si no existe, la crea (operación estructural → única espera
   // permitida) y luego alta optimista del ítem. Si la sección ya existe, todo el
   // flujo es 100% optimista (reusa onItemCreate con su ciclo __draftStatus).
-  // Se monta en la Task 9 (omnibar dentro de TypologyComputeBlock).
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  // Se monta en TypologyComputeBlock (omnibar de carga rápida).
   const onOmnibarAdd = useCallback(
     async (catalogItemId: string, fields: NewItemFields) => {
       if (!displayTypology) return { error: 'No hay tipología seleccionada' };
@@ -1010,6 +1008,9 @@ export default function RevisionWorkspace({
                 onItemRecipeChange={onItemRecipeChange}
                 onVariosChanged={onVariosChanged}
                 allRevisionItems={itemsState}
+                onOmnibarAdd={onOmnibarAdd}
+                activeSectionKey={activeSectionKey}
+                onSelectSection={(key) => setActiveSectionKey(key)}
               />
             </div>
           )}
