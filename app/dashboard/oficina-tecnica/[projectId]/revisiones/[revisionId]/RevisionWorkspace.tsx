@@ -1017,7 +1017,7 @@ export default function RevisionWorkspace({
                 allRevisionItems={itemsState}
                 onOmnibarAdd={onOmnibarAdd}
                 activeSectionKey={activeSectionKey}
-                onSelectSection={(key) => setActiveSectionKey(key)}
+                onSelectSection={(key) => setActiveSectionKey((k) => (k === key ? null : key))}
               />
             </div>
           )}

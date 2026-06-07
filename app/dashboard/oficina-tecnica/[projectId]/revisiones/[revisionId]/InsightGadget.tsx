@@ -16,7 +16,7 @@ function fmtPesos(n: number) { return '$ ' + Math.round(n).toLocaleString('es-AR
 function pct(part: number, total: number) { return total > 0 ? Math.round((part / total) * 100) : 0; }
 
 const MATURITY_COLOR: Record<string, string> = {
-  oficial: 'var(--accent)', manual_ot: 'var(--info-violet)', proyectado: 'var(--warn)',
+  oficial: 'var(--accent)', manual_ot: 'var(--info-violet)', proyectado: 'var(--muted)',
   sugerido: 'var(--warn)', sin_precio: 'var(--neg)',
 };
 
