@@ -25,6 +25,9 @@ supabase/.temp/
 # Coverage
 /coverage/
 
+# Superpowers brainstorming (mockups locales, no versionar)
+.superpowers/
+
 # Vercel
 .vercel
 
