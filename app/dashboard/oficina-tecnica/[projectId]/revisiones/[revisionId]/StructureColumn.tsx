@@ -78,14 +78,21 @@ export default function StructureColumn({
                     <span className={`truncate text-ui-base font-semibold ${isActiveLevel ? 'text-accent-ink' : 'text-fg'}`} title={level.name}>
                       {level.name}
                     </span>
-                    <span className="ml-auto shrink-0 font-mono text-ui-label text-faint">{fmtMult(level.multiplier)}</span>
                   </button>
-                  {!locked && (
-                    <button type="button" onClick={() => setEditingLevelId(level.id)}
-                      className="text-ui-label text-faint opacity-0 transition-theme hover:text-fg group-hover:opacity-100">
-                      editar
-                    </button>
-                  )}
+                  {/* Slot derecho: ×N en reposo, "editar" al hover (swap) */}
+                  <div className="shrink-0 w-[38px] text-right">
+                    {locked ? (
+                      <span className="font-mono text-ui-label text-faint">{fmtMult(level.multiplier)}</span>
+                    ) : (
+                      <>
+                        <span className="font-mono text-ui-label text-faint transition-theme group-hover:hidden">{fmtMult(level.multiplier)}</span>
+                        <button type="button" onClick={() => setEditingLevelId(level.id)}
+                          className="hidden text-ui-label text-faint transition-theme hover:text-fg group-hover:inline">
+                          editar
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 {/* Tipologías del nivel activo (indentadas + guía gris) */}
@@ -112,26 +119,33 @@ export default function StructureColumn({
                           );
                         }
                         return (
-                          <div key={typ.id} className="group relative">
+                          <div key={typ.id} className={`group relative flex items-center gap-1 rounded-r-input pr-3 transition-theme ${on ? 'bg-raise' : 'hover:bg-row-hover'}`}>
                             <button
                               type="button"
                               onClick={() => onSelectTypology(typ)}
-                              className={`relative flex w-full items-center gap-2 rounded-r-input py-1.5 pl-4 pr-3 text-left text-ui-sm transition-theme ${
-                                on ? 'bg-raise font-semibold text-accent-ink' : 'text-muted hover:bg-row-hover hover:text-fg'
+                              className={`relative flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-4 text-left text-ui-sm transition-theme ${
+                                on ? 'font-semibold text-accent-ink' : 'text-muted hover:text-fg'
                               }`}
                             >
                               {on && (
                                 <span aria-hidden className="absolute -left-px top-1.5 bottom-1.5 w-[2.5px] rounded bg-accent animate-navglow" />
                               )}
                               <span className="truncate" title={typ.name}>{typ.name}</span>
-                              <span className={`ml-auto shrink-0 font-mono text-ui-label ${on ? 'text-muted' : 'text-faint'}`}>{fmtMult(typ.multiplier)}</span>
                             </button>
-                            {!locked && (
-                              <button type="button" onClick={() => setEditingTypId(typ.id)}
-                                className="absolute right-2 top-1.5 text-ui-label text-faint opacity-0 transition-theme hover:text-fg group-hover:opacity-100">
-                                editar
-                              </button>
-                            )}
+                            {/* Slot derecho: ×N en reposo, "editar" al hover (swap) */}
+                            <div className="shrink-0 w-[38px] text-right">
+                              {locked ? (
+                                <span className={`font-mono text-ui-label ${on ? 'text-muted' : 'text-faint'}`}>{fmtMult(typ.multiplier)}</span>
+                              ) : (
+                                <>
+                                  <span className={`font-mono text-ui-label ${on ? 'text-muted' : 'text-faint'} transition-theme group-hover:hidden`}>{fmtMult(typ.multiplier)}</span>
+                                  <button type="button" onClick={() => setEditingTypId(typ.id)}
+                                    className="hidden text-ui-label text-faint transition-theme hover:text-fg group-hover:inline">
+                                    editar
+                                  </button>
+                                </>
+                              )}
+                            </div>
                           </div>
                         );
                       })

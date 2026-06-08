@@ -57,7 +57,7 @@ export default function IconRail({ activeKey }: { activeKey: RailKey }) {
       className="flex w-[52px] shrink-0 flex-col items-center border-r border-line bg-surface py-3"
     >
       {/* Marca colapsada — placeholder "IEC" hasta tener el SVG vectorizado */}
-      <div className="mb-4 flex h-[30px] w-[30px] items-center justify-center rounded-input bg-cta-bg text-ui-sm font-bold tracking-ui-tight text-accent app-logo">
+      <div className="mb-4 flex h-[30px] w-[30px] items-center justify-center rounded-input bg-cta-bg text-ui-sm font-bold tracking-ui-tight text-accent">
         IEC
       </div>
 
