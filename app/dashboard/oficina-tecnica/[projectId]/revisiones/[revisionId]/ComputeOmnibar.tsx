@@ -1,9 +1,14 @@
 'use client';
 
 import { useMemo, useRef, useState } from 'react';
-import { Plus, Search } from 'lucide-react';
+import { Plus, Search, X } from 'lucide-react';
 import { matchesQuery } from '@/lib/textSearch';
 import type { CatalogData, NewItemFields } from './SubcategoryComputeSection';
+
+type CatalogItem = CatalogData['items'][number];
+
+const FLD =
+  'rounded-input border border-line-2 bg-inset px-2 py-1 text-ui-base text-fg placeholder:text-faint focus:border-accent focus:outline-none';
 
 export default function ComputeOmnibar({
   catalogData,
@@ -16,15 +21,26 @@ export default function ComputeOmnibar({
 }) {
   const [q, setQ] = useState('');
   const [openList, setOpenList] = useState(false);
-  const [picked, setPicked] = useState<{ id: string; designation: string } | null>(null);
+  const [picked, setPicked] = useState<CatalogItem | null>(null);
+  // B17 — info del ítem visible/editable al elegir (igual que la add-row, menos familia).
   const [qty, setQty] = useState('1');
+  const [brand, setBrand] = useState('');
+  const [unit, setUnit] = useState('');
+  const [price, setPrice] = useState('');
+  // Pin oficial actual (se rompe al editar manualmente marca/precio) + última
+  // opción oficial aplicada (para detectar derivación, igual que handleUnifiedAdd).
+  const [supplierPriceId, setSupplierPriceId] = useState<string | null>(null);
+  const [lastOfficialPickId, setLastOfficialPickId] = useState<string | null>(null);
+  const [recipeId, setRecipeId] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const qtyRef = useRef<HTMLInputElement>(null);
+
+  const isComposite = picked?.kind === 'composite';
 
   const recipesByComposite = catalogData?.recipesByComposite ?? {};
   function isCompositeSelectable(i: { id: string; kind?: 'simple' | 'composite' }) {
     if (i.kind !== 'composite') return true;
-    // Excluye compuestos sin recetas publicadas (mismo criterio que la add-row).
     return (recipesByComposite[i.id]?.length ?? 0) > 0;
   }
 
@@ -37,58 +53,65 @@ export default function ComputeOmnibar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [catalogData, q]);
 
-  function pick(id: string, designation: string) {
-    setPicked({ id, designation });
+  // Precarga marca/unidad/precio igual que handleItemChange de la add-row.
+  function pick(item: CatalogItem) {
+    if (!catalogData) return;
+    setPicked(item);
     setOpenList(false);
-    setQ(designation);
-    setTimeout(() => qtyRef.current?.focus(), 0);
-  }
-
-  async function commit() {
-    setError(null);
-    if (!picked || !catalogData) {
-      setError('Elegí un ítem de la lista');
-      return;
-    }
-    const item = catalogData.items.find((i) => i.id === picked.id);
-    if (!item) {
-      setError('Ítem no encontrado');
-      return;
-    }
-    const qtyNum = parseFloat((qty || '1').replace(',', '.'));
-
-    // Precarga marca/unidad/precio igual que handleItemChange de la add-row.
-    const unit = item.unit_id ? (catalogData.unitMap[item.unit_id] ?? '') : '';
-    let brand = '';
-    let price: number | null = null;
-    let supplierPriceId: string | null = null;
-    let recipeId: string | null = null;
+    setQ(item.designation);
+    setQty('1');
+    setUnit(item.unit_id ? (catalogData.unitMap[item.unit_id] ?? '') : '');
 
     if (item.kind === 'composite') {
       const recipes = catalogData.recipesByComposite?.[item.id] ?? [];
       const def = recipes.find((r) => r.is_default) ?? recipes[0] ?? null;
-      recipeId = def?.id ?? null;
-      brand = def?.name ?? '';
       const total = def ? (catalogData.recipePricesById?.[def.id]?.total ?? null) : null;
-      price = total != null ? Math.round(total) : null;
+      setRecipeId(def?.id ?? null);
+      setBrand(def?.name ?? '');
+      setPrice(total != null ? String(Math.round(total)) : '');
+      setSupplierPriceId(null);
+      setLastOfficialPickId(null);
     } else {
+      setRecipeId(null);
       const options = catalogData.officialOptionsByCatalogId?.[item.id] ?? [];
       if (options.length > 0) {
         const cheapest = options[0];
-        brand = cheapest.brand ?? '';
-        price = Math.round(cheapest.per_base_ars);
-        supplierPriceId = cheapest.id;
+        setBrand(cheapest.brand ?? '');
+        setPrice(String(Math.round(cheapest.per_base_ars)));
+        setSupplierPriceId(cheapest.id);
+        setLastOfficialPickId(cheapest.id);
       } else {
         const bp = catalogData.bestPrices[item.id];
-        brand = bp?.brand ?? '';
-        if (bp && bp.net_price != null) {
-          price =
-            bp.currency === 'USD' && bp.usd_rate
-              ? Math.round(bp.net_price * bp.usd_rate)
-              : Math.round(bp.net_price);
-        }
+        setBrand(bp?.brand ?? '');
+        setPrice(
+          bp && bp.net_price != null
+            ? String(bp.currency === 'USD' && bp.usd_rate ? Math.round(bp.net_price * bp.usd_rate) : Math.round(bp.net_price))
+            : '',
+        );
+        setSupplierPriceId(null);
+        setLastOfficialPickId(null);
       }
     }
+    setTimeout(() => qtyRef.current?.focus(), 0);
+  }
+
+  function reset() {
+    setPicked(null); setQ(''); setQty('1');
+    setBrand(''); setUnit(''); setPrice('');
+    setSupplierPriceId(null); setLastOfficialPickId(null); setRecipeId(null);
+  }
+
+  async function commit() {
+    if (pending) return;
+    setError(null);
+    if (!picked || !catalogData) { setError('Elegí un ítem de la lista'); return; }
+    const item = picked;
+    const qtyNum = parseFloat((qty || '1').replace(',', '.'));
+    const priceNum = price === '' ? null : parseFloat(price.replace(',', '.'));
+
+    // Derivación (igual que la add-row): si partió de una opción oficial y la
+    // editó manualmente (rompió el pin), se manda como variante derivada.
+    const isDerived = !isComposite && !supplierPriceId && !!lastOfficialPickId;
 
     const fields: NewItemFields = {
       free_description: item.designation,
@@ -98,21 +121,25 @@ export default function ComputeOmnibar({
       brand: brand || null,
       unit_symbol: unit || null,
       quantity_base: Number.isFinite(qtyNum) ? qtyNum : 0,
-      unit_price: price,
+      unit_price: priceNum != null && Number.isFinite(priceNum) ? priceNum : null,
       notes: null,
-      catalog_item_id: item.id,
-      supplier_price_id: supplierPriceId,
-      recipe_id: item.kind === 'composite' ? recipeId : null,
+      catalog_item_id: isDerived ? null : item.id,
+      supplier_price_id: isDerived ? null : supplierPriceId,
+      derived_from_catalog_item_id: isDerived ? item.id : null,
+      derived_from_supplier_price_id: isDerived ? lastOfficialPickId : null,
+      recipe_id: isComposite ? recipeId : null,
     };
 
-    const res = await onAdd(item.id, fields);
-    if (res.error) {
-      setError(res.error);
-      return;
+    setPending(true);
+    try {
+      const res = await onAdd(item.id, fields);
+      if (res.error) { setError(res.error); return; }
+      reset();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo agregar el ítem');
+    } finally {
+      setPending(false);
     }
-    setPicked(null);
-    setQ('');
-    setQty('1');
   }
 
   return (
@@ -124,11 +151,7 @@ export default function ComputeOmnibar({
             type="text"
             value={q}
             disabled={disabled}
-            onChange={(e) => {
-              setQ(e.target.value);
-              setPicked(null);
-              setOpenList(true);
-            }}
+            onChange={(e) => { setQ(e.target.value); setPicked(null); setOpenList(true); }}
             onFocus={() => setOpenList(true)}
             onBlur={() => setTimeout(() => setOpenList(false), 150)}
             placeholder="Agregá un ítem — escribí código o descripción…"
@@ -141,10 +164,7 @@ export default function ComputeOmnibar({
                 <button
                   key={i.id}
                   type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    pick(i.id, i.designation);
-                  }}
+                  onMouseDown={(e) => { e.preventDefault(); pick(i); }}
                   className="block w-full truncate px-3 py-2 text-left text-ui-base text-fg transition-theme hover:bg-row-hover"
                 >
                   {i.designation}
@@ -154,32 +174,93 @@ export default function ComputeOmnibar({
           )}
         </div>
 
-        {/* Cantidad inline (aparece al elegir) */}
         {picked && (
-          <input
-            ref={qtyRef}
-            type="text"
-            inputMode="decimal"
-            value={qty}
-            onChange={(e) => setQty(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void commit();
-            }}
-            aria-label="Cantidad"
-            className="w-20 rounded-input border border-line-2 bg-inset px-2 py-1.5 text-right text-ui-base text-fg focus:border-accent focus:outline-none"
-          />
+          <button
+            type="button"
+            onClick={reset}
+            title="Cancelar"
+            aria-label="Cancelar selección"
+            className="shrink-0 rounded-input p-1 text-faint transition-theme hover:bg-raise hover:text-fg"
+          >
+            <X size={16} strokeWidth={2} aria-hidden />
+          </button>
         )}
 
         <button
           type="button"
-          disabled={disabled}
+          disabled={disabled || pending}
           onClick={() => void commit()}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-btn border border-cta-border bg-cta-bg px-3 py-1.5 text-ui-base font-semibold text-white transition-theme hover:brightness-110"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-btn border border-cta-border bg-cta-bg px-3 py-1.5 text-ui-base font-semibold text-white transition-theme hover:brightness-110 disabled:opacity-50"
         >
-          <Plus size={16} strokeWidth={2} className="text-accent" aria-hidden /> Cargar
+          <Plus size={16} strokeWidth={2} className="text-accent" aria-hidden /> {pending ? 'Cargando…' : 'Cargar'}
         </button>
       </div>
+
+      {/* B17 — info del ítem (unidad, marca, precio) + cantidad, al elegir. */}
+      {picked && (
+        <div className="mt-2 flex flex-wrap items-end gap-2 rounded-card border border-line bg-inset px-3 py-2">
+          <Field label="Cantidad">
+            <input
+              ref={qtyRef}
+              type="text"
+              inputMode="decimal"
+              value={qty}
+              onChange={(e) => setQty(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') void commit(); }}
+              aria-label="Cantidad"
+              className={`${FLD} w-20 text-right`}
+            />
+          </Field>
+          <Field label="Unidad">
+            <input
+              type="text"
+              value={unit}
+              onChange={(e) => { setUnit(e.target.value); if (supplierPriceId) setSupplierPriceId(null); }}
+              readOnly={isComposite}
+              maxLength={20}
+              placeholder="m, u…"
+              aria-label="Unidad"
+              className={`${FLD} w-24 ${isComposite ? 'cursor-not-allowed text-muted' : ''}`}
+            />
+          </Field>
+          <Field label={isComposite ? 'Composición' : 'Marca'}>
+            <input
+              type="text"
+              value={brand}
+              onChange={(e) => { setBrand(e.target.value); if (supplierPriceId) setSupplierPriceId(null); }}
+              readOnly={isComposite}
+              maxLength={100}
+              placeholder="—"
+              aria-label={isComposite ? 'Composición' : 'Marca'}
+              className={`${FLD} min-w-[10rem] flex-1 ${isComposite ? 'cursor-not-allowed text-muted' : ''}`}
+            />
+          </Field>
+          <Field label="Precio unit.">
+            <input
+              type="text"
+              inputMode="decimal"
+              value={price}
+              onChange={(e) => { setPrice(e.target.value); if (supplierPriceId) setSupplierPriceId(null); }}
+              readOnly={isComposite}
+              placeholder="0,00"
+              aria-label="Precio unitario"
+              title={isComposite ? 'Precio derivado de la composición' : undefined}
+              className={`${FLD} w-28 text-right ${isComposite ? 'cursor-not-allowed text-muted' : ''}`}
+            />
+          </Field>
+        </div>
+      )}
+
       {error && <p className="mt-1 text-ui-sm text-neg">{error}</p>}
     </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="flex flex-col gap-0.5">
+      <span className="text-ui-label uppercase tracking-label text-faint">{label}</span>
+      {children}
+    </label>
   );
 }

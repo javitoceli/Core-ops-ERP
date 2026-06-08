@@ -584,37 +584,50 @@ export default function RevisionWorkspace({
       const item = effectiveCatalogData?.items.find((i) => i.id === catalogItemId);
       const categoryId = item?.category_id ?? null;
       // Sección existente para esa categoría (subcategory_key === catalog_category_id).
-      let section = sectionsState.find((s) => s.catalogCategoryId === categoryId);
-      if (!section && categoryId) {
-        // Crear sección material por default (las de M.O. se crean por "+ Categoría").
-        const fd = new FormData();
-        fd.set('catalog_category_id', categoryId);
-        fd.set('cost_type', 'material');
-        const res = await addRevisionComputeSection(projectId, revisionId, fd);
-        if ('error' in res && res.error) return { error: res.error };
-        // revalidatePath del server refresca props → sectionsState se resincroniza;
-        // para no esperar el round-trip completo, empujamos una sección optimista.
-        const tempSection: ComputeSection = {
-          key: categoryId,
-          label: catalogData?.categories.find((c) => c.id === categoryId)?.name ?? categoryId,
-          costType: 'material',
-          catalogCategoryId: categoryId,
-          // Si el server devolvió el id, lo usamos; si no, null y el resync de
-          // props reconcilia (el ítem optimista cae en key=categoryId, que coincide
-          // con el subcategory_key que asigna el server).
-          sectionId: 'sectionId' in res ? (res.sectionId as string) : null,
-          variosPct: 0.15,
-        };
-        setSectionsState((prev) =>
-          prev.some((s) => s.key === categoryId) ? prev : [...prev, tempSection],
-        );
-        section = tempSection;
+      const existing = sectionsState.find((s) => s.catalogCategoryId === categoryId);
+
+      if (existing) {
+        // Caso común: la categoría ya está en el cómputo → alta 100% optimista
+        // (NO bloquea la UI; el padre pinta la draft row y reconcilia).
+        onItemCreate(displayTypology.id, existing.key, fields);
+        setActiveSectionKey(existing.key);
+        return { ok: true };
       }
-      if (!section) return { error: 'No se pudo resolver la categoría del ítem' };
-      // Alta optimista del ítem (NO bloquea la UI: el padre pinta la draft row
-      // con __draftStatus='saving' y reconcilia cuando vuelve la respuesta).
-      onItemCreate(displayTypology.id, section.key, fields);
-      setActiveSectionKey(section.key);
+
+      if (!categoryId) return { error: 'No se pudo resolver la categoría del ítem' };
+
+      // B16 — categoría NUEVA: hay que crearla. El `revalidatePath` de
+      // addRevisionComputeSection re-sincroniza itemsState desde props y borraría
+      // una fila optimista en vuelo (createBudgetItem todavía sin reconciliar) →
+      // el ítem quedaba huérfano y la omnibar se sentía colgada. Por eso en este
+      // caso creamos sección + ítem en el server y esperamos: el revalidate final
+      // los renderiza juntos. Es una espera breve, sólo para la categoría nueva.
+      const secFd = new FormData();
+      secFd.set('catalog_category_id', categoryId);
+      secFd.set('cost_type', 'material'); // default material; las de M.O. por "+ Categoría"
+      const secRes = await addRevisionComputeSection(projectId, revisionId, secFd);
+      if ('error' in secRes && secRes.error) return { error: secRes.error };
+
+      // Sección optimista para que aparezca de inmediato (key = categoryId =
+      // subcategory_key que asigna el server).
+      const tempSection: ComputeSection = {
+        key: categoryId,
+        label: catalogData?.categories.find((c) => c.id === categoryId)?.name ?? categoryId,
+        costType: 'material',
+        catalogCategoryId: categoryId,
+        sectionId: 'sectionId' in secRes ? (secRes.sectionId as string) : null,
+        variosPct: 0.15,
+      };
+      setSectionsState((prev) =>
+        prev.some((s) => s.key === categoryId) ? prev : [...prev, tempSection],
+      );
+
+      // Ítem en el server (esperado, sin fila optimista que el revalidate borre).
+      const itemRes = await createBudgetItem(
+        projectId, revisionId, displayTypology.id, categoryId, buildCreateFormData(fields),
+      );
+      if (itemRes.error) return { error: itemRes.error };
+      setActiveSectionKey(categoryId);
       return { ok: true };
     },
     [
