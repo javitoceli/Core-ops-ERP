@@ -31,7 +31,7 @@ import { CompositeIconTooltip } from './CompositeTooltip';
 import RevisionRequestsTab from './RevisionRequestsTab';
 import { normalizeIdentity } from '@/lib/textSearch';
 import { Tab } from '@/components/ui/Tabs';
-import { buildRevisionLookup, buildMultipliers } from '@/lib/revisionMaturity';
+import { buildRevisionLookup, buildMultipliers, type CoverageBucket } from '@/lib/revisionMaturity';
 
 // ── Tipos locales ───────────────────────────────────────────────────────────────
 
@@ -127,6 +127,25 @@ type Props = {
 // Tono → clases: fuente única en lib/priceMaturity (TONE_DOT/TEXT/BADGE_CLASS).
 
 const MATURITY_ORDER: PriceMaturity[] = ['oficial', 'proyectado', 'manual_ot', 'sugerido', 'sin_precio'];
+
+// A2/A3 — orden de display de los buckets de cobertura del panel (= gadget).
+const COVERAGE_ORDER: CoverageBucket[] = [
+  'oficial', 'manual_ot', 'incompleto', 'proyectado', 'sugerido', 'sin_precio',
+];
+
+// Bucket de DISPLAY de una fila consolidada (Master Plan §5): compuesto → estado
+// de 3 valores (actualizado→oficial, incompleto, sin_precio); simple → source.
+// Coherente con coverageBucketOf del gadget. Incompleto gana a Sin precio (A3).
+function displayBucketOf(g: { is_composite: boolean; composite_state: CompositeState; source: PriceMaturity }): CoverageBucket {
+  if (g.is_composite) {
+    if (g.composite_state === 'actualizado') return 'oficial';
+    if (g.composite_state === 'incompleto') return 'incompleto';
+    return 'sin_precio';
+  }
+  return g.source;
+}
+function bucketTone(b: CoverageBucket) { return b === 'incompleto' ? INCOMPLETE_TONE : MATURITY_TONE[b]; }
+function bucketLabel(b: CoverageBucket) { return b === 'incompleto' ? INCOMPLETE_LABEL : MATURITY_LABEL[b]; }
 
 function fmtCurrency(n: number) {
   return '$ ' + Math.round(n).toLocaleString('es-AR');
@@ -379,14 +398,11 @@ export default function RevisionAnalysisPanel({
     [items, multipliers, lookup, recipeNameById],
   );
 
-  // A) Cobertura por cantidad (todos los buckets)
-  const countBreakdown = useMemo(() => summarizeAnalysis(rows), [rows]);
-
-  // B) Confiabilidad por monto conocido (sin_precio excluido del denominador)
+  // B) Confiabilidad por monto conocido (sin_precio excluido del denominador).
+  // Lectura por MONTO y peor estado (Master Plan §5): suma instancias.
   const knownRows      = useMemo(() => rows.filter((r) => r.source !== 'sin_precio'), [rows]);
   const knownBreakdown = useMemo(() => summarizeAnalysis(knownRows), [knownRows]);
 
-  const sinPrecioCount = countBreakdown.sin_precio.count;
   const nonOfficialMonetaryPct = knownBreakdown.totalWeight > 0
     ? ((knownBreakdown.totalWeight - knownBreakdown.oficial.weight) / knownBreakdown.totalWeight) * 100
     : 0;
@@ -416,35 +432,39 @@ export default function RevisionAnalysisPanel({
     [rows, dupStates],
   );
 
-  // Conteo de compuestos "Incompleto" (display bucket) por identidad consolidada,
-  // para el chip de filtro. Coherente con el bucket "Incompleto" del gadget.
-  const incompleteCount = useMemo(
-    () => consolidatedRows.filter((g) => g.is_composite && g.composite_state === 'incompleto').length,
-    [consolidatedRows],
-  );
+  // A2/A3 — cobertura por cantidad de ítems DISTINTOS (identidad), clasificada por
+  // bucket de display. Reemplaza el conteo por instancia (summarizeAnalysis): un
+  // mismo ítem en N tipologías cuenta 1; un compuesto incompleto va sólo a
+  // Incompleto (no también a Sin precio).
+  const coverageCounts = useMemo(() => {
+    const out: Record<CoverageBucket, number> = {
+      oficial: 0, manual_ot: 0, proyectado: 0, sugerido: 0, sin_precio: 0, incompleto: 0,
+    };
+    for (const g of consolidatedRows) out[displayBucketOf(g)] += 1;
+    return out;
+  }, [consolidatedRows]);
+  const coverageTotal = consolidatedRows.length;
+  const sinPrecioCount = coverageCounts.sin_precio;
 
   // Filtro operativo:
   //   · filterSrc='all' (default) → EXCLUYE 'oficial' de la lista operativa
   //     (los oficiales sin nada por hacer no son accionables). Siguen contando
   //     en los KPIs de cobertura/confiabilidad.
   //   · Si el usuario clickea el bucket 'oficial' explícitamente, los muestra.
-  //   · Otros buckets: filtra ese source.
-  //   · 'incompleto' (rediseño) → compuestos mixtos (is_composite +
-  //     composite_state==='incompleto'), coherente con el bucket "Incompleto"
-  //     del gadget (coverageBucketOf).
+  //   · A2/A3 — el filtro opera por BUCKET DE DISPLAY (displayBucketOf), coherente
+  //     con el conteo de los chips (ítems distintos) y con el gadget: un compuesto
+  //     incompleto cae sólo en 'incompleto' (no en 'sin_precio').
   //   · Rediseño OT — las filas ya enviadas (all_open) YA NO se excluyen: siguen
   //     visibles en su lugar normal, en solo-lectura (checkbox deshabilitado +
-  //     tratamiento "ya pedido"). El panel y el gadget muestran la misma realidad
-  //     de TODOS los ítems vigentes. Los KPIs A/B (countBreakdown/knownBreakdown)
-  //     NO se tocan: siguen contando toda la revisión.
+  //     tratamiento "ya pedido"). La lectura A (cobertura) cuenta ítems distintos
+  //     por bucket de display; la B (confiabilidad) sigue por monto y peor estado.
   const filteredRows = useMemo(() => {
     let r: ConsolidatedRow[];
     if (filterSrc === 'all') {
-      r = consolidatedRows.filter((g) => g.source !== 'oficial');
-    } else if (filterSrc === 'incompleto') {
-      r = consolidatedRows.filter((g) => g.is_composite && g.composite_state === 'incompleto');
+      // 'all' excluye los oficiales (no accionables) — por bucket de display.
+      r = consolidatedRows.filter((g) => displayBucketOf(g) !== 'oficial');
     } else {
-      r = consolidatedRows.filter((g) => g.source === filterSrc);
+      r = consolidatedRows.filter((g) => displayBucketOf(g) === filterSrc);
     }
     return [...r].sort((a, b) => b.impact_ars_sum - a.impact_ars_sum);
   }, [consolidatedRows, filterSrc]);
@@ -868,23 +888,23 @@ export default function RevisionAnalysisPanel({
               <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-2">
                 A · Cobertura por cantidad de ítems
               </p>
-              {countBreakdown.totalCount === 0 ? (
+              {coverageTotal === 0 ? (
                 <p className="text-[11px] text-faint italic">Sin ítems.</p>
               ) : (
                 <div className="space-y-1.5">
-                  {MATURITY_ORDER.map((b) => {
-                    const bucket = countBreakdown[b];
-                    if (bucket.count === 0) return null;
-                    const tone = MATURITY_TONE[b];
+                  {COVERAGE_ORDER.map((b) => {
+                    const count = coverageCounts[b];
+                    if (count === 0) return null;
+                    const tone = bucketTone(b);
                     return (
                       <div key={b} className="flex items-center gap-2">
                         <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${TONE_DOT_CLASS[tone]}`} />
-                        <span className={`flex-1 ${TONE_TEXT_CLASS[tone]}`}>{MATURITY_LABEL[b]}</span>
+                        <span className={`flex-1 ${TONE_TEXT_CLASS[tone]}`}>{bucketLabel(b)}</span>
                         <span className="font-mono text-fg tabular-nums">
-                          {bucket.count} ítem{bucket.count !== 1 ? 's' : ''}
+                          {count} ítem{count !== 1 ? 's' : ''}
                         </span>
                         <span className="text-faint w-8 text-right tabular-nums">
-                          {pct(bucket.count, countBreakdown.totalCount)}
+                          {pct(count, coverageTotal)}
                         </span>
                       </div>
                     );
@@ -989,12 +1009,12 @@ export default function RevisionAnalysisPanel({
               ))}
             </div>
 
-            {/* Filtro por bucket */}
+            {/* Filtro por bucket de display (A2/A3) — conteo = filas distintas */}
             <div className="flex items-center gap-1 flex-wrap flex-1">
-              {MATURITY_ORDER.map((b) => {
-                const count = countBreakdown[b].count;
+              {COVERAGE_ORDER.map((b) => {
+                const count = coverageCounts[b];
                 if (count === 0) return null;
-                const tone   = MATURITY_TONE[b];
+                const tone   = bucketTone(b);
                 const active = filterSrc === b;
                 return (
                   <button
@@ -1006,25 +1026,10 @@ export default function RevisionAnalysisPanel({
                         : 'border-line text-muted hover:bg-row-hover'
                     }`}
                   >
-                    {MATURITY_LABEL[b]} ({count})
+                    {bucketLabel(b)} ({count})
                   </button>
                 );
               })}
-              {/* Rediseño OT — chip "Incompleto": compuestos mixtos (display
-                 bucket del gadget). Tono/label desde lib/priceMaturity. */}
-              {incompleteCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setFilterSrc((c) => c === 'incompleto' ? 'all' : 'incompleto')}
-                  className={`text-[10px] border rounded px-2 py-0.5 transition-theme ${
-                    filterSrc === 'incompleto'
-                      ? TONE_BADGE_CLASS[INCOMPLETE_TONE] + ' ring-1 ring-offset-1 ring-accent'
-                      : 'border-line text-muted hover:bg-row-hover'
-                  }`}
-                >
-                  {INCOMPLETE_LABEL} ({incompleteCount})
-                </button>
-              )}
               {filterSrc !== 'all' && (
                 <button
                   type="button" onClick={() => setFilterSrc('all')}
@@ -1064,7 +1069,7 @@ export default function RevisionAnalysisPanel({
           <p className="text-[10px] text-faint -mt-2">
             {filterSrc === 'all'
               ? `${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''} operativo${filteredRows.length !== 1 ? 's' : ''} · oficiales excluidos`
-              : `Filtro: ${filterSrc === 'incompleto' ? INCOMPLETE_LABEL : MATURITY_LABEL[filterSrc]} · ${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''}`}
+              : `Filtro: ${bucketLabel(filterSrc)} · ${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''}`}
             {selected.size > 0 && ` · ${selected.size} seleccionado${selected.size !== 1 ? 's' : ''}`}
           </p>
 
