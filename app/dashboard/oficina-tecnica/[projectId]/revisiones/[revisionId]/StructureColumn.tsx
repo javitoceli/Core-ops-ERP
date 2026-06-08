@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { ChevronRight, ChevronDown, Plus } from 'lucide-react';
+import { ChevronRight, ChevronDown, Plus, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import EditLevelInline from './EditLevelInline';
 import EditTypologyInline from './EditTypologyInline';
 import NewLevelForm from './NewLevelForm';
@@ -21,6 +21,8 @@ export default function StructureColumn({
   projectId,
   revisionId,
   locked,
+  collapsed,
+  onToggleCollapse,
 }: {
   levels: LevelRow[];
   displayLevelId: string | null;
@@ -30,15 +32,44 @@ export default function StructureColumn({
   projectId: string;
   revisionId: string;
   locked: boolean;
+  /** B9 — colapso de la columna (estado vive en RevisionWorkspace). */
+  collapsed: boolean;
+  onToggleCollapse: () => void;
 }) {
   const [editingLevelId, setEditingLevelId] = useState<string | null>(null);
   const [editingTypId, setEditingTypId] = useState<string | null>(null);
   const [newTypOpen, setNewTypOpen] = useState(false);
 
+  // B9 — colapsada: tira fina vertical full-height con flecha para re-abrir.
+  if (collapsed) {
+    return (
+      <aside className="flex w-8 shrink-0 flex-col items-center border-r border-line bg-surface py-3">
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          className="flex h-7 w-7 items-center justify-center rounded-input text-faint transition-theme hover:bg-raise hover:text-fg"
+          title="Mostrar estructura"
+          aria-label="Mostrar estructura"
+        >
+          <PanelLeftOpen size={18} strokeWidth={2} aria-hidden />
+        </button>
+      </aside>
+    );
+  }
+
   return (
     <aside className="flex w-56 shrink-0 flex-col overflow-hidden border-r border-line bg-surface">
       <div className="flex items-center justify-between border-b border-line px-4 py-3">
         <p className="text-ui-label font-semibold uppercase tracking-label text-faint">Estructura</p>
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          className="flex h-6 w-6 items-center justify-center rounded-input text-faint transition-theme hover:bg-raise hover:text-fg"
+          title="Ocultar estructura"
+          aria-label="Ocultar estructura"
+        >
+          <PanelLeftClose size={18} strokeWidth={2} aria-hidden />
+        </button>
       </div>
 
       <ul className="flex-1 overflow-y-auto py-1.5">

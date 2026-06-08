@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { TriangleAlert } from 'lucide-react';
+import { TriangleAlert, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import Donut from '@/components/ui/charts/Donut';
 import GaugeSemi from '@/components/ui/charts/GaugeSemi';
 import BarsRanking from '@/components/ui/charts/BarsRanking';
@@ -39,6 +39,8 @@ export default function InsightGadget({
   items, levels, catalogData,
   displayTypologyId,
   revMissingCount,
+  collapsed,
+  onToggleCollapse,
 }: {
   revisionTotal: number;
   totalMatl: number;
@@ -53,6 +55,9 @@ export default function InsightGadget({
   catalogData: CatalogData | null;
   displayTypologyId: string | null;
   revMissingCount: number;
+  /** B11 — colapso del gadget (estado vive en RevisionWorkspace). */
+  collapsed: boolean;
+  onToggleCollapse: () => void;
 }) {
   const [scope, setScope] = useState<'rev' | 'typ'>('rev');
 
@@ -91,8 +96,39 @@ export default function InsightGadget({
   const labor = scope === 'rev' ? totalLabor : typLabor;
   const weights = scope === 'rev' ? sectionWeightsRev : sectionWeightsTyp;
 
+  // B11 — colapsado: tira fina vertical full-height con flecha para re-expandir.
+  if (collapsed) {
+    return (
+      <aside className="flex w-8 shrink-0 flex-col items-center border-l border-line bg-surface py-3 transition-theme">
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          className="flex h-7 w-7 items-center justify-center rounded-input text-faint transition-theme hover:bg-raise hover:text-fg"
+          title="Mostrar panel de insight"
+          aria-label="Mostrar panel de insight"
+        >
+          <PanelRightOpen size={18} strokeWidth={2} aria-hidden />
+        </button>
+      </aside>
+    );
+  }
+
   return (
     <aside className="flex w-60 shrink-0 flex-col overflow-y-auto border-l border-line bg-surface transition-theme">
+      {/* Header del gadget — flecha de colapso (B11) */}
+      <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-2.5 transition-theme">
+        <span className="text-ui-label font-semibold uppercase tracking-label text-faint">Insight</span>
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          className="flex h-6 w-6 items-center justify-center rounded-input text-faint transition-theme hover:bg-raise hover:text-fg"
+          title="Ocultar panel de insight"
+          aria-label="Ocultar panel de insight"
+        >
+          <PanelRightClose size={18} strokeWidth={2} aria-hidden />
+        </button>
+      </div>
+
       {/* Total */}
       <div className="border-b border-line px-4 py-3 transition-theme">
         <div className="mb-1.5 flex items-center justify-between">

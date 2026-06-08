@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ChevronLeft, Calculator, FileText, Focus, PanelRight, PanelRightClose, X } from 'lucide-react';
+import { ChevronLeft, Calculator, FileText, Focus, X } from 'lucide-react';
 import IconRail from '@/components/layout/IconRail';
 import { ThemeToggle } from '@/components/theme/ThemeToggle';
 import { supabase as supabaseBrowser } from '@/lib/supabase/client';
@@ -109,6 +109,8 @@ export default function RevisionWorkspace({
   // siempre que haya una tipología seleccionada. Se conserva el flag para la
   // condición de render y para reintroducir un toggle en una tanda posterior.
   const [gadgetOpen, setGadgetOpen] = useState(true);
+  // B9 — colapso de la columna Estructura (independiente del modo Foco).
+  const [structureOpen, setStructureOpen] = useState(true);
   const [showSummary, setShowSummary] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
@@ -943,187 +945,175 @@ export default function RevisionWorkspace({
   }
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden bg-raise">
+    <div className="h-screen flex overflow-hidden bg-raise">
 
-      {/* ── Topbar ─────────────────────────────────────────────────────────── */}
-      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-surface px-4 min-w-0">
-        <Link
-          href={`/dashboard/oficina-tecnica/${projectId}`}
-          className="shrink-0 text-muted transition-theme hover:text-fg"
-          title={`Volver a ${project.name}`}
-          aria-label={`Volver a ${project.name}`}
-        >
-          <ChevronLeft size={18} strokeWidth={2} aria-hidden />
-        </Link>
+      {/* ── Rail de área (full-height, leftmost) ─────────────────────────── */}
+      {!focusMode && <IconRail activeKey="computo" />}
 
-        {/* Breadcrumb */}
-        <div className="flex min-w-0 items-center gap-2 text-ui-base">
-          <span className="truncate font-semibold text-fg">{project.name}</span>
-          <span className="shrink-0 text-faint">·</span>
-          <span className="shrink-0 font-mono font-semibold text-fg">{fmtRev(revision.revision_number)}</span>
-          {displayLevel && (
-            <span className="hidden shrink-0 items-center gap-1 rounded-chip border border-cta-border bg-surface-2 px-2 py-0.5 text-ui-sm text-accent-ink md:inline-flex">
-              <span className="text-faint">NIVEL</span> {displayLevel.name}
-            </span>
+      {/* ── Columna media: topbar + contenido ────────────────────────────── */}
+      <div className="flex flex-1 min-w-0 flex-col overflow-hidden">
+
+        {/* ── Topbar (dentro de la columna media) ───────────────────────── */}
+        <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-surface px-4 min-w-0">
+          <Link
+            href={`/dashboard/oficina-tecnica/${projectId}`}
+            className="shrink-0 text-muted transition-theme hover:text-fg"
+            title={`Volver a ${project.name}`}
+            aria-label={`Volver a ${project.name}`}
+          >
+            <ChevronLeft size={18} strokeWidth={2} aria-hidden />
+          </Link>
+
+          {/* Breadcrumb — único (B8): incluye ×N de nivel y tipología */}
+          <div className="flex min-w-0 items-center gap-2 text-ui-base">
+            <span className="truncate font-semibold text-fg">{project.name}</span>
+            <span className="shrink-0 text-faint">·</span>
+            <span className="shrink-0 font-mono font-semibold text-fg">{fmtRev(revision.revision_number)}</span>
+            {displayLevel && (
+              <span className="hidden shrink-0 items-center gap-1 rounded-chip border border-cta-border bg-surface-2 px-2 py-0.5 text-ui-sm text-accent-ink md:inline-flex">
+                <span className="text-faint">NIVEL</span> {displayLevel.name}
+                <span className="font-mono text-faint">{fmtMult(displayLevel.multiplier)}</span>
+              </span>
+            )}
+            {displayTypology && (
+              <span className="hidden shrink-0 items-center gap-1 rounded-chip border border-cta-border bg-surface-2 px-2 py-0.5 text-ui-sm text-accent-ink lg:inline-flex">
+                <span className="text-faint">TIP</span> {displayTypology.name}
+                <span className="font-mono text-faint">{fmtMult(displayTypology.multiplier)}</span>
+              </span>
+            )}
+          </div>
+
+          {/* Chip de estado (tokenizado; Borrador = warn) */}
+          <StatusChip status={revision.status} />
+
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setShowAnalysis(true)}
+              className="inline-flex items-center gap-1.5 rounded-input px-2.5 py-1 text-ui-base text-muted transition-theme hover:bg-raise hover:text-fg"
+              title="Análisis de madurez de precios y solicitudes a Compras"
+            >
+              <Calculator size={16} strokeWidth={2} aria-hidden /> Análisis
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowSummary(true)}
+              className="inline-flex items-center gap-1.5 rounded-input px-2.5 py-1 text-ui-base text-muted transition-theme hover:bg-raise hover:text-fg"
+            >
+              <FileText size={16} strokeWidth={2} aria-hidden /> Resumen
+            </button>
+            <ThemeToggle />
+            <button
+              type="button"
+              onClick={() => setFocusMode((p) => !p)}
+              className={`inline-flex items-center gap-1.5 rounded-input px-2.5 py-1 text-ui-base transition-theme ${
+                focusMode
+                  ? 'border border-line-2 bg-raise font-medium text-fg'
+                  : 'text-muted hover:bg-raise hover:text-fg'
+              }`}
+              title={focusMode ? 'Salir de modo foco' : 'Modo foco: solo cómputo y panel'}
+            >
+              <Focus size={16} strokeWidth={2} aria-hidden /> {focusMode ? 'Salir' : 'Foco'}
+            </button>
+          </div>
+        </header>
+
+        {/* ── Cuerpo (debajo de la topbar): Estructura + cómputo ────────── */}
+        <div className="flex flex-1 min-h-0 overflow-hidden">
+
+          {/* ── Columna Estructura (niveles + tipologías anidadas) ──────── */}
+          {!focusMode && (
+            <StructureColumn
+              levels={levels}
+              displayLevelId={displayLevelId}
+              displayTypologyId={displayTypologyId}
+              onSelectLevel={handleSelectLevel}
+              onSelectTypology={handleSelectTypology}
+              projectId={projectId}
+              revisionId={revisionId}
+              locked={revLocked}
+              collapsed={!structureOpen}
+              onToggleCollapse={() => setStructureOpen((p) => !p)}
+            />
           )}
-          {displayTypology && (
-            <span className="hidden shrink-0 items-center gap-1 rounded-chip border border-cta-border bg-surface-2 px-2 py-0.5 text-ui-sm text-accent-ink lg:inline-flex">
-              <span className="text-faint">TIP</span> {displayTypology.name}
-            </span>
-          )}
-        </div>
 
-        {/* Chip de estado (tokenizado; Borrador = warn) */}
-        <StatusChip status={revision.status} />
-
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setShowAnalysis(true)}
-            className="inline-flex items-center gap-1.5 rounded-input px-2.5 py-1 text-ui-base text-muted transition-theme hover:bg-raise hover:text-fg"
-            title="Análisis de madurez de precios y solicitudes a Compras"
-          >
-            <Calculator size={16} strokeWidth={2} aria-hidden /> Análisis
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowSummary(true)}
-            className="inline-flex items-center gap-1.5 rounded-input px-2.5 py-1 text-ui-base text-muted transition-theme hover:bg-raise hover:text-fg"
-          >
-            <FileText size={16} strokeWidth={2} aria-hidden /> Resumen
-          </button>
-          <ThemeToggle />
-          <button type="button" onClick={() => setGadgetOpen((p) => !p)}
-            className="inline-flex items-center rounded-input px-2 py-1 text-ui-base text-muted transition-theme hover:bg-raise hover:text-fg"
-            title={gadgetOpen ? 'Ocultar panel' : 'Mostrar panel'} aria-pressed={gadgetOpen}>
-            {gadgetOpen
-              ? <PanelRightClose size={18} strokeWidth={2} aria-hidden />
-              : <PanelRight size={18} strokeWidth={2} aria-hidden />}
-          </button>
-          <button
-            type="button"
-            onClick={() => setFocusMode((p) => !p)}
-            className={`inline-flex items-center gap-1.5 rounded-input px-2.5 py-1 text-ui-base transition-theme ${
-              focusMode
-                ? 'border border-line-2 bg-raise font-medium text-fg'
-                : 'text-muted hover:bg-raise hover:text-fg'
-            }`}
-            title={focusMode ? 'Salir de modo foco' : 'Modo foco: solo cómputo y panel'}
-          >
-            <Focus size={16} strokeWidth={2} aria-hidden /> {focusMode ? 'Salir' : 'Foco'}
-          </button>
-        </div>
-      </header>
-
-      {/* ── Cuerpo: rail + paneles ───────────────────────────────────────── */}
-      <div className="flex flex-1 min-h-0 overflow-hidden">
-        {!focusMode && <IconRail activeKey="computo" />}
-
-        {/* ── Columna Estructura (niveles + tipologías anidadas) ────────── */}
-        {!focusMode && (
-          <StructureColumn
-            levels={levels}
-            displayLevelId={displayLevelId}
-            displayTypologyId={displayTypologyId}
-            onSelectLevel={handleSelectLevel}
-            onSelectTypology={handleSelectTypology}
-            projectId={projectId}
-            revisionId={revisionId}
-            locked={revLocked}
-          />
-        )}
-
-        {/* ── Panel principal: Cómputo ──────────────────────────────────── */}
-        <main className="flex-1 overflow-y-auto bg-inset">
-          {revision.replaces_revision_id && (
-            <div className="px-6 pt-4">
-              <div className="rounded-md border border-warn bg-warn-soft px-3 py-2 text-xs text-warn">
-                Esta es una <strong>revisión de reemplazo</strong>
-                {revision.replaces_revision_number != null && (
-                  <> de <span className="font-mono">{fmtRev(revision.replaces_revision_number)}</span></>
-                )}
-                {revision.replacement_reason && <> — {revision.replacement_reason}</>}
+          {/* ── Panel principal: Cómputo ────────────────────────────────── */}
+          <main className="flex-1 overflow-y-auto bg-inset">
+            {revision.replaces_revision_id && (
+              <div className="px-6 pt-4">
+                <div className="rounded-md border border-warn bg-warn-soft px-3 py-2 text-xs text-warn">
+                  Esta es una <strong>revisión de reemplazo</strong>
+                  {revision.replaces_revision_number != null && (
+                    <> de <span className="font-mono">{fmtRev(revision.replaces_revision_number)}</span></>
+                  )}
+                  {revision.replacement_reason && <> — {revision.replacement_reason}</>}
+                </div>
               </div>
-            </div>
-          )}
-          {!displayTypology ? (
-            <div className="flex h-[40vh] items-center justify-center">
-              <p className="text-sm text-faint">
-                {levels.length === 0
-                  ? 'Creá el primer nivel para comenzar.'
-                  : displayTypologies.length === 0
-                  ? 'Creá la primera tipología en el panel lateral.'
-                  : 'Seleccioná una tipología para ver el cómputo.'}
-              </p>
-            </div>
-          ) : (
-            <div className="px-6 pb-5">
-              {/* Ruta de contexto */}
-              <div className="mb-5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
-                <span className="text-muted">{project.name}</span>
-                <span className="text-faint">›</span>
-                <span className="font-mono font-semibold text-fg">
-                  {fmtRev(revision.revision_number)}
-                </span>
-                <span className="text-faint">›</span>
-                <span className="text-muted">{displayLevel?.name}</span>
-                <span className="text-faint text-[10px]">{fmtMult(displayLevel?.multiplier ?? 1)}</span>
-                <span className="text-faint">›</span>
-                <span className="font-medium text-fg">{displayTypology.name}</span>
-                <span className="text-faint text-[10px]">{fmtMult(displayTypology.multiplier)}</span>
+            )}
+            {!displayTypology ? (
+              <div className="flex h-[40vh] items-center justify-center">
+                <p className="text-sm text-faint">
+                  {levels.length === 0
+                    ? 'Creá el primer nivel para comenzar.'
+                    : displayTypologies.length === 0
+                    ? 'Creá la primera tipología en el panel lateral.'
+                    : 'Seleccioná una tipología para ver el cómputo.'}
+                </p>
               </div>
+            ) : (
+              <div className="px-6 pb-5 pt-5">
+                <TypologyComputeBlock
+                  key={displayTypologyId ?? 'none'}
+                  projectId={projectId}
+                  revisionId={revisionId}
+                  typologyId={displayTypology.id}
+                  levelMultiplier={parseFloat(String(displayLevel?.multiplier ?? 1))}
+                  typologyMultiplier={parseFloat(String(displayTypology.multiplier))}
+                  items={itemsState.filter((i) => i.typology_id === displayTypology.id)}
+                  locked={revLocked}
+                  catalogData={effectiveCatalogData}
+                  computeSections={sectionsState}
+                  sectionsOrigin={sectionsOrigin}
+                  onItemCreate={onItemCreate}
+                  onItemEdit={onItemEdit}
+                  onItemDelete={onItemDelete}
+                  onItemRetryCreate={onItemRetryCreate}
+                  onItemDiscardDraft={onItemDiscardDraft}
+                  onItemDismissError={onItemDismissError}
+                  onItemRecipeChange={onItemRecipeChange}
+                  onVariosChanged={onVariosChanged}
+                  allRevisionItems={itemsState}
+                  onOmnibarAdd={onOmnibarAdd}
+                  openSections={openSections}
+                  onToggleSection={onToggleSection}
+                  onExpandAllSections={onExpandAllSections}
+                  onCollapseAllSections={onCollapseAllSections}
+                />
+              </div>
+            )}
+          </main>
 
-              <TypologyComputeBlock
-                key={displayTypologyId ?? 'none'}
-                projectId={projectId}
-                revisionId={revisionId}
-                typologyId={displayTypology.id}
-                levelMultiplier={parseFloat(String(displayLevel?.multiplier ?? 1))}
-                typologyMultiplier={parseFloat(String(displayTypology.multiplier))}
-                items={itemsState.filter((i) => i.typology_id === displayTypology.id)}
-                locked={revLocked}
-                catalogData={effectiveCatalogData}
-                computeSections={sectionsState}
-                sectionsOrigin={sectionsOrigin}
-                onItemCreate={onItemCreate}
-                onItemEdit={onItemEdit}
-                onItemDelete={onItemDelete}
-                onItemRetryCreate={onItemRetryCreate}
-                onItemDiscardDraft={onItemDiscardDraft}
-                onItemDismissError={onItemDismissError}
-                onItemRecipeChange={onItemRecipeChange}
-                onVariosChanged={onVariosChanged}
-                allRevisionItems={itemsState}
-                onOmnibarAdd={onOmnibarAdd}
-                openSections={openSections}
-                onToggleSection={onToggleSection}
-                onExpandAllSections={onExpandAllSections}
-                onCollapseAllSections={onCollapseAllSections}
-              />
-            </div>
-          )}
-        </main>
-
-        {/* ── Gadget lateral: insight de revisión ──────────────────────── */}
-        {gadgetOpen && (
-          <InsightGadget
-            revisionTotal={revisionTotal}
-            totalMatl={totalMatl}
-            totalLabor={totalLabor}
-            typTotal={typTotal}
-            typMatl={typMatl}
-            typLabor={typLabor}
-            sectionWeightsRev={sectionWeightsRev}
-            sectionWeightsTyp={sectionWeightsTyp}
-            items={itemsState}
-            levels={levels}
-            catalogData={effectiveCatalogData}
-            displayTypologyId={displayTypologyId}
-            revMissingCount={revMissingCount}
-          />
-        )}
-
+        </div>
       </div>
+
+      {/* ── Gadget lateral: insight de revisión (full-height, derecha) ──── */}
+      <InsightGadget
+        revisionTotal={revisionTotal}
+        totalMatl={totalMatl}
+        totalLabor={totalLabor}
+        typTotal={typTotal}
+        typMatl={typMatl}
+        typLabor={typLabor}
+        sectionWeightsRev={sectionWeightsRev}
+        sectionWeightsTyp={sectionWeightsTyp}
+        items={itemsState}
+        levels={levels}
+        catalogData={effectiveCatalogData}
+        displayTypologyId={displayTypologyId}
+        revMissingCount={revMissingCount}
+        collapsed={!gadgetOpen}
+        onToggleCollapse={() => setGadgetOpen((p) => !p)}
+      />
 
       {/* ── Análisis de revisión (panel separado, madurez + solicitudes) ─────── */}
       <RevisionAnalysisPanel
