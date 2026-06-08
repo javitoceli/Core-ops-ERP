@@ -882,18 +882,15 @@ export default function RevisionWorkspace({
       };
     });
 
-    // ── A1 — agregados CON Varios para el gadget ───────────────────────────
-    // El gadget debe mostrar el mismo total que la suma de los subtotales de
-    // categoría (base + 15% Varios) × factores. Para scope Revisión ya están
-    // revisionTotal/totalMatl/totalLabor (incluyen Varios). Acá agregamos:
-    //  · el total/mat/labor de la TIPOLOGÍA activa (con Varios), y
-    //  · el "Peso por rubro" por sección (con Varios) para ambos scopes.
-    const lvlMultActive = displayLevel ? parseFloat(String(displayLevel.multiplier)) : 1;
-    const tMultActive = displayTypology ? parseFloat(String(displayTypology.multiplier)) : 1;
-    const typAppliedFactor = tMultActive * lvlMultActive;
-    const typTotal = typologyBase * typAppliedFactor;     // = typologyTimesN × lvlMult, incluye Varios
-    const typMatl = typBaseMatl * typAppliedFactor;       // typBaseMatl ya incluye Varios (material)
-    const typLabor = typBaseLabor * typAppliedFactor;
+    // ── A1 — agregados del gadget ──────────────────────────────────────────
+    // Scope Tipología = tipología INDIVIDUAL (×1): SIN multiplicador de
+    // repetición de la tipología ni del nivel. Son los montos base (que ya
+    // incluyen el 15% Varios), tal como el usuario quiere ver lo que cuesta ESA
+    // tipología sola mientras computa. Scope Revisión (revisionTotal/totalMatl/
+    // totalLabor) sigue con todos los multiplicadores.
+    const typTotal = typologyBase;     // base + 15% Varios, sin factores
+    const typMatl = typBaseMatl;       // typBaseMatl ya incluye Varios (material)
+    const typLabor = typBaseLabor;
 
     // Peso por rubro (con Varios) — Revisión: items aplicados + Varios de la
     // sección sobre TODAS las tipologías.
@@ -904,13 +901,13 @@ export default function RevisionWorkspace({
         value: tot + variosAppliedForSection(sec.key, allTypIds),
       }))
       .filter((s) => s.value > 0);
-    // Peso por rubro (con Varios) — Tipología activa.
+    // Peso por rubro — Tipología activa, INDIVIDUAL ×1 (A1): base + Varios base
+    // de la sección, SIN factores (material: subVariosPct=0.15; labor: 0).
     const sectionWeightsTyp = displayTypology
       ? sectionsState
           .map((sec) => {
             const base = sumByTypKey[displayTypology.id]?.[sec.key] ?? 0;
-            const value = base * typAppliedFactor
-              + variosAppliedForSection(sec.key, [displayTypology.id]);
+            const value = base * (1 + (subVariosPct[sec.key] ?? 0));
             return { key: sec.key, label: sec.label, value };
           })
           .filter((s) => s.value > 0)
