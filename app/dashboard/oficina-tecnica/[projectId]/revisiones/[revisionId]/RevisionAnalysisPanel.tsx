@@ -17,6 +17,7 @@ import {
   buildAnalysisRows, summarizeAnalysis,
   MATURITY_LABEL, MATURITY_TONE, maturityLabel, maturityTone,
   compositeLabel, compositeTone, type CompositeState,
+  INCOMPLETE_LABEL, INCOMPLETE_TONE,
   TONE_DOT_CLASS, TONE_TEXT_CLASS, TONE_BADGE_CLASS,
   type PriceMaturity, type AnalysisCatalogLookup, type TypologyMultiplierMap,
   type AnalysisItem,
@@ -306,7 +307,7 @@ export default function RevisionAnalysisPanel({
   const router = useRouter();
   const [selected, setSelected]             = useState<Set<string>>(new Set());
   const [otNotes, setOtNotes]               = useState<Record<string, string>>({});
-  const [filterSrc, setFilterSrc]           = useState<PriceMaturity | 'all'>('all');
+  const [filterSrc, setFilterSrc]           = useState<PriceMaturity | 'all' | 'incompleto'>('all');
   const [listMode, setListMode]             = useState<'by_impact' | 'by_category'>('by_impact');
   const [requestNote, setRequestNote]       = useState('');
   const [targetDate, setTargetDate]         = useState('');
@@ -415,24 +416,36 @@ export default function RevisionAnalysisPanel({
     [rows, dupStates],
   );
 
+  // Conteo de compuestos "Incompleto" (display bucket) por identidad consolidada,
+  // para el chip de filtro. Coherente con el bucket "Incompleto" del gadget.
+  const incompleteCount = useMemo(
+    () => consolidatedRows.filter((g) => g.is_composite && g.composite_state === 'incompleto').length,
+    [consolidatedRows],
+  );
+
   // Filtro operativo:
   //   · filterSrc='all' (default) → EXCLUYE 'oficial' de la lista operativa
   //     (los oficiales sin nada por hacer no son accionables). Siguen contando
   //     en los KPIs de cobertura/confiabilidad.
   //   · Si el usuario clickea el bucket 'oficial' explícitamente, los muestra.
   //   · Otros buckets: filtra ese source.
-  //   · Tanda 2 — además EXCLUYE las filas ya enviadas (all_open): viven en la
-  //     pestaña Solicitudes. Los KPIs A/B (countBreakdown/knownBreakdown) NO se
-  //     tocan: siguen contando toda la revisión. El filtro "sin precio" no cambia
-  //     de significado; sólo se le agrega la exclusión "enviado".
+  //   · 'incompleto' (rediseño) → compuestos mixtos (is_composite +
+  //     composite_state==='incompleto'), coherente con el bucket "Incompleto"
+  //     del gadget (coverageBucketOf).
+  //   · Rediseño OT — las filas ya enviadas (all_open) YA NO se excluyen: siguen
+  //     visibles en su lugar normal, en solo-lectura (checkbox deshabilitado +
+  //     tratamiento "ya pedido"). El panel y el gadget muestran la misma realidad
+  //     de TODOS los ítems vigentes. Los KPIs A/B (countBreakdown/knownBreakdown)
+  //     NO se tocan: siguen contando toda la revisión.
   const filteredRows = useMemo(() => {
     let r: ConsolidatedRow[];
     if (filterSrc === 'all') {
       r = consolidatedRows.filter((g) => g.source !== 'oficial');
+    } else if (filterSrc === 'incompleto') {
+      r = consolidatedRows.filter((g) => g.is_composite && g.composite_state === 'incompleto');
     } else {
       r = consolidatedRows.filter((g) => g.source === filterSrc);
     }
-    r = r.filter((g) => !g.all_open);
     return [...r].sort((a, b) => b.impact_ars_sum - a.impact_ars_sum);
   }, [consolidatedRows, filterSrc]);
 
@@ -699,16 +712,26 @@ export default function RevisionAnalysisPanel({
     // "Incompleto". El filtro/breakdown sigue por g.source (peor estado).
     const tone        = g.is_composite ? compositeTone(g.composite_state) : maturityTone(g.source);
     const checked     = selected.has(g.key);
-    const canSel      = g.hasLink && !g.all_open;
+    // Rediseño OT — fila "ya pedida": TODOS sus miembros tienen solicitud abierta.
+    // Queda visible en su lugar pero en solo-lectura (checkbox off + fondo
+    // tokenizado "ya pedido"). No se puede volver a pedir.
+    const alreadyRequested = g.all_open;
+    const canSel      = g.hasLink && !alreadyRequested;
     const disabledMsg = !g.hasLink
       ? 'Sin link al catálogo — no se puede solicitar'
-      : g.all_open
+      : alreadyRequested
         ? 'Todos los ítems del grupo ya tienen solicitud abierta'
         : '';
     const memberCount = g.members.length;
+    // Fondo de fila: "ya pedido" usa bg-surface-2 (tokenizado, hundido) para
+    // diferenciarlo claramente de los ítems disponibles; el checked sigue con su
+    // tinte previo. La fila pedida no responde al hover (no es accionable).
+    const rowBg = alreadyRequested
+      ? 'bg-surface-2'
+      : `hover:bg-row-hover ${checked ? 'bg-indigo-50/40' : ''}`;
     return (
       <Fragment key={g.key}>
-        <tr className={`hover:bg-row-hover ${checked ? 'bg-indigo-50/40' : ''}`}>
+        <tr className={rowBg}>
           <td className="px-2 py-1.5">
             <input
               type="checkbox" checked={checked} onChange={() => toggle(g)}
@@ -717,7 +740,7 @@ export default function RevisionAnalysisPanel({
               className="cursor-pointer disabled:cursor-not-allowed"
             />
           </td>
-          <td className="px-3 py-1.5 text-fg">
+          <td className={`px-3 py-1.5 ${alreadyRequested ? 'text-muted' : 'text-fg'}`}>
             {g.is_composite && g.recipe_id && (
               <span className="inline-flex items-center align-middle mr-1">
                 <CompositeIconTooltip
@@ -735,10 +758,15 @@ export default function RevisionAnalysisPanel({
             {memberCount > 1 && (
               <span className="ml-1.5 text-[9px] text-faint">×{memberCount}</span>
             )}
-            {/* Tanda 2 — fila parcial: algunos miembros ya enviados a Compras
-               (el resto sigue enviable). Indicador discreto; el detalle vive en
-               la pestaña Solicitudes. */}
-            {g.open_member_count > 0 && (
+            {/* Rediseño OT — fila ya pedida (todos los miembros en solicitud):
+               badge "Ya pedido" tokenizado. Reemplaza al ocultamiento previo. */}
+            {alreadyRequested ? (
+              <span className="ml-1.5 align-middle text-[9px] border rounded px-1.5 py-0.5 font-medium bg-raise text-muted border-line-2">
+                Ya pedido
+              </span>
+            ) : g.open_member_count > 0 && (
+              // Fila parcial: algunos miembros ya enviados a Compras (el resto sigue
+              // enviable). Indicador discreto; el detalle vive en la pestaña Solicitudes.
               <span className="ml-1.5 text-[9px] text-indigo-600">
                 {g.open_member_count} en solicitud
               </span>
@@ -980,6 +1008,21 @@ export default function RevisionAnalysisPanel({
                   </button>
                 );
               })}
+              {/* Rediseño OT — chip "Incompleto": compuestos mixtos (display
+                 bucket del gadget). Tono/label desde lib/priceMaturity. */}
+              {incompleteCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFilterSrc((c) => c === 'incompleto' ? 'all' : 'incompleto')}
+                  className={`text-[10px] border rounded px-2 py-0.5 transition-theme ${
+                    filterSrc === 'incompleto'
+                      ? TONE_BADGE_CLASS[INCOMPLETE_TONE] + ' ring-1 ring-offset-1 ring-accent'
+                      : 'border-line text-muted hover:bg-row-hover'
+                  }`}
+                >
+                  {INCOMPLETE_LABEL} ({incompleteCount})
+                </button>
+              )}
               {filterSrc !== 'all' && (
                 <button
                   type="button" onClick={() => setFilterSrc('all')}
@@ -1019,7 +1062,7 @@ export default function RevisionAnalysisPanel({
           <p className="text-[10px] text-faint -mt-2">
             {filterSrc === 'all'
               ? `${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''} operativo${filteredRows.length !== 1 ? 's' : ''} · oficiales excluidos`
-              : `Filtro: ${MATURITY_LABEL[filterSrc]} · ${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''}`}
+              : `Filtro: ${filterSrc === 'incompleto' ? INCOMPLETE_LABEL : MATURITY_LABEL[filterSrc]} · ${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''}`}
             {selected.size > 0 && ` · ${selected.size} seleccionado${selected.size !== 1 ? 's' : ''}`}
           </p>
 
