@@ -9,6 +9,7 @@ import {
   type PriceMaturity, type CompositeState, type AnalysisCatalogLookup,
   type TypologyMultiplierMap, type AnalysisItem,
 } from '@/lib/priceMaturity';
+import { normalizeIdentity } from '@/lib/textSearch';
 import type { CatalogData, ComponentResolved } from '@/app/dashboard/oficina-tecnica/[projectId]/revisiones/[revisionId]/SubcategoryComputeSection';
 
 // price_state de ComponentResolved → PriceMaturity del bucket de análisis.
@@ -106,6 +107,59 @@ export function buildRevisionLookup(catalogData: CatalogData | null): AnalysisCa
     recipeMaturityById,
     recipeCompositeStateById,
   };
+}
+
+// ── Cobertura de precios consolidada (gadget) ────────────────────────────────
+// A diferencia de summarizeAnalysis (que cuenta UNA fila por budget_item por su
+// PEOR estado), la cobertura del gadget:
+//   · cuenta ítems DISTINTOS (consolidados por identidad — el mismo ítem en
+//     varias tipologías cuenta una sola vez), igual que el panel Análisis;
+//   · clasifica los COMPUESTOS por su estado canónico de 3 valores (§5):
+//     un compuesto mixto es "Incompleto", no "Sin precio"/"Manual OT".
+
+export type CoverageBucket =
+  | 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido' | 'sin_precio' | 'incompleto';
+export type CoverageBreakdown = Record<CoverageBucket, number>;
+
+/** Bucket de DISPLAY de un ítem para la cobertura (Master Plan §5): el donut del
+ *  gadget muestra el mismo estado que el badge/panel.
+ *   · compuesto → estado de 3 valores (actualizado→oficial, incompleto, sin_precio).
+ *   · simple    → su madurez (source). */
+export function coverageBucketOf(r: AnalysisItem): CoverageBucket {
+  if (r.is_composite) {
+    if (r.composite_state === 'actualizado') return 'oficial';
+    if (r.composite_state === 'incompleto') return 'incompleto';
+    return 'sin_precio';
+  }
+  return r.source;
+}
+
+/** Cobertura consolidada por IDENTIDAD: cuenta ítems únicos por bucket de display.
+ *  Clave de identidad = catalog efectivo | designación | unidad | (receta si es
+ *  compuesto, marca si es simple) | bucket — coherente con la consolidación del
+ *  panel Análisis. El mismo ítem repetido en varias tipologías cuenta una vez. */
+export function coverageBreakdown(rows: AnalysisItem[]): CoverageBreakdown {
+  const seen = new Set<string>();
+  const out: CoverageBreakdown = {
+    oficial: 0, manual_ot: 0, proyectado: 0, sugerido: 0, sin_precio: 0, incompleto: 0,
+  };
+  for (const r of rows) {
+    const bucket = coverageBucketOf(r);
+    const effectiveCatalogId = r.catalog_item_id ?? r.derived_from_catalog_item_id ?? null;
+    // Para compuestos la receta define la variante; para simples, la marca.
+    const variantTail = r.is_composite ? (r.recipe_id ?? '') : normalizeIdentity(r.brand);
+    const key = [
+      effectiveCatalogId ?? `libre:${normalizeIdentity(r.designation)}`,
+      normalizeIdentity(r.designation),
+      normalizeIdentity(r.unit_symbol),
+      variantTail,
+      bucket,
+    ].join('|');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out[bucket] += 1;
+  }
+  return out;
 }
 
 // Re-exports para que los consumidores sólo importen de un lugar.

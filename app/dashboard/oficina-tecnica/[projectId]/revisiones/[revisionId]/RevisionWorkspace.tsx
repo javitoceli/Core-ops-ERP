@@ -691,6 +691,21 @@ export default function RevisionWorkspace({
       for (const tid of typIds) total += variosAppliedFor(tid);
       return total;
     }
+    // A1 — Varios aplicado de UNA sección, sumado sobre las tipologías indicadas.
+    // Sirve para el "Peso por rubro" del gadget (que debe incluir el 15% Varios,
+    // igual que el subtotal visible de cada categoría). Material aporta Varios;
+    // labor tiene subVariosPct=0, así que no suma.
+    function variosAppliedForSection(secKey: string, typIds: Iterable<string>): number {
+      const vp = subVariosPct[secKey] ?? 0;
+      if (vp <= 0) return 0;
+      let v = 0;
+      for (const tid of typIds) {
+        const m = typMults[tid];
+        if (!m) continue;
+        v += (sumByTypKey[tid]?.[secKey] ?? 0) * vp * m.typ * m.lvl;
+      }
+      return v;
+    }
 
     // Pasada única sobre items: revisionTotalItems + totalMatl/Labor + counters.
     let revisionTotalItems = 0;
@@ -838,12 +853,48 @@ export default function RevisionWorkspace({
       };
     });
 
+    // ── A1 — agregados CON Varios para el gadget ───────────────────────────
+    // El gadget debe mostrar el mismo total que la suma de los subtotales de
+    // categoría (base + 15% Varios) × factores. Para scope Revisión ya están
+    // revisionTotal/totalMatl/totalLabor (incluyen Varios). Acá agregamos:
+    //  · el total/mat/labor de la TIPOLOGÍA activa (con Varios), y
+    //  · el "Peso por rubro" por sección (con Varios) para ambos scopes.
+    const lvlMultActive = displayLevel ? parseFloat(String(displayLevel.multiplier)) : 1;
+    const tMultActive = displayTypology ? parseFloat(String(displayTypology.multiplier)) : 1;
+    const typAppliedFactor = tMultActive * lvlMultActive;
+    const typTotal = typologyBase * typAppliedFactor;     // = typologyTimesN × lvlMult, incluye Varios
+    const typMatl = typBaseMatl * typAppliedFactor;       // typBaseMatl ya incluye Varios (material)
+    const typLabor = typBaseLabor * typAppliedFactor;
+
+    // Peso por rubro (con Varios) — Revisión: items aplicados + Varios de la
+    // sección sobre TODAS las tipologías.
+    const sectionWeightsRev = sectionSummary
+      .map(({ sec, tot }) => ({
+        key: sec.key,
+        label: sec.label,
+        value: tot + variosAppliedForSection(sec.key, allTypIds),
+      }))
+      .filter((s) => s.value > 0);
+    // Peso por rubro (con Varios) — Tipología activa.
+    const sectionWeightsTyp = displayTypology
+      ? sectionsState
+          .map((sec) => {
+            const base = sumByTypKey[displayTypology.id]?.[sec.key] ?? 0;
+            const value = base * typAppliedFactor
+              + variosAppliedForSection(sec.key, [displayTypology.id]);
+            return { key: sec.key, label: sec.label, value };
+          })
+          .filter((s) => s.value > 0)
+      : [];
+
     return {
       revisionTotal, totalMatl, totalLabor,
       levelTotal, typologyBase, typologyTimesN, typBaseMatl, typBaseLabor,
       revMissingCount, typMissingCount,
       levelSummary, sectionSummary,
       typItemCount, typCatsWithCompute, typSectionBase, typologySummary,
+      // A1 — gadget (con Varios)
+      typTotal, typMatl, typLabor, sectionWeightsRev, sectionWeightsTyp,
     };
   }, [itemsState, levels, sectionsState, displayLevel, displayTypology]);
 
@@ -852,6 +903,7 @@ export default function RevisionWorkspace({
     revMissingCount,
     levelSummary, sectionSummary,
     typologySummary,
+    typTotal, typMatl, typLabor, sectionWeightsRev, sectionWeightsTyp,
   } = totals;
 
   function handleSelectLevel(level: LevelRow) {
@@ -1029,10 +1081,14 @@ export default function RevisionWorkspace({
             revisionTotal={revisionTotal}
             totalMatl={totalMatl}
             totalLabor={totalLabor}
+            typTotal={typTotal}
+            typMatl={typMatl}
+            typLabor={typLabor}
+            sectionWeightsRev={sectionWeightsRev}
+            sectionWeightsTyp={sectionWeightsTyp}
             items={itemsState}
             levels={levels}
             catalogData={effectiveCatalogData}
-            sections={sectionsState}
             displayTypologyId={displayTypologyId}
             revMissingCount={revMissingCount}
           />

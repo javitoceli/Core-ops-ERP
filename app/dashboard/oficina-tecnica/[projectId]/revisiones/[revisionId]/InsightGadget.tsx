@@ -5,34 +5,52 @@ import { TriangleAlert } from 'lucide-react';
 import Donut from '@/components/ui/charts/Donut';
 import GaugeSemi from '@/components/ui/charts/GaugeSemi';
 import BarsRanking from '@/components/ui/charts/BarsRanking';
-import { MATURITY_LABEL } from '@/lib/priceMaturity';
-import { buildAnalysisRows, summarizeAnalysis, buildMultipliers, buildRevisionLookup } from '@/lib/revisionMaturity';
+import { MATURITY_LABEL, INCOMPLETE_LABEL } from '@/lib/priceMaturity';
+import {
+  buildAnalysisRows, buildMultipliers, buildRevisionLookup,
+  coverageBreakdown, type CoverageBucket,
+} from '@/lib/revisionMaturity';
 import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
-import type { ComputeSection } from '@/lib/constants';
 
 type LevelRow = { id: string; name: string; multiplier: number; budget_typologies: { id: string; name: string; multiplier: number }[] };
+type SectionWeight = { key: string; label: string; value: number };
 
 function fmtPesos(n: number) { return '$ ' + Math.round(n).toLocaleString('es-AR'); }
 function pct(part: number, total: number) { return total > 0 ? Math.round((part / total) * 100) : 0; }
 
-const MATURITY_COLOR: Record<string, string> = {
-  oficial: 'var(--accent)', manual_ot: 'var(--info-violet)', proyectado: 'var(--muted)',
-  sugerido: 'var(--warn)', sin_precio: 'var(--neg)',
+const COVERAGE_COLOR: Record<CoverageBucket, string> = {
+  oficial: 'var(--accent)', manual_ot: 'var(--info-violet)', incompleto: 'var(--warn)',
+  proyectado: 'var(--muted)', sugerido: 'var(--warn)', sin_precio: 'var(--neg)',
 };
+const COVERAGE_LABEL: Record<CoverageBucket, string> = {
+  oficial: MATURITY_LABEL.oficial, manual_ot: MATURITY_LABEL.manual_ot,
+  incompleto: INCOMPLETE_LABEL, proyectado: MATURITY_LABEL.proyectado,
+  sugerido: MATURITY_LABEL.sugerido, sin_precio: MATURITY_LABEL.sin_precio,
+};
+// Orden de display de los buckets de cobertura.
+const COVERAGE_ORDER: CoverageBucket[] = [
+  'oficial', 'manual_ot', 'incompleto', 'proyectado', 'sugerido', 'sin_precio',
+];
 
 export default function InsightGadget({
   revisionTotal, totalMatl, totalLabor,
-  items, levels, catalogData, sections,
+  typTotal, typMatl, typLabor,
+  sectionWeightsRev, sectionWeightsTyp,
+  items, levels, catalogData,
   displayTypologyId,
   revMissingCount,
 }: {
   revisionTotal: number;
   totalMatl: number;
   totalLabor: number;
+  typTotal: number;
+  typMatl: number;
+  typLabor: number;
+  sectionWeightsRev: SectionWeight[];
+  sectionWeightsTyp: SectionWeight[];
   items: ManualItemRow[];
   levels: LevelRow[];
   catalogData: CatalogData | null;
-  sections: ComputeSection[];
   displayTypologyId: string | null;
   revMissingCount: number;
 }) {
@@ -45,8 +63,10 @@ export default function InsightGadget({
   const lookup = useMemo(() => buildRevisionLookup(catalogData), [catalogData]);
   const multipliers = useMemo(() => buildMultipliers(levels), [levels]);
 
-  const rows = useMemo(
-    () => buildAnalysisRows(
+  // Cobertura de precios — consolidada por identidad + 3 estados canónicos para
+  // compuestos (A2). El donut muestra el mismo estado que el badge/panel (§5).
+  const coverage = useMemo(() => {
+    const rows = buildAnalysisRows(
       scopedItems.map((i) => ({
         id: i.id, typology_id: i.typology_id, catalog_item_id: i.catalog_item_id,
         recipe_id: i.recipe_id, free_description: i.free_description, family_code: i.family_code,
@@ -55,34 +75,21 @@ export default function InsightGadget({
         derived_from_supplier_price_id: i.derived_from_supplier_price_id, supplier_price_id: i.supplier_price_id,
       })),
       multipliers, lookup,
-    ),
-    [scopedItems, multipliers, lookup],
-  );
-  const breakdown = useMemo(() => summarizeAnalysis(rows), [rows]);
+    );
+    return coverageBreakdown(rows);
+  }, [scopedItems, multipliers, lookup]);
 
-  // Total/Mat/MdO según scope
-  const total = scope === 'rev' ? revisionTotal : rows.reduce((s, r) => s + r.impactArs, 0);
-  const matSet = new Set(sections.filter((s) => s.costType === 'material').map((s) => s.key));
-  const matl = scope === 'rev' ? totalMatl : rows.filter((r) => matSet.has(items.find((i) => i.id === r.id)?.subcategory_key ?? '')).reduce((s, r) => s + r.impactArs, 0);
-  const labor = scope === 'rev' ? totalLabor : total - matl;
-
-  // Cobertura — buckets con count > 0
-  const buckets = (['oficial', 'manual_ot', 'proyectado', 'sugerido', 'sin_precio'] as const)
-    .map((k) => ({ k, count: breakdown[k].count }))
+  const coverageTotal = COVERAGE_ORDER.reduce((s, k) => s + coverage[k], 0);
+  const buckets = COVERAGE_ORDER
+    .map((k) => ({ k, count: coverage[k] }))
     .filter((b) => b.count > 0);
-  const coveredPct = pct(breakdown.oficial.count, breakdown.totalCount);
+  const coveredPct = pct(coverage.oficial, coverageTotal);
 
-  // Peso por rubro (por sección, impacto)
-  const weightBySection = useMemo(() => {
-    const m: Record<string, number> = {};
-    for (const r of rows) {
-      const key = items.find((i) => i.id === r.id)?.subcategory_key ?? '_';
-      m[key] = (m[key] ?? 0) + r.impactArs;
-    }
-    return sections
-      .map((s) => ({ label: s.label, value: m[s.key] ?? 0 }))
-      .filter((b) => b.value > 0);
-  }, [rows, sections, items]);
+  // A1 — Total/Mat/MO y Peso por rubro CON Varios, según scope.
+  const total = scope === 'rev' ? revisionTotal : typTotal;
+  const matl = scope === 'rev' ? totalMatl : typMatl;
+  const labor = scope === 'rev' ? totalLabor : typLabor;
+  const weights = scope === 'rev' ? sectionWeightsRev : sectionWeightsTyp;
 
   return (
     <aside className="flex w-60 shrink-0 flex-col overflow-y-auto border-l border-line bg-surface transition-theme">
@@ -104,14 +111,14 @@ export default function InsightGadget({
         <p className="mb-2.5 text-ui-label font-semibold uppercase tracking-label text-faint">Cobertura de precios</p>
         <div className="flex items-center gap-3.5">
           <Donut
-            segments={buckets.map((b) => ({ value: b.count, color: MATURITY_COLOR[b.k], label: MATURITY_LABEL[b.k] }))}
+            segments={buckets.map((b) => ({ value: b.count, color: COVERAGE_COLOR[b.k], label: COVERAGE_LABEL[b.k] }))}
             centerTop={`${coveredPct}%`} centerBottom="actualizado"
           />
           <div className="flex flex-1 flex-col gap-1.5">
             {buckets.map((b) => (
               <div key={b.k} className="flex items-center gap-2 text-ui-sm">
-                <span className="h-2 w-2 rounded-sm" style={{ background: MATURITY_COLOR[b.k] }} />
-                <span className="text-muted">{MATURITY_LABEL[b.k]}</span>
+                <span className="h-2 w-2 rounded-sm" style={{ background: COVERAGE_COLOR[b.k] }} />
+                <span className="text-muted">{COVERAGE_LABEL[b.k]}</span>
                 <span className="ml-auto font-semibold tabular-nums text-fg">{b.count}</span>
               </div>
             ))}
@@ -132,10 +139,10 @@ export default function InsightGadget({
       </div>
 
       {/* Peso por rubro */}
-      {weightBySection.length > 0 && (
+      {weights.length > 0 && (
         <div className="border-b border-line px-4 py-3 transition-theme">
           <p className="mb-2.5 text-ui-label font-semibold uppercase tracking-label text-faint">Peso por rubro</p>
-          <BarsRanking bars={weightBySection} />
+          <BarsRanking bars={weights.map((w) => ({ label: w.label, value: w.value }))} />
         </div>
       )}
 
