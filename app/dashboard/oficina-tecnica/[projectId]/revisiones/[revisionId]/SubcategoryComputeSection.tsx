@@ -1174,7 +1174,9 @@ export default function SubcategoryComputeSection({
   // localVariosPct: refleja el cambio optimísticamente sin forzar router.refresh().
   const [localVariosPct, setLocalVariosPct] = useState(variosPct);
   const variosBase = showVarios ? totalBase * (localVariosPct || 0) : 0;
-  const variosApplied = variosBase * totalMultiplier;
+  // B14 — el "Apl: $X" se removió de la fila Varios; el monto aplicado (con
+  // multiplicadores) lo computan los totales en el padre. Acá sólo mostramos la
+  // base, por lo que `variosApplied` ya no se calcula localmente.
   // Math.round evita artefactos de punto flotante (0.15*100 = 15.000…002)
   const [variosDraft, setVariosDraft] = useState<string>(
     String(Math.round(variosPct * 100))
@@ -1249,7 +1251,13 @@ export default function SubcategoryComputeSection({
   const missingInSection = items.filter((i) => i.unit_price == null || i.unit_price === 0).length;
 
   return (
-    <div className="rounded-md border border-line overflow-hidden">
+    // B4 — la sección ABIERTA resalta del fondo base (bg-inset): superficie
+    // elevada bg-card + borde fuerte border-line-2. Colapsada queda neutra.
+    <div
+      className={`rounded-md border overflow-hidden transition-theme ${
+        open ? 'border-line-2 bg-card shadow-card' : 'border-line'
+      }`}
+    >
       {confirmModal}
       <button
         type="button"
@@ -1268,17 +1276,21 @@ export default function SubcategoryComputeSection({
             </span>
           )}
         </span>
-        <span className="flex w-[150px] items-center justify-end gap-2 text-ui-sm text-muted tabular-nums">
+        {/* B10 — celda derecha de layout FIJO: label anclado · número de ancho
+            fijo right-aligned tabular · chevron a x fija. Así el número y el
+            chevron quedan alineados entre todas las secciones sin importar el
+            largo del monto. */}
+        <span className="flex items-center gap-2 text-ui-sm text-muted">
           <span className="text-faint">Subtotal</span>
-          <span className="font-semibold text-fg">{fmtPesos(totalBase + variosBase)}</span>
-          <span className="flex items-center justify-center w-3.5 text-faint">
+          <span className="w-32 text-right font-semibold text-fg tabular-nums">{fmtPesos(totalBase + variosBase)}</span>
+          <span className="flex w-4 items-center justify-center text-faint">
             {open ? <ChevronUp size={14} strokeWidth={2} aria-hidden /> : <ChevronDown size={14} strokeWidth={2} aria-hidden />}
           </span>
         </span>
       </button>
 
       {open && (
-        <div className="bg-surface border-t border-line">
+        <div className="bg-surface border-t border-line-2">
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
@@ -1738,11 +1750,10 @@ export default function SubcategoryComputeSection({
                         <span className="text-[11px] text-muted">%</span>
                       </div>
                     </td>
+                    {/* B14 — sólo el monto base; el "Apl: $X" se removió de la UI.
+                        variosApplied sigue calculándose para los totales. */}
                     <td className="px-3 py-1.5 text-right font-medium text-fg whitespace-nowrap">
                       {variosBase > 0 ? fmtPesos(variosBase) : '—'}
-                      {variosApplied > variosBase && (
-                        <div className="text-[10px] text-faint">Apl: {fmtPesos(variosApplied)}</div>
-                      )}
                     </td>
                     <td className="px-3 py-1.5 text-faint italic text-[10px]">
                       Default 15% material — editable
@@ -1952,8 +1963,10 @@ export default function SubcategoryComputeSection({
                     </td>
 
                     {/* Precio unit. — simple: auto-completado editable.
-                        Fase 2.E (B6): compuesto: total de la receta, readonly. */}
-                    <td className="px-2 py-1.5 text-right">
+                        Fase 2.E (B6): compuesto: total de la receta, readonly.
+                        B13: celda `relative` para anclar la etiqueta de madurez
+                        en `absolute` y NO empujar el alto de la fila de carga. */}
+                    <td className="relative px-2 py-1.5 text-right">
                       {rowSelItem?.kind === 'composite' ? (
                         <input
                           type="text"
@@ -1980,7 +1993,7 @@ export default function SubcategoryComputeSection({
                         />
                       )}
                       {rowSelItem && rowSelItem.kind !== 'composite' && rowStatus !== 'actualizado' && (
-                        <div className={`text-[9px] mt-0.5 ${
+                        <div className={`pointer-events-none absolute right-2 top-full -mt-0.5 text-[9px] leading-none ${
                           rowStatus === 'sin_precio' ? 'text-faint' : 'text-warn'
                         }`}>
                           {maturityLabel(STATUS_TO_MATURITY[rowStatus])}

@@ -121,10 +121,24 @@ export default function RevisionWorkspace({
   //  · resyncing por `revisionId` cuando se navega a otra revisión.
   const [itemsState, setItemsState] = useState<ManualItemRow[]>(items);
   const [sectionsState, setSectionsState] = useState<ComputeSection[]>(computeSections);
-  // Tanda 4 — categoría/sección activa (chips + scroll). La setea el omnibar al
-  // cargar un ítem para enfocar su categoría destino; los chips de categoría la
-  // togglean para abrir/cerrar la sección correspondiente.
-  const [activeSectionKey, setActiveSectionKey] = useState<string | null>(null);
+  // B1 — categorías abiertas en PARALELO (varias a la vez). Antes era un único
+  // `activeSectionKey`; ahora un Set de keys abiertas. El omnibar AGREGA la key
+  // destino al set (no reemplaza); los chips y el header togglean membresía.
+  const [openSections, setOpenSections] = useState<Set<string>>(() => new Set());
+  const onToggleSection = useCallback((key: string) => {
+    setOpenSections((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+  const onExpandAllSections = useCallback(() => {
+    setOpenSections(new Set(computeSections.map((s) => s.key)));
+  }, [computeSections]);
+  const onCollapseAllSections = useCallback(() => {
+    setOpenSections(new Set());
+  }, []);
   useEffect(() => { setItemsState(items); }, [items, revisionId]);
   useEffect(() => { setSectionsState(computeSections); }, [computeSections, revisionId]);
 
@@ -590,7 +604,7 @@ export default function RevisionWorkspace({
         // Caso común: la categoría ya está en el cómputo → alta 100% optimista
         // (NO bloquea la UI; el padre pinta la draft row y reconcilia).
         onItemCreate(displayTypology.id, existing.key, fields);
-        setActiveSectionKey(existing.key);
+        setOpenSections((prev) => new Set(prev).add(existing.key));
         return { ok: true };
       }
 
@@ -627,7 +641,7 @@ export default function RevisionWorkspace({
         projectId, revisionId, displayTypology.id, categoryId, buildCreateFormData(fields),
       );
       if (itemRes.error) return { error: itemRes.error };
-      setActiveSectionKey(categoryId);
+      setOpenSections((prev) => new Set(prev).add(categoryId));
       return { ok: true };
     },
     [
@@ -1081,8 +1095,10 @@ export default function RevisionWorkspace({
                 onVariosChanged={onVariosChanged}
                 allRevisionItems={itemsState}
                 onOmnibarAdd={onOmnibarAdd}
-                activeSectionKey={activeSectionKey}
-                onSelectSection={(key) => setActiveSectionKey((k) => (k === key ? null : key))}
+                openSections={openSections}
+                onToggleSection={onToggleSection}
+                onExpandAllSections={onExpandAllSections}
+                onCollapseAllSections={onCollapseAllSections}
               />
             </div>
           )}

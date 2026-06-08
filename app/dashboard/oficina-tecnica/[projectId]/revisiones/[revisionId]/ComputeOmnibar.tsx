@@ -158,8 +158,17 @@ export default function ComputeOmnibar({
             aria-label="Agregar ítem"
             className="w-full bg-transparent text-ui-body text-fg placeholder:text-faint focus:outline-none"
           />
+          {/* B12 — velo de fondo MUY sutil detrás del dropdown: blur apenas
+              perceptible + tinte casi imperceptible. z por debajo del dropdown
+              y pointer-events-none para no robar el click de selección. */}
           {openList && matches.length > 0 && (
-            <div className="absolute left-0 right-0 top-full z-40 mt-1 max-h-72 overflow-y-auto rounded-input border border-line bg-surface shadow-pop">
+            <div
+              className="fixed inset-0 z-30 bg-bg/10 backdrop-blur-[2px] pointer-events-none"
+              aria-hidden
+            />
+          )}
+          {openList && matches.length > 0 && (
+            <div className="absolute left-0 right-0 top-full z-40 mt-1 max-h-72 overflow-y-auto rounded-input border border-line-2 bg-surface shadow-modal">
               {matches.map((i) => (
                 <button
                   key={i.id}

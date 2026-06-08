@@ -35,8 +35,11 @@ type Props = {
   allRevisionItems?: ManualItemRow[];
   // ── Tanda 4 — omnibar de carga rápida + chips de categoría ───────────
   onOmnibarAdd: (catalogItemId: string, fields: NewItemFields) => Promise<{ ok?: boolean; error?: string }>;
-  activeSectionKey: string | null;
-  onSelectSection: (key: string) => void;
+  // B1 — apertura en paralelo: set de keys abiertas + toggles.
+  openSections: Set<string>;
+  onToggleSection: (key: string) => void;
+  onExpandAllSections: () => void;
+  onCollapseAllSections: () => void;
 };
 
 export default function TypologyComputeBlock({
@@ -60,8 +63,10 @@ export default function TypologyComputeBlock({
   onVariosChanged,
   allRevisionItems,
   onOmnibarAdd,
-  activeSectionKey,
-  onSelectSection,
+  openSections,
+  onToggleSection,
+  onExpandAllSections,
+  onCollapseAllSections,
 }: Props) {
   // Agrupar items por subcategory_key
   const itemsBySubKey: Record<string, ManualItemRow[]> = {};
@@ -124,8 +129,10 @@ export default function TypologyComputeBlock({
       <ComputeOmnibar catalogData={catalogData} onAdd={onOmnibarAdd} disabled={locked} />
       <CategoryChips
         sections={computeSections}
-        activeKey={activeSectionKey}
-        onSelect={onSelectSection}
+        isOpen={(key) => openSections.has(key)}
+        onSelect={onToggleSection}
+        onExpandAll={onExpandAllSections}
+        onCollapseAll={onCollapseAllSections}
         itemCount={items.length}
         rightAddSlot={
           sectionsOrigin !== 'legacy_fallback' ? (
@@ -175,8 +182,8 @@ export default function TypologyComputeBlock({
                     onItemRecipeChange={onItemRecipeChange}
                     onVariosChanged={onVariosChanged}
                     allRevisionItems={allRevisionItems}
-                    controlledOpen={activeSectionKey === sec.key}
-                    onToggleOpen={onSelectSection}
+                    controlledOpen={openSections.has(sec.key)}
+                    onToggleOpen={onToggleSection}
                   />
                 ))}
               </div>
