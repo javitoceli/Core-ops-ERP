@@ -59,7 +59,7 @@ export default function InsightGadget({
   collapsed: boolean;
   onToggleCollapse: () => void;
 }) {
-  const [scope, setScope] = useState<'rev' | 'typ'>('rev');
+  const [scope, setScope] = useState<'rev' | 'typ'>(displayTypologyId ? 'typ' : 'rev');
 
   const scopedItems = scope === 'typ' && displayTypologyId
     ? items.filter((i) => i.typology_id === displayTypologyId)
@@ -114,7 +114,7 @@ export default function InsightGadget({
   }
 
   return (
-    <aside className="flex w-60 shrink-0 flex-col overflow-y-auto border-l border-line bg-surface transition-theme">
+    <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-l border-line bg-surface transition-theme">
       {/* Header del gadget — flecha de colapso (B11) */}
       <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-2.5 transition-theme">
         <span className="text-ui-label font-semibold uppercase tracking-label text-faint">Insight</span>
@@ -134,12 +134,24 @@ export default function InsightGadget({
         <div className="mb-1.5 flex items-center justify-between">
           <span className="text-ui-label font-semibold uppercase tracking-label text-faint">Total cómputo</span>
           <span className="flex overflow-hidden rounded-input border border-line-2 text-ui-label">
+            <button type="button" onClick={() => setScope('typ')} disabled={!displayTypologyId} className={`px-2 py-0.5 ${scope === 'typ' ? 'bg-raise text-fg' : 'text-faint'} disabled:opacity-40`}>Tip</button>
             <button type="button" onClick={() => setScope('rev')} className={`px-2 py-0.5 ${scope === 'rev' ? 'bg-raise text-fg' : 'text-faint'}`}>Rev</button>
-            <button type="button" onClick={() => setScope('typ')} disabled={!displayTypologyId} className={`px-2 py-0.5 ${scope === 'typ' ? 'bg-raise text-fg' : 'text-faint'}`}>Tip</button>
           </span>
         </div>
-        <p className="text-[30px] font-bold leading-none tabular-nums tracking-ui-tight text-fg">{fmtPesos(total)}</p>
+        <p className="whitespace-nowrap text-[30px] font-bold leading-none tabular-nums tracking-ui-tight text-fg">{fmtPesos(total)}</p>
         <p className="mt-1.5 text-ui-sm text-muted">Mat <b className="text-fg">{pct(matl, total)}%</b> · M.O. <b className="text-fg">{pct(labor, total)}%</b></p>
+      </div>
+
+      {/* M.O. vs Material */}
+      <div className="border-b border-line px-4 py-3 transition-theme">
+        <p className="mb-2.5 text-ui-label font-semibold uppercase tracking-label text-faint">M.O. vs Material</p>
+        <div className="flex items-center gap-3.5">
+          <GaugeSemi value={total > 0 ? matl / total : 0} centerLabel={`${pct(matl, total)}%`} />
+          <div className="flex flex-1 flex-col gap-1.5 text-ui-sm">
+            <div className="flex items-center gap-2"><span className="h-2 w-2 shrink-0 rounded-sm bg-accent" /><span className="text-muted">Material</span><span className="ml-auto whitespace-nowrap font-semibold tabular-nums text-fg">{fmtPesos(matl)}</span></div>
+            <div className="flex items-center gap-2"><span className="h-2 w-2 shrink-0 rounded-sm bg-muted" /><span className="text-muted">M.O.</span><span className="ml-auto whitespace-nowrap font-semibold tabular-nums text-fg">{fmtPesos(labor)}</span></div>
+          </div>
+        </div>
       </div>
 
       {/* Cobertura de precios */}
@@ -158,18 +170,6 @@ export default function InsightGadget({
                 <span className="ml-auto font-semibold tabular-nums text-fg">{b.count}</span>
               </div>
             ))}
-          </div>
-        </div>
-      </div>
-
-      {/* M.O. vs Material */}
-      <div className="border-b border-line px-4 py-3 transition-theme">
-        <p className="mb-2.5 text-ui-label font-semibold uppercase tracking-label text-faint">M.O. vs Material</p>
-        <div className="flex items-center gap-3.5">
-          <GaugeSemi value={total > 0 ? matl / total : 0} centerLabel={`${pct(matl, total)}%`} />
-          <div className="flex flex-1 flex-col gap-1.5 text-ui-sm">
-            <div className="flex items-center gap-2"><span className="h-2 w-2 rounded-sm bg-accent" /><span className="text-muted">Material</span><span className="ml-auto font-semibold tabular-nums text-fg">{fmtPesos(matl)}</span></div>
-            <div className="flex items-center gap-2"><span className="h-2 w-2 rounded-sm bg-muted" /><span className="text-muted">M.O.</span><span className="ml-auto font-semibold tabular-nums text-fg">{fmtPesos(labor)}</span></div>
           </div>
         </div>
       </div>
