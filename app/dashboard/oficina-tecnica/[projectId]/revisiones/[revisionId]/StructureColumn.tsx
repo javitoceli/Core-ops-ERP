@@ -43,7 +43,7 @@ export default function StructureColumn({
   // B9 — colapsada: tira fina vertical full-height con flecha para re-abrir.
   if (collapsed) {
     return (
-      <aside className="flex w-8 shrink-0 flex-col items-center border-r border-line bg-surface py-3">
+      <aside className="flex w-8 shrink-0 flex-col items-center border-r border-line bg-surface py-3 transition-theme">
         <button
           type="button"
           onClick={onToggleCollapse}
@@ -58,7 +58,7 @@ export default function StructureColumn({
   }
 
   return (
-    <aside className="flex w-56 shrink-0 flex-col overflow-hidden border-r border-line bg-surface">
+    <aside className="flex w-56 shrink-0 flex-col overflow-hidden border-r border-line bg-surface transition-theme">
       <div className="flex items-center justify-between border-b border-line px-4 py-3">
         <p className="text-ui-label font-semibold uppercase tracking-label text-faint">Estructura</p>
         <button

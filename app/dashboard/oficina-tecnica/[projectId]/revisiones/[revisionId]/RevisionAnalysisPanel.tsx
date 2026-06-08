@@ -555,7 +555,9 @@ export default function RevisionAnalysisPanel({
     // Cada miembro se manda con su snapshot propio (cantidad/impacto). La
     // observación de OT es la del grupo (mismo otNote para todos los miembros).
     // La RPC mig 026 deduplica server-side por budget_item_id ya pedido.
-    const selectedGroups = filteredRows.filter((g) => selected.has(g.key) && g.hasLink);
+    // Defensa en profundidad: los grupos ya pedidos (all_open) son visibles pero
+    // no seleccionables (checkbox disabled); igual los excluimos acá por las dudas.
+    const selectedGroups = filteredRows.filter((g) => selected.has(g.key) && g.hasLink && !g.all_open);
     if (selectedGroups.length === 0) {
       setFeedback({ kind: 'err', msg: 'Seleccioná al menos un ítem con link al catálogo' });
       return;
