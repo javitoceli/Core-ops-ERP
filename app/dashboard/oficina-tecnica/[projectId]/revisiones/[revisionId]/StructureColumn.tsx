@@ -126,9 +126,10 @@ export default function StructureColumn({
                   </div>
                 </div>
 
-                {/* Tipologías del nivel activo (indentadas + guía gris) */}
+                {/* Tipologías del nivel activo (indentadas + guía gris MUY sutil:
+                    una línea finita; el neón verde de la tipología activa manda). */}
                 {isActiveLevel && (
-                  <div className="ml-[22px] border-l border-line-2/60 py-0.5">
+                  <div className="ml-[22px] border-l border-line-2/30 py-0.5">
                     {level.budget_typologies.length === 0 ? (
                       <p className="px-3 py-1.5 text-ui-sm text-faint">Sin tipologías.</p>
                     ) : (

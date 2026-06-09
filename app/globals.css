@@ -77,6 +77,8 @@
     --neg-soft: rgba(232, 104, 90, .13);
     --info-violet: #a78bfa;
     --info-violet-soft: rgba(167, 139, 250, .16);
+    /* Glow sutil del acento (barrita de categoría). Excepción tema claro = none. */
+    --accent-glow: 0 0 7px 0 var(--accent), 0 0 2px 0 var(--accent);
 
     --bar-track: rgba(255, 255, 255, .07);
     --bar-fill: rgba(255, 255, 255, .22);
@@ -113,6 +115,7 @@
     --neg-soft: rgba(224, 115, 101, .14);
     --info-violet: #b29bff;
     --info-violet-soft: rgba(178, 155, 255, .16);
+    --accent-glow: 0 0 7px 0 var(--accent), 0 0 2px 0 var(--accent);
 
     --bar-track: rgba(255, 255, 255, .08);
     --bar-fill: rgba(255, 255, 255, .24);
@@ -149,6 +152,8 @@
     --neg-soft: rgba(193, 72, 60, .11);
     --info-violet: #6d4fcb;
     --info-violet-soft: rgba(109, 79, 203, .13);
+    /* Tema claro: sin glow (queda mejor plano). */
+    --accent-glow: none;
 
     --bar-track: rgba(30, 38, 28, .09);
     --bar-fill: rgba(30, 38, 28, .32);
