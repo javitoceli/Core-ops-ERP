@@ -147,6 +147,13 @@ function displayBucketOf(g: { is_composite: boolean; composite_state: CompositeS
 function bucketTone(b: CoverageBucket) { return b === 'incompleto' ? INCOMPLETE_TONE : MATURITY_TONE[b]; }
 function bucketLabel(b: CoverageBucket) { return b === 'incompleto' ? INCOMPLETE_LABEL : MATURITY_LABEL[b]; }
 
+// D2 — textura de puntos (tokenizada) para las filas ya enviadas a Compras
+// (solo-lectura): se nota de un vistazo que ese ítem ya está pedido.
+const SENT_TEXTURE: React.CSSProperties = {
+  backgroundImage: 'radial-gradient(var(--line-2) 1px, transparent 1px)',
+  backgroundSize: '7px 7px',
+};
+
 function fmtCurrency(n: number) {
   return '$ ' + Math.round(n).toLocaleString('es-AR');
 }
@@ -750,11 +757,11 @@ export default function RevisionAnalysisPanel({
     // claramente de una enviable; no responde al hover (no accionable). El
     // checkbox ya va deshabilitado. La fila enviable mantiene hover/checked.
     const rowBg = alreadyRequested
-      ? 'bg-surface-2 opacity-60'
+      ? 'bg-surface-2 text-muted'
       : `hover:bg-row-hover ${checked ? 'bg-indigo-50/40' : ''}`;
     return (
       <Fragment key={g.key}>
-        <tr className={rowBg}>
+        <tr className={rowBg} style={alreadyRequested ? SENT_TEXTURE : undefined}>
           <td className="px-2 py-1.5">
             <input
               type="checkbox" checked={checked} onChange={() => toggle(g)}
@@ -1080,23 +1087,34 @@ export default function RevisionAnalysisPanel({
               <p className="text-xs text-faint italic">Sin ítems para mostrar.</p>
             </div>
           ) : listMode === 'by_category' && categoryGroups ? (
-            // ── Modo: Por categoría ──────────────────────────────────────────────
-            <div className="space-y-4">
-              {categoryGroups.map((g) => (
-                <div key={g.name} className="rounded-md border border-line-2 overflow-hidden bg-surface shadow-card">
-                  {/* D3 — encabezado de grupo con más contraste (bg-raise + borde
-                     fuerte + nombre 600) para distinguir dónde empieza cada grupo. */}
-                  <div className="bg-raise px-3 py-2 flex items-center justify-between border-b border-line-2">
-                    <span className="text-ui-sm font-semibold text-fg">{g.name}</span>
-                    <span className="text-[10px] font-mono text-muted tabular-nums">{fmtCurrency(g.totalImpact)}</span>
-                  </div>
-                  <table className="w-full">
-                    <tbody className="divide-y divide-line">
-                      {g.rows.map(renderRow)}
-                    </tbody>
-                  </table>
-                </div>
-              ))}
+            // ── Modo: Por categoría — UNA sola tabla (columnas alineadas entre
+            //    grupos). Cada categoría es una fila-encabezado que abre su grupo.
+            <div className="rounded-md border border-line-2 overflow-hidden bg-surface shadow-card">
+              <table className="w-full">
+                <thead>
+                  <tr className="bg-inset text-muted text-left">
+                    <th className="px-2 py-1.5 w-8" />
+                    <th className="px-3 py-1.5 font-medium">Designación</th>
+                    <th className="px-3 py-1.5 font-medium whitespace-nowrap">Categoría · Familia</th>
+                    <th className="px-3 py-1.5 font-medium">Un.</th>
+                    <th className="px-3 py-1.5 font-medium">Marca</th>
+                    <th className="px-3 py-1.5 font-medium">Estado</th>
+                    <th className="px-3 py-1.5 font-medium whitespace-nowrap text-right">Precio u.</th>
+                    <th className="px-3 py-1.5 font-medium whitespace-nowrap text-right">Impacto</th>
+                  </tr>
+                </thead>
+                {categoryGroups.map((g) => (
+                  <tbody key={g.name} className="divide-y divide-line">
+                    <tr className="bg-raise">
+                      <td colSpan={8} className="border-t border-line-2 px-3 py-1.5">
+                        <span className="text-ui-sm font-semibold text-fg">{g.name}</span>
+                        <span className="ml-2 text-[10px] font-mono text-muted tabular-nums">{fmtCurrency(g.totalImpact)}</span>
+                      </td>
+                    </tr>
+                    {g.rows.map(renderRow)}
+                  </tbody>
+                ))}
+              </table>
             </div>
           ) : (
             // ── Modo: Mayor impacto global ───────────────────────────────────────
