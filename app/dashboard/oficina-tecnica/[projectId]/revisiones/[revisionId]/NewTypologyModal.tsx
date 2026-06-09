@@ -25,6 +25,8 @@ export default function NewTypologyModal({
 }) {
   const [mode, setMode] = useState<'blank' | 'duplicate'>('blank');
   const [sourceId, setSourceId] = useState('');
+  // F1 — al duplicar: cantidades 'empty' (en 0, default) o 'same' (iguales al origen).
+  const [qtyMode, setQtyMode] = useState<'empty' | 'same'>('empty');
   const [error, setError] = useState<string | null>(null);
   const [isPending, start] = useTransition();
 
@@ -38,13 +40,14 @@ export default function NewTypologyModal({
     e.preventDefault();
     setError(null);
     const fd = new FormData(e.currentTarget);
+    if (mode === 'duplicate') fd.set('quantity_mode', qtyMode);
     start(async () => {
       const result =
         mode === 'duplicate'
           ? await duplicateTypology(projectId, revisionId, levelId, sourceId, fd)
           : await createTypology(projectId, revisionId, levelId, fd);
       if ('error' in result && result.error) setError(result.error);
-      else { onClose(); setMode('blank'); setSourceId(''); }
+      else { onClose(); setMode('blank'); setSourceId(''); setQtyMode('empty'); }
     });
   }
 
@@ -95,9 +98,35 @@ export default function NewTypologyModal({
                   <option key={s.id} value={s.id}>{s.label}</option>
                 ))}
               </select>
-              <p className="mt-1 text-ui-sm text-faint">
-                Copia los ítems (familia + ítem) con las cantidades vacías. Recargás sólo las cantidades.
-              </p>
+              {/* F1 — elegir cantidades de la copia (in-app, sin window.confirm). */}
+              <div className="mt-3">
+                <span className="mb-1 block text-ui-sm font-medium text-fg">Cantidades</span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setQtyMode('empty')}
+                    className={`flex-1 rounded-input border px-3 py-2 text-ui-base transition-theme ${
+                      qtyMode === 'empty' ? 'border-accent text-fg' : 'border-line-2 text-muted hover:text-fg'
+                    }`}
+                  >
+                    Vacías
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQtyMode('same')}
+                    className={`flex-1 rounded-input border px-3 py-2 text-ui-base transition-theme ${
+                      qtyMode === 'same' ? 'border-accent text-fg' : 'border-line-2 text-muted hover:text-fg'
+                    }`}
+                  >
+                    Iguales al origen
+                  </button>
+                </div>
+                <p className="mt-1 text-ui-sm text-faint">
+                  {qtyMode === 'empty'
+                    ? 'Copia los ítems (familia + ítem) con cantidades en 0. Recargás sólo las cantidades.'
+                    : 'Copia los ítems con las mismas cantidades del origen (útil si la tipología es casi idéntica).'}
+                </p>
+              </div>
             </div>
           )}
 

@@ -1009,6 +1009,8 @@ export async function duplicateTypology(
   if (!name) return { error: 'El nombre es obligatorio' };
   const description = (formData.get('description') as string)?.trim() || null;
   const multiplier = parseFloat(formData.get('multiplier') as string) || 1;
+  // F1 — cantidades de la copia: 'empty' (default, en 0) o 'same' (iguales al origen).
+  const quantityMode = (formData.get('quantity_mode') as string) === 'same' ? 'same' : 'empty';
 
   const { data: last } = await supabase
     .from('budget_typologies')
@@ -1036,7 +1038,7 @@ export async function duplicateTypology(
   const { data: srcItems } = await supabase
     .from('budget_items')
     .select(
-      'subcategory_key, family_code, free_description, brand, unit_symbol, unit_price, notes, display_order, catalog_item_id, derived_from_catalog_item_id, derived_from_supplier_price_id, supplier_price_id, recipe_id',
+      'subcategory_key, family_code, free_description, brand, unit_symbol, unit_price, notes, display_order, catalog_item_id, derived_from_catalog_item_id, derived_from_supplier_price_id, supplier_price_id, recipe_id, quantity_base',
     )
     .eq('typology_id', sourceTypologyId)
     .order('display_order', { ascending: true });
@@ -1045,7 +1047,8 @@ export async function duplicateTypology(
     const rows = srcItems.map((it) => ({
       organization_id: orgId,
       typology_id: created.id,
-      quantity_base: 0, // cantidades vacías por diseño
+      // F1 — 'same' copia las cantidades del origen; 'empty' (default) las deja en 0.
+      quantity_base: quantityMode === 'same' ? (it.quantity_base ?? 0) : 0,
       subcategory_key: it.subcategory_key,
       family_code: it.family_code,
       free_description: it.free_description,
