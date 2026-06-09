@@ -745,11 +745,12 @@ export default function RevisionAnalysisPanel({
         ? 'Todos los ítems del grupo ya tienen solicitud abierta'
         : '';
     const memberCount = g.members.length;
-    // Fondo de fila: "ya pedido" usa bg-surface-2 (tokenizado, hundido) para
-    // diferenciarlo claramente de los ítems disponibles; el checked sigue con su
-    // tinte previo. La fila pedida no responde al hover (no es accionable).
+    // D2 — fila "ya pedida" en SOLO-LECTURA de fila completa: fondo hundido
+    // (bg-surface-2) + toda la fila atenuada (opacity) para distinguirla
+    // claramente de una enviable; no responde al hover (no accionable). El
+    // checkbox ya va deshabilitado. La fila enviable mantiene hover/checked.
     const rowBg = alreadyRequested
-      ? 'bg-surface-2'
+      ? 'bg-surface-2 opacity-60'
       : `hover:bg-row-hover ${checked ? 'bg-indigo-50/40' : ''}`;
     return (
       <Fragment key={g.key}>
@@ -1080,12 +1081,14 @@ export default function RevisionAnalysisPanel({
             </div>
           ) : listMode === 'by_category' && categoryGroups ? (
             // ── Modo: Por categoría ──────────────────────────────────────────────
-            <div className="space-y-3">
+            <div className="space-y-4">
               {categoryGroups.map((g) => (
-                <div key={g.name} className="rounded-md border border-line overflow-hidden bg-surface">
-                  <div className="bg-inset px-3 py-1.5 flex items-center justify-between border-b border-line">
-                    <span className="text-[11px] font-medium text-fg">{g.name}</span>
-                    <span className="text-[10px] font-mono text-faint">{fmtCurrency(g.totalImpact)}</span>
+                <div key={g.name} className="rounded-md border border-line-2 overflow-hidden bg-surface shadow-card">
+                  {/* D3 — encabezado de grupo con más contraste (bg-raise + borde
+                     fuerte + nombre 600) para distinguir dónde empieza cada grupo. */}
+                  <div className="bg-raise px-3 py-2 flex items-center justify-between border-b border-line-2">
+                    <span className="text-ui-sm font-semibold text-fg">{g.name}</span>
+                    <span className="text-[10px] font-mono text-muted tabular-nums">{fmtCurrency(g.totalImpact)}</span>
                   </div>
                   <table className="w-full">
                     <tbody className="divide-y divide-line">
