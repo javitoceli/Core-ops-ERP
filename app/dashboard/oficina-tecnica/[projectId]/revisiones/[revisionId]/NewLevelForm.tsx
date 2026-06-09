@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
+import { IN } from '@/lib/ui-classes';
 import { createLevel } from './actions';
 
 export default function NewLevelForm({
@@ -52,7 +53,7 @@ export default function NewLevelForm({
                   autoFocus
                   maxLength={200}
                   placeholder="Ej: Planta Baja, Piso 1…"
-                  className="w-full rounded-md border border-line-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                  className={IN}
                 />
               </div>
               <div>
@@ -65,7 +66,7 @@ export default function NewLevelForm({
                   step="0.001"
                   min="0"
                   defaultValue="1"
-                  className="w-full rounded-md border border-line-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                  className={IN}
                 />
               </div>
             </div>
@@ -78,7 +79,7 @@ export default function NewLevelForm({
                 type="text"
                 maxLength={300}
                 placeholder="Descripción breve del nivel"
-                className="w-full rounded-md border border-line-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                className={IN}
               />
             </div>
 

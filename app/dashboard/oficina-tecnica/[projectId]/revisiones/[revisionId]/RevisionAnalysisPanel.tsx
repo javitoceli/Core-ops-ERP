@@ -13,6 +13,7 @@
 
 import { Fragment, useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import { Ban } from 'lucide-react';
 import {
   buildAnalysisRows, summarizeAnalysis,
   MATURITY_LABEL, MATURITY_TONE, maturityLabel, maturityTone,
@@ -148,9 +149,12 @@ function bucketTone(b: CoverageBucket) { return b === 'incompleto' ? INCOMPLETE_
 function bucketLabel(b: CoverageBucket) { return b === 'incompleto' ? INCOMPLETE_LABEL : MATURITY_LABEL[b]; }
 
 // D2 — textura de puntos (tokenizada) para las filas ya enviadas a Compras
-// (solo-lectura): se nota de un vistazo que ese ítem ya está pedido.
+// (solo-lectura): se nota de un vistazo que ese ítem ya está pedido. Base hundida
+// (--surface-2) + puntos en --faint para que la trama sea visible —pero sutil—
+// en los 3 temas (--line-2 sola quedaba casi imperceptible).
 const SENT_TEXTURE: React.CSSProperties = {
-  backgroundImage: 'radial-gradient(var(--line-2) 1px, transparent 1px)',
+  backgroundColor: 'var(--surface-2)',
+  backgroundImage: 'radial-gradient(var(--faint) 1px, transparent 1px)',
   backgroundSize: '7px 7px',
 };
 
@@ -756,19 +760,34 @@ export default function RevisionAnalysisPanel({
     // (bg-surface-2) + toda la fila atenuada (opacity) para distinguirla
     // claramente de una enviable; no responde al hover (no accionable). El
     // checkbox ya va deshabilitado. La fila enviable mantiene hover/checked.
+    // El fondo hundido de la fila ya-pedida lo aporta SENT_TEXTURE (backgroundColor
+    // + trama de puntos); acá solo atenuamos el texto (toda la fila en text-muted).
     const rowBg = alreadyRequested
-      ? 'bg-surface-2 text-muted'
+      ? 'text-muted'
       : `hover:bg-row-hover ${checked ? 'bg-indigo-50/40' : ''}`;
     return (
       <Fragment key={g.key}>
         <tr className={rowBg} style={alreadyRequested ? SENT_TEXTURE : undefined}>
           <td className="px-2 py-1.5">
-            <input
-              type="checkbox" checked={checked} onChange={() => toggle(g)}
-              disabled={!canSel}
+            {/* D2 — checkbox deshabilitado para filas no solicitables (ya pedidas o
+               sin link): cursor not-allowed + ícono de prohibido (Ban) al hover. */}
+            <label
+              className={`group relative inline-flex items-center ${canSel ? 'cursor-pointer' : 'cursor-not-allowed'}`}
               title={disabledMsg}
-              className="cursor-pointer disabled:cursor-not-allowed"
-            />
+            >
+              <input
+                type="checkbox" checked={checked} onChange={() => toggle(g)}
+                disabled={!canSel}
+                className="cursor-pointer disabled:cursor-not-allowed"
+              />
+              {!canSel && (
+                <Ban
+                  aria-hidden
+                  strokeWidth={2}
+                  className="pointer-events-none absolute left-full ml-1 h-3.5 w-3.5 text-faint opacity-0 transition-opacity group-hover:opacity-100"
+                />
+              )}
+            </label>
           </td>
           <td className={`px-3 py-1.5 ${alreadyRequested ? 'text-muted' : 'text-fg'}`}>
             {g.is_composite && g.recipe_id && (
@@ -797,7 +816,7 @@ export default function RevisionAnalysisPanel({
             ) : g.open_member_count > 0 && (
               // Fila parcial: algunos miembros ya enviados a Compras (el resto sigue
               // enviable). Indicador discreto; el detalle vive en la pestaña Solicitudes.
-              <span className="ml-1.5 text-[9px] text-indigo-600">
+              <span className="ml-1.5 text-[9px] text-accent-ink">
                 {g.open_member_count} en solicitud
               </span>
             )}
@@ -809,14 +828,14 @@ export default function RevisionAnalysisPanel({
           <td className="px-3 py-1.5 font-mono text-muted whitespace-nowrap">{g.unit_symbol || '—'}</td>
           <td className="px-3 py-1.5 text-muted whitespace-nowrap">{g.brand || '—'}</td>
           <td className="px-3 py-1.5">
-            <span className={`text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[tone]}`}>
+            <span className={`text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[tone]} ${alreadyRequested ? 'opacity-60' : ''}`}>
               {g.is_composite ? compositeLabel(g.composite_state) : maturityLabel(g.source)}
             </span>
           </td>
-          <td className="px-3 py-1.5 font-mono text-fg text-right whitespace-nowrap">
+          <td className={`px-3 py-1.5 font-mono text-right whitespace-nowrap ${alreadyRequested ? 'text-muted' : 'text-fg'}`}>
             {g.unit_price != null ? fmtCurrency(g.unit_price) : '—'}
           </td>
-          <td className="px-3 py-1.5 font-mono font-medium text-fg text-right whitespace-nowrap">
+          <td className={`px-3 py-1.5 font-mono font-medium text-right whitespace-nowrap ${alreadyRequested ? 'text-muted' : 'text-fg'}`}>
             {fmtCurrency(g.impact_ars_sum)}
           </td>
         </tr>

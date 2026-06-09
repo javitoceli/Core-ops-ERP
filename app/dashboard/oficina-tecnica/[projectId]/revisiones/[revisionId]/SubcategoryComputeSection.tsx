@@ -741,7 +741,9 @@ const TABLE_HEADERS = [
   'Acciones',
 ];
 
-const RIGHT_ALIGN = new Set(['#', 'Cantidad', 'Precio unit.', 'Total base']);
+// '#' va a la izquierda (pegado al borde): la numeración 01/02/03 arranca el
+// renglón sin espacio muerto antes de la Designación.
+const RIGHT_ALIGN = new Set(['Cantidad', 'Precio unit.', 'Total base']);
 const CENTER_ALIGN = new Set(['Obs.']);
 
 function fmtNum(n: number | null | undefined) {
@@ -1600,8 +1602,8 @@ export default function SubcategoryComputeSection({
                     return (
                       <tr key={item.id} className={rowCls}>
                         {/* # de ítem (reemplaza Código/Familia; la familia pasa al
-                            tooltip de la designación). */}
-                        <td className="px-3 py-1.5 text-right tabular-nums text-faint whitespace-nowrap">
+                            tooltip de la designación). Pegado a la izquierda. */}
+                        <td className="px-3 py-1.5 text-left tabular-nums text-faint whitespace-nowrap">
                           {String(idx + 1).padStart(2, '0')}
                         </td>
                         <td className="px-3 py-1.5 text-fg">
@@ -1819,7 +1821,8 @@ export default function SubcategoryComputeSection({
                           onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
                           disabled={locked || variosPending}
                           aria-label="Porcentaje Varios"
-                          className="w-14 rounded border border-line-2 bg-surface-2 px-2 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-accent disabled:opacity-50"
+                          title="Default 15% material — editable"
+                          className="w-12 rounded border border-line-2 bg-surface-2 px-1.5 py-0.5 text-xs leading-tight text-right text-fg focus:outline-none focus:ring-1 focus:ring-accent disabled:opacity-50"
                         />
                         <span className="text-[11px] text-muted">%</span>
                       </div>
@@ -1829,9 +1832,9 @@ export default function SubcategoryComputeSection({
                     <td className="px-3 py-1.5 text-right font-medium text-fg whitespace-nowrap">
                       {variosBase > 0 ? fmtPesos(variosBase) : '—'}
                     </td>
-                    <td className="px-3 py-1.5 text-faint italic text-[10px]">
-                      Default 15% material — editable
-                    </td>
+                    {/* Obs.: igual que un ítem normal (no infla el renglón). La
+                        pista "15% editable" vive en el title del input del %. */}
+                    <td className="px-3 py-1.5 text-center text-faint">—</td>
                     <td className="px-3 py-1.5" />
                   </tr>
                 )}
@@ -1840,17 +1843,19 @@ export default function SubcategoryComputeSection({
                 {!locked && (
                   <tr className="border-t border-line-2 bg-surface-2">
 
-                    {/* Código / Familia */}
-                    <td className="px-2 py-1.5 min-w-[130px]">
+                    {/* Código / Familia — selector compacto (angosto): no infla la
+                        columna # de los renglones; la Designación arranca en el mismo
+                        x que en las filas de ítem. */}
+                    <td className="px-2 py-1.5">
                       {catalogData ? (
                         <>
                           <select
                             value={rowFamId}
                             onChange={(e) => handleFamChange(e.target.value)}
                             aria-label="Código / Familia"
-                            className={SEL_S}
+                            className="w-20 rounded border border-line-2 bg-inset px-1.5 py-1 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent"
                           >
-                            <option value="">— Manual —</option>
+                            <option value="">Manual</option>
                             {famOptions.map((f) => (
                               <option key={f.id} value={f.id}>{f.name}</option>
                             ))}

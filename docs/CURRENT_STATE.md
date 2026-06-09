@@ -1,4 +1,4 @@
-# IEC-ERP — Estado Actual (foto técnica, 2026-06-03)
+# IEC-ERP — Estado Actual (foto técnica, 2026-06-03 · act. 2026-06-09: rama `feat/ot-computo-rediseno`)
 
 > **Propósito de este documento.** Foto de referencia técnica de la aplicación
 > HOY, pensada para que un chat nuevo (sin el historial de esta sesión) pueda
@@ -25,6 +25,57 @@
 ## 1. Estado de la branch
 
 **`main` en HEAD = `8362e68`, sincronizado con `origin/main` (push al día).** Árbol de trabajo limpio. Sobre la base previa (Tandas A/B/C, modernización E2E, madurez 3-estados, feature **Solicitudes**, resaltado violeta de Compras A) se integró la **remediación completa T1–T16 + A12** (5 fases: correctness → invariantes/§7 → mantenibilidad/React → performance app-side → a11y/diseño visual base; plan en `docs/plan_remediacion_2026-05-31.md`), más el **post-trabajo H1 + A1**, los bumps de timeout E2E, la instrumentación `[perf]` de Compras A y el **fix del bug de "avisar actualización"** con su test endurecido. Todo HECHO, VERIFICADO (suite E2E **54/54** verde, `guardian`+`seguridad` OK) y PUSHEADO.
+
+### Rama activa de feature — `feat/ot-computo-rediseno` (NO mergeada a `main`)
+
+> **Actualización 2026-06-09.** Sobre `main` corre la rama `feat/ot-computo-rediseno`
+> con el **rediseño de Oficina Técnica → Cómputo** (pantalla de revisión:
+> `app/dashboard/oficina-tecnica/[projectId]/revisiones/[revisionId]/`). Cubre los
+> dos specs de `docs/superpowers/specs/` (rediseño `2026-06-07` + refinamiento
+> `2026-06-08`): app shell (rail de íconos + topbar full-width + modo Foco), columna
+> **Estructura** única (niveles + tipologías con guía sutil y glow de acento), tabla
+> de cómputo "efecto sándwich" (header de categoría + área de carga como los dos
+> panes; Varios como un ítem más; cantidad editable inline), **omnibar** de carga
+> rápida, **gadget de insight** (donut Cobertura + gauge M.O./Material + barras Peso
+> por rubro), token **Manual OT = violeta** (`--info-violet`), conteos por identidad
+> y la regla de 3 estados del compuesto en el panel Análisis, y duplicar tipología
+> (cantidades vacías/iguales). **Invariante respetado:** el motor nivel×tipología y
+> los montos base persistidos NO se tocaron — todo es agregación/visualización y
+> skin tokenizado (sin colores crudos, 3 temas).
+>
+> **Tanda de pulido (2026-06-09).** Cinco correcciones de remate sobre la misma rama:
+> 1. **Estructura — guía nivel→tipología**: del borde fuerte con opacidad
+>    (`border-line-2/30`, se veía brillante) al **hairline por rol `border-line`**;
+>    el glow verde de la tipología activa (`animate-navglow`) queda intacto.
+> 2. **Fila "Varios"**: misma altura de renglón que un ítem normal — el input del 15%
+>    se hizo compacto (`leading-tight`, `text-fg`) y el helper largo "Default 15%
+>    material — editable" salió de la celda Obs. (pasó al `title` del input). Sigue
+>    editable; ya no sobresale por tamaño.
+> 3. **Grilla de columnas de la tabla**: **camino preferido** (sin columna Familia;
+>    familia al hover de la designación). El `#` quedó **pegado a la izquierda**
+>    (01/02/03) y el selector **Manual/familia** de la barra de carga se hizo
+>    **compacto** (quitado el `min-w-[130px]` que inflaba la columna `#` en todos los
+>    renglones vía table-layout auto); la Designación arranca en el mismo x en
+>    encabezado, ítems y barra de carga. El fallback de columna Familia angosta no
+>    fue necesario.
+> 4. **Panel Análisis — ítems ya pedidos (solo-lectura)** en AMBAS pestañas (Mayor
+>    impacto y Por categoría; fuente única `renderRow`): textura de puntos tokenizada
+>    ahora **visible** (base `--surface-2` + puntos `--faint`), **toda la fila
+>    atenuada** (precio e impacto dejaron de forzar `text-fg`; badge de estado al
+>    60%), **checkbox deshabilitado** con `cursor-not-allowed` + **ícono de prohibido
+>    (`Ban`)** al hover, y badge **"Ya pedido"** en lugar de "N en solicitud". Las
+>    filas parciales conservan su indicador (tokenizado a `text-accent-ink`).
+> 5. **Modal Nuevo nivel / Nueva tipología — texto legible**: el bug real estaba sólo
+>    en **`NewLevelForm`** (inputs sin `bg-inset`/`text-fg` → fondo blanco del
+>    user-agent + texto casi-blanco heredado en oscuro/grey = ilegible); se alinearon
+>    al helper canónico **`IN`** de `lib/ui-classes`. **`NewTypologyModal` ya usaba
+>    `IN`/`SEL`** y estaba correcto (reportado).
+>
+> **Validación:** `npm run lint` ✓ · `tsc --noEmit` ✓ · `npm run build` ✓ (dev
+> apagado, Regla 16). La verificación visual en los **3 temas** (oscuro/grey/claro)
+> queda en el dev de Javi. **Commiteado en `feat/ot-computo-rediseno`, sin push ni
+> merge.** Pendiente: verificación en dev → revisores → merge a `main`. Con esta
+> tanda, **OT/Cómputo queda funcionalmente completa**.
 
 ### Tandas recientes (más nueva primero)
 
