@@ -442,7 +442,8 @@ function UnitSelectorInline({
 // Clic en opción → llama onPickOption (oficial pick, no deriva).
 // Tipeo manual → llama onManualChange (limpia supplier_price_id → derivará si
 // el server detecta criticalChanged contra el oficial original).
-function BrandSelectorInline({
+// Exportado (Tanda 4 · C4) para reuso en la omnibar de carga rápida.
+export function BrandSelectorInline({
   value, onManualChange, options, onPickOption,
   form, name, placeholder = '—',
 }: {

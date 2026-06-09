@@ -121,6 +121,7 @@ export async function addRevisionComputeSection(
   projectId: string,
   revisionId: string,
   formData: FormData,
+  opts?: { skipRevalidate?: boolean },
 ) {
   const ctx = await getActionCtx();
   if ('error' in ctx) return ctx;
@@ -183,7 +184,13 @@ export async function addRevisionComputeSection(
     return { error: error.message };
   }
 
-  revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
+  // C5 — el omnibar pide skipRevalidate para el alta optimista de categoría
+  // nueva: el revalidate refrescaría props ANTES de que exista el ítem y borraría
+  // su fila optimista (B16). El createBudgetItem del ítem revalida después, con
+  // sección + ítem ya en DB.
+  if (!opts?.skipRevalidate) {
+    revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
+  }
   return { success: true, sectionId: createdSection.id as string };
 }
 

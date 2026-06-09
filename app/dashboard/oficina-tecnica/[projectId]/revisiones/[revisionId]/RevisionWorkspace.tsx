@@ -612,38 +612,41 @@ export default function RevisionWorkspace({
 
       if (!categoryId) return { error: 'No se pudo resolver la categoría del ítem' };
 
-      // B16 — categoría NUEVA: hay que crearla. El `revalidatePath` de
-      // addRevisionComputeSection re-sincroniza itemsState desde props y borraría
-      // una fila optimista en vuelo (createBudgetItem todavía sin reconciliar) →
-      // el ítem quedaba huérfano y la omnibar se sentía colgada. Por eso en este
-      // caso creamos sección + ítem en el server y esperamos: el revalidate final
-      // los renderiza juntos. Es una espera breve, sólo para la categoría nueva.
-      const secFd = new FormData();
-      secFd.set('catalog_category_id', categoryId);
-      secFd.set('cost_type', 'material'); // default material; las de M.O. por "+ Categoría"
-      const secRes = await addRevisionComputeSection(projectId, revisionId, secFd);
-      if ('error' in secRes && secRes.error) return { error: secRes.error };
-
-      // Sección optimista para que aparezca de inmediato (key = categoryId =
-      // subcategory_key que asigna el server).
+      // C5 — categoría NUEVA con Optimistic UI (instantáneo). Sección temporal al
+      // toque (key = categoryId = subcategory_key que asigna el server).
       const tempSection: ComputeSection = {
         key: categoryId,
         label: catalogData?.categories.find((c) => c.id === categoryId)?.name ?? categoryId,
         costType: 'material',
         catalogCategoryId: categoryId,
-        sectionId: 'sectionId' in secRes ? (secRes.sectionId as string) : null,
+        sectionId: null,
         variosPct: 0.15,
       };
       setSectionsState((prev) =>
         prev.some((s) => s.key === categoryId) ? prev : [...prev, tempSection],
       );
-
-      // Ítem en el server (esperado, sin fila optimista que el revalidate borre).
-      const itemRes = await createBudgetItem(
-        projectId, revisionId, displayTypology.id, categoryId, buildCreateFormData(fields),
-      );
-      if (itemRes.error) return { error: itemRes.error };
       setOpenSections((prev) => new Set(prev).add(categoryId));
+
+      // Persistir la sección SIN revalidate: el revalidate refrescaría props antes
+      // de que exista el ítem y borraría su fila optimista (B16). El createBudgetItem
+      // del ítem (vía onItemCreate) revalida al final, con sección + ítem ya en DB.
+      const secFd = new FormData();
+      secFd.set('catalog_category_id', categoryId);
+      secFd.set('cost_type', 'material'); // default material; las de M.O. por "+ Categoría"
+      const secRes = await addRevisionComputeSection(projectId, revisionId, secFd, { skipRevalidate: true });
+      if ('error' in secRes && secRes.error && !/ya está agregada/i.test(secRes.error)) {
+        // Falla real creando la sección: revertir la sección optimista (sin id).
+        setSectionsState((prev) => prev.filter((s) => !(s.key === categoryId && s.sectionId == null)));
+        return { error: secRes.error };
+      }
+      if ('sectionId' in secRes && secRes.sectionId) {
+        setSectionsState((prev) =>
+          prev.map((s) => (s.key === categoryId ? { ...s, sectionId: secRes.sectionId as string } : s)),
+        );
+      }
+
+      // Ítem 100% optimista (reusa el ciclo __draftStatus de onItemCreate).
+      onItemCreate(displayTypology.id, categoryId, fields);
       return { ok: true };
     },
     [

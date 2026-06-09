@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Plus, Search, X } from 'lucide-react';
 import { matchesQuery } from '@/lib/textSearch';
-import type { CatalogData, NewItemFields } from './SubcategoryComputeSection';
+import { BrandSelectorInline, type CatalogData, type NewItemFields, type OfficialOption } from './SubcategoryComputeSection';
 
 type CatalogItem = CatalogData['items'][number];
 
@@ -46,12 +46,21 @@ export default function ComputeOmnibar({
 
   const matches = useMemo(() => {
     if (!catalogData || q.trim().length < 2) return [];
+    // C3 — mostrar TODOS los matches del catálogo (el desplegable scrollea).
+    // Cuanto más preciso el término, menos resultados. Cap alto sólo como
+    // guarda anti-render-masivo, no como límite funcional.
     return catalogData.items
       .filter(isCompositeSelectable)
       .filter((i) => matchesQuery(i.designation, q))
-      .slice(0, 12);
+      .slice(0, 200);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [catalogData, q]);
+
+  // C4 — opciones oficiales del ítem simple elegido (para elegir marca, no
+  // auto-fijar la más barata).
+  const brandOptions: OfficialOption[] = picked && picked.kind !== 'composite'
+    ? (catalogData?.officialOptionsByCatalogId?.[picked.id] ?? [])
+    : [];
 
   // Precarga marca/unidad/precio igual que handleItemChange de la add-row.
   function pick(item: CatalogItem) {
@@ -144,7 +153,7 @@ export default function ComputeOmnibar({
 
   return (
     <div className="mb-4">
-      <div className="flex items-center gap-2 rounded-card border border-line-2 bg-surface-2 px-3 py-2.5">
+      <div className={`flex items-center gap-2 border border-line-2 bg-surface-2 px-3 py-2.5 ${picked ? 'rounded-t-card border-b-0' : 'rounded-card'}`}>
         <Search size={18} strokeWidth={2} className="shrink-0 text-faint" aria-hidden />
         <div className="relative flex-1">
           <input
@@ -205,9 +214,10 @@ export default function ComputeOmnibar({
         </button>
       </div>
 
-      {/* B17 — info del ítem (unidad, marca, precio) + cantidad, al elegir. */}
+      {/* C2 — barra de carga ADOSADA a la omnibar (no globo separado): comparte
+          borde/superficie y se pega abajo mientras se carga; al cargar, desaparece. */}
       {picked && (
-        <div className="mt-2 flex flex-wrap items-end gap-2 rounded-card border border-line bg-inset px-3 py-2">
+        <div className="flex flex-wrap items-end gap-2 rounded-b-card border border-t-0 border-line-2 bg-surface-2 px-3 py-2.5">
           <Field label="Cantidad">
             <input
               ref={qtyRef}
@@ -233,16 +243,40 @@ export default function ComputeOmnibar({
             />
           </Field>
           <Field label={isComposite ? 'Composición' : 'Marca'}>
-            <input
-              type="text"
-              value={brand}
-              onChange={(e) => { setBrand(e.target.value); if (supplierPriceId) setSupplierPriceId(null); }}
-              readOnly={isComposite}
-              maxLength={100}
-              placeholder="—"
-              aria-label={isComposite ? 'Composición' : 'Marca'}
-              className={`${FLD} min-w-[10rem] flex-1 ${isComposite ? 'cursor-not-allowed text-muted' : ''}`}
-            />
+            {isComposite ? (
+              <input
+                type="text"
+                value={brand}
+                readOnly
+                aria-label="Composición"
+                className={`${FLD} min-w-[10rem] flex-1 cursor-not-allowed text-muted`}
+              />
+            ) : brandOptions.length > 0 ? (
+              // C4 — elegir marca/opción oficial (no auto-fijar la más barata).
+              <div className="min-w-[10rem] flex-1">
+                <BrandSelectorInline
+                  value={brand}
+                  onManualChange={(v) => { setBrand(v); if (supplierPriceId) setSupplierPriceId(null); }}
+                  options={brandOptions}
+                  onPickOption={(o) => {
+                    setBrand(o.brand ?? '');
+                    setPrice(String(Math.round(o.per_base_ars)));
+                    setSupplierPriceId(o.id);
+                    setLastOfficialPickId(o.id);
+                  }}
+                />
+              </div>
+            ) : (
+              <input
+                type="text"
+                value={brand}
+                onChange={(e) => { setBrand(e.target.value); if (supplierPriceId) setSupplierPriceId(null); }}
+                maxLength={100}
+                placeholder="—"
+                aria-label="Marca"
+                className={`${FLD} min-w-[10rem] flex-1`}
+              />
+            )}
           </Field>
           <Field label="Precio unit.">
             <input
