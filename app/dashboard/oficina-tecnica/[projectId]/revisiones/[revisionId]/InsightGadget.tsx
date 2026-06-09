@@ -142,31 +142,32 @@ export default function InsightGadget({
         <p className="mt-1.5 text-ui-sm text-muted">Mat <b className="text-fg">{pct(matl, total)}%</b> · M.O. <b className="text-fg">{pct(labor, total)}%</b></p>
       </div>
 
-      {/* M.O. vs Material */}
+      {/* M.O. vs Material — E3: gauge grande ocupando el ancho útil, leyenda debajo */}
       <div className="border-b border-line px-4 py-3 transition-theme">
         <p className="mb-2.5 text-ui-label font-semibold uppercase tracking-label text-faint">M.O. vs Material</p>
-        <div className="flex items-center gap-3.5">
-          <GaugeSemi value={total > 0 ? matl / total : 0} centerLabel={`${pct(matl, total)}%`} />
-          <div className="flex flex-1 flex-col gap-1.5 text-ui-sm">
+        <div className="flex flex-col items-center gap-3">
+          <GaugeSemi size={190} value={total > 0 ? matl / total : 0} centerLabel={`${pct(matl, total)}%`} />
+          <div className="flex w-full flex-col gap-1.5 text-ui-sm">
             <div className="flex items-center gap-2"><span className="h-2 w-2 shrink-0 rounded-sm bg-accent" /><span className="text-muted">Material</span><span className="ml-auto whitespace-nowrap font-semibold tabular-nums text-fg">{fmtPesos(matl)}</span></div>
             <div className="flex items-center gap-2"><span className="h-2 w-2 shrink-0 rounded-sm bg-muted" /><span className="text-muted">M.O.</span><span className="ml-auto whitespace-nowrap font-semibold tabular-nums text-fg">{fmtPesos(labor)}</span></div>
           </div>
         </div>
       </div>
 
-      {/* Cobertura de precios */}
+      {/* Cobertura de precios — E3: donut grande arriba, leyenda en 2 columnas debajo */}
       <div className="border-b border-line px-4 py-3 transition-theme">
         <p className="mb-2.5 text-ui-label font-semibold uppercase tracking-label text-faint">Cobertura de precios</p>
-        <div className="flex items-center gap-3.5">
+        <div className="flex flex-col items-center gap-3">
           <Donut
+            size={140}
             segments={buckets.map((b) => ({ value: b.count, color: COVERAGE_COLOR[b.k], label: COVERAGE_LABEL[b.k] }))}
             centerTop={`${coveredPct}%`} centerBottom="actualizado"
           />
-          <div className="flex flex-1 flex-col gap-1.5">
+          <div className="grid w-full grid-cols-2 gap-x-3 gap-y-1.5">
             {buckets.map((b) => (
               <div key={b.k} className="flex items-center gap-2 text-ui-sm">
-                <span className="h-2 w-2 rounded-sm" style={{ background: COVERAGE_COLOR[b.k] }} />
-                <span className="text-muted">{COVERAGE_LABEL[b.k]}</span>
+                <span className="h-2 w-2 shrink-0 rounded-sm" style={{ background: COVERAGE_COLOR[b.k] }} />
+                <span className="truncate text-muted">{COVERAGE_LABEL[b.k]}</span>
                 <span className="ml-auto font-semibold tabular-nums text-fg">{b.count}</span>
               </div>
             ))}

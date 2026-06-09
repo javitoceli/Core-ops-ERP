@@ -1002,13 +1002,22 @@ export default function RevisionWorkspace({
             <ThemeToggle />
             <button
               type="button"
-              onClick={() => setFocusMode((p) => !p)}
+              onClick={() =>
+                setFocusMode((p) => {
+                  const next = !p;
+                  // E2 — al entrar en Foco: Estructura y gadget minimizados
+                  // (reabribles) + rail oculto; al salir, ambos reabren.
+                  setStructureOpen(!next);
+                  setGadgetOpen(!next);
+                  return next;
+                })
+              }
               className={`inline-flex items-center gap-1.5 rounded-input px-2.5 py-1 text-ui-base transition-theme ${
                 focusMode
                   ? 'border border-line-2 bg-raise font-medium text-fg'
                   : 'text-muted hover:bg-raise hover:text-fg'
               }`}
-              title={focusMode ? 'Salir de modo foco' : 'Modo foco: solo cómputo y panel'}
+              title={focusMode ? 'Salir de modo foco' : 'Modo foco: solo la tabla de cómputo'}
             >
               <Focus size={16} strokeWidth={2} aria-hidden /> {focusMode ? 'Salir' : 'Foco'}
             </button>
@@ -1018,21 +1027,20 @@ export default function RevisionWorkspace({
         {/* ── Cuerpo (debajo de la topbar): Estructura + cómputo ────────── */}
         <div className="flex flex-1 min-h-0 overflow-hidden">
 
-          {/* ── Columna Estructura (niveles + tipologías anidadas) ──────── */}
-          {!focusMode && (
-            <StructureColumn
-              levels={levels}
-              displayLevelId={displayLevelId}
-              displayTypologyId={displayTypologyId}
-              onSelectLevel={handleSelectLevel}
-              onSelectTypology={handleSelectTypology}
-              projectId={projectId}
-              revisionId={revisionId}
-              locked={revLocked}
-              collapsed={!structureOpen}
-              onToggleCollapse={() => setStructureOpen((p) => !p)}
-            />
-          )}
+          {/* ── Columna Estructura ── E2: siempre montada; en Foco arranca
+              colapsada (tira reabrible), no se remueve. ───────────────────── */}
+          <StructureColumn
+            levels={levels}
+            displayLevelId={displayLevelId}
+            displayTypologyId={displayTypologyId}
+            onSelectLevel={handleSelectLevel}
+            onSelectTypology={handleSelectTypology}
+            projectId={projectId}
+            revisionId={revisionId}
+            locked={revLocked}
+            collapsed={!structureOpen}
+            onToggleCollapse={() => setStructureOpen((p) => !p)}
+          />
 
           {/* ── Panel principal: Cómputo ────────────────────────────────── */}
           <main className="flex-1 overflow-y-auto bg-inset">
@@ -1090,27 +1098,27 @@ export default function RevisionWorkspace({
             )}
           </main>
 
+          {/* ── Gadget de insight (columna derecha, bajo la topbar full-width) ── */}
+          <InsightGadget
+            revisionTotal={revisionTotal}
+            totalMatl={totalMatl}
+            totalLabor={totalLabor}
+            typTotal={typTotal}
+            typMatl={typMatl}
+            typLabor={typLabor}
+            sectionWeightsRev={sectionWeightsRev}
+            sectionWeightsTyp={sectionWeightsTyp}
+            items={itemsState}
+            levels={levels}
+            catalogData={effectiveCatalogData}
+            displayTypologyId={displayTypologyId}
+            revMissingCount={revMissingCount}
+            collapsed={!gadgetOpen}
+            onToggleCollapse={() => setGadgetOpen((p) => !p)}
+          />
+
         </div>
       </div>
-
-      {/* ── Gadget lateral: insight de revisión (full-height, derecha) ──── */}
-      <InsightGadget
-        revisionTotal={revisionTotal}
-        totalMatl={totalMatl}
-        totalLabor={totalLabor}
-        typTotal={typTotal}
-        typMatl={typMatl}
-        typLabor={typLabor}
-        sectionWeightsRev={sectionWeightsRev}
-        sectionWeightsTyp={sectionWeightsTyp}
-        items={itemsState}
-        levels={levels}
-        catalogData={effectiveCatalogData}
-        displayTypologyId={displayTypologyId}
-        revMissingCount={revMissingCount}
-        collapsed={!gadgetOpen}
-        onToggleCollapse={() => setGadgetOpen((p) => !p)}
-      />
 
       {/* ── Análisis de revisión (panel separado, madurez + solicitudes) ─────── */}
       <RevisionAnalysisPanel
