@@ -150,7 +150,7 @@ function calcPriceStatus(p: BestPriceEntry | undefined): PriceStatus {
 }
 
 // CSS shorthands (compact inputs)
-const IN_S  = 'w-full rounded border border-line-2 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-accent';
+const IN_S  = 'w-full rounded border border-line-2 bg-surface-2 px-2 py-1 text-xs text-fg placeholder:text-faint focus:outline-none focus:ring-1 focus:ring-accent';
 const SEL_S = 'w-full rounded border border-line-2 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-accent bg-surface-2';
 
 export type ManualItemRow = {
@@ -836,6 +836,27 @@ export default function SubcategoryComputeSection({
   // V2.3 — unit controlled para que el selector de formato pueda actualizarla.
   const [editUnit,             setEditUnit]             = useState('');
 
+  // B9 — edición inline de la CANTIDAD (clic en el número → editar → Enter).
+  // Independiente de editingId (edición de fila completa). Sólo cambia
+  // quantity_base; preserva el resto (supplier_price_id omitido = sin tocar pin).
+  const [editingQtyId, setEditingQtyId] = useState<string | null>(null);
+  const [qtyDraft, setQtyDraft] = useState('');
+  function commitQtyInline(item: ManualItemRow) {
+    const n = parseFloat(qtyDraft.replace(',', '.'));
+    setEditingQtyId(null);
+    if (!Number.isFinite(n) || n === item.quantity_base) return;
+    onItemEdit(item.id, {
+      free_description: item.free_description ?? '',
+      family_code: item.family_code,
+      brand: item.brand,
+      unit_symbol: item.unit_symbol,
+      quantity_base: n,
+      unit_price: item.unit_price,
+      notes: item.notes,
+      // supplier_price_id omitido (undefined) → server preserva el pin actual.
+    });
+  }
+
   // ── Estado fila unificada de carga ─────────────────────────────────────────
   // rowFamId === '' → modo Manual; rowFamId !== '' → familia del catálogo elegida
   const [rowFamId,      setRowFamId]      = useState('');
@@ -1251,11 +1272,12 @@ export default function SubcategoryComputeSection({
   const missingInSection = items.filter((i) => i.unit_price == null || i.unit_price === 0).length;
 
   return (
-    // B4 — la sección ABIERTA resalta del fondo base (bg-inset): superficie
-    // elevada bg-card + borde fuerte border-line-2. Colapsada queda neutra.
+    // Sección ABIERTA: superficie elevada bg-card + borde fuerte. COLAPSADA (B8):
+    // un gris un toque más claro que el fondo base (bg-surface-2 sobre bg-inset),
+    // para que se distinga aun minimizada.
     <div
       className={`rounded-md border overflow-hidden transition-theme ${
-        open ? 'border-line-2 bg-card shadow-card' : 'border-line'
+        open ? 'border-line-2 bg-card shadow-card' : 'border-line bg-surface-2'
       }`}
     >
       {confirmModal}
@@ -1267,7 +1289,7 @@ export default function SubcategoryComputeSection({
       >
         <span className={`h-4 w-[3px] rounded ${open ? 'bg-accent' : 'bg-line-2'}`} aria-hidden />
         <span className="flex min-w-0 items-center gap-2.5">
-          <span className={`truncate text-ui-base font-semibold ${open ? 'text-fg' : 'text-muted'}`}>{subcategoryLabel}</span>
+          <span className={`truncate text-ui-heading font-semibold ${open ? 'text-fg' : 'text-muted'}`}>{subcategoryLabel}</span>
           <span className="shrink-0 text-ui-label text-faint">{items.length} ítems</span>
           {missingInSection > 0 && (
             <span className="shrink-0 inline-flex items-center gap-1 rounded-chip bg-warn-soft px-1.5 py-0.5 text-ui-label text-warn">
@@ -1590,7 +1612,32 @@ export default function SubcategoryComputeSection({
                           )}
                         </td>
                         <td className="px-3 py-2 text-right text-fg whitespace-nowrap">
-                          <div>{fmtNum(item.quantity_base)}</div>
+                          {editingQtyId === item.id ? (
+                            <input
+                              autoFocus
+                              type="text"
+                              inputMode="decimal"
+                              value={qtyDraft}
+                              onChange={(e) => setQtyDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                                if (e.key === 'Escape') { setQtyDraft(String(item.quantity_base)); setEditingQtyId(null); }
+                              }}
+                              onBlur={() => commitQtyInline(item)}
+                              aria-label="Cantidad"
+                              className="w-20 rounded border border-line-2 bg-surface-2 px-2 py-1 text-xs text-right text-fg focus:outline-none focus:ring-1 focus:ring-accent"
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={locked}
+                              onClick={() => { setQtyDraft(String(item.quantity_base)); setEditingQtyId(item.id); }}
+                              title={locked ? undefined : 'Clic para editar la cantidad'}
+                              className="tabular-nums transition-theme hover:text-accent-ink disabled:cursor-default"
+                            >
+                              {fmtNum(item.quantity_base)}
+                            </button>
+                          )}
                           <div className="text-[10px] text-faint">Total: {fmtNum(qtyTotal)}</div>
                         </td>
                         <td className="px-3 py-2 text-fg">{item.unit_symbol || '—'}</td>
@@ -1724,9 +1771,10 @@ export default function SubcategoryComputeSection({
                   })
                 )}
 
-                {/* ── Fila "Varios" automática ─────────────────────────────── */}
+                {/* ── Fila "Varios" automática — B2: es un ítem más, sin resalte
+                    verde (mismo color que las filas normales). ──────────────── */}
                 {showVarios && (
-                  <tr className="border-t border-line bg-accent-soft">
+                  <tr className="border-t border-line">
                     <td className="px-3 py-1.5 text-muted italic whitespace-nowrap">—</td>
                     <td className="px-3 py-1.5 text-fg">
                       Varios <span className="text-[10px] text-faint">(automático sobre subtotal categoría)</span>
@@ -1764,7 +1812,7 @@ export default function SubcategoryComputeSection({
 
                 {/* ── Fila unificada de carga ─────────────────────────────── */}
                 {!locked && (
-                  <tr className="border-t border-line bg-inset">
+                  <tr className="border-t border-line-2 bg-card">
 
                     {/* Código / Familia */}
                     <td className="px-2 py-1.5 min-w-[130px]">

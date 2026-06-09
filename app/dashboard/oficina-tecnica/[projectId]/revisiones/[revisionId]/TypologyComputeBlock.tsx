@@ -155,7 +155,9 @@ export default function TypologyComputeBlock({
           return (
             <div key={costType}>
               <p className="text-xs font-semibold text-muted mb-1.5">{groupLabel}</p>
-              <div className="space-y-1">
+              {/* B7 — más aire ENTRE secciones de categoría (las filas internas
+                  quedan compactas dentro de cada sección). */}
+              <div className="space-y-3">
                 {secs.map((sec) => (
                   <SubcategoryComputeSection
                     key={sec.key}
