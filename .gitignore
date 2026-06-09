@@ -34,7 +34,7 @@ supabase/.temp/
 # Windows
 Thumbs.db
 .claude/*.local.json
-.claude/*.local.json
+.claude/scheduled_tasks.lock
 
 # Archivos personales que no se versionan:
 # - Excel fuente F6: archivo de trabajo local del propietario.

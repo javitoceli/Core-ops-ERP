@@ -72,10 +72,17 @@
 >    `IN`/`SEL`** y estaba correcto (reportado).
 >
 > **Validación:** `npm run lint` ✓ · `tsc --noEmit` ✓ · `npm run build` ✓ (dev
-> apagado, Regla 16). La verificación visual en los **3 temas** (oscuro/grey/claro)
-> queda en el dev de Javi. **Commiteado en `feat/ot-computo-rediseno`, sin push ni
-> merge.** Pendiente: verificación en dev → revisores → merge a `main`. Con esta
-> tanda, **OT/Cómputo queda funcionalmente completa**.
+> apagado, Regla 16). **Commiteado y pusheado en `feat/ot-computo-rediseno`
+> (`origin`), SIN merge a `main`.**
+>
+> **Pendiente para cerrar la rama (en orden):**
+> 1. **Una pasada más de correcciones visuales** que el usuario detectó en su
+>    recorrida por la pantalla — el detalle puntual se recibe en la próxima sesión.
+> 2. **Verificación final en dev** (3 temas oscuro/grey/claro): números del gadget
+>    de insight (**Tip/Rev**) y **conteos por identidad** del panel Análisis.
+> 3. Revisores **`guardian-master-plan`** + **`seguridad-liviano`** sobre el diff
+>    de la rama.
+> 4. **Merge a `main`.** Con eso, **OT/Cómputo queda funcionalmente completa**.
 
 ### Tandas recientes (más nueva primero)
 
