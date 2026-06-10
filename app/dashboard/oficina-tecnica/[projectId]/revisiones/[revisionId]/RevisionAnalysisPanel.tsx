@@ -1,7 +1,9 @@
 'use client';
 
 // ── RevisionAnalysisPanel V3 — rediseño hi-fi (handoff Análisis/Resumen) ──────
-// Reskin del panel V2 al diseño nuevo. La LÓGICA se conserva idéntica
+// Reskin del panel V2 al diseño nuevo. Se presenta como MODAL CENTRADO sobre la
+// cotización (backdrop atenuado + blur, scroll interno; ESC y click afuera
+// cierran; el botón de la topbar alterna). La LÓGICA se conserva idéntica
 // (consolidación por identidad, dup-states, filtros, optimistic submit/cancel,
 // pestaña Solicitudes); cambia la presentación:
 //   · Banda de 4 KPIs (confiabilidad % · monto conocido · revisión manual ·
@@ -41,6 +43,7 @@ import {
 } from '@/lib/revisionMaturity';
 import { fmtMoneyArs, fmtMoneyCompactArs } from '@/lib/formatMoney';
 import { IN, BTN, FONT_FEATURES } from '@/lib/ui-classes';
+import { CenteredOverlay } from '@/components/ui/CenteredOverlay';
 import SegmentedBar from '@/components/ui/charts/SegmentedBar';
 import Donut from '@/components/ui/charts/Donut';
 
@@ -492,6 +495,14 @@ export default function RevisionAnalysisPanel({
     [filteredRows, listMode],
   );
 
+  // Escala ÚNICA de la mini-barra de Impacto: máximo de la vista filtrada
+  // (visible), compartido por todos los globos/grupos para que la barra sea
+  // comparable entre filas de toda la lista, no relativa a cada grupo.
+  const visibleBarMax = useMemo(
+    () => Math.max(0, ...filteredRows.map((r) => r.impact_ars_sum)),
+    [filteredRows],
+  );
+
   // Rediseño hi-fi — GLOBOS por estado (modo "Mayor impacto"): agrupa la vista
   // filtrada por bucket de display en orden de criticidad. Dentro de cada globo,
   // las filas ya pedidas (all_open) se hunden al fondo SIN alterar el orden por
@@ -930,22 +941,31 @@ export default function RevisionAnalysisPanel({
           <td className={`whitespace-nowrap px-3 py-1.5 text-right tabular-nums ${alreadyRequested ? 'text-muted' : bucket === 'sin_precio' ? 'text-neg' : 'text-fg'}`}>
             {g.unit_price != null ? fmtMoneyArs(g.unit_price) : '$ —'}
           </td>
-          <td className="w-[150px] whitespace-nowrap px-3 py-1.5 text-right">
-            {bucket === 'sin_precio' ? (
-              <span className={alreadyRequested ? 'text-muted' : 'text-neg'}>no cuantificado</span>
-            ) : (
-              <span className="inline-flex items-center justify-end gap-2">
-                <span className="h-1.5 w-[60px] overflow-hidden rounded-full bg-bar-track">
-                  <span
-                    className="block h-full rounded-full"
-                    style={{ width: `${barPct}%`, background: bucketColor, opacity: alreadyRequested ? 0.45 : 1 }}
-                  />
-                </span>
-                <span className={`font-medium tabular-nums ${alreadyRequested ? 'text-muted' : 'text-fg'}`}>
-                  {fmtMoneyCompactArs(g.impact_ars_sum)}
-                </span>
-              </span>
-            )}
+          {/* Impacto — número COMPLETO (sin abreviar; delta del cliente: el Resumen
+             mantiene "M", esta columna no) a la derecha en columna fija tabular, y
+             mini-barra en SU PROPIA subcolumna (mismo track en todas las filas,
+             escala = máximo visible de la vista filtrada). */}
+          <td className="w-[190px] whitespace-nowrap px-3 py-1.5">
+            <span className="grid grid-cols-[52px_1fr] items-center gap-2">
+              {bucket === 'sin_precio' ? (
+                <>
+                  <span aria-hidden />
+                  <span className={`text-right ${alreadyRequested ? 'text-muted' : 'text-neg'}`}>no cuantificado</span>
+                </>
+              ) : (
+                <>
+                  <span className="h-1.5 overflow-hidden rounded-full bg-bar-track">
+                    <span
+                      className="block h-full rounded-full"
+                      style={{ width: `${barPct}%`, background: bucketColor, opacity: alreadyRequested ? 0.45 : 1 }}
+                    />
+                  </span>
+                  <span className={`text-right font-medium tabular-nums ${alreadyRequested ? 'text-muted' : 'text-fg'}`}>
+                    {fmtMoneyArs(g.impact_ars_sum)}
+                  </span>
+                </>
+              )}
+            </span>
           </td>
         </tr>
         {checked && canSel && (
@@ -1008,14 +1028,12 @@ export default function RevisionAnalysisPanel({
     }));
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-end bg-black/30"
-      onClick={onClose}
-    >
+    // Overlay centrado (shell compartido): la cotización queda detrás, atenuada
+    // y con blur; ESC y click afuera cierran; el botón de la topbar alterna.
+    <CenteredOverlay onClose={onClose} ariaLabel="Análisis de revisión">
       <div
-        className="flex h-full w-full max-w-5xl flex-col bg-surface shadow-modal motion-safe:animate-panel-in"
+        className="flex max-h-[calc(100vh-76px)] w-full max-w-[920px] flex-col overflow-hidden rounded-modal border border-line-2 bg-surface shadow-modal motion-safe:animate-modal-in"
         style={FONT_FEATURES}
-        onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="shrink-0 border-b border-line px-6 pt-5">
@@ -1059,7 +1077,7 @@ export default function RevisionAnalysisPanel({
         <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5 text-xs">
 
           {/* ── Banda de KPIs ──────────────────────────────────────────────────── */}
-          <div className="flex overflow-hidden rounded-card border border-line bg-surface-2">
+          <div className="texture-diag flex overflow-hidden rounded-card border border-line bg-surface-2">
             <div className="flex-1 border-r border-line px-4 py-3.5">
               <p className="text-[10px] font-bold uppercase tracking-label text-muted">Confiabilidad</p>
               <p className="mt-1.5 text-[27px] font-bold leading-none tabular-nums tracking-ui-tight text-accent-ink">
@@ -1098,7 +1116,7 @@ export default function RevisionAnalysisPanel({
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
 
             {/* A) Cobertura por cantidad — barra segmentada 100% + leyenda */}
-            <div className="rounded-card border border-line bg-surface-2 p-4">
+            <div className="texture-diag rounded-card border border-line bg-surface-2 p-4">
               <p className="mb-3 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-label text-muted">
                 <span className="font-mono text-faint">A</span>
                 Cobertura por cantidad de ítems
@@ -1138,7 +1156,7 @@ export default function RevisionAnalysisPanel({
             </div>
 
             {/* B) Confiabilidad sobre monto conocido — donut + leyenda */}
-            <div className="rounded-card border border-line bg-surface-2 p-4">
+            <div className="texture-diag rounded-card border border-line bg-surface-2 p-4">
               <p className="mb-3 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-label text-muted">
                 <span className="font-mono text-faint">B</span>
                 Confiabilidad sobre monto conocido
@@ -1241,7 +1259,9 @@ export default function RevisionAnalysisPanel({
               ))}
             </div>
 
-            {/* Filtro por bucket de display (A2/A3) — conteo = filas distintas */}
+            {/* Filtro por bucket de display (A2/A3) — conteo = filas distintas.
+               El "limpiar" NO vive acá: insertarlo movía los chips al activar un
+               filtro. Vive en la línea de estado de abajo (posición estable). */}
             <div className="flex flex-1 flex-wrap items-center gap-1.5">
               {COVERAGE_ORDER.map((b) => {
                 const count = coverageCounts[b];
@@ -1267,14 +1287,6 @@ export default function RevisionAnalysisPanel({
                   </button>
                 );
               })}
-              {filterSrc !== 'all' && (
-                <button
-                  type="button" onClick={() => setFilterSrc('all')}
-                  className="text-ui-base text-faint underline transition-theme hover:text-muted"
-                >
-                  limpiar
-                </button>
-              )}
             </div>
 
             {/* Acciones de selección (patrón existente de la app) */}
@@ -1303,11 +1315,23 @@ export default function RevisionAnalysisPanel({
             </div>
           </div>
 
-          <p className="-mt-2 text-[10px] text-faint">
-            {filterSrc === 'all'
-              ? `${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''} operativo${filteredRows.length !== 1 ? 's' : ''} · oficiales excluidos`
-              : `Filtro: ${COVERAGE_LABEL[filterSrc]} · ${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''}`}
-            {selected.size > 0 && ` · ${selected.size} seleccionado${selected.size !== 1 ? 's' : ''}`}
+          {/* Línea de estado del filtro — SIEMPRE renderizada (altura estable con
+             o sin filtro activo); "limpiar" vive acá, en posición consistente. */}
+          <p className="-mt-2 flex h-4 items-center gap-2 text-[10px] text-faint">
+            <span className="truncate">
+              {filterSrc === 'all'
+                ? `${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''} operativo${filteredRows.length !== 1 ? 's' : ''} · oficiales excluidos`
+                : `Filtro: ${COVERAGE_LABEL[filterSrc]} · ${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''}`}
+              {selected.size > 0 && ` · ${selected.size} seleccionado${selected.size !== 1 ? 's' : ''}`}
+            </span>
+            {filterSrc !== 'all' && (
+              <button
+                type="button" onClick={() => setFilterSrc('all')}
+                className="shrink-0 font-semibold text-muted underline transition-theme hover:text-fg"
+              >
+                limpiar filtro
+              </button>
+            )}
           </p>
 
           {/* ── Cola de revisión ───────────────────────────────────────────────── */}
@@ -1321,20 +1345,17 @@ export default function RevisionAnalysisPanel({
             <div className="overflow-hidden rounded-card border border-line-2 bg-surface shadow-card">
               <table className="w-full">
                 {tableHead('state')}
-                {categoryGroups.map((g) => {
-                  const catBarMax = Math.max(0, ...g.rows.map((r) => r.impact_ars_sum));
-                  return (
-                    <tbody key={g.name} className="divide-y divide-line">
-                      <tr className="bg-raise">
-                        <td colSpan={5} className="border-t border-line-2 px-3 py-1.5">
-                          <span className="text-ui-sm font-semibold text-fg">{g.name}</span>
-                          <span className="ml-2 text-[10px] tabular-nums text-muted">{fmtMoneyCompactArs(g.totalImpact)}</span>
-                        </td>
-                      </tr>
-                      {g.rows.map((r) => renderRow(r, { middle: 'state', barMax: catBarMax }))}
-                    </tbody>
-                  );
-                })}
+                {categoryGroups.map((g) => (
+                  <tbody key={g.name} className="divide-y divide-line">
+                    <tr className="bg-raise">
+                      <td colSpan={5} className="border-t border-line-2 px-3 py-1.5">
+                        <span className="text-ui-sm font-semibold text-fg">{g.name}</span>
+                        <span className="ml-2 text-[10px] tabular-nums text-muted">{fmtMoneyCompactArs(g.totalImpact)}</span>
+                      </td>
+                    </tr>
+                    {g.rows.map((r) => renderRow(r, { middle: 'state', barMax: visibleBarMax }))}
+                  </tbody>
+                ))}
               </table>
             </div>
           ) : (
@@ -1346,11 +1367,10 @@ export default function RevisionAnalysisPanel({
                 const color = COVERAGE_CSS_COLOR[bucket];
                 const selectable = bucketRows.filter((g) => g.hasLink && !g.all_open);
                 const allSelected = selectable.length > 0 && selectable.every((g) => selected.has(g.key));
-                const barMax = Math.max(0, ...bucketRows.map((r) => r.impact_ars_sum));
                 return (
                   <div
                     key={bucket}
-                    className="overflow-hidden rounded-card border border-line bg-surface-2"
+                    className="texture-diag overflow-hidden rounded-card border border-line bg-surface-2"
                     style={{ boxShadow: `inset 3px 0 0 ${color}` }}
                   >
                     <div className="flex items-center gap-2.5 px-4 py-2.5">
@@ -1387,7 +1407,7 @@ export default function RevisionAnalysisPanel({
                       <table className="w-full">
                         {tableHead('category')}
                         <tbody className="divide-y divide-line">
-                          {bucketRows.map((r) => renderRow(r, { middle: 'category', barMax }))}
+                          {bucketRows.map((r) => renderRow(r, { middle: 'category', barMax: visibleBarMax }))}
                         </tbody>
                       </table>
                     </div>
@@ -1473,6 +1493,6 @@ export default function RevisionAnalysisPanel({
         />
       )}
       </div>
-    </div>
+    </CenteredOverlay>
   );
 }

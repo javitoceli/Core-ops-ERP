@@ -973,9 +973,11 @@ export default function RevisionWorkspace({
           <StatusChip status={revision.status} />
 
           <div className="ml-auto flex shrink-0 items-center gap-1">
+            {/* Los paneles son modales centrados: el botón ALTERNA (reabrir =
+               cerrar) y abre uno solo a la vez (cierra al otro). */}
             <button
               type="button"
-              onClick={() => setShowAnalysis(true)}
+              onClick={() => { setShowAnalysis((p) => !p); setShowSummary(false); }}
               className="inline-flex items-center gap-1.5 rounded-input px-2.5 py-1 text-ui-base text-muted transition-theme hover:bg-raise hover:text-fg"
               title="Análisis de madurez de precios y solicitudes a Compras"
             >
@@ -983,7 +985,7 @@ export default function RevisionWorkspace({
             </button>
             <button
               type="button"
-              onClick={() => setShowSummary(true)}
+              onClick={() => { setShowSummary((p) => !p); setShowAnalysis(false); }}
               className="inline-flex items-center gap-1.5 rounded-input px-2.5 py-1 text-ui-base text-muted transition-theme hover:bg-raise hover:text-fg"
             >
               <FileText size={16} strokeWidth={2} aria-hidden /> Resumen

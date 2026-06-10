@@ -1,8 +1,10 @@
 'use client';
 
 // ── RevisionSummaryPanel — Resumen del cómputo (rediseño hi-fi R1) ────────────
-// Reemplaza por completo el Resumen anterior (overlay de tablas). Panorama del
-// cómputo en 3 capas de profundidad creciente:
+// Reemplaza por completo el Resumen anterior (overlay de tablas). Se presenta
+// como MODAL CENTRADO sobre la cotización (backdrop atenuado + blur, scroll
+// interno; ESC y click afuera cierran; el botón de la topbar alterna).
+// Panorama del cómputo en 3 capas de profundidad creciente:
 //   1. Decisión inmediata — Total cómputo · gauge Material vs MdO · donut de
 //      calidad de precios (4–5 estados).
 //   2. Análisis — peso por rubro (ranking alineado) · comparación de niveles
@@ -19,7 +21,7 @@
 // rubros. Convención de colores: Material=acento · MdO=teal --mdo · Actualizado=
 // acento · Manual OT=violeta · Incompleto=azul --info · Sin precio=neg.
 
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, ArrowUpRight, CheckCircle2, TriangleAlert, X } from 'lucide-react';
 import type { RevisionStatus } from '@/types';
@@ -29,6 +31,7 @@ import {
 } from '@/lib/revisionMaturity';
 import { fmtMoneyCompactArs } from '@/lib/formatMoney';
 import { FONT_FEATURES } from '@/lib/ui-classes';
+import { CenteredOverlay } from '@/components/ui/CenteredOverlay';
 import Donut from '@/components/ui/charts/Donut';
 import GaugeSemi from '@/components/ui/charts/GaugeSemi';
 import RadarChart from '@/components/ui/charts/RadarChart';
@@ -108,7 +111,7 @@ function SplitBar({ mat, lab, thick }: { mat: number; lab: number; thick?: boole
   const labPct = total > 0 ? 100 - matPct : 0;
   return (
     <div className={`flex flex-col ${thick ? 'gap-1' : 'gap-[3px]'}`}>
-      <div className={`flex overflow-hidden rounded-full bg-inset ${thick ? 'h-3' : 'h-1.5'}`}>
+      <div className={`flex overflow-hidden rounded-full bg-inset ${thick ? 'h-2.5' : 'h-1.5'}`}>
         {total > 0 && (
           <>
             <span className="h-full bg-accent" style={{ width: `${matPct}%` }} />
@@ -124,8 +127,14 @@ function SplitBar({ mat, lab, thick }: { mat: number; lab: number; thick?: boole
   );
 }
 
-// Grilla de la tabla de estructura (compartida entre head/nivel/tipología).
-const ST_GRID = 'grid grid-cols-[minmax(150px,1.3fr)_56px_132px_132px_minmax(170px,2fr)_132px] items-center gap-4';
+// Grilla de la tabla de estructura — UN solo grid padre + filas en subgrid para
+// que las columnas se alineen entre TODAS las filas con ancho según contenido:
+//   · Nivel·Tipología: fit-content (se pega a Mult con códigos cortos, crece con
+//     nombres largos hasta 340px y de ahí trunca con ellipsis + tooltip).
+//   · Espaciador 1fr en el medio: el bloque numérico queda compacto a la derecha.
+//   · Barra Material vs MdO en columna fija (168px), ya no estira con el panel.
+const ST_GRID = 'grid grid-cols-[fit-content(340px)_max-content_1fr_104px_104px_168px_116px] gap-x-3';
+const ST_ROW  = 'col-span-full grid grid-cols-subgrid items-center';
 
 // ── Componente ───────────────────────────────────────────────────────────────
 
@@ -225,27 +234,25 @@ export default function RevisionSummaryPanel({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-end bg-black/30"
-      onClick={onClose}
-    >
+    // Overlay centrado (shell compartido): la cotización queda detrás, atenuada
+    // y con blur; ESC y click afuera cierran; el botón de la topbar alterna.
+    <CenteredOverlay onClose={onClose} ariaLabel="Resumen del cómputo">
       <div
-        className="flex h-full w-full max-w-[1480px] flex-col bg-surface shadow-modal motion-safe:animate-panel-in"
+        className="flex max-h-[calc(100vh-76px)] w-full max-w-[1120px] flex-col overflow-hidden rounded-modal border border-line-2 bg-surface shadow-modal motion-safe:animate-modal-in"
         style={FONT_FEATURES}
-        onClick={(e) => e.stopPropagation()}
       >
         {/* ── Header ─────────────────────────────────────────────────────────── */}
-        <div className="flex shrink-0 items-start gap-3 border-b border-line px-6 pb-4 pt-5">
+        <div className="flex shrink-0 items-start gap-3 border-b border-line px-5 pb-3 pt-4">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2.5">
-              <h2 className="text-[19px] font-bold leading-tight tracking-ui-tight text-fg">
+              <h2 className="text-[17px] font-bold leading-tight tracking-ui-tight text-fg">
                 Resumen del cómputo
               </h2>
               <span className="shrink-0 rounded-input border border-line bg-inset px-2 py-0.5 font-mono text-ui-sm font-semibold text-muted">
                 {revisionLabel}
               </span>
             </div>
-            <p className="mt-1 text-ui-base text-muted">
+            <p className="mt-0.5 text-ui-base text-muted">
               Panorama completo para verificar y enviar a Gerencia.
             </p>
           </div>
@@ -258,24 +265,24 @@ export default function RevisionSummaryPanel({
         </div>
 
         {/* ── Body (3 capas) ─────────────────────────────────────────────────── */}
-        <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+        <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
 
           {/* Capa 1 — decisión inmediata */}
-          <div className="grid gap-3.5 lg:grid-cols-3">
+          <div className="grid gap-3 lg:grid-cols-3">
 
             {/* Total cómputo */}
-            <div className="flex flex-col justify-center rounded-card border border-line bg-surface-2 p-4">
+            <div className="texture-diag flex flex-col justify-center rounded-card border border-line bg-surface-2 p-3.5">
               <p className="text-[10.5px] font-bold uppercase tracking-label text-muted">Total cómputo</p>
-              <p className="mt-2.5 whitespace-nowrap text-[38px] font-bold leading-none tabular-nums tracking-ui-tight text-fg">
+              <p className="mt-2 whitespace-nowrap text-[32px] font-bold leading-none tabular-nums tracking-ui-tight text-fg">
                 <span className="text-[0.55em] font-semibold text-muted">$ </span>
                 {Math.round(revisionTotal).toLocaleString('es-AR')}
               </p>
-              <div className="mt-4 flex gap-2">
-                <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line-2 bg-surface-2 px-3 text-ui-base font-semibold text-muted">
+              <div className="mt-3 flex gap-2">
+                <span className="inline-flex h-6 items-center gap-1.5 rounded-full border border-line-2 bg-surface-2 px-2.5 text-ui-sm font-semibold text-muted">
                   <b className="tabular-nums text-fg">{summaryLevels.length}</b>
                   nivel{summaryLevels.length !== 1 ? 'es' : ''}
                 </span>
-                <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line-2 bg-surface-2 px-3 text-ui-base font-semibold text-muted">
+                <span className="inline-flex h-6 items-center gap-1.5 rounded-full border border-line-2 bg-surface-2 px-2.5 text-ui-sm font-semibold text-muted">
                   <b className="tabular-nums text-fg">{sectionCount}</b>
                   sección{sectionCount !== 1 ? 'es' : ''}
                 </span>
@@ -283,16 +290,16 @@ export default function RevisionSummaryPanel({
             </div>
 
             {/* Material vs Mano de obra — gauge (arco acento = material; track teal = MdO) */}
-            <div className="rounded-card border border-line bg-surface-2 p-4">
-              <p className="mb-2.5 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-label text-muted">
+            <div className="texture-diag rounded-card border border-line bg-surface-2 p-3.5">
+              <p className="mb-2 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-label text-muted">
                 Material vs Mano de obra
                 <span className="h-px flex-1 bg-line" aria-hidden />
               </p>
               {revisionTotal > 0 ? (
-                <div className="flex items-center gap-4">
+                <div className="flex items-center gap-3.5">
                   <div className="shrink-0 text-center">
                     <GaugeSemi
-                      size={132}
+                      size={108}
                       value={matPct / 100}
                       color="var(--accent)"
                       track="var(--mdo)"
@@ -300,14 +307,14 @@ export default function RevisionSummaryPanel({
                     />
                     <p className="-mt-0.5 text-[10px] font-semibold uppercase tracking-label text-muted">material</p>
                   </div>
-                  <div className="flex min-w-0 flex-1 flex-col gap-3">
+                  <div className="flex min-w-0 flex-1 flex-col gap-2">
                     <div>
                       <div className="flex items-center gap-2 text-ui-sm font-semibold text-muted">
                         <span className="h-[9px] w-[9px] shrink-0 rounded-[3px] bg-accent" aria-hidden />
                         Materiales
                         <span className="ml-auto font-bold tabular-nums text-accent-ink">{matPct}%</span>
                       </div>
-                      <p className="mt-0.5 text-[17px] font-bold tabular-nums tracking-ui-tight text-fg">
+                      <p className="mt-0.5 text-[15px] font-bold tabular-nums tracking-ui-tight text-fg">
                         {fmtMoneyCompactArs(totalMatl)}
                       </p>
                     </div>
@@ -317,7 +324,7 @@ export default function RevisionSummaryPanel({
                         Mano de obra
                         <span className="ml-auto font-bold tabular-nums text-mdo">{100 - matPct}%</span>
                       </div>
-                      <p className="mt-0.5 text-[17px] font-bold tabular-nums tracking-ui-tight text-fg">
+                      <p className="mt-0.5 text-[15px] font-bold tabular-nums tracking-ui-tight text-fg">
                         {fmtMoneyCompactArs(totalLabor)}
                       </p>
                     </div>
@@ -329,15 +336,15 @@ export default function RevisionSummaryPanel({
             </div>
 
             {/* Calidad de precios — donut multi-estado (4–5 estados) */}
-            <div className="rounded-card border border-line bg-surface-2 p-4">
-              <p className="mb-2.5 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-label text-muted">
+            <div className="texture-diag rounded-card border border-line bg-surface-2 p-3.5">
+              <p className="mb-2 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-label text-muted">
                 Calidad de precios
                 <span className="h-px flex-1 bg-line" aria-hidden />
               </p>
               {coverageTotal > 0 ? (
-                <div className="flex items-center gap-4">
+                <div className="flex items-center gap-3.5">
                   <Donut
-                    size={104}
+                    size={92}
                     stroke={4.5}
                     segments={coverageBuckets.map((b) => ({
                       value: b.count,
@@ -347,7 +354,7 @@ export default function RevisionSummaryPanel({
                     centerTop={`${oficialPct}%`}
                     centerBottom="oficial"
                   />
-                  <div className="flex min-w-0 flex-1 flex-col gap-2">
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                     {coverageBuckets.map((b) => (
                       <div key={b.k} className="flex items-center gap-2 text-ui-base text-muted">
                         <span
@@ -370,12 +377,12 @@ export default function RevisionSummaryPanel({
           </div>
 
           {/* Capa 2 — análisis */}
-          <div className="grid items-start gap-3.5 lg:grid-cols-2">
-            <div className="flex flex-col gap-3.5">
+          <div className="grid items-start gap-3 lg:grid-cols-2">
+            <div className="flex flex-col gap-3">
 
               {/* Peso por rubro — ranking horizontal alineado */}
-              <div className="rounded-card border border-line bg-surface-2 p-4">
-                <p className="mb-3 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-label text-muted">
+              <div className="texture-diag rounded-card border border-line bg-surface-2 p-3.5">
+                <p className="mb-2.5 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-label text-muted">
                   Peso por rubro · Secciones de cómputo
                   <span className="h-px flex-1 bg-line" aria-hidden />
                 </p>
@@ -398,15 +405,15 @@ export default function RevisionSummaryPanel({
               </div>
 
               {/* Comparación de niveles — barras verticales, eje en % (0–100) */}
-              <div className="rounded-card border border-line bg-surface-2 p-4">
-                <p className="mb-2.5 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-label text-muted">
+              <div className="texture-diag rounded-card border border-line bg-surface-2 p-3.5">
+                <p className="mb-2 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-label text-muted">
                   Comparación de niveles
                   <span className="h-px flex-1 bg-line" aria-hidden />
                   <span className="font-semibold normal-case tracking-ui text-ui-sm text-faint">% por nivel</span>
                 </p>
                 {summaryLevels.length > 0 ? (
                   <>
-                    <div className="mb-3.5 ml-11 flex gap-4">
+                    <div className="mb-2.5 ml-11 flex gap-4">
                       <span className="flex items-center gap-1.5 text-ui-sm font-semibold text-muted">
                         <span className="h-[9px] w-[9px] rounded-[2px] bg-accent" aria-hidden /> Material
                       </span>
@@ -415,6 +422,7 @@ export default function RevisionSummaryPanel({
                       </span>
                     </div>
                     <BarsVertical
+                      height={132}
                       groups={summaryLevels.map((lvl) => ({
                         label: (
                           <>
@@ -430,7 +438,7 @@ export default function RevisionSummaryPanel({
                         ],
                       }))}
                     />
-                    <p className="ml-11 mt-3 text-ui-sm leading-relaxed text-muted">
+                    <p className="ml-11 mt-2 text-ui-sm leading-relaxed text-muted">
                       Composición % por nivel
                       {laborIntensive && (
                         <>
@@ -446,15 +454,17 @@ export default function RevisionSummaryPanel({
               </div>
             </div>
 
-            {/* Mapa de rubros — radar / araña */}
-            <div className="rounded-card border border-line bg-surface-2 p-4">
-              <p className="mb-2.5 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-label text-muted">
+            {/* Mapa de rubros — radar / araña (acotado en ancho para compactar) */}
+            <div className="texture-diag rounded-card border border-line bg-surface-2 p-3.5">
+              <p className="mb-2 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-label text-muted">
                 Mapa de rubros
                 <span className="h-px flex-1 bg-line" aria-hidden />
                 <span className="font-semibold normal-case tracking-ui text-ui-sm text-faint">% del total</span>
               </p>
               {radarAxes.length >= 3 ? (
-                <RadarChart axes={radarAxes} />
+                <div className="mx-auto w-full max-w-[420px]">
+                  <RadarChart axes={radarAxes} />
+                </div>
               ) : (
                 <p className="text-ui-sm italic text-faint">
                   El mapa necesita al menos 3 rubros con cómputo.
@@ -464,8 +474,8 @@ export default function RevisionSummaryPanel({
           </div>
 
           {/* Capa 3 — estructura por nivel y tipología (drill-in) */}
-          <div className="rounded-card border border-line bg-surface-2 p-4">
-            <p className="mb-3 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-label text-muted">
+          <div className="texture-diag rounded-card border border-line bg-surface-2 p-3.5">
+            <p className="mb-2.5 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-label text-muted">
               Estructura por nivel y tipología
               <span className="h-px flex-1 bg-line" aria-hidden />
               <span className="flex items-center gap-1.5 font-semibold normal-case tracking-ui text-ui-sm text-muted">
@@ -478,38 +488,41 @@ export default function RevisionSummaryPanel({
             {summaryLevels.length === 0 ? (
               <p className="text-ui-sm italic text-faint">Sin estructura cargada.</p>
             ) : (
-              <div className="flex flex-col">
-                {/* Head */}
-                <div className={`${ST_GRID} px-2 pb-2`}>
-                  <span className="text-[9.5px] font-bold uppercase tracking-wider text-faint">Nivel · Tipología</span>
+              <div className={ST_GRID}>
+                {/* Head — el espaciador (3er track, 1fr) empuja el bloque numérico
+                    a la derecha y mantiene Mult pegado a Nivel·Tipología. */}
+                <div className={`${ST_ROW} px-2 pb-1.5`}>
+                  <span className="whitespace-nowrap text-[9.5px] font-bold uppercase tracking-wider text-faint">Nivel · Tipología</span>
                   <span className="text-[9.5px] font-bold uppercase tracking-wider text-faint">Mult.</span>
+                  <span aria-hidden />
                   <span className="text-right text-[9.5px] font-bold uppercase tracking-wider text-faint">Material</span>
-                  <span className="text-right text-[9.5px] font-bold uppercase tracking-wider text-faint">Mano de obra</span>
-                  <span className="text-[9.5px] font-bold uppercase tracking-wider text-faint">Material vs Mano de obra</span>
+                  <span className="whitespace-nowrap text-right text-[9.5px] font-bold uppercase tracking-wider text-faint">Mano de obra</span>
+                  <span className="whitespace-nowrap text-[9.5px] font-bold uppercase tracking-wider text-faint">Material vs Mano de obra</span>
                   <span className="text-right text-[9.5px] font-bold uppercase tracking-wider text-faint">Subtotal</span>
                 </div>
                 {summaryLevels.map((lvl) => (
-                  <div key={lvl.id}>
+                  <Fragment key={lvl.id}>
                     {/* Fila de nivel — elevada, barra gruesa */}
-                    <div className={`${ST_GRID} mt-2 rounded-card bg-card px-2 py-2.5`}>
-                      <span className="truncate text-ui-body font-bold text-fg" title={lvl.name}>{lvl.name}</span>
+                    <div className={`${ST_ROW} mt-1.5 rounded-card bg-card px-2 py-2`}>
+                      <span className="min-w-0 truncate text-ui-body font-bold text-fg" title={lvl.name}>{lvl.name}</span>
                       <span>
                         <span className="rounded-chip bg-accent-soft px-2 py-0.5 font-mono text-ui-sm font-bold tabular-nums text-accent-ink">
                           {fmtMult(lvl.multiplier)}
                         </span>
                       </span>
+                      <span aria-hidden />
                       <span className="text-right text-[13px] font-semibold tabular-nums text-fg">{fmtMoneyCompactArs(lvl.mat)}</span>
                       <span className={`text-right text-[13px] font-semibold tabular-nums ${lvl.lab > 0 ? 'text-mdo' : 'text-faint'}`}>
                         {fmtMoneyCompactArs(lvl.lab)}
                       </span>
                       <SplitBar mat={lvl.mat} lab={lvl.lab} thick />
-                      <span className="text-right text-[14.5px] font-bold tabular-nums text-fg">{fmtMoneyCompactArs(lvl.total)}</span>
+                      <span className="text-right text-[14px] font-bold tabular-nums text-fg">{fmtMoneyCompactArs(lvl.total)}</span>
                     </div>
                     {/* Filas de tipología — indentadas, barra fina */}
                     {lvl.typologies.map((t, ti) => (
                       <div
                         key={t.id}
-                        className={`${ST_GRID} px-2 py-2 ${ti < lvl.typologies.length - 1 ? 'border-b border-line' : ''}`}
+                        className={`${ST_ROW} px-2 py-1.5 ${ti < lvl.typologies.length - 1 ? 'border-b border-line' : ''}`}
                       >
                         <span className="flex min-w-0 items-center gap-2 pl-4 text-ui-base font-semibold text-muted">
                           <span
@@ -523,6 +536,7 @@ export default function RevisionSummaryPanel({
                             {fmtMult(t.multiplier)}
                           </span>
                         </span>
+                        <span aria-hidden />
                         <span className="text-right text-ui-base font-semibold tabular-nums text-fg">{fmtMoneyCompactArs(t.mat)}</span>
                         <span className={`text-right text-ui-base font-semibold tabular-nums ${t.lab > 0 ? 'text-mdo' : 'text-faint'}`}>
                           {fmtMoneyCompactArs(t.lab)}
@@ -531,7 +545,7 @@ export default function RevisionSummaryPanel({
                         <span className="text-right text-[13px] font-bold tabular-nums text-fg">{fmtMoneyCompactArs(t.total)}</span>
                       </div>
                     ))}
-                  </div>
+                  </Fragment>
                 ))}
               </div>
             )}
@@ -548,7 +562,7 @@ export default function RevisionSummaryPanel({
         </div>
 
         {/* ── Footer ─────────────────────────────────────────────────────────── */}
-        <div className="flex shrink-0 items-center gap-3.5 border-t border-line bg-surface-2 px-6 py-3">
+        <div className="flex shrink-0 items-center gap-3 border-t border-line bg-surface-2 px-5 py-2.5">
           {hasAnomalies ? (
             <p className="flex min-w-0 items-center gap-2 text-ui-base text-muted">
               <TriangleAlert size={15} strokeWidth={2} className="shrink-0 text-warn" aria-hidden />
@@ -610,6 +624,6 @@ export default function RevisionSummaryPanel({
           )}
         </div>
       </div>
-    </div>
+    </CenteredOverlay>
   );
 }

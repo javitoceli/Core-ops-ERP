@@ -87,6 +87,10 @@
 
     --bar-track: rgba(255, 255, 255, .07);
     --bar-fill: rgba(255, 255, 255, .22);
+
+    /* Textura de acabado (líneas diagonales hairline sobre cards/paneles).
+       Apenas perceptible: sube/baja SOLO desde acá, por tema. */
+    --texture-line: rgba(255, 255, 255, .035);
   }
 
   [data-theme="grey"] {
@@ -127,6 +131,7 @@
 
     --bar-track: rgba(255, 255, 255, .08);
     --bar-fill: rgba(255, 255, 255, .24);
+    --texture-line: rgba(255, 255, 255, .035);
   }
 
   [data-theme="light"] {
@@ -168,6 +173,8 @@
 
     --bar-track: rgba(30, 38, 28, .09);
     --bar-fill: rgba(30, 38, 28, .32);
+    /* Sobre superficies casi blancas la trama necesita un pelo más de tinta. */
+    --texture-line: rgba(30, 38, 28, .05);
   }
 
   /* ── Tipografía base de interfaz ── */
@@ -212,3 +219,34 @@
    Las transiciones de elementos pintados por token usan la utilidad
    `transition-theme` (border-color, box-shadow, transform, color, filter),
    NO `transition-colors` (que incluye background-color). */
+
+@layer components {
+  /* ── Textura de acabado: líneas diagonales hairline ───────────────────────
+     Trama de 1px a 45° en --texture-line (por tema), pintada en un ::before
+     detrás del contenido y FUNDIDA hacia los bordes inferiores con una máscara
+     radial (la trama "nace" arriba y se disuelve en la superficie). Estática:
+     no transiciona ni anima (sin conflicto con el anti-bug de theming).
+     `isolation: isolate` permite el z-index:-1 sin caer detrás del fondo del
+     propio card; los popovers del contenido son portal-based, no los afecta. */
+  .texture-diag {
+    position: relative;
+    isolation: isolate;
+  }
+  .texture-diag::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    background-image: repeating-linear-gradient(
+      -45deg,
+      var(--texture-line) 0px,
+      var(--texture-line) 1px,
+      transparent 1px,
+      transparent 9px
+    );
+    -webkit-mask-image: radial-gradient(135% 135% at 50% 0%, #000 0%, rgba(0, 0, 0, .4) 55%, transparent 98%);
+    mask-image: radial-gradient(135% 135% at 50% 0%, #000 0%, rgba(0, 0, 0, .4) 55%, transparent 98%);
+  }
+}

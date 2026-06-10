@@ -105,12 +105,25 @@ const config: Config = {
           from: { opacity: "0", transform: "translateY(12px)" },
           to: { opacity: "1", transform: "translateY(0)" },
         },
+        // Entrada de modales centrados: scale 97%→100% + fade (Design System §5).
+        // Sólo opacity/transform: seguro frente al anti-bug de theming.
+        "modal-in": {
+          from: { opacity: "0", transform: "scale(.97) translateY(8px)" },
+          to: { opacity: "1", transform: "scale(1) translateY(0)" },
+        },
+        // Fade del backdrop de overlays (sólo opacity).
+        "fade-in": {
+          from: { opacity: "0" },
+          to: { opacity: "1" },
+        },
       },
 
       animation: {
         navglow: "navglow 3.4s ease-in-out infinite",
         breathe: "breathe 4s ease infinite",
         "panel-in": "panel-in 250ms cubic-bezier(.4, 0, .2, 1)",
+        "modal-in": "modal-in 200ms cubic-bezier(.4, 0, .2, 1)",
+        "fade-in": "fade-in 150ms ease-out",
       },
 
       // Escala tipográfica UI canónica (FD3). 5 pasos semánticos que reemplazan

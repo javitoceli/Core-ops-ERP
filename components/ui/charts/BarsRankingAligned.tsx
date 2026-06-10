@@ -24,14 +24,14 @@ type Row = {
 
 export default function BarsRankingAligned({ rows }: { rows: Row[] }) {
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-2">
       {rows.map((r, i) => {
         const lead = i === 0;
         const barColor = r.color ?? (lead ? 'var(--accent)' : 'var(--bar-fill)');
         return (
           <div
             key={`${r.label}-${i}`}
-            className="grid grid-cols-[120px_1fr_110px_46px] items-center gap-3"
+            className="grid grid-cols-[110px_1fr_96px_40px] items-center gap-3"
           >
             <span className="flex min-w-0 items-center gap-1.5 text-ui-base font-semibold text-fg">
               <span className="truncate" title={r.label}>{r.label}</span>
@@ -49,7 +49,7 @@ export default function BarsRankingAligned({ rows }: { rows: Row[] }) {
                 />
               )}
             </span>
-            <div className="h-[9px] overflow-hidden rounded-full bg-bar-track">
+            <div className="h-2 overflow-hidden rounded-full bg-bar-track">
               <span
                 className="block h-full rounded-full"
                 style={{ width: `${Math.max(0, Math.min(100, r.barPct))}%`, background: barColor }}
