@@ -1032,7 +1032,7 @@ export default function RevisionAnalysisPanel({
     // y con blur; ESC y click afuera cierran; el botón de la topbar alterna.
     <CenteredOverlay onClose={onClose} ariaLabel="Análisis de revisión">
       <div
-        className="flex max-h-[calc(100vh-76px)] w-full max-w-[920px] flex-col overflow-hidden rounded-modal border border-line-2 bg-surface shadow-modal motion-safe:animate-modal-in"
+        className="flex max-h-[calc(100vh-76px)] w-full max-w-[1020px] flex-col overflow-hidden rounded-modal border border-line-2 bg-surface shadow-modal motion-safe:animate-modal-in"
         style={FONT_FEATURES}
       >
         {/* Header */}
@@ -1289,6 +1289,29 @@ export default function RevisionAnalysisPanel({
               })}
             </div>
 
+          </div>
+
+          {/* Línea de estado del filtro + acciones de selección — SIEMPRE
+             renderizada (altura estable con o sin filtro activo). Los botones
+             viven ACÁ y no junto a los chips: así los chips conservan su fila
+             completa y no se amontonan cuando aparece "Enviar todo". */}
+          <div className="-mt-2 flex h-7 items-center gap-3">
+            <p className="flex min-w-0 flex-1 items-center gap-2 text-[10px] text-faint">
+              <span className="truncate">
+                {filterSrc === 'all'
+                  ? `${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''} operativo${filteredRows.length !== 1 ? 's' : ''} · oficiales excluidos`
+                  : `Filtro: ${COVERAGE_LABEL[filterSrc]} · ${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''}`}
+                {selected.size > 0 && ` · ${selected.size} seleccionado${selected.size !== 1 ? 's' : ''}`}
+              </span>
+              {filterSrc !== 'all' && (
+                <button
+                  type="button" onClick={() => setFilterSrc('all')}
+                  className="shrink-0 font-semibold text-muted underline transition-theme hover:text-fg"
+                >
+                  limpiar filtro
+                </button>
+              )}
+            </p>
             {/* Acciones de selección (patrón existente de la app) */}
             <div className="flex shrink-0 gap-1.5">
               <button
@@ -1314,25 +1337,6 @@ export default function RevisionAnalysisPanel({
               </button>
             </div>
           </div>
-
-          {/* Línea de estado del filtro — SIEMPRE renderizada (altura estable con
-             o sin filtro activo); "limpiar" vive acá, en posición consistente. */}
-          <p className="-mt-2 flex h-4 items-center gap-2 text-[10px] text-faint">
-            <span className="truncate">
-              {filterSrc === 'all'
-                ? `${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''} operativo${filteredRows.length !== 1 ? 's' : ''} · oficiales excluidos`
-                : `Filtro: ${COVERAGE_LABEL[filterSrc]} · ${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''}`}
-              {selected.size > 0 && ` · ${selected.size} seleccionado${selected.size !== 1 ? 's' : ''}`}
-            </span>
-            {filterSrc !== 'all' && (
-              <button
-                type="button" onClick={() => setFilterSrc('all')}
-                className="shrink-0 font-semibold text-muted underline transition-theme hover:text-fg"
-              >
-                limpiar filtro
-              </button>
-            )}
-          </p>
 
           {/* ── Cola de revisión ───────────────────────────────────────────────── */}
           {filteredRows.length === 0 ? (
@@ -1371,7 +1375,11 @@ export default function RevisionAnalysisPanel({
                   <div
                     key={bucket}
                     className="texture-diag overflow-hidden rounded-card border border-line bg-surface-2"
-                    style={{ boxShadow: `inset 3px 0 0 ${color}` }}
+                    // Borde de color como border real (no inset box-shadow): las filas
+                    // "ya pedido" pintan su propio fondo (SENT_TEXTURE) y taparían la
+                    // franja interior; un border queda fuera del content box y el globo
+                    // encierra a TODOS sus ítems.
+                    style={{ borderLeft: `3px solid ${color}` }}
                   >
                     <div className="flex items-center gap-2.5 px-4 py-2.5">
                       <span

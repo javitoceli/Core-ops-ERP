@@ -930,6 +930,17 @@ export default function RevisionWorkspace({
     setSelectedTypologyId(typ.id);
   }
 
+  // B5 — "ir a" desde la tabla de estructura del Resumen: misma semántica de
+  // selección que el rail (typologyId null → auto primera tipología del nivel),
+  // reabriendo la columna Estructura si estaba colapsada (p. ej. modo Foco) y
+  // cerrando el panel para ver el cómputo destino.
+  function handleSummaryNavigate(levelId: string, typologyId?: string) {
+    setSelectedLevelId(levelId);
+    setSelectedTypologyId(typologyId ?? null);
+    setStructureOpen(true);
+    setShowSummary(false);
+  }
+
   return (
     <div className="h-screen flex overflow-hidden bg-raise">
 
@@ -1129,7 +1140,7 @@ export default function RevisionWorkspace({
       <RevisionSummaryPanel
         open={showSummary}
         onClose={() => setShowSummary(false)}
-        projectId={projectId}
+        onNavigate={handleSummaryNavigate}
         revisionId={revisionId}
         revisionLabel={`${fmtRev(revision.revision_number)}${revision.name ? ` · ${revision.name}` : ''}`}
         status={revision.status}

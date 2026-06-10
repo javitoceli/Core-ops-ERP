@@ -24,9 +24,11 @@ type Props = {
 };
 
 /** Estados desde los que OT puede enviar la revisión a Gerencia. Fuente única
- *  en cliente (este control + CTA del panel Resumen). Espejo COSMÉTICO de la
- *  whitelist autoritativa del server (SEND_TO_MGMT_FROM en flowActions.ts):
- *  un drift acá solo muestra/oculta el botón; el server valida siempre. */
+ *  en cliente (hoy la consume el CTA del panel Resumen; este control quedó sin
+ *  punto de montaje al quitarse del Resumen — pendiente de pantalla propia).
+ *  Espejo COSMÉTICO de la whitelist autoritativa del server (SEND_TO_MGMT_FROM
+ *  en flowActions.ts): un drift acá solo muestra/oculta el botón; el server
+ *  valida siempre. */
 export const SENDABLE_REVISION_STATUSES: string[] = [
   'borrador', 'observada', 'en_revision_tecnica', 'en_revision_gerencial',
 ];

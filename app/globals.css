@@ -84,6 +84,9 @@
     --mdo: #3aadc4;
     /* Glow sutil del acento (barrita de categoría). Excepción tema claro = none. */
     --accent-glow: 0 0 7px 0 var(--accent), 0 0 2px 0 var(--accent);
+    /* Glow del teal MdO (barras neón finas, p. ej. split de tipología en el
+       Resumen). Mismo criterio que --accent-glow: none en tema claro. */
+    --mdo-glow: 0 0 7px 0 var(--mdo), 0 0 2px 0 var(--mdo);
 
     --bar-track: rgba(255, 255, 255, .07);
     --bar-fill: rgba(255, 255, 255, .22);
@@ -128,6 +131,7 @@
     --info-soft: rgba(98, 169, 222, .15);
     --mdo: #46b8cb;
     --accent-glow: 0 0 7px 0 var(--accent), 0 0 2px 0 var(--accent);
+    --mdo-glow: 0 0 7px 0 var(--mdo), 0 0 2px 0 var(--mdo);
 
     --bar-track: rgba(255, 255, 255, .08);
     --bar-fill: rgba(255, 255, 255, .24);
@@ -170,6 +174,7 @@
     --mdo: #1c8398;
     /* Tema claro: sin glow (queda mejor plano). */
     --accent-glow: none;
+    --mdo-glow: none;
 
     --bar-track: rgba(30, 38, 28, .09);
     --bar-fill: rgba(30, 38, 28, .32);
