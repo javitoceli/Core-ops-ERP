@@ -22,7 +22,6 @@ import {
   buildAnalysisRows, summarizeAnalysis,
   MATURITY_LABEL, MATURITY_TONE, maturityLabel, maturityTone,
   compositeLabel, compositeTone, type CompositeState,
-  INCOMPLETE_LABEL,
   TONE_TEXT_CLASS, TONE_BADGE_CLASS,
   type PriceMaturity, type AnalysisCatalogLookup, type TypologyMultiplierMap,
   type AnalysisItem,
@@ -37,10 +36,11 @@ import RevisionRequestsTab from './RevisionRequestsTab';
 import { normalizeIdentity } from '@/lib/textSearch';
 import { Tab } from '@/components/ui/Tabs';
 import {
-  buildRevisionLookup, buildMultipliers, COVERAGE_CSS_COLOR, type CoverageBucket,
+  buildRevisionLookup, buildMultipliers,
+  COVERAGE_CSS_COLOR, COVERAGE_LABEL, COVERAGE_ORDER, type CoverageBucket,
 } from '@/lib/revisionMaturity';
 import { fmtMoneyArs, fmtMoneyCompactArs } from '@/lib/formatMoney';
-import { IN, BTN } from '@/lib/ui-classes';
+import { IN, BTN, FONT_FEATURES } from '@/lib/ui-classes';
 import SegmentedBar from '@/components/ui/charts/SegmentedBar';
 import Donut from '@/components/ui/charts/Donut';
 
@@ -136,14 +136,10 @@ type Props = {
 // ── UI helpers ─────────────────────────────────────────────────────────────────
 
 // Tono → clases: fuente única en lib/priceMaturity (TONE_TEXT/BADGE_CLASS).
-// Color CSS por bucket para gráficos: COVERAGE_CSS_COLOR (lib/revisionMaturity).
+// Color/orden/etiqueta por bucket: COVERAGE_CSS_COLOR / COVERAGE_ORDER /
+// COVERAGE_LABEL (lib/revisionMaturity, compartidos con el gadget y el Resumen).
 
 const MATURITY_ORDER: PriceMaturity[] = ['oficial', 'proyectado', 'manual_ot', 'sugerido', 'sin_precio'];
-
-// A2/A3 — orden de display de los buckets de cobertura del panel (= gadget).
-const COVERAGE_ORDER: CoverageBucket[] = [
-  'oficial', 'manual_ot', 'incompleto', 'proyectado', 'sugerido', 'sin_precio',
-];
 
 // Rediseño hi-fi — orden de los GLOBOS por estado (modo "Mayor impacto"): de
 // más crítico a menos. 'oficial' sólo aparece si el filtro lo trae explícito.
@@ -162,8 +158,6 @@ function displayBucketOf(g: { is_composite: boolean; composite_state: CompositeS
   }
   return g.source;
 }
-function bucketLabel(b: CoverageBucket) { return b === 'incompleto' ? INCOMPLETE_LABEL : MATURITY_LABEL[b]; }
-
 // D2 — textura de puntos (tokenizada) para las filas ya enviadas a Compras
 // (solo-lectura): se nota de un vistazo que ese ítem ya está pedido. Base hundida
 // (--surface-2) + puntos en --faint para que la trama sea visible —pero sutil—
@@ -172,12 +166,6 @@ const SENT_TEXTURE: React.CSSProperties = {
   backgroundColor: 'var(--surface-2)',
   backgroundImage: 'radial-gradient(var(--faint) 1px, transparent 1px)',
   backgroundSize: '7px 7px',
-};
-
-// Tipografía del producto: Inter con features OpenType estilo SF Pro. El body
-// global todavía no las aplica; se fijan en el root de este panel (handoff).
-const FONT_FEATURES: React.CSSProperties = {
-  fontFeatureSettings: '"cv05", "cv08", "ss03"',
 };
 
 function pct(part: number, total: number) {
@@ -1124,7 +1112,7 @@ export default function RevisionAnalysisPanel({
                     segments={COVERAGE_ORDER.map((b) => ({
                       value: coverageCounts[b],
                       color: COVERAGE_CSS_COLOR[b],
-                      label: `${bucketLabel(b)}: ${coverageCounts[b]}`,
+                      label: `${COVERAGE_LABEL[b]}: ${coverageCounts[b]}`,
                     }))}
                   />
                   <div className="mt-3.5 space-y-2">
@@ -1138,7 +1126,7 @@ export default function RevisionAnalysisPanel({
                             style={{ background: COVERAGE_CSS_COLOR[b] }}
                             aria-hidden
                           />
-                          <span className="text-muted">{bucketLabel(b)}</span>
+                          <span className="text-muted">{COVERAGE_LABEL[b]}</span>
                           <span className="ml-auto tabular-nums text-faint">{pct(count, coverageTotal)}</span>
                           <span className="w-6 text-right font-bold tabular-nums text-fg">{count}</span>
                         </div>
@@ -1274,7 +1262,7 @@ export default function RevisionAnalysisPanel({
                       style={{ background: COVERAGE_CSS_COLOR[b] }}
                       aria-hidden
                     />
-                    {bucketLabel(b)}
+                    {COVERAGE_LABEL[b]}
                     <span className={`tabular-nums ${active ? 'text-accent-ink' : 'text-faint'}`}>{count}</span>
                   </button>
                 );
@@ -1318,7 +1306,7 @@ export default function RevisionAnalysisPanel({
           <p className="-mt-2 text-[10px] text-faint">
             {filterSrc === 'all'
               ? `${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''} operativo${filteredRows.length !== 1 ? 's' : ''} · oficiales excluidos`
-              : `Filtro: ${bucketLabel(filterSrc)} · ${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''}`}
+              : `Filtro: ${COVERAGE_LABEL[filterSrc]} · ${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''}`}
             {selected.size > 0 && ` · ${selected.size} seleccionado${selected.size !== 1 ? 's' : ''}`}
           </p>
 
@@ -1371,7 +1359,7 @@ export default function RevisionAnalysisPanel({
                         style={{ background: color }}
                         aria-hidden
                       />
-                      <span className="text-[13px] font-bold text-fg">{bucketLabel(bucket)}</span>
+                      <span className="text-[13px] font-bold text-fg">{COVERAGE_LABEL[bucket]}</span>
                       <span className="text-ui-sm tabular-nums text-muted">
                         {bucketRows.length} ítem{bucketRows.length !== 1 ? 's' : ''}
                         {bucket === 'sin_precio'

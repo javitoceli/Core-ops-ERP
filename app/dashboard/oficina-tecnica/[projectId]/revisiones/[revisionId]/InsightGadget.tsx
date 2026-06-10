@@ -5,30 +5,20 @@ import { TriangleAlert, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import Donut from '@/components/ui/charts/Donut';
 import GaugeSemi from '@/components/ui/charts/GaugeSemi';
 import BarsRanking from '@/components/ui/charts/BarsRanking';
-import { MATURITY_LABEL, INCOMPLETE_LABEL } from '@/lib/priceMaturity';
 import {
-  buildAnalysisRows, buildMultipliers, buildRevisionLookup,
-  coverageBreakdown, COVERAGE_CSS_COLOR, type CoverageBucket,
+  buildAnalysisRows, buildMultipliers, buildRevisionLookup, coverageBreakdown,
+  COVERAGE_CSS_COLOR, COVERAGE_LABEL, COVERAGE_ORDER,
 } from '@/lib/revisionMaturity';
+import { fmtMoneyArs } from '@/lib/formatMoney';
 import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
 
 type LevelRow = { id: string; name: string; multiplier: number; budget_typologies: { id: string; name: string; multiplier: number }[] };
 type SectionWeight = { key: string; label: string; value: number };
 
-function fmtPesos(n: number) { return '$ ' + Math.round(n).toLocaleString('es-AR'); }
 function pct(part: number, total: number) { return total > 0 ? Math.round((part / total) * 100) : 0; }
 
-// Colores por bucket: fuente única en lib/revisionMaturity (COVERAGE_CSS_COLOR).
+// Colores/orden/etiquetas por bucket: fuente única en lib/revisionMaturity.
 const COVERAGE_COLOR = COVERAGE_CSS_COLOR;
-const COVERAGE_LABEL: Record<CoverageBucket, string> = {
-  oficial: MATURITY_LABEL.oficial, manual_ot: MATURITY_LABEL.manual_ot,
-  incompleto: INCOMPLETE_LABEL, proyectado: MATURITY_LABEL.proyectado,
-  sugerido: MATURITY_LABEL.sugerido, sin_precio: MATURITY_LABEL.sin_precio,
-};
-// Orden de display de los buckets de cobertura.
-const COVERAGE_ORDER: CoverageBucket[] = [
-  'oficial', 'manual_ot', 'incompleto', 'proyectado', 'sugerido', 'sin_precio',
-];
 
 export default function InsightGadget({
   revisionTotal, totalMatl, totalLabor,
@@ -136,7 +126,7 @@ export default function InsightGadget({
             <button type="button" onClick={() => setScope('rev')} className={`px-2 py-0.5 ${scope === 'rev' ? 'bg-raise text-fg' : 'text-faint'}`}>Rev</button>
           </span>
         </div>
-        <p className="whitespace-nowrap text-[30px] font-bold leading-none tabular-nums tracking-ui-tight text-fg">{fmtPesos(total)}</p>
+        <p className="whitespace-nowrap text-[30px] font-bold leading-none tabular-nums tracking-ui-tight text-fg">{fmtMoneyArs(total)}</p>
         <p className="mt-1.5 text-ui-sm text-muted">Mat <b className="text-fg">{pct(matl, total)}%</b> · M.O. <b className="text-fg">{pct(labor, total)}%</b></p>
       </div>
 
@@ -146,8 +136,8 @@ export default function InsightGadget({
         <div className="flex items-center gap-3.5">
           <GaugeSemi size={120} value={total > 0 ? matl / total : 0} centerLabel={`${pct(matl, total)}%`} />
           <div className="flex flex-1 flex-col gap-1.5 text-ui-sm">
-            <div className="flex items-center gap-2"><span className="h-2 w-2 shrink-0 rounded-sm bg-accent" /><span className="text-muted">Material</span><span className="ml-auto whitespace-nowrap font-semibold tabular-nums text-fg">{fmtPesos(matl)}</span></div>
-            <div className="flex items-center gap-2"><span className="h-2 w-2 shrink-0 rounded-sm bg-muted" /><span className="text-muted">M.O.</span><span className="ml-auto whitespace-nowrap font-semibold tabular-nums text-fg">{fmtPesos(labor)}</span></div>
+            <div className="flex items-center gap-2"><span className="h-2 w-2 shrink-0 rounded-sm bg-accent" /><span className="text-muted">Material</span><span className="ml-auto whitespace-nowrap font-semibold tabular-nums text-fg">{fmtMoneyArs(matl)}</span></div>
+            <div className="flex items-center gap-2"><span className="h-2 w-2 shrink-0 rounded-sm bg-muted" /><span className="text-muted">M.O.</span><span className="ml-auto whitespace-nowrap font-semibold tabular-nums text-fg">{fmtMoneyArs(labor)}</span></div>
           </div>
         </div>
       </div>

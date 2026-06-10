@@ -23,12 +23,12 @@ import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, ArrowUpRight, CheckCircle2, TriangleAlert, X } from 'lucide-react';
 import type { RevisionStatus } from '@/types';
-import { MATURITY_LABEL, INCOMPLETE_LABEL } from '@/lib/priceMaturity';
 import {
-  buildAnalysisRows, buildMultipliers, buildRevisionLookup,
-  coverageBreakdown, COVERAGE_CSS_COLOR, type CoverageBucket,
+  buildAnalysisRows, buildMultipliers, buildRevisionLookup, coverageBreakdown,
+  COVERAGE_CSS_COLOR, COVERAGE_LABEL, COVERAGE_ORDER,
 } from '@/lib/revisionMaturity';
 import { fmtMoneyCompactArs } from '@/lib/formatMoney';
+import { FONT_FEATURES } from '@/lib/ui-classes';
 import Donut from '@/components/ui/charts/Donut';
 import GaugeSemi from '@/components/ui/charts/GaugeSemi';
 import RadarChart from '@/components/ui/charts/RadarChart';
@@ -90,19 +90,7 @@ type Props = {
 };
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
-
-const FONT_FEATURES: React.CSSProperties = {
-  fontFeatureSettings: '"cv05", "cv08", "ss03"',
-};
-
-const COVERAGE_ORDER: CoverageBucket[] = [
-  'oficial', 'manual_ot', 'incompleto', 'proyectado', 'sugerido', 'sin_precio',
-];
-const COVERAGE_LABEL: Record<CoverageBucket, string> = {
-  oficial: MATURITY_LABEL.oficial, manual_ot: MATURITY_LABEL.manual_ot,
-  incompleto: INCOMPLETE_LABEL, proyectado: MATURITY_LABEL.proyectado,
-  sugerido: MATURITY_LABEL.sugerido, sin_precio: MATURITY_LABEL.sin_precio,
-};
+// Orden/etiqueta/color por bucket y FONT_FEATURES: fuente única en libs.
 
 function pctNum(part: number, total: number): number {
   return total > 0 ? Math.round((part / total) * 100) : 0;
@@ -613,6 +601,8 @@ export default function RevisionSummaryPanel({
                 <span className="block text-[13px] font-bold text-white">
                   {sending ? 'Enviando…' : 'Enviar a Gerencia'}
                 </span>
+                {/* Excepción declarada al DS: subtítulo en blanco translúcido
+                   (no text-muted) porque va sobre --cta-bg en los 3 temas. */}
                 <span className="block text-[10.5px] text-white/60">Flujo de revisión · queda registrado</span>
               </span>
               <ArrowRight size={16} strokeWidth={2} className="ml-1.5 text-accent" aria-hidden />

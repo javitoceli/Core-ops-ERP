@@ -6,6 +6,7 @@
 
 import {
   buildAnalysisRows, summarizeAnalysis, compositeState,
+  MATURITY_LABEL, INCOMPLETE_LABEL,
   type PriceMaturity, type CompositeState, type AnalysisCatalogLookup,
   type TypologyMultiplierMap, type AnalysisItem,
 } from '@/lib/priceMaturity';
@@ -132,6 +133,22 @@ export const COVERAGE_CSS_COLOR: Record<CoverageBucket, string> = {
   proyectado: 'var(--muted)',
   sugerido: 'var(--warn)',
   sin_precio: 'var(--neg)',
+};
+
+/** Orden de display de los buckets de cobertura (leyendas, chips de filtro).
+ *  Fuente única para gadget + paneles. */
+export const COVERAGE_ORDER: CoverageBucket[] = [
+  'oficial', 'manual_ot', 'incompleto', 'proyectado', 'sugerido', 'sin_precio',
+];
+
+/** Etiqueta humana de cada bucket (deriva del catálogo canónico §5). */
+export const COVERAGE_LABEL: Record<CoverageBucket, string> = {
+  oficial: MATURITY_LABEL.oficial,
+  manual_ot: MATURITY_LABEL.manual_ot,
+  incompleto: INCOMPLETE_LABEL,
+  proyectado: MATURITY_LABEL.proyectado,
+  sugerido: MATURITY_LABEL.sugerido,
+  sin_precio: MATURITY_LABEL.sin_precio,
 };
 
 /** Bucket de DISPLAY de un ítem para la cobertura (Master Plan §5): el donut del

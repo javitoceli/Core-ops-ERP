@@ -23,8 +23,10 @@ type Props = {
   hideSend?: boolean;
 };
 
-/** Estados desde los que OT puede enviar la revisión a Gerencia. Fuente única:
- *  la consume este control y el CTA del panel Resumen. */
+/** Estados desde los que OT puede enviar la revisión a Gerencia. Fuente única
+ *  en cliente (este control + CTA del panel Resumen). Espejo COSMÉTICO de la
+ *  whitelist autoritativa del server (SEND_TO_MGMT_FROM en flowActions.ts):
+ *  un drift acá solo muestra/oculta el botón; el server valida siempre. */
 export const SENDABLE_REVISION_STATUSES: string[] = [
   'borrador', 'observada', 'en_revision_tecnica', 'en_revision_gerencial',
 ];

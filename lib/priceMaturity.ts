@@ -105,7 +105,8 @@ export function compositeTone(s: CompositeState): MaturityTone {
 // Compras A (MAT_STYLE/STATUS_STYLE/NODE_STATE_STYLE). Fuente única acá.
 // Tokens por rol (Design System): good = acento de marca ("al día"); warn = ámbar
 // (atención); bad = negativo (sin precio/error); info = neutro muted (proyectado,
-// referencia de baja prominencia — el sistema no define un azul informativo).
+// referencia de baja prominencia); incomplete = azul informativo --info
+// (compuesto heterogéneo — rediseño Análisis/Resumen).
 /** Relleno sólido (dot indicador, barra de proporción). */
 export const TONE_DOT_CLASS: Record<MaturityTone, string> = {
   good: 'bg-accent', warn: 'bg-warn', bad: 'bg-neg', info: 'bg-muted', manual: 'bg-info-violet',
