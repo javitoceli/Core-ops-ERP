@@ -43,6 +43,9 @@ const config: Config = {
         "neg-soft": "var(--neg-soft)",
         "info-violet": "var(--info-violet)",
         "info-violet-soft": "var(--info-violet-soft)",
+        info: "var(--info)",
+        "info-soft": "var(--info-soft)",
+        mdo: "var(--mdo)",
         "bar-track": "var(--bar-track)",
         "bar-fill": "var(--bar-fill)",
       },
@@ -97,11 +100,17 @@ const config: Config = {
           "0%, 100%": { boxShadow: "0 0 0 0 rgba(227, 177, 58, 0)" },
           "50%": { boxShadow: "0 0 0 4px rgba(227, 177, 58, .05), 0 0 18px rgba(227, 177, 58, .1)" },
         },
+        // Entrada de paneles/overlays: slide-up 12px→0 + fade (Design System §5).
+        "panel-in": {
+          from: { opacity: "0", transform: "translateY(12px)" },
+          to: { opacity: "1", transform: "translateY(0)" },
+        },
       },
 
       animation: {
         navglow: "navglow 3.4s ease-in-out infinite",
         breathe: "breathe 4s ease infinite",
+        "panel-in": "panel-in 250ms cubic-bezier(.4, 0, .2, 1)",
       },
 
       // Escala tipográfica UI canónica (FD3). 5 pasos semánticos que reemplazan

@@ -121,6 +121,19 @@ export type CoverageBucket =
   | 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido' | 'sin_precio' | 'incompleto';
 export type CoverageBreakdown = Record<CoverageBucket, number>;
 
+/** Color CSS (token por rol) de cada bucket para GRÁFICOS (donut, barra
+ *  segmentada, mini-barras). Fuente única: gadget de insight + paneles de
+ *  Análisis/Resumen. Convención de estados de la app: Actualizado=acento ·
+ *  Manual OT=violeta · Incompleto=azul info · Sin precio=neg. */
+export const COVERAGE_CSS_COLOR: Record<CoverageBucket, string> = {
+  oficial: 'var(--accent)',
+  manual_ot: 'var(--info-violet)',
+  incompleto: 'var(--info)',
+  proyectado: 'var(--muted)',
+  sugerido: 'var(--warn)',
+  sin_precio: 'var(--neg)',
+};
+
 /** Bucket de DISPLAY de un ítem para la cobertura (Master Plan §5): el donut del
  *  gadget muestra el mismo estado que el badge/panel.
  *   · compuesto → estado de 3 valores (actualizado→oficial, incompleto, sin_precio).

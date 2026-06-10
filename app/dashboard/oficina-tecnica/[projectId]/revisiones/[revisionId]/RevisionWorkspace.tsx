@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ChevronLeft, Calculator, FileText, Focus, X } from 'lucide-react';
+import { ChevronLeft, Calculator, FileText, Focus } from 'lucide-react';
 import IconRail from '@/components/layout/IconRail';
 import { ThemeToggle } from '@/components/theme/ThemeToggle';
 import { supabase as supabaseBrowser } from '@/lib/supabase/client';
@@ -12,8 +12,8 @@ import { REVISION_LOCKED_STATUSES, REV_STATUS_LABEL, type ComputeSection } from 
 import StructureColumn from './StructureColumn';
 import InsightGadget from './InsightGadget';
 import TypologyComputeBlock from './TypologyComputeBlock';
-import RevisionFlowControls from './RevisionFlowControls';
 import RevisionAnalysisPanel, { type OtRequestRow, type OtRequestItemRow } from './RevisionAnalysisPanel';
+import RevisionSummaryPanel, { type SummaryLevel } from './RevisionSummaryPanel';
 import type {
   ManualItemRow,
   CatalogData,
@@ -74,15 +74,6 @@ function fmtRev(n: number) {
 
 function fmtMult(m: number | string) {
   return `×${parseFloat(String(m))}`;
-}
-
-function fmtCurrency(n: number) {
-  return '$ ' + Math.round(n).toLocaleString('es-AR');
-}
-
-function pctStr(part: number, total: number): string {
-  if (total === 0) return '—';
-  return `${Math.round((part / total) * 100)}%`;
 }
 
 // ── Componente ────────────────────────────────────────────────────────────────
@@ -819,23 +810,42 @@ export default function RevisionWorkspace({
           .filter(({ base }) => base > 0)
       : [];
 
-    // Resumen por nivel (para overlay) — precomputado para evitar iteraciones
-    // inline en JSX que se re-evaluarían en cada render del overlay.
-    const levelSummary = levels.map((lvl) => {
-      const ids = new Set(lvl.budget_typologies.map((t) => t.id));
-      let mat = 0;
-      let lab = 0;
-      for (const it of itemsState) {
-        if (!ids.has(it.typology_id)) continue;
-        const m = typMults[it.typology_id];
-        if (!m || it.unit_price == null) continue;
-        const applied = it.quantity_base * m.typ * m.lvl * it.unit_price;
-        const cost = subCostType[it.subcategory_key ?? ''];
-        if (cost === 'material') mat += applied;
-        else if (cost === 'labor') lab += applied;
-      }
-      mat += sumVariosApplied(ids);
-      return { lvl, mat, lab, total: mat + lab };
+    // Rediseño Resumen — estructura Nivel→Tipología con split Material/MdO
+    // APLICADO (con multiplicadores; Varios incluido en material, igual que
+    // totalMatl). Alimenta la comparación de niveles (barras %) y la tabla de
+    // estructura del panel Resumen. Reemplaza a los viejos levelSummary/
+    // typologySummary del overlay anterior (mismo criterio de costType:
+    // material/labor; lo no clasificado no suma, como antes).
+    const summaryLevels: SummaryLevel[] = levels.map((lvl) => {
+      const typologies = lvl.budget_typologies.map((typ) => {
+        const m = typMults[typ.id];
+        let mat = 0;
+        let lab = 0;
+        for (const it of itemsState) {
+          if (it.typology_id !== typ.id) continue;
+          if (!m || it.unit_price == null) continue;
+          const applied = it.quantity_base * m.typ * m.lvl * it.unit_price;
+          const cost = subCostType[it.subcategory_key ?? ''];
+          if (cost === 'material') mat += applied;
+          else if (cost === 'labor') lab += applied;
+        }
+        mat += variosAppliedFor(typ.id);
+        return {
+          id: typ.id,
+          name: typ.name,
+          multiplier: parseFloat(String(typ.multiplier)),
+          mat, lab, total: mat + lab,
+        };
+      });
+      const mat = typologies.reduce((s, t) => s + t.mat, 0);
+      const lab = typologies.reduce((s, t) => s + t.lab, 0);
+      return {
+        id: lvl.id,
+        name: lvl.name,
+        multiplier: parseFloat(String(lvl.multiplier)),
+        mat, lab, total: mat + lab,
+        typologies,
+      };
     });
 
     // Resumen por sección (para overlay) — idem.
@@ -857,34 +867,6 @@ export default function RevisionWorkspace({
       return { sec, tot, missing };
     });
 
-    // Por tipología (para resumen overlay) — incluye base (sin mult) para mostrar la cadena
-    const typologySummary = levels.map((lvl) => {
-      const lvlMult = parseFloat(String(lvl.multiplier));
-      return {
-        lvl,
-        lvlMult,
-        typologies: lvl.budget_typologies.map((typ) => {
-          const typMult = parseFloat(String(typ.multiplier));
-          let base = 0;
-          let tot = 0;
-          let missing = 0;
-          for (const it of itemsState) {
-            if (it.typology_id !== typ.id) continue;
-            if (it.unit_price == null || it.unit_price === 0) missing++;
-            const m = typMults[typ.id];
-            if (!m || it.unit_price == null) continue;
-            const itemBase = it.quantity_base * it.unit_price;
-            base += itemBase;
-            tot += itemBase * m.typ * m.lvl;
-          }
-          const variosB = variosBaseFor(typ.id);
-          base += variosB;
-          tot += variosAppliedFor(typ.id);
-          return { typ, typMult, base, tot, effectiveMult: typMult * lvlMult, missing };
-        }),
-      };
-    });
-
     // ── A1 — agregados del gadget ──────────────────────────────────────────
     // Scope Tipología = tipología INDIVIDUAL (×1): SIN multiplicador de
     // repetición de la tipología ni del nivel. Son los montos base (que ya
@@ -896,13 +878,18 @@ export default function RevisionWorkspace({
     const typLabor = typBaseLabor;
 
     // Peso por rubro (con Varios) — Revisión: items aplicados + Varios de la
-    // sección sobre TODAS las tipologías.
-    const sectionWeightsRev = sectionSummary
-      .map(({ sec, tot }) => ({
-        key: sec.key,
-        label: sec.label,
-        value: tot + variosAppliedForSection(sec.key, allTypIds),
-      }))
+    // sección sobre TODAS las tipologías. `sectionBreakdownRev` agrega tipo de
+    // costo y conteo sin precio para el panel Resumen (que muestra también los
+    // rubros en $0 con anomalías); el gadget sigue consumiendo sólo los > 0.
+    const sectionBreakdownRev = sectionSummary.map(({ sec, tot, missing }) => ({
+      key: sec.key,
+      label: sec.label,
+      costType: sec.costType,
+      value: tot + variosAppliedForSection(sec.key, allTypIds),
+      missing,
+    }));
+    const sectionWeightsRev = sectionBreakdownRev
+      .map(({ key, label, value }) => ({ key, label, value }))
       .filter((s) => s.value > 0);
     // Peso por rubro — Tipología activa, INDIVIDUAL ×1 (A1): base + Varios base
     // de la sección, SIN factores (material: subVariosPct=0.15; labor: 0).
@@ -920,8 +907,8 @@ export default function RevisionWorkspace({
       revisionTotal, totalMatl, totalLabor,
       levelTotal, typologyBase, typologyTimesN, typBaseMatl, typBaseLabor,
       revMissingCount, typMissingCount,
-      levelSummary, sectionSummary,
-      typItemCount, typCatsWithCompute, typSectionBase, typologySummary,
+      summaryLevels, sectionBreakdownRev,
+      typItemCount, typCatsWithCompute, typSectionBase,
       // A1 — gadget (con Varios)
       typTotal, typMatl, typLabor, sectionWeightsRev, sectionWeightsTyp,
     };
@@ -930,8 +917,7 @@ export default function RevisionWorkspace({
   const {
     revisionTotal, totalMatl, totalLabor,
     revMissingCount,
-    levelSummary, sectionSummary,
-    typologySummary,
+    summaryLevels, sectionBreakdownRev,
     typTotal, typMatl, typLabor, sectionWeightsRev, sectionWeightsTyp,
   } = totals;
 
@@ -1137,227 +1123,24 @@ export default function RevisionWorkspace({
         existingRequestItems={existingRequestItems}
       />
 
-      {/* ── Resumen de revisión (panel lateral) ──────────────────────────────── */}
-      {showSummary && (
-        <div
-          className="fixed inset-0 z-50 flex items-start justify-end bg-black/30"
-          onClick={() => setShowSummary(false)}
-        >
-          <div
-            className="h-full w-full max-w-3xl bg-surface shadow-2xl flex flex-col"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Header */}
-            <div className="flex items-center justify-between px-5 py-3 border-b border-line shrink-0">
-              <p className="text-sm font-semibold text-fg">
-                Resumen — {fmtRev(revision.revision_number)}
-                {revision.name && <span className="font-normal text-muted ml-1.5">{revision.name}</span>}
-              </p>
-              <button
-                type="button"
-                onClick={() => setShowSummary(false)}
-                className="text-faint hover:text-fg text-sm transition-theme px-2 py-1 rounded hover:bg-raise"
-                aria-label="Cerrar resumen"
-              >
-                <X size={16} strokeWidth={2} aria-hidden />
-              </button>
-            </div>
-
-            {/* Contenido scrolleable */}
-            <div className="flex-1 overflow-y-auto px-5 py-5 space-y-6 text-xs">
-
-              {/* Totales con barras */}
-              <div>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-2">
-                  Totales
-                </p>
-                <div className="rounded-md border border-line bg-inset px-4 py-3 mb-3">
-                  <p className="text-[10px] text-faint mb-0.5">Total cómputo</p>
-                  <p className="text-xl font-bold text-fg">{fmtCurrency(revisionTotal)}</p>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-md border border-line bg-inset px-3 py-2">
-                    <p className="text-[10px] text-faint">Materiales</p>
-                    <p className="text-sm font-semibold text-fg mt-0.5">{fmtCurrency(totalMatl)}</p>
-                    <p className="text-[10px] text-muted mb-1.5">{pctStr(totalMatl, revisionTotal)}</p>
-                    <div className="h-1 rounded bg-bar-track overflow-hidden">
-                      <div
-                        className="h-full rounded bg-accent transition-theme"
-                        style={{ width: revisionTotal > 0 ? `${Math.round((totalMatl / revisionTotal) * 100)}%` : '0%' }}
-                      />
-                    </div>
-                  </div>
-                  <div className="rounded-md border border-line bg-inset px-3 py-2">
-                    <p className="text-[10px] text-faint">Mano de Obra</p>
-                    <p className="text-sm font-semibold text-fg mt-0.5">{fmtCurrency(totalLabor)}</p>
-                    <p className="text-[10px] text-muted mb-1.5">{pctStr(totalLabor, revisionTotal)}</p>
-                    <div className="h-1 rounded bg-bar-track overflow-hidden">
-                      <div
-                        className="h-full rounded bg-muted transition-theme"
-                        style={{ width: revisionTotal > 0 ? `${Math.round((totalLabor / revisionTotal) * 100)}%` : '0%' }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Niveles */}
-              <div>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-1.5">
-                  Niveles
-                </p>
-                <table className="w-full">
-                  <thead>
-                    <tr className="bg-inset text-muted">
-                      <th className="px-3 py-1.5 text-left font-medium">Nivel</th>
-                      <th className="px-3 py-1.5 text-center font-medium">Mult</th>
-                      <th className="px-3 py-1.5 text-right font-medium">Total</th>
-                      <th className="px-3 py-1.5 text-right font-medium">%</th>
-                      <th className="px-3 py-1.5 text-right font-medium">Mat.</th>
-                      <th className="px-3 py-1.5 text-right font-medium">MdO</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {levelSummary.map(({ lvl, mat, lab, total }) => (
-                      <tr key={lvl.id} className="border-t border-line">
-                        <td className="px-3 py-1.5 text-fg">{lvl.name}</td>
-                        <td className="px-3 py-1.5 text-center text-muted">{fmtMult(lvl.multiplier)}</td>
-                        <td className="px-3 py-1.5 text-right font-medium text-fg">{fmtCurrency(total)}</td>
-                        <td className="px-3 py-1.5 text-right text-muted">{pctStr(total, revisionTotal)}</td>
-                        <td className="px-3 py-1.5 text-right text-muted">{fmtCurrency(mat)}</td>
-                        <td className="px-3 py-1.5 text-right text-muted">{fmtCurrency(lab)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Tipologías por nivel — muestra la cadena base × mult = aplicado */}
-              {typologySummary.some((ls) => ls.typologies.length > 0) && (
-                <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-2">
-                    Tipologías
-                  </p>
-                  {typologySummary.map(({ lvl, lvlMult, typologies }) => {
-                    if (typologies.length === 0) return null;
-                    const levelTot = typologies.reduce((acc, t) => acc + t.tot, 0);
-                    return (
-                      <div key={lvl.id} className="mb-5">
-                        {/* Encabezado de nivel con su total */}
-                        <div className="flex items-baseline gap-2 mb-1.5 px-3 py-1.5 bg-inset rounded">
-                          <span className="text-xs font-semibold text-fg">{lvl.name}</span>
-                          <span className="text-[10px] font-mono text-faint">{fmtMult(lvlMult)}</span>
-                          <span className="ml-auto text-xs font-bold text-fg tabular-nums">
-                            {fmtCurrency(levelTot)}
-                          </span>
-                          <span className="text-[10px] text-faint">{pctStr(levelTot, revisionTotal)}</span>
-                        </div>
-                        {/* Tipologías del nivel — cada una con su cadena de multiplicación */}
-                        <table className="w-full">
-                          <thead>
-                            <tr className="text-faint">
-                              <th className="px-3 py-1 text-left font-normal text-[10px]">Tipología</th>
-                              <th className="px-3 py-1 text-right font-normal text-[10px]">Base → Aplicado</th>
-                              <th className="px-3 py-1 text-right font-normal text-[10px]">%</th>
-                              <th className="px-3 py-1 text-right font-normal text-[10px]">⚠</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {typologies.map(({ typ, typMult, base, tot, effectiveMult, missing }) => (
-                              <tr key={typ.id} className="border-t border-line">
-                                <td className="px-3 py-2">
-                                  <span className="text-fg font-medium">{typ.name}</span>
-                                  <span className="ml-1 text-[10px] font-mono text-faint">{fmtMult(typMult)}</span>
-                                </td>
-                                <td className="px-3 py-2 text-right leading-snug">
-                                  <span className="text-faint text-[10px] tabular-nums">{fmtCurrency(base)}</span>
-                                  <span className="text-faint text-[10px] mx-1">×{effectiveMult % 1 === 0 ? effectiveMult.toFixed(0) : effectiveMult.toFixed(1)}→</span>
-                                  <span className="font-semibold text-fg tabular-nums">{fmtCurrency(tot)}</span>
-                                </td>
-                                <td className="px-3 py-2 text-right text-[10px] text-muted tabular-nums">
-                                  {pctStr(tot, revisionTotal)}
-                                </td>
-                                <td className={`px-3 py-2 text-right text-[10px] ${missing > 0 ? 'text-warn font-medium' : 'text-faint'}`}>
-                                  {missing > 0 ? `⚠ ${missing}` : '—'}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Secciones de cómputo */}
-              {computeSections.length > 0 && (
-                <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-1.5">
-                    Secciones de cómputo
-                  </p>
-                  <table className="w-full">
-                    <thead>
-                      <tr className="bg-inset text-muted">
-                        <th className="px-3 py-1.5 text-left font-medium">Sección</th>
-                        <th className="px-3 py-1.5 text-center font-medium">Tipo</th>
-                        <th className="px-3 py-1.5 text-right font-medium">Total</th>
-                        <th className="px-3 py-1.5 text-right font-medium">%</th>
-                        <th className="px-3 py-1.5 text-right font-medium">Sin precio</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {[...sectionSummary]
-                        .sort((a, b) => {
-                          const aLab = a.sec.costType === 'labor';
-                          const bLab = b.sec.costType === 'labor';
-                          if (aLab !== bLab) return aLab ? 1 : -1;
-                          return b.tot - a.tot;
-                        })
-                        .map(({ sec, tot, missing }, idx, arr) => {
-                          const showSep = sec.costType === 'labor' && idx > 0 && arr[idx - 1].sec.costType !== 'labor';
-                          return (
-                            <tr key={sec.key} className={`border-t ${showSep ? 'border-line-2' : 'border-line'}`}>
-                              <td className="px-3 py-1.5 text-fg">{sec.label}</td>
-                              <td className="px-3 py-1.5 text-center text-muted">
-                                {sec.costType === 'material' ? 'Mat' : 'MdO'}
-                              </td>
-                              <td className="px-3 py-1.5 text-right font-medium text-fg">{fmtCurrency(tot)}</td>
-                              <td className="px-3 py-1.5 text-right text-muted">{pctStr(tot, revisionTotal)}</td>
-                              <td className={`px-3 py-1.5 text-right ${missing > 0 ? 'text-warn font-medium' : 'text-faint'}`}>
-                                {missing > 0 ? `⚠ ${missing}` : '—'}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              {revMissingCount > 0 && (
-                <div className="rounded-md border border-warn bg-warn-soft px-3 py-2">
-                  <p className="text-warn font-medium">
-                    ⚠ {revMissingCount} ítem{revMissingCount !== 1 ? 's' : ''} sin precio en toda la revisión
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {/* Acciones de flujo — fijo al pie del panel */}
-            <div className="shrink-0 border-t border-line px-5 py-4 bg-inset">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-2">
-                Avanzar flujo
-              </p>
-              <RevisionFlowControls
-                projectId={projectId}
-                revisionId={revisionId}
-                status={revision.status}
-              />
-            </div>
-          </div>
-        </div>
-      )}
+      {/* ── Resumen del cómputo (panel hi-fi, 3 capas) ───────────────────────── */}
+      <RevisionSummaryPanel
+        open={showSummary}
+        onClose={() => setShowSummary(false)}
+        projectId={projectId}
+        revisionId={revisionId}
+        revisionLabel={`${fmtRev(revision.revision_number)}${revision.name ? ` · ${revision.name}` : ''}`}
+        status={revision.status}
+        revisionTotal={revisionTotal}
+        totalMatl={totalMatl}
+        totalLabor={totalLabor}
+        summaryLevels={summaryLevels}
+        sections={sectionBreakdownRev}
+        revMissingCount={revMissingCount}
+        items={itemsState}
+        levels={levels}
+        catalogData={effectiveCatalogData}
+      />
     </div>
   );
 }

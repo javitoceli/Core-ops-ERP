@@ -77,6 +77,11 @@
     --neg-soft: rgba(232, 104, 90, .13);
     --info-violet: #a78bfa;
     --info-violet-soft: rgba(167, 139, 250, .16);
+    /* Azul informativo (estado "Incompleto" — handoff Análisis/Resumen). */
+    --info: #5aa0d8;
+    --info-soft: rgba(90, 160, 216, .14);
+    /* Teal de Mano de obra (contraparte de Material=acento en gráficos). */
+    --mdo: #3aadc4;
     /* Glow sutil del acento (barrita de categoría). Excepción tema claro = none. */
     --accent-glow: 0 0 7px 0 var(--accent), 0 0 2px 0 var(--accent);
 
@@ -115,6 +120,9 @@
     --neg-soft: rgba(224, 115, 101, .14);
     --info-violet: #b29bff;
     --info-violet-soft: rgba(178, 155, 255, .16);
+    --info: #62a9de;
+    --info-soft: rgba(98, 169, 222, .15);
+    --mdo: #46b8cb;
     --accent-glow: 0 0 7px 0 var(--accent), 0 0 2px 0 var(--accent);
 
     --bar-track: rgba(255, 255, 255, .08);
@@ -152,6 +160,9 @@
     --neg-soft: rgba(193, 72, 60, .11);
     --info-violet: #6d4fcb;
     --info-violet-soft: rgba(109, 79, 203, .13);
+    --info: #2e6f9e;
+    --info-soft: rgba(46, 111, 158, .12);
+    --mdo: #1c8398;
     /* Tema claro: sin glow (queda mejor plano). */
     --accent-glow: none;
 

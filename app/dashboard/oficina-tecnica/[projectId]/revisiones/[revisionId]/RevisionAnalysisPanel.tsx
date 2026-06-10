@@ -1,25 +1,29 @@
 'use client';
 
-// ── RevisionAnalysisPanel V2 ──────────────────────────────────────────────────
-// Mejoras sobre V1.1:
-//   · Dos lecturas: A) cobertura por cantidad, B) confiabilidad por monto conocido
-//     (sin_precio excluido del denominador monetario).
-//   · Alertas de riesgo separadas.
-//   · Dos modos de listado: Mayor impacto global / Por categoría.
-//   · Observación prellenada desde budget_item.notes al seleccionar.
-//   · Campo target_date en la solicitud.
-//   · Detección de solicitudes duplicadas por budget_item_id → badge visual.
-//   · Botón "Enviar todo" con aviso no bloqueante.
+// ── RevisionAnalysisPanel V3 — rediseño hi-fi (handoff Análisis/Resumen) ──────
+// Reskin del panel V2 al diseño nuevo. La LÓGICA se conserva idéntica
+// (consolidación por identidad, dup-states, filtros, optimistic submit/cancel,
+// pestaña Solicitudes); cambia la presentación:
+//   · Banda de 4 KPIs (confiabilidad % · monto conocido · revisión manual ·
+//     sin cuantificar).
+//   · Diagnóstico en 2 columnas: barra segmentada de cobertura por ítems +
+//     donut de confiabilidad sobre monto conocido.
+//   · Alerta de riesgo que respira (gateada por prefers-reduced-motion).
+//   · Modo "Mayor impacto" agrupado en GLOBOS por estado (Sin precio →
+//     Manual OT → Incompleto), ítems ya pedidos hundidos al fondo del globo.
+//   · Footer: seleccionados (n · $) + nota + fecha objetivo + Solicitar.
+// Convención de estados (app pisa maqueta): Actualizado=acento · Manual OT=
+// violeta · Incompleto=azul --info · Sin precio=neg. Montos en Inter tabular.
 
 import { Fragment, useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { Ban } from 'lucide-react';
+import { Ban, Check, Info, ShoppingCart, TriangleAlert, X } from 'lucide-react';
 import {
   buildAnalysisRows, summarizeAnalysis,
   MATURITY_LABEL, MATURITY_TONE, maturityLabel, maturityTone,
   compositeLabel, compositeTone, type CompositeState,
-  INCOMPLETE_LABEL, INCOMPLETE_TONE,
-  TONE_DOT_CLASS, TONE_TEXT_CLASS, TONE_BADGE_CLASS,
+  INCOMPLETE_LABEL,
+  TONE_TEXT_CLASS, TONE_BADGE_CLASS,
   type PriceMaturity, type AnalysisCatalogLookup, type TypologyMultiplierMap,
   type AnalysisItem,
 } from '@/lib/priceMaturity';
@@ -32,7 +36,13 @@ import { CompositeIconTooltip } from './CompositeTooltip';
 import RevisionRequestsTab from './RevisionRequestsTab';
 import { normalizeIdentity } from '@/lib/textSearch';
 import { Tab } from '@/components/ui/Tabs';
-import { buildRevisionLookup, buildMultipliers, type CoverageBucket } from '@/lib/revisionMaturity';
+import {
+  buildRevisionLookup, buildMultipliers, COVERAGE_CSS_COLOR, type CoverageBucket,
+} from '@/lib/revisionMaturity';
+import { fmtMoneyArs, fmtMoneyCompactArs } from '@/lib/formatMoney';
+import { IN, BTN } from '@/lib/ui-classes';
+import SegmentedBar from '@/components/ui/charts/SegmentedBar';
+import Donut from '@/components/ui/charts/Donut';
 
 // ── Tipos locales ───────────────────────────────────────────────────────────────
 
@@ -125,13 +135,20 @@ type Props = {
 
 // ── UI helpers ─────────────────────────────────────────────────────────────────
 
-// Tono → clases: fuente única en lib/priceMaturity (TONE_DOT/TEXT/BADGE_CLASS).
+// Tono → clases: fuente única en lib/priceMaturity (TONE_TEXT/BADGE_CLASS).
+// Color CSS por bucket para gráficos: COVERAGE_CSS_COLOR (lib/revisionMaturity).
 
 const MATURITY_ORDER: PriceMaturity[] = ['oficial', 'proyectado', 'manual_ot', 'sugerido', 'sin_precio'];
 
 // A2/A3 — orden de display de los buckets de cobertura del panel (= gadget).
 const COVERAGE_ORDER: CoverageBucket[] = [
   'oficial', 'manual_ot', 'incompleto', 'proyectado', 'sugerido', 'sin_precio',
+];
+
+// Rediseño hi-fi — orden de los GLOBOS por estado (modo "Mayor impacto"): de
+// más crítico a menos. 'oficial' sólo aparece si el filtro lo trae explícito.
+const BUCKET_DISPLAY_ORDER: CoverageBucket[] = [
+  'sin_precio', 'manual_ot', 'incompleto', 'sugerido', 'proyectado', 'oficial',
 ];
 
 // Bucket de DISPLAY de una fila consolidada (Master Plan §5): compuesto → estado
@@ -145,7 +162,6 @@ function displayBucketOf(g: { is_composite: boolean; composite_state: CompositeS
   }
   return g.source;
 }
-function bucketTone(b: CoverageBucket) { return b === 'incompleto' ? INCOMPLETE_TONE : MATURITY_TONE[b]; }
 function bucketLabel(b: CoverageBucket) { return b === 'incompleto' ? INCOMPLETE_LABEL : MATURITY_LABEL[b]; }
 
 // D2 — textura de puntos (tokenizada) para las filas ya enviadas a Compras
@@ -158,9 +174,12 @@ const SENT_TEXTURE: React.CSSProperties = {
   backgroundSize: '7px 7px',
 };
 
-function fmtCurrency(n: number) {
-  return '$ ' + Math.round(n).toLocaleString('es-AR');
-}
+// Tipografía del producto: Inter con features OpenType estilo SF Pro. El body
+// global todavía no las aplica; se fijan en el root de este panel (handoff).
+const FONT_FEATURES: React.CSSProperties = {
+  fontFeatureSettings: '"cv05", "cv08", "ss03"',
+};
+
 function pct(part: number, total: number) {
   if (total === 0) return '0%';
   return `${Math.round((part / total) * 100)}%`;
@@ -485,6 +504,33 @@ export default function RevisionAnalysisPanel({
     [filteredRows, listMode],
   );
 
+  // Rediseño hi-fi — GLOBOS por estado (modo "Mayor impacto"): agrupa la vista
+  // filtrada por bucket de display en orden de criticidad. Dentro de cada globo,
+  // las filas ya pedidas (all_open) se hunden al fondo SIN alterar el orden por
+  // impacto del resto (filteredRows ya viene por impacto desc; el split por
+  // all_open es estable).
+  const stateBuckets = useMemo(() => {
+    if (listMode !== 'by_impact') return null;
+    const byBucket = new Map<CoverageBucket, ConsolidatedRow[]>();
+    for (const g of filteredRows) {
+      const b = displayBucketOf(g);
+      if (!byBucket.has(b)) byBucket.set(b, []);
+      byBucket.get(b)!.push(g);
+    }
+    return BUCKET_DISPLAY_ORDER
+      .filter((b) => (byBucket.get(b)?.length ?? 0) > 0)
+      .map((b) => {
+        const bucketRows = byBucket.get(b)!;
+        const active = bucketRows.filter((g) => !g.all_open);
+        const sunk   = bucketRows.filter((g) => g.all_open);
+        return {
+          bucket: b,
+          rows: [...active, ...sunk],
+          exposure: bucketRows.reduce((s, g) => s + g.impact_ars_sum, 0),
+        };
+      });
+  }, [filteredRows, listMode]);
+
   // Candidatos a "Enviar todo": no oficial, sin TODOS los miembros con
   // solicitud abierta, con link al catálogo. Opera sobre la vista filtrada.
   const sendAllCandidates = useMemo(
@@ -493,6 +539,19 @@ export default function RevisionAnalysisPanel({
     ),
     [filteredRows],
   );
+
+  // Footer — resumen de seleccionados (n filas · $ impacto). Mismo predicado
+  // que el submit: visibles según filtro, con link, no ya-pedidas.
+  const selectedSummary = useMemo(() => {
+    let count = 0;
+    let impact = 0;
+    for (const g of filteredRows) {
+      if (!selected.has(g.key) || !g.hasLink || g.all_open) continue;
+      count++;
+      impact += g.impact_ars_sum;
+    }
+    return { count, impact };
+  }, [filteredRows, selected]);
 
   // Tanda 3 — cantidad de solicitudes activas (Pendiente / En proceso) para el
   // badge de la pestaña Solicitudes. Lee del estado local (refleja el optimismo).
@@ -545,6 +604,32 @@ export default function RevisionAnalysisPanel({
     for (const g of filteredRows) {
       if (!g.hasLink) continue;
       if (g.all_open) continue;
+      next.add(g.key);
+      const note = pickGroupNote(g);
+      if (note && !otNotes[g.key]) newNotes[g.key] = note;
+    }
+    setSelected(next);
+    if (Object.keys(newNotes).length > 0) setOtNotes((p) => ({ ...p, ...newNotes }));
+  }
+
+  // Rediseño hi-fi — toggle de selección de un GLOBO completo: si todos los
+  // solicitables del globo ya están seleccionados → deselecciona; si no,
+  // selecciona todos (prellenando observaciones como selectAllVisible).
+  function toggleBucketSelection(bucketRows: ConsolidatedRow[]) {
+    const selectable = bucketRows.filter((g) => g.hasLink && !g.all_open);
+    if (selectable.length === 0) return;
+    const allSelected = selectable.every((g) => selected.has(g.key));
+    if (allSelected) {
+      setSelected((prev) => {
+        const next = new Set(prev);
+        for (const g of selectable) next.delete(g.key);
+        return next;
+      });
+      return;
+    }
+    const newNotes: Record<string, string> = {};
+    const next = new Set(selected);
+    for (const g of selectable) {
       next.add(g.key);
       const note = pickGroupNote(g);
       if (note && !otNotes[g.key]) newNotes[g.key] = note;
@@ -736,18 +821,28 @@ export default function RevisionAnalysisPanel({
     });
   }
 
-  // ── Render de fila (compartido entre modo flat y por categoría) ────────────────
+  // ── Render de fila (compartido entre globos por estado y Por categoría) ───────
+  //
+  // Deltas del rediseño: Categoría sola (sin Familia); Designación ancha con
+  // ellipsis + tooltip nativo; marca inline como dato secundario; densidad =
+  // tabla de Cómputo (px-3 py-1.5, text-xs). En modo globos el estado lo da el
+  // globo (sin columna Estado); en Por categoría se conserva el badge de estado.
 
-  function renderRow(g: ConsolidatedRow) {
+  function renderRow(
+    g: ConsolidatedRow,
+    opts: { middle: 'category' | 'state'; barMax: number },
+  ) {
     // §5 — etiqueta de estado del ítem desde el catálogo canónico. Compuestos:
     // compositeLabel/Tone(composite_state de 3 valores) → todos oficiales =
     // "Actualizado", todos sin precio = "Sin precio", cualquier otra mezcla =
     // "Incompleto". El filtro/breakdown sigue por g.source (peor estado).
     const tone        = g.is_composite ? compositeTone(g.composite_state) : maturityTone(g.source);
+    const bucket      = displayBucketOf(g);
+    const bucketColor = COVERAGE_CSS_COLOR[bucket];
     const checked     = selected.has(g.key);
     // Rediseño OT — fila "ya pedida": TODOS sus miembros tienen solicitud abierta.
-    // Queda visible en su lugar pero en solo-lectura (checkbox off + fondo
-    // tokenizado "ya pedido"). No se puede volver a pedir.
+    // Queda visible (hundida al fondo del globo) pero en solo-lectura (checkbox
+    // off + textura de puntos). No se puede volver a pedir.
     const alreadyRequested = g.all_open;
     const canSel      = g.hasLink && !alreadyRequested;
     const disabledMsg = !g.hasLink
@@ -756,19 +851,20 @@ export default function RevisionAnalysisPanel({
         ? 'Todos los ítems del grupo ya tienen solicitud abierta'
         : '';
     const memberCount = g.members.length;
-    // D2 — fila "ya pedida" en SOLO-LECTURA de fila completa: fondo hundido
-    // (bg-surface-2) + toda la fila atenuada (opacity) para distinguirla
-    // claramente de una enviable; no responde al hover (no accionable). El
-    // checkbox ya va deshabilitado. La fila enviable mantiene hover/checked.
-    // El fondo hundido de la fila ya-pedida lo aporta SENT_TEXTURE (backgroundColor
-    // + trama de puntos); acá solo atenuamos el texto (toda la fila en text-muted).
+    // D2 — fila "ya pedida" en SOLO-LECTURA de fila completa: textura de puntos
+    // (SENT_TEXTURE) + toda la fila atenuada; no responde al hover (no
+    // accionable). La fila enviable mantiene hover/checked (checked = acento
+    // suave tokenizado).
     const rowBg = alreadyRequested
       ? 'text-muted'
-      : `hover:bg-row-hover ${checked ? 'bg-indigo-50/40' : ''}`;
+      : `transition-theme hover:bg-row-hover ${checked ? 'bg-accent-soft' : ''}`;
+    const barPct = opts.barMax > 0
+      ? Math.max(3, Math.round((g.impact_ars_sum / opts.barMax) * 100))
+      : 0;
     return (
       <Fragment key={g.key}>
         <tr className={rowBg} style={alreadyRequested ? SENT_TEXTURE : undefined}>
-          <td className="px-2 py-1.5">
+          <td className="px-3 py-1.5">
             {/* D2 — checkbox deshabilitado para filas no solicitables (ya pedidas o
                sin link): cursor not-allowed + ícono de prohibido (Ban) al hover. */}
             <label
@@ -789,67 +885,92 @@ export default function RevisionAnalysisPanel({
               )}
             </label>
           </td>
-          <td className={`px-3 py-1.5 ${alreadyRequested ? 'text-muted' : 'text-fg'}`}>
-            {g.is_composite && g.recipe_id && (
-              <span className="inline-flex items-center align-middle mr-1">
-                <CompositeIconTooltip
-                  recipeName={recipeNameById[g.recipe_id] ?? '—'}
-                  components={catalogData?.recipePricesById?.[g.recipe_id]?.components_resolved ?? []}
-                  iconClassName="w-3.5 h-3.5 text-blue-600"
-                />
+          <td className={`w-full max-w-0 px-3 py-1.5 ${alreadyRequested ? 'text-muted' : 'text-fg'}`}>
+            <span className="flex min-w-0 items-center gap-1.5">
+              {g.is_composite && g.recipe_id && (
+                <span className="inline-flex shrink-0 items-center">
+                  <CompositeIconTooltip
+                    recipeName={recipeNameById[g.recipe_id] ?? '—'}
+                    components={catalogData?.recipePricesById?.[g.recipe_id]?.components_resolved ?? []}
+                    iconClassName="w-3.5 h-3.5 text-info"
+                  />
+                </span>
+              )}
+              {/* Designación ancha: trunca con ellipsis + tooltip con el nombre
+                 completo al hover (delta del cliente). */}
+              <span className="min-w-0 truncate font-medium" title={g.designation}>
+                {g.designation}
               </span>
-            )}
-            {g.designation}
-            {!g.hasLink && <span className="ml-1.5 text-[9px] text-faint italic">(libre)</span>}
-            {g.has_derived && (
-              <span className="ml-1.5 text-[9px] text-violet-700 italic">(derivada)</span>
-            )}
-            {memberCount > 1 && (
-              <span className="ml-1.5 text-[9px] text-faint">×{memberCount}</span>
-            )}
-            {/* Rediseño OT — fila ya pedida (todos los miembros en solicitud):
-               badge "Ya pedido" tokenizado. Reemplaza al ocultamiento previo. */}
-            {alreadyRequested ? (
-              <span className="ml-1.5 align-middle text-[9px] border rounded px-1.5 py-0.5 font-medium bg-raise text-muted border-line-2">
-                Ya pedido
-              </span>
-            ) : g.open_member_count > 0 && (
-              // Fila parcial: algunos miembros ya enviados a Compras (el resto sigue
-              // enviable). Indicador discreto; el detalle vive en la pestaña Solicitudes.
-              <span className="ml-1.5 text-[9px] text-accent-ink">
-                {g.open_member_count} en solicitud
-              </span>
-            )}
-          </td>
-          <td className="px-3 py-1.5 text-muted whitespace-nowrap">
-            {g.category_name || '—'}
-            {g.family_code && <span className="text-faint"> · {g.family_code}</span>}
-          </td>
-          <td className="px-3 py-1.5 font-mono text-muted whitespace-nowrap">{g.unit_symbol || '—'}</td>
-          <td className="px-3 py-1.5 text-muted whitespace-nowrap">{g.brand || '—'}</td>
-          <td className="px-3 py-1.5">
-            <span className={`text-[10px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[tone]} ${alreadyRequested ? 'opacity-60' : ''}`}>
-              {g.is_composite ? compositeLabel(g.composite_state) : maturityLabel(g.source)}
+              {g.brand && (
+                <span className="shrink-0 text-[10px] text-faint" title={`Marca: ${g.brand}`}>
+                  · {g.brand}
+                </span>
+              )}
+              {!g.hasLink && <span className="shrink-0 text-[9px] italic text-faint">(libre)</span>}
+              {g.has_derived && (
+                <span className="shrink-0 text-[9px] italic text-info-violet">(derivada)</span>
+              )}
+              {memberCount > 1 && (
+                <span className="shrink-0 text-[9px] text-faint">×{memberCount}</span>
+              )}
+              {/* Rediseño OT — fila ya pedida (todos los miembros en solicitud):
+                 badge gris "Ya pedido" tokenizado. */}
+              {alreadyRequested ? (
+                <span className="shrink-0 rounded-chip border border-line-2 bg-raise px-1.5 py-0.5 text-[9px] font-medium text-muted">
+                  Ya pedido
+                </span>
+              ) : g.open_member_count > 0 && (
+                // Fila parcial: algunos miembros ya enviados a Compras (el resto sigue
+                // enviable). Indicador discreto; el detalle vive en la pestaña Solicitudes.
+                <span className="shrink-0 text-[9px] text-accent-ink">
+                  {g.open_member_count} en solicitud
+                </span>
+              )}
             </span>
           </td>
-          <td className={`px-3 py-1.5 font-mono text-right whitespace-nowrap ${alreadyRequested ? 'text-muted' : 'text-fg'}`}>
-            {g.unit_price != null ? fmtCurrency(g.unit_price) : '—'}
+          {opts.middle === 'category' ? (
+            <td className="whitespace-nowrap px-3 py-1.5 text-muted">
+              {g.category_name || '—'}
+            </td>
+          ) : (
+            <td className="whitespace-nowrap px-3 py-1.5">
+              <span className={`rounded-chip border px-1.5 py-0.5 text-[10px] font-medium ${TONE_BADGE_CLASS[tone]} ${alreadyRequested ? 'opacity-60' : ''}`}>
+                {g.is_composite ? compositeLabel(g.composite_state) : maturityLabel(g.source)}
+              </span>
+            </td>
+          )}
+          <td className={`whitespace-nowrap px-3 py-1.5 text-right tabular-nums ${alreadyRequested ? 'text-muted' : bucket === 'sin_precio' ? 'text-neg' : 'text-fg'}`}>
+            {g.unit_price != null ? fmtMoneyArs(g.unit_price) : '$ —'}
           </td>
-          <td className={`px-3 py-1.5 font-mono font-medium text-right whitespace-nowrap ${alreadyRequested ? 'text-muted' : 'text-fg'}`}>
-            {fmtCurrency(g.impact_ars_sum)}
+          <td className="w-[150px] whitespace-nowrap px-3 py-1.5 text-right">
+            {bucket === 'sin_precio' ? (
+              <span className={alreadyRequested ? 'text-muted' : 'text-neg'}>no cuantificado</span>
+            ) : (
+              <span className="inline-flex items-center justify-end gap-2">
+                <span className="h-1.5 w-[60px] overflow-hidden rounded-full bg-bar-track">
+                  <span
+                    className="block h-full rounded-full"
+                    style={{ width: `${barPct}%`, background: bucketColor, opacity: alreadyRequested ? 0.45 : 1 }}
+                  />
+                </span>
+                <span className={`font-medium tabular-nums ${alreadyRequested ? 'text-muted' : 'text-fg'}`}>
+                  {fmtMoneyCompactArs(g.impact_ars_sum)}
+                </span>
+              </span>
+            )}
           </td>
         </tr>
         {checked && canSel && (
-          <tr className="bg-indigo-50/30">
-            <td className="px-2 py-1" />
-            <td colSpan={7} className="px-3 py-1.5">
+          <tr className="bg-accent-soft">
+            <td className="px-3 py-1" />
+            <td colSpan={4} className="px-3 py-1.5">
               <input
                 type="text"
                 value={otNotes[g.key] ?? ''}
                 onChange={(e) => setNote(g.key, e.target.value)}
                 placeholder="Observación para Compras (ej: marca por pliego, urgente…)"
                 maxLength={200}
-                className="w-full rounded border border-line px-2 py-1 text-[11px] focus:outline-none focus:ring-1 focus:ring-indigo-300"
+                className={`${IN} text-ui-sm`}
               />
             </td>
           </tr>
@@ -858,9 +979,45 @@ export default function RevisionAnalysisPanel({
     );
   }
 
+  // Encabezado de tabla compartido (globos / por categoría).
+  function tableHead(middle: 'category' | 'state') {
+    return (
+      <thead>
+        <tr className="text-left text-faint">
+          <th className="w-8 px-3 py-1.5" />
+          <th className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider">Designación</th>
+          <th className="whitespace-nowrap px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider">
+            {middle === 'category' ? 'Categoría' : 'Estado'}
+          </th>
+          <th className="whitespace-nowrap px-3 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider">Precio u.</th>
+          <th className="whitespace-nowrap px-3 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider">Impacto</th>
+        </tr>
+      </thead>
+    );
+  }
+
   // ── Render ────────────────────────────────────────────────────────────────────
 
   const showRiskAlerts = sinPrecioCount > 0 || nonOfficialMonetaryPct > 30 || criticalCategories.length > 0;
+
+  // KPIs de la banda superior.
+  const confPct = knownBreakdown.totalWeight > 0
+    ? Math.round((knownBreakdown.oficial.weight / knownBreakdown.totalWeight) * 100)
+    : 0;
+  const knownItemsCount = coverageTotal - sinPrecioCount;
+  const manualWeight = knownBreakdown.manual_ot.weight;
+  const manualPct = knownBreakdown.totalWeight > 0
+    ? Math.round((manualWeight / knownBreakdown.totalWeight) * 100)
+    : 0;
+
+  // Donut de confiabilidad: estados con monto conocido (sin_precio excluido).
+  const knownDonutSegments = MATURITY_ORDER
+    .filter((b) => b !== 'sin_precio' && knownBreakdown[b].weight > 0)
+    .map((b) => ({
+      value: knownBreakdown[b].weight,
+      color: COVERAGE_CSS_COLOR[b],
+      label: MATURITY_LABEL[b],
+    }));
 
   return (
     <div
@@ -868,126 +1025,186 @@ export default function RevisionAnalysisPanel({
       onClick={onClose}
     >
       <div
-        className="h-full w-full max-w-5xl bg-surface shadow-2xl flex flex-col"
+        className="flex h-full w-full max-w-5xl flex-col bg-surface shadow-modal motion-safe:animate-panel-in"
+        style={FONT_FEATURES}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3 border-b border-line shrink-0">
-          <div>
-            <p className="text-sm font-semibold text-fg">
-              Análisis de revisión — {revisionLabel}
-            </p>
-            <p className="text-[11px] text-muted mt-0.5">
-              Cobertura y confiabilidad de precios. Seleccioná ítems para pedir revisión a Compras A.
-            </p>
+        <div className="shrink-0 border-b border-line px-6 pt-5">
+          <div className="flex items-start gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-[19px] font-bold leading-tight tracking-ui-tight text-fg">
+                  Análisis de revisión
+                </h2>
+                <span className="shrink-0 rounded-input border border-line bg-inset px-2 py-0.5 font-mono text-ui-sm font-semibold text-muted">
+                  {revisionLabel}
+                </span>
+              </div>
+              <p className="mt-1 text-ui-base text-muted">
+                Cobertura y confiabilidad de precios. Seleccioná ítems para pedir revisión a Compras A.
+              </p>
+            </div>
+            <button
+              type="button" onClick={onClose} aria-label="Cerrar análisis"
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-btn border border-line-2 bg-surface-2 text-muted transition-theme hover:text-fg"
+            >
+              <X size={16} strokeWidth={2} aria-hidden />
+            </button>
           </div>
-          <button
-            type="button" onClick={onClose}
-            className="text-faint hover:text-fg text-sm px-2 py-1 rounded hover:bg-raise"
-          >
-            ✕
-          </button>
-        </div>
-
-        {/* Tabs (Tanda 3) — Análisis (dashboard, solo lo no enviado) vs.
-            Solicitudes (globos enviados a Compras + línea de tiempo). */}
-        <div className="flex items-center gap-1 px-5 pt-2 border-b border-line shrink-0">
-          {([
-            ['analysis', 'Análisis'] as const,
-            ['requests', `Solicitudes${activeRequestCount > 0 ? ` (${activeRequestCount})` : ''}`] as const,
-          ]).map(([tab, label]) => (
-            <Tab key={tab} active={activeTab === tab} onClick={() => setActiveTab(tab)}>
-              {label}
-            </Tab>
-          ))}
+          {/* Tabs (Tanda 3) — Análisis (dashboard) vs. Solicitudes (globos enviados). */}
+          <div className="mt-2.5 flex items-center gap-1">
+            {([
+              ['analysis', 'Análisis'] as const,
+              ['requests', `Solicitudes${activeRequestCount > 0 ? ` (${activeRequestCount})` : ''}`] as const,
+            ]).map(([tab, label]) => (
+              <Tab key={tab} active={activeTab === tab} onClick={() => setActiveTab(tab)}>
+                {label}
+              </Tab>
+            ))}
+          </div>
         </div>
 
       {activeTab === 'analysis' ? (
         <>
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-5 space-y-4 text-xs">
+        <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5 text-xs">
+
+          {/* ── Banda de KPIs ──────────────────────────────────────────────────── */}
+          <div className="flex overflow-hidden rounded-card border border-line bg-surface-2">
+            <div className="flex-1 border-r border-line px-4 py-3.5">
+              <p className="text-[10px] font-bold uppercase tracking-label text-muted">Confiabilidad</p>
+              <p className="mt-1.5 text-[27px] font-bold leading-none tabular-nums tracking-ui-tight text-accent-ink">
+                {confPct}<span className="text-[0.62em] font-semibold text-muted">%</span>
+              </p>
+              <p className="mt-1.5 text-ui-sm text-muted">del monto conocido</p>
+            </div>
+            <div className="flex-1 border-r border-line px-4 py-3.5">
+              <p className="text-[10px] font-bold uppercase tracking-label text-muted">Monto conocido</p>
+              <p className="mt-1.5 whitespace-nowrap text-[27px] font-bold leading-none tabular-nums tracking-ui-tight text-fg">
+                {fmtMoneyCompactArs(knownBreakdown.totalWeight)}
+              </p>
+              <p className="mt-1.5 text-ui-sm tabular-nums text-muted">
+                {knownItemsCount} ítem{knownItemsCount !== 1 ? 's' : ''} con precio
+              </p>
+            </div>
+            <div className="flex-1 border-r border-line px-4 py-3.5">
+              <p className="text-[10px] font-bold uppercase tracking-label text-muted">En revisión manual</p>
+              <p className="mt-1.5 whitespace-nowrap text-[27px] font-bold leading-none tabular-nums tracking-ui-tight text-info-violet">
+                {fmtMoneyCompactArs(manualWeight)}
+              </p>
+              <p className="mt-1.5 text-ui-sm tabular-nums text-muted">
+                {manualPct}% · {coverageCounts.manual_ot} ítem{coverageCounts.manual_ot !== 1 ? 's' : ''}
+              </p>
+            </div>
+            <div className="flex-1 px-4 py-3.5">
+              <p className="text-[10px] font-bold uppercase tracking-label text-muted">Sin cuantificar</p>
+              <p className="mt-1.5 text-[27px] font-bold leading-none tabular-nums tracking-ui-tight text-neg">
+                {sinPrecioCount}
+              </p>
+              <p className="mt-1.5 text-ui-sm text-muted">ítem{sinPrecioCount !== 1 ? 's' : ''} sin precio</p>
+            </div>
+          </div>
 
           {/* ── A + B: dos lecturas ─────────────────────────────────────────────── */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
 
-            {/* A) Cobertura por cantidad */}
-            <div className="rounded-md border border-line bg-inset p-3">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-2">
-                A · Cobertura por cantidad de ítems
+            {/* A) Cobertura por cantidad — barra segmentada 100% + leyenda */}
+            <div className="rounded-card border border-line bg-surface-2 p-4">
+              <p className="mb-3 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-label text-muted">
+                <span className="font-mono text-faint">A</span>
+                Cobertura por cantidad de ítems
+                <span className="h-px flex-1 bg-line" aria-hidden />
               </p>
               {coverageTotal === 0 ? (
-                <p className="text-[11px] text-faint italic">Sin ítems.</p>
+                <p className="text-ui-sm italic text-faint">Sin ítems.</p>
               ) : (
-                <div className="space-y-1.5">
-                  {COVERAGE_ORDER.map((b) => {
-                    const count = coverageCounts[b];
-                    if (count === 0) return null;
-                    const tone = bucketTone(b);
-                    return (
-                      <div key={b} className="flex items-center gap-2">
-                        <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${TONE_DOT_CLASS[tone]}`} />
-                        <span className={`flex-1 ${TONE_TEXT_CLASS[tone]}`}>{bucketLabel(b)}</span>
-                        <span className="font-mono text-fg tabular-nums">
-                          {count} ítem{count !== 1 ? 's' : ''}
-                        </span>
-                        <span className="text-faint w-8 text-right tabular-nums">
-                          {pct(count, coverageTotal)}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* B) Confiabilidad por monto conocido */}
-            <div className="rounded-md border border-line bg-inset p-3">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-faint mb-2">
-                B · Confiabilidad sobre monto conocido
-              </p>
-              {knownBreakdown.totalWeight > 0 ? (
                 <>
-                  {/* Barra apilada (sin_precio excluido) */}
-                  <div className="h-2 rounded overflow-hidden flex bg-bar-track mb-2">
-                    {MATURITY_ORDER.filter((b) => b !== 'sin_precio').map((b) => {
-                      const w = knownBreakdown[b].weight;
-                      if (w === 0) return null;
+                  <SegmentedBar
+                    segments={COVERAGE_ORDER.map((b) => ({
+                      value: coverageCounts[b],
+                      color: COVERAGE_CSS_COLOR[b],
+                      label: `${bucketLabel(b)}: ${coverageCounts[b]}`,
+                    }))}
+                  />
+                  <div className="mt-3.5 space-y-2">
+                    {COVERAGE_ORDER.map((b) => {
+                      const count = coverageCounts[b];
+                      if (count === 0) return null;
                       return (
-                        <div
-                          key={b}
-                          title={`${MATURITY_LABEL[b]}: ${fmtCurrency(w)}`}
-                          className={`h-full ${TONE_DOT_CLASS[MATURITY_TONE[b]]}`}
-                          style={{ width: `${(w / knownBreakdown.totalWeight) * 100}%` }}
-                        />
-                      );
-                    })}
-                  </div>
-                  <div className="space-y-1.5">
-                    {MATURITY_ORDER.filter((b) => b !== 'sin_precio').map((b) => {
-                      const bucket = knownBreakdown[b];
-                      if (bucket.weight === 0) return null;
-                      const tone = MATURITY_TONE[b];
-                      return (
-                        <div key={b} className="flex items-center gap-2">
-                          <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${TONE_DOT_CLASS[tone]}`} />
-                          <span className={`flex-1 ${TONE_TEXT_CLASS[tone]}`}>{MATURITY_LABEL[b]}</span>
-                          <span className="font-mono text-fg tabular-nums">{fmtCurrency(bucket.weight)}</span>
-                          <span className="text-faint w-8 text-right tabular-nums">
-                            {pct(bucket.weight, knownBreakdown.totalWeight)}
-                          </span>
+                        <div key={b} className="flex items-center gap-2.5 text-ui-base">
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-[3px]"
+                            style={{ background: COVERAGE_CSS_COLOR[b] }}
+                            aria-hidden
+                          />
+                          <span className="text-muted">{bucketLabel(b)}</span>
+                          <span className="ml-auto tabular-nums text-faint">{pct(count, coverageTotal)}</span>
+                          <span className="w-6 text-right font-bold tabular-nums text-fg">{count}</span>
                         </div>
                       );
                     })}
                   </div>
+                </>
+              )}
+            </div>
+
+            {/* B) Confiabilidad sobre monto conocido — donut + leyenda */}
+            <div className="rounded-card border border-line bg-surface-2 p-4">
+              <p className="mb-3 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-label text-muted">
+                <span className="font-mono text-faint">B</span>
+                Confiabilidad sobre monto conocido
+                <span className="h-px flex-1 bg-line" aria-hidden />
+              </p>
+              {knownBreakdown.totalWeight > 0 ? (
+                <>
+                  <div className="flex items-center gap-5">
+                    <Donut
+                      size={132}
+                      stroke={4.5}
+                      segments={knownDonutSegments}
+                      centerTop={`${confPct}%`}
+                      centerBottom="confiable"
+                    />
+                    <div className="flex min-w-0 flex-1 flex-col gap-3">
+                      {MATURITY_ORDER.filter((b) => b !== 'sin_precio').map((b) => {
+                        const bucket = knownBreakdown[b];
+                        if (bucket.weight === 0) return null;
+                        const tone = MATURITY_TONE[b];
+                        return (
+                          <div key={b}>
+                            <div className="flex items-center gap-2 text-ui-sm font-semibold text-muted">
+                              <span
+                                className="h-[9px] w-[9px] shrink-0 rounded-[3px]"
+                                style={{ background: COVERAGE_CSS_COLOR[b] }}
+                                aria-hidden
+                              />
+                              {MATURITY_LABEL[b]}
+                              <span className={`ml-auto font-bold tabular-nums ${TONE_TEXT_CLASS[tone]}`}>
+                                {pct(bucket.weight, knownBreakdown.totalWeight)}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[17px] font-bold tabular-nums tracking-ui-tight text-fg">
+                              {fmtMoneyCompactArs(bucket.weight)}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                   {sinPrecioCount > 0 && (
-                    <p className="mt-2 text-[10px] text-warn border-t border-warn pt-1.5">
-                      ↳ {sinPrecioCount} ítem{sinPrecioCount !== 1 ? 's' : ''} sin precio no
-                      incluido{sinPrecioCount !== 1 ? 's' : ''} en el monto. Riesgo económico no cuantificado.
+                    <p className="mt-3.5 flex items-center gap-2 border-t border-line pt-3 text-ui-sm text-muted">
+                      <Info size={14} strokeWidth={2} className="shrink-0 text-neg" aria-hidden />
+                      <span>
+                        {sinPrecioCount} ítem{sinPrecioCount !== 1 ? 's' : ''} sin precio
+                        {' '}queda{sinPrecioCount !== 1 ? 'n' : ''} fuera del monto —{' '}
+                        <span className="font-semibold text-neg">riesgo no medido</span>
+                      </span>
                     </p>
                   )}
                 </>
               ) : (
-                <p className="text-[11px] text-faint italic">
+                <p className="text-ui-sm italic text-faint">
                   Sin ítems con precio.
                   {sinPrecioCount > 0 && ` (${sinPrecioCount} sin precio)`}
                 </p>
@@ -995,40 +1212,40 @@ export default function RevisionAnalysisPanel({
             </div>
           </div>
 
-          {/* ── Alertas de riesgo ──────────────────────────────────────────────── */}
+          {/* ── Alerta de riesgo (respira, gateada por reduced-motion) ─────────── */}
           {showRiskAlerts && (
-            <div className="rounded-md border border-warn bg-warn-soft px-3 py-2.5 space-y-1">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-warn mb-1">
-                Alertas de riesgo
-              </p>
-              {sinPrecioCount > 0 && (
-                <p className="text-[11px] text-warn">
-                  ⚠ {sinPrecioCount} ítem{sinPrecioCount !== 1 ? 's' : ''} sin precio — riesgo económico no cuantificado.
-                </p>
-              )}
-              {nonOfficialMonetaryPct > 30 && (
-                <p className="text-[11px] text-warn">
-                  ⚠ {Math.round(nonOfficialMonetaryPct)}% del monto conocido es no oficial.
-                </p>
-              )}
-              {criticalCategories.length > 0 && (
-                <p className="text-[11px] text-warn">
-                  ⚠ Categorías con &gt;60% no oficial: {criticalCategories.join(', ')}.
-                </p>
-              )}
+            <div className="flex items-start gap-2.5 rounded-btn border border-warn-soft bg-warn-soft px-3.5 py-3 motion-safe:animate-breathe">
+              <TriangleAlert size={16} strokeWidth={2} className="mt-0.5 shrink-0 text-warn" aria-hidden />
+              <div className="space-y-0.5 text-ui-base text-fg">
+                {criticalCategories.length > 0 && (
+                  <p>
+                    Categorías con <b className="text-warn">&gt;60% no oficial</b>: {criticalCategories.join(', ')}.
+                  </p>
+                )}
+                {nonOfficialMonetaryPct > 30 && (
+                  <p>
+                    <b className="text-warn">{Math.round(nonOfficialMonetaryPct)}%</b> del monto conocido es no oficial.
+                  </p>
+                )}
+                {sinPrecioCount > 0 && (
+                  <p>
+                    <b className="text-warn">{sinPrecioCount} ítem{sinPrecioCount !== 1 ? 's' : ''} sin precio</b> sin impacto cuantificado.
+                  </p>
+                )}
+              </div>
             </div>
           )}
 
           {/* ── Controles de lista ─────────────────────────────────────────────── */}
-          <div className="flex items-center flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {/* Modo de listado */}
-            <div className="flex rounded border border-line overflow-hidden shrink-0">
+            <div className="flex shrink-0 overflow-hidden rounded-input border border-line">
               {(['by_impact', 'by_category'] as const).map((m) => (
                 <button
                   key={m} type="button"
                   onClick={() => setListMode(m)}
-                  className={`text-[10px] px-2.5 py-1 transition-theme ${
-                    listMode === m ? 'bg-raise text-fg' : 'bg-surface-2 text-muted hover:bg-row-hover'
+                  className={`px-2.5 py-1 text-ui-sm font-semibold transition-theme ${
+                    listMode === m ? 'bg-raise text-fg' : 'bg-surface-2 text-muted hover:text-fg'
                   }`}
                 >
                   {m === 'by_impact' ? 'Mayor impacto' : 'Por categoría'}
@@ -1037,48 +1254,53 @@ export default function RevisionAnalysisPanel({
             </div>
 
             {/* Filtro por bucket de display (A2/A3) — conteo = filas distintas */}
-            <div className="flex items-center gap-1 flex-wrap flex-1">
+            <div className="flex flex-1 flex-wrap items-center gap-1.5">
               {COVERAGE_ORDER.map((b) => {
                 const count = coverageCounts[b];
                 if (count === 0) return null;
-                const tone   = bucketTone(b);
                 const active = filterSrc === b;
                 return (
                   <button
                     key={b} type="button"
                     onClick={() => setFilterSrc((c) => c === b ? 'all' : b)}
-                    className={`text-[10px] border rounded px-2 py-0.5 transition-theme ${
+                    className={`inline-flex h-7 items-center gap-1.5 rounded-input border px-2.5 text-ui-base font-semibold transition-theme ${
                       active
-                        ? TONE_BADGE_CLASS[tone] + ' ring-1 ring-offset-1 ring-accent'
-                        : 'border-line text-muted hover:bg-row-hover'
+                        ? 'border-line-2 bg-raise text-fg'
+                        : 'border-line bg-surface-2 text-muted hover:text-fg'
                     }`}
                   >
-                    {bucketLabel(b)} ({count})
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ background: COVERAGE_CSS_COLOR[b] }}
+                      aria-hidden
+                    />
+                    {bucketLabel(b)}
+                    <span className={`tabular-nums ${active ? 'text-accent-ink' : 'text-faint'}`}>{count}</span>
                   </button>
                 );
               })}
               {filterSrc !== 'all' && (
                 <button
                   type="button" onClick={() => setFilterSrc('all')}
-                  className="text-[10px] text-faint underline hover:text-muted"
+                  className="text-ui-base text-faint underline transition-theme hover:text-muted"
                 >
                   limpiar
                 </button>
               )}
             </div>
 
-            {/* Acciones de selección */}
-            <div className="flex gap-1.5">
+            {/* Acciones de selección (patrón existente de la app) */}
+            <div className="flex shrink-0 gap-1.5">
               <button
                 type="button" onClick={selectAllVisible}
-                className="text-[10px] rounded border border-line px-2 py-0.5 text-muted hover:bg-row-hover"
+                className="h-7 rounded-input border border-line-2 bg-surface-2 px-2.5 text-ui-base font-semibold text-muted transition-theme hover:bg-raise hover:text-fg"
               >
                 Sel. visibles
               </button>
               {sendAllCandidates.length > 0 && (
                 <button
                   type="button" onClick={handleSendAll}
-                  className="text-[10px] rounded border border-warn bg-warn-soft px-2 py-0.5 text-warn hover:brightness-110"
+                  className="h-7 rounded-input border border-warn bg-warn-soft px-2.5 text-ui-base font-semibold text-warn transition-theme hover:brightness-110"
                 >
                   Enviar todo ({sendAllCandidates.length})
                 </button>
@@ -1086,132 +1308,165 @@ export default function RevisionAnalysisPanel({
               <button
                 type="button" onClick={clearSelection}
                 disabled={selected.size === 0}
-                className="text-[10px] rounded border border-line px-2 py-0.5 text-muted hover:bg-row-hover disabled:opacity-40"
+                className="h-7 rounded-input border border-line px-2.5 text-ui-base font-semibold text-muted transition-theme hover:bg-raise hover:text-fg disabled:opacity-40"
               >
                 Limpiar sel.
               </button>
             </div>
           </div>
 
-          <p className="text-[10px] text-faint -mt-2">
+          <p className="-mt-2 text-[10px] text-faint">
             {filterSrc === 'all'
               ? `${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''} operativo${filteredRows.length !== 1 ? 's' : ''} · oficiales excluidos`
               : `Filtro: ${bucketLabel(filterSrc)} · ${filteredRows.length} grupo${filteredRows.length !== 1 ? 's' : ''}`}
             {selected.size > 0 && ` · ${selected.size} seleccionado${selected.size !== 1 ? 's' : ''}`}
           </p>
 
-          {/* ── Tabla ──────────────────────────────────────────────────────────── */}
+          {/* ── Cola de revisión ───────────────────────────────────────────────── */}
           {filteredRows.length === 0 ? (
-            <div className="rounded-md border border-dashed border-line py-8 text-center">
-              <p className="text-xs text-faint italic">Sin ítems para mostrar.</p>
+            <div className="rounded-card border border-dashed border-line py-8 text-center">
+              <p className="text-xs italic text-faint">Sin ítems para mostrar.</p>
             </div>
           ) : listMode === 'by_category' && categoryGroups ? (
             // ── Modo: Por categoría — UNA sola tabla (columnas alineadas entre
             //    grupos). Cada categoría es una fila-encabezado que abre su grupo.
-            <div className="rounded-md border border-line-2 overflow-hidden bg-surface shadow-card">
+            <div className="overflow-hidden rounded-card border border-line-2 bg-surface shadow-card">
               <table className="w-full">
-                <thead>
-                  <tr className="bg-inset text-muted text-left">
-                    <th className="px-2 py-1.5 w-8" />
-                    <th className="px-3 py-1.5 font-medium">Designación</th>
-                    <th className="px-3 py-1.5 font-medium whitespace-nowrap">Categoría · Familia</th>
-                    <th className="px-3 py-1.5 font-medium">Un.</th>
-                    <th className="px-3 py-1.5 font-medium">Marca</th>
-                    <th className="px-3 py-1.5 font-medium">Estado</th>
-                    <th className="px-3 py-1.5 font-medium whitespace-nowrap text-right">Precio u.</th>
-                    <th className="px-3 py-1.5 font-medium whitespace-nowrap text-right">Impacto</th>
-                  </tr>
-                </thead>
-                {categoryGroups.map((g) => (
-                  <tbody key={g.name} className="divide-y divide-line">
-                    <tr className="bg-raise">
-                      <td colSpan={8} className="border-t border-line-2 px-3 py-1.5">
-                        <span className="text-ui-sm font-semibold text-fg">{g.name}</span>
-                        <span className="ml-2 text-[10px] font-mono text-muted tabular-nums">{fmtCurrency(g.totalImpact)}</span>
-                      </td>
-                    </tr>
-                    {g.rows.map(renderRow)}
-                  </tbody>
-                ))}
+                {tableHead('state')}
+                {categoryGroups.map((g) => {
+                  const catBarMax = Math.max(0, ...g.rows.map((r) => r.impact_ars_sum));
+                  return (
+                    <tbody key={g.name} className="divide-y divide-line">
+                      <tr className="bg-raise">
+                        <td colSpan={5} className="border-t border-line-2 px-3 py-1.5">
+                          <span className="text-ui-sm font-semibold text-fg">{g.name}</span>
+                          <span className="ml-2 text-[10px] tabular-nums text-muted">{fmtMoneyCompactArs(g.totalImpact)}</span>
+                        </td>
+                      </tr>
+                      {g.rows.map((r) => renderRow(r, { middle: 'state', barMax: catBarMax }))}
+                    </tbody>
+                  );
+                })}
               </table>
             </div>
           ) : (
-            // ── Modo: Mayor impacto global ───────────────────────────────────────
-            <div className="rounded-md border border-line overflow-hidden bg-surface">
-              <table className="w-full">
-                <thead>
-                  <tr className="bg-inset text-muted text-left">
-                    <th className="px-2 py-1.5 w-8" />
-                    <th className="px-3 py-1.5 font-medium">Designación</th>
-                    <th className="px-3 py-1.5 font-medium whitespace-nowrap">Categoría · Familia</th>
-                    <th className="px-3 py-1.5 font-medium">Un.</th>
-                    <th className="px-3 py-1.5 font-medium">Marca</th>
-                    <th className="px-3 py-1.5 font-medium">Estado</th>
-                    <th className="px-3 py-1.5 font-medium whitespace-nowrap text-right">Precio u.</th>
-                    <th className="px-3 py-1.5 font-medium whitespace-nowrap text-right">Impacto</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {filteredRows.map(renderRow)}
-                </tbody>
-              </table>
+            // ── Modo: Mayor impacto — GLOBOS por estado (Sin precio → Manual OT →
+            //    Incompleto), cada uno con su borde de color, conteo, monto
+            //    expuesto y toggle Seleccionar/Deseleccionar del grupo.
+            <div className="space-y-3">
+              {stateBuckets?.map(({ bucket, rows: bucketRows, exposure }) => {
+                const color = COVERAGE_CSS_COLOR[bucket];
+                const selectable = bucketRows.filter((g) => g.hasLink && !g.all_open);
+                const allSelected = selectable.length > 0 && selectable.every((g) => selected.has(g.key));
+                const barMax = Math.max(0, ...bucketRows.map((r) => r.impact_ars_sum));
+                return (
+                  <div
+                    key={bucket}
+                    className="overflow-hidden rounded-card border border-line bg-surface-2"
+                    style={{ boxShadow: `inset 3px 0 0 ${color}` }}
+                  >
+                    <div className="flex items-center gap-2.5 px-4 py-2.5">
+                      <span
+                        className="h-[9px] w-[9px] shrink-0 rounded-[3px]"
+                        style={{ background: color }}
+                        aria-hidden
+                      />
+                      <span className="text-[13px] font-bold text-fg">{bucketLabel(bucket)}</span>
+                      <span className="text-ui-sm tabular-nums text-muted">
+                        {bucketRows.length} ítem{bucketRows.length !== 1 ? 's' : ''}
+                        {bucket === 'sin_precio'
+                          ? ' · riesgo no cuantificado'
+                          : ` · ${fmtMoneyCompactArs(exposure)} expuesto`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => toggleBucketSelection(bucketRows)}
+                        disabled={selectable.length === 0}
+                        className="ml-auto inline-flex items-center gap-1.5 text-ui-sm font-semibold text-muted transition-theme hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <span
+                          className={`grid h-4 w-4 place-items-center rounded-chip border transition-theme ${
+                            allSelected ? 'border-accent bg-accent' : 'border-line-2 bg-inset'
+                          }`}
+                          aria-hidden
+                        >
+                          {allSelected && <Check size={11} strokeWidth={3} className="text-accent-deeper" />}
+                        </span>
+                        {allSelected ? 'Deseleccionar' : 'Seleccionar'}
+                      </button>
+                    </div>
+                    <div className="border-t border-line">
+                      <table className="w-full">
+                        {tableHead('category')}
+                        <tbody className="divide-y divide-line">
+                          {bucketRows.map((r) => renderRow(r, { middle: 'category', barMax }))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
 
         {/* Footer */}
-        <div className="shrink-0 border-t border-line bg-inset px-5 py-3 space-y-2">
+        <div className="shrink-0 space-y-2 border-t border-line bg-surface-2 px-6 py-3.5">
           {/* Aviso "Enviar todo" no bloqueante */}
           {showSendAllWarn && (
-            <div className="flex items-start justify-between gap-2 rounded border border-warn bg-warn-soft px-3 py-2">
-              <p className="text-[11px] text-warn">
-                💡 Enviar todos los ítems puede generar más carga para Compras.
+            <div className="flex items-start justify-between gap-2 rounded-btn border border-warn bg-warn-soft px-3 py-2">
+              <p className="text-ui-sm text-warn">
+                Enviar todos los ítems puede generar más carga para Compras.
                 Priorizar por impacto suele acelerar la respuesta.
               </p>
               <button
                 type="button" onClick={() => setShowSendAllWarn(false)}
-                className="shrink-0 text-[10px] text-warn hover:brightness-110 mt-0.5"
+                aria-label="Cerrar aviso"
+                className="mt-0.5 shrink-0 text-warn transition-theme hover:brightness-110"
               >
-                ✕
+                <X size={12} strokeWidth={2} aria-hidden />
               </button>
             </div>
           )}
           {feedback && (
-            <p className={`text-[11px] rounded px-2 py-1 ${
+            <p className={`rounded-btn border px-2 py-1 text-ui-sm ${
               feedback.kind === 'ok'
-                ? 'text-accent-ink bg-accent-soft border border-accent'
-                : 'text-neg bg-neg-soft border border-neg'
+                ? 'border-accent bg-accent-soft text-accent-ink'
+                : 'border-neg bg-neg-soft text-neg'
             }`}>
               {feedback.msg}
             </p>
           )}
-          <div className="flex items-end gap-3">
-            <div className="flex-1 min-w-0">
-              <label className="block text-[10px] font-medium text-muted mb-1">
-                Nota de la solicitud (opcional)
-              </label>
-              <input
-                type="text" value={requestNote} onChange={(e) => setRequestNote(e.target.value)}
-                placeholder='Ej: "Revisión rápida por adjudicación próxima"'
-                maxLength={300}
-                className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-400"
-              />
+          <div className="flex items-center gap-3">
+            <div className="flex min-w-[150px] shrink-0 flex-col gap-0.5">
+              <span className="text-[10px] font-bold uppercase tracking-label text-muted">Seleccionados</span>
+              <span className="text-[16px] font-bold tabular-nums tracking-ui-tight text-fg">
+                <span className="text-accent-ink">
+                  {selectedSummary.count} ítem{selectedSummary.count !== 1 ? 's' : ''}
+                </span>
+                {' '}· {fmtMoneyCompactArs(selectedSummary.impact)}
+              </span>
             </div>
-            <div className="w-40 shrink-0">
-              <label className="block text-[10px] font-medium text-muted mb-1">
-                Fecha objetivo
-              </label>
-              <input
-                type="date" value={targetDate} onChange={(e) => setTargetDate(e.target.value)}
-                className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-400"
-              />
-            </div>
+            <input
+              type="text" value={requestNote} onChange={(e) => setRequestNote(e.target.value)}
+              placeholder="Nota para Compras A (opcional)…"
+              aria-label="Nota para Compras A"
+              maxLength={300}
+              className={`${IN} flex-1`}
+            />
+            <input
+              type="date" value={targetDate} onChange={(e) => setTargetDate(e.target.value)}
+              aria-label="Fecha objetivo"
+              title="Fecha objetivo"
+              className={`${IN} w-40 shrink-0`}
+            />
             <button
               type="button" onClick={handleSubmit}
               disabled={pending || selected.size === 0}
-              className="rounded bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50 transition-theme"
+              className={`${BTN} shrink-0`}
             >
-              {pending ? 'Enviando…' : `Solicitar${selected.size > 0 ? ` (${selected.size})` : ''}`}
+              <ShoppingCart size={15} strokeWidth={2} className="text-accent" aria-hidden />
+              {pending ? 'Enviando…' : 'Solicitar revisión'}
             </button>
           </div>
           <p className="text-[10px] text-faint">

@@ -43,7 +43,7 @@ export const MATURITY_LABEL: Record<PriceMaturity, string> = {
 };
 
 /** Semántica de tono visual única para toda la app. */
-export type MaturityTone = 'good' | 'warn' | 'bad' | 'info' | 'manual';
+export type MaturityTone = 'good' | 'warn' | 'bad' | 'info' | 'manual' | 'incomplete';
 
 /** Color/estado visual sugerido para UI (verde/amarillo/rojo según riesgo). */
 export const MATURITY_TONE: Record<PriceMaturity, MaturityTone> = {
@@ -58,9 +58,10 @@ export const MATURITY_TONE: Record<PriceMaturity, MaturityTone> = {
  *  bucket de madurez propio: es la cara visible de un compuesto que no es ni
  *  "todo Actualizado" ni "todo Sin precio". */
 export const INCOMPLETE_LABEL = 'Incompleto';
-/** Tono de "Incompleto": warn (ámbar) — necesita atención, no es un error rojo
- *  ni un estado neutro. */
-export const INCOMPLETE_TONE: MaturityTone = 'warn';
+/** Tono de "Incompleto": azul informativo (--info) — convención del rediseño de
+ *  los paneles Análisis/Resumen de OT, aplicada en toda la app (§5: un mismo
+ *  estado = misma señal visual). Antes era warn (ámbar). */
+export const INCOMPLETE_TONE: MaturityTone = 'incomplete';
 
 /** Etiqueta visible de un ítem SIMPLE según su madurez. Para COMPUESTOS usar
  *  compositeLabel (3 estados, ver compositeState). */
@@ -108,10 +109,12 @@ export function compositeTone(s: CompositeState): MaturityTone {
 /** Relleno sólido (dot indicador, barra de proporción). */
 export const TONE_DOT_CLASS: Record<MaturityTone, string> = {
   good: 'bg-accent', warn: 'bg-warn', bad: 'bg-neg', info: 'bg-muted', manual: 'bg-info-violet',
+  incomplete: 'bg-info',
 };
 /** Texto coloreado (sin fondo). */
 export const TONE_TEXT_CLASS: Record<MaturityTone, string> = {
   good: 'text-accent-ink', warn: 'text-warn', bad: 'text-neg', info: 'text-muted', manual: 'text-info-violet',
+  incomplete: 'text-info',
 };
 /** Badge: texto + fondo suave + borde. */
 export const TONE_BADGE_CLASS: Record<MaturityTone, string> = {
@@ -120,6 +123,7 @@ export const TONE_BADGE_CLASS: Record<MaturityTone, string> = {
   bad:  'bg-neg-soft text-neg border-transparent',
   info: 'bg-surface-2 text-muted border-line-2',
   manual: 'bg-info-violet-soft text-info-violet border-transparent',
+  incomplete: 'bg-info-soft text-info border-transparent',
 };
 
 // ── Tipos de input flexibles ────────────────────────────────────────────────

@@ -8,7 +8,7 @@ import BarsRanking from '@/components/ui/charts/BarsRanking';
 import { MATURITY_LABEL, INCOMPLETE_LABEL } from '@/lib/priceMaturity';
 import {
   buildAnalysisRows, buildMultipliers, buildRevisionLookup,
-  coverageBreakdown, type CoverageBucket,
+  coverageBreakdown, COVERAGE_CSS_COLOR, type CoverageBucket,
 } from '@/lib/revisionMaturity';
 import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
 
@@ -18,10 +18,8 @@ type SectionWeight = { key: string; label: string; value: number };
 function fmtPesos(n: number) { return '$ ' + Math.round(n).toLocaleString('es-AR'); }
 function pct(part: number, total: number) { return total > 0 ? Math.round((part / total) * 100) : 0; }
 
-const COVERAGE_COLOR: Record<CoverageBucket, string> = {
-  oficial: 'var(--accent)', manual_ot: 'var(--info-violet)', incompleto: 'var(--warn)',
-  proyectado: 'var(--muted)', sugerido: 'var(--warn)', sin_precio: 'var(--neg)',
-};
+// Colores por bucket: fuente única en lib/revisionMaturity (COVERAGE_CSS_COLOR).
+const COVERAGE_COLOR = COVERAGE_CSS_COLOR;
 const COVERAGE_LABEL: Record<CoverageBucket, string> = {
   oficial: MATURITY_LABEL.oficial, manual_ot: MATURITY_LABEL.manual_ot,
   incompleto: INCOMPLETE_LABEL, proyectado: MATURITY_LABEL.proyectado,
