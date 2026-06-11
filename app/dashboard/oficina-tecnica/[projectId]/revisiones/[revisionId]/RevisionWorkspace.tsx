@@ -833,6 +833,7 @@ export default function RevisionWorkspace({
         return {
           id: typ.id,
           name: typ.name,
+          description: typ.description ?? null,
           multiplier: parseFloat(String(typ.multiplier)),
           mat, lab, total: mat + lab,
         };
@@ -842,6 +843,7 @@ export default function RevisionWorkspace({
       return {
         id: lvl.id,
         name: lvl.name,
+        description: lvl.description ?? null,
         multiplier: parseFloat(String(lvl.multiplier)),
         mat, lab, total: mat + lab,
         typologies,

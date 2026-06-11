@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { ChevronRight, ChevronDown, Plus, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ChevronRight, ChevronDown, ChevronsDownUp, Plus, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import EditLevelInline from './EditLevelInline';
 import EditTypologyInline from './EditTypologyInline';
 import NewLevelForm from './NewLevelForm';
@@ -38,7 +38,45 @@ export default function StructureColumn({
 }) {
   const [editingLevelId, setEditingLevelId] = useState<string | null>(null);
   const [editingTypId, setEditingTypId] = useState<string | null>(null);
-  const [newTypOpen, setNewTypOpen] = useState(false);
+  // Nivel destino del modal "Nueva tipología". Con el árbol multi-expandido el
+  // botón "+" vive bajo CADA nivel desplegado: el destino es el nivel clickeado,
+  // no el activo (displayLevelId).
+  const [newTypLevelId, setNewTypLevelId] = useState<string | null>(null);
+
+  // Árbol multi-expandido: el despliegue de tipologías es INDEPENDIENTE de la
+  // selección (antes sólo se veían las del nivel activo y abrir otro contraía
+  // el anterior). Click en un nivel = seleccionarlo + asegurarlo desplegado;
+  // segundo click en el nivel ya activo y desplegado = contraerlo (sin
+  // re-seleccionar). "Contraer todo" en el header colapsa el árbol entero.
+  const [expandedLevelIds, setExpandedLevelIds] = useState<Set<string>>(
+    () => new Set(displayLevelId ? [displayLevelId] : []),
+  );
+  // El nivel de la selección activa siempre queda visible: si la selección
+  // cambia desde afuera (p. ej. "ir a" desde el Resumen), desplegarlo.
+  useEffect(() => {
+    if (!displayLevelId) return;
+    setExpandedLevelIds((prev) =>
+      prev.has(displayLevelId) ? prev : new Set(prev).add(displayLevelId),
+    );
+  }, [displayLevelId, displayTypologyId]);
+
+  function handleLevelClick(level: LevelRow) {
+    const isExpanded = expandedLevelIds.has(level.id);
+    if (isExpanded && displayLevelId === level.id) {
+      // Toggle puro: contrae sin tocar la selección (evita que el resync de
+      // la selección vuelva a desplegarlo).
+      setExpandedLevelIds((prev) => {
+        const next = new Set(prev);
+        next.delete(level.id);
+        return next;
+      });
+      return;
+    }
+    if (!isExpanded) {
+      setExpandedLevelIds((prev) => new Set(prev).add(level.id));
+    }
+    onSelectLevel(level);
+  }
 
   // B9 — colapsada: tira fina vertical full-height con flecha para re-abrir.
   if (collapsed) {
@@ -61,15 +99,26 @@ export default function StructureColumn({
     <aside className="flex w-56 shrink-0 flex-col overflow-hidden border-r border-line bg-surface transition-theme">
       <div className="flex items-center justify-between border-b border-line px-4 py-3">
         <p className="text-ui-label font-semibold uppercase tracking-label text-faint">Estructura</p>
-        <button
-          type="button"
-          onClick={onToggleCollapse}
-          className="flex h-6 w-6 items-center justify-center rounded-input text-faint transition-theme hover:bg-raise hover:text-fg"
-          title="Ocultar estructura"
-          aria-label="Ocultar estructura"
-        >
-          <PanelLeftClose size={18} strokeWidth={2} aria-hidden />
-        </button>
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => setExpandedLevelIds(new Set())}
+            className="flex h-6 w-6 items-center justify-center rounded-input text-faint transition-theme hover:bg-raise hover:text-fg"
+            title="Contraer todos los niveles"
+            aria-label="Contraer todos los niveles"
+          >
+            <ChevronsDownUp size={16} strokeWidth={2} aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            className="flex h-6 w-6 items-center justify-center rounded-input text-faint transition-theme hover:bg-raise hover:text-fg"
+            title="Ocultar estructura"
+            aria-label="Ocultar estructura"
+          >
+            <PanelLeftClose size={18} strokeWidth={2} aria-hidden />
+          </button>
+        </div>
       </div>
 
       <ul className="flex-1 overflow-y-auto py-1.5">
@@ -78,6 +127,7 @@ export default function StructureColumn({
         ) : (
           levels.map((level) => {
             const isActiveLevel = displayLevelId === level.id;
+            const isExpanded = expandedLevelIds.has(level.id);
             if (editingLevelId === level.id) {
               return (
                 <li key={level.id}>
@@ -100,12 +150,12 @@ export default function StructureColumn({
                 <div className="group relative flex items-center gap-2 px-3 py-2">
                   <button
                     type="button"
-                    onClick={() => onSelectLevel(level)}
+                    onClick={() => handleLevelClick(level)}
                     className="flex min-w-0 flex-1 items-center gap-2 text-left"
                   >
-                    {isActiveLevel
-                      ? <ChevronDown size={13} strokeWidth={2} className="shrink-0 text-accent-ink" aria-hidden />
-                      : <ChevronRight size={13} strokeWidth={2} className="shrink-0 text-faint" aria-hidden />}
+                    {isExpanded
+                      ? <ChevronDown size={13} strokeWidth={2} className={`shrink-0 ${isActiveLevel ? 'text-accent-ink' : 'text-faint'}`} aria-hidden />
+                      : <ChevronRight size={13} strokeWidth={2} className={`shrink-0 ${isActiveLevel ? 'text-accent-ink' : 'text-faint'}`} aria-hidden />}
                     <span className={`truncate text-ui-base font-semibold ${isActiveLevel ? 'text-accent-ink' : 'text-fg'}`} title={level.name}>
                       {level.name}
                     </span>
@@ -126,10 +176,11 @@ export default function StructureColumn({
                   </div>
                 </div>
 
-                {/* Tipologías del nivel activo (indentadas + guía gris sutil:
+                {/* Tipologías del nivel DESPLEGADO (indentadas + guía gris sutil:
                     hairline por rol `border-line`, no el borde fuerte `border-line-2`;
-                    el neón verde de la tipología activa se dibuja por encima y manda). */}
-                {isActiveLevel && (
+                    el neón verde de la tipología activa se dibuja por encima y manda).
+                    El despliegue es multi-nivel (árbol): independiente de la selección. */}
+                {isExpanded && (
                   <div className="ml-[22px] border-l border-line py-0.5">
                     {level.budget_typologies.length === 0 ? (
                       <p className="px-3 py-1.5 text-ui-sm text-faint">Sin tipologías.</p>
@@ -184,7 +235,7 @@ export default function StructureColumn({
                       })
                     )}
                     {!locked && (
-                      <button type="button" onClick={() => setNewTypOpen(true)}
+                      <button type="button" onClick={() => setNewTypLevelId(level.id)}
                         className="flex items-center gap-1 py-1.5 pl-4 pr-3 text-ui-sm text-faint transition-theme hover:text-fg">
                         <Plus size={13} strokeWidth={2} aria-hidden /> Nueva tipología
                       </button>
@@ -203,13 +254,13 @@ export default function StructureColumn({
         </div>
       )}
 
-      {displayLevelId && (
+      {newTypLevelId && (
         <NewTypologyModal
-          open={newTypOpen}
-          onClose={() => setNewTypOpen(false)}
+          open
+          onClose={() => setNewTypLevelId(null)}
           projectId={projectId}
           revisionId={revisionId}
-          levelId={displayLevelId}
+          levelId={newTypLevelId}
           levels={levels}
         />
       )}

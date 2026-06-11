@@ -161,15 +161,10 @@ function displayBucketOf(g: { is_composite: boolean; composite_state: CompositeS
   }
   return g.source;
 }
-// D2 — textura de puntos (tokenizada) para las filas ya enviadas a Compras
-// (solo-lectura): se nota de un vistazo que ese ítem ya está pedido. Base hundida
-// (--surface-2) + puntos en --faint para que la trama sea visible —pero sutil—
-// en los 3 temas (--line-2 sola quedaba casi imperceptible).
-const SENT_TEXTURE: React.CSSProperties = {
-  backgroundColor: 'var(--surface-2)',
-  backgroundImage: 'radial-gradient(var(--faint) 1px, transparent 1px)',
-  backgroundSize: '7px 7px',
-};
+// D2 — textura para las filas ya enviadas a Compras (solo-lectura): se nota de
+// un vistazo que ese ítem ya está pedido. Vive como clase `.sent-texture` en
+// globals.css: pinstripe vertical hairline (elegida en la exploración C2 sobre
+// los puntos previos), sutil en los 3 temas.
 
 function pct(part: number, total: number) {
   if (total === 0) return '0%';
@@ -850,19 +845,19 @@ export default function RevisionAnalysisPanel({
         ? 'Todos los ítems del grupo ya tienen solicitud abierta'
         : '';
     const memberCount = g.members.length;
-    // D2 — fila "ya pedida" en SOLO-LECTURA de fila completa: textura de puntos
-    // (SENT_TEXTURE) + toda la fila atenuada; no responde al hover (no
+    // D2 — fila "ya pedida" en SOLO-LECTURA de fila completa: textura
+    // `.sent-texture` + toda la fila atenuada; no responde al hover (no
     // accionable). La fila enviable mantiene hover/checked (checked = acento
     // suave tokenizado).
     const rowBg = alreadyRequested
-      ? 'text-muted'
+      ? 'sent-texture text-muted'
       : `transition-theme hover:bg-row-hover ${checked ? 'bg-accent-soft' : ''}`;
     const barPct = opts.barMax > 0
       ? Math.max(3, Math.round((g.impact_ars_sum / opts.barMax) * 100))
       : 0;
     return (
       <Fragment key={g.key}>
-        <tr className={rowBg} style={alreadyRequested ? SENT_TEXTURE : undefined}>
+        <tr className={rowBg}>
           <td className="px-3 py-1.5">
             {/* D2 — checkbox deshabilitado para filas no solicitables (ya pedidas o
                sin link): cursor not-allowed + ícono de prohibido (Ban) al hover. */}
@@ -1376,7 +1371,7 @@ export default function RevisionAnalysisPanel({
                     key={bucket}
                     className="texture-diag overflow-hidden rounded-card border border-line bg-surface-2"
                     // Borde de color como border real (no inset box-shadow): las filas
-                    // "ya pedido" pintan su propio fondo (SENT_TEXTURE) y taparían la
+                    // "ya pedido" pintan su propio fondo (.sent-texture) y taparían la
                     // franja interior; un border queda fuera del content box y el globo
                     // encierra a TODOS sus ítems.
                     style={{ borderLeft: `3px solid ${color}` }}
@@ -1474,7 +1469,9 @@ export default function RevisionAnalysisPanel({
               type="date" value={targetDate} onChange={(e) => setTargetDate(e.target.value)}
               aria-label="Fecha objetivo"
               title="Fecha objetivo"
-              className={`${IN} w-40 shrink-0`}
+              // IN trae w-full (y le gana a w-40): acotar por max-w para que la
+              // fecha no se coma la fila (nota aplastada + botón fuera de vista).
+              className={`${IN} max-w-[10.5rem] shrink-0`}
             />
             <button
               type="button" onClick={handleSubmit}

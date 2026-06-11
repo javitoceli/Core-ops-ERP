@@ -48,6 +48,7 @@ import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
 export type SummaryTypology = {
   id: string;
   name: string;
+  description: string | null;
   multiplier: number;
   mat: number;
   lab: number;
@@ -56,6 +57,7 @@ export type SummaryTypology = {
 export type SummaryLevel = {
   id: string;
   name: string;
+  description: string | null;
   multiplier: number;
   mat: number;
   lab: number;
@@ -163,7 +165,9 @@ function SplitBar({ mat, lab, thick }: { mat: number; lab: number; thick?: boole
 // que las columnas se alineen entre TODAS las filas con ancho según contenido:
 //   · Nivel·Tipología: fit-content (se pega a Mult con códigos cortos, crece con
 //     nombres largos hasta 340px y de ahí trunca con ellipsis + tooltip).
-//   · Espaciador 1fr en el medio: el bloque numérico queda compacto a la derecha.
+//   · Columna Descripción (1fr) en el medio: la descripción del nivel/tipología
+//     ocupa el espacio que antes quedaba vacío; si es muy larga trunca con
+//     ellipsis + tooltip nativo con el texto completo.
 //   · B2 — montos COMPLETOS (sin abreviar): las columnas de dinero van a
 //     max-content (el ancho lo fija el monto más largo, tabular) y aprovechan
 //     el ancho que antes quedaba vacío.
@@ -218,6 +222,11 @@ export default function RevisionSummaryPanel({
   const maxSectionValue = Math.max(0, ...rankedSections.map((s) => s.value));
 
   // Mapa de rubros (radar) — % del total por rubro; destaca el top-2.
+  // Orden ESTABLE por peso, no por orden de alta de las categorías (que es
+  // arbitrario cuando el cómputo se arma a mano): rankedSections viene desc y
+  // RadarChart pone el eje 0 al norte avanzando horario → el rubro más pesado
+  // siempre arriba y decreciente hacia la derecha. Esto hace comparables los
+  // radares entre revisiones/cotizaciones (la "mancha" tiene forma canónica).
   const radarAxes = useMemo(() => {
     const pcts = rankedSections.map((s) => ({
       label: s.label,
@@ -305,8 +314,8 @@ export default function RevisionSummaryPanel({
           {/* Capa 1 — decisión inmediata */}
           <div className="grid gap-3 lg:grid-cols-3">
 
-            {/* Total cómputo */}
-            <div className="texture-diag flex flex-col justify-center rounded-card border border-line bg-surface-2 p-3.5">
+            {/* Total cómputo — realce "anillo" sutil (card-accent-ring). */}
+            <div className="texture-diag card-accent-ring flex flex-col justify-center rounded-card border border-line bg-surface-2 p-3.5">
               <p className="text-[10.5px] font-bold uppercase tracking-label text-muted">Total cómputo</p>
               <p className="mt-2 whitespace-nowrap text-[32px] font-bold leading-none tabular-nums tracking-ui-tight text-fg">
                 <span className="text-[0.55em] font-semibold text-muted">$ </span>
@@ -537,7 +546,7 @@ export default function RevisionSummaryPanel({
                 <div className={`${ST_ROW} px-2 pb-1.5`}>
                   <span className="whitespace-nowrap text-[9.5px] font-bold uppercase tracking-wider text-faint">Nivel · Tipología</span>
                   <span className="text-[9.5px] font-bold uppercase tracking-wider text-faint">Mult.</span>
-                  <span aria-hidden />
+                  <span className="text-[9.5px] font-bold uppercase tracking-wider text-faint">Descripción</span>
                   <span className="text-right text-[9.5px] font-bold uppercase tracking-wider text-faint">Material</span>
                   <span className="whitespace-nowrap text-right text-[9.5px] font-bold uppercase tracking-wider text-faint">Mano de obra</span>
                   <span className="whitespace-nowrap text-[9.5px] font-bold uppercase tracking-wider text-faint">Material vs Mano de obra</span>
@@ -559,7 +568,12 @@ export default function RevisionSummaryPanel({
                           {fmtMult(lvl.multiplier)}
                         </span>
                       </span>
-                      <span aria-hidden />
+                      <span
+                        className="min-w-0 truncate pr-2 text-ui-sm font-normal text-muted"
+                        title={lvl.description ?? undefined}
+                      >
+                        {lvl.description}
+                      </span>
                       <span className="text-right text-[13px] font-semibold tabular-nums text-fg">{fmtMoneyArs(lvl.mat)}</span>
                       <span className={`text-right text-[13px] font-semibold tabular-nums ${lvl.lab > 0 ? 'text-mdo' : 'text-faint'}`}>
                         {fmtMoneyArs(lvl.lab)}
@@ -589,7 +603,12 @@ export default function RevisionSummaryPanel({
                             {fmtMult(t.multiplier)}
                           </span>
                         </span>
-                        <span aria-hidden />
+                        <span
+                          className="min-w-0 truncate pr-2 text-ui-sm font-normal text-faint"
+                          title={t.description ?? undefined}
+                        >
+                          {t.description}
+                        </span>
                         <span className="text-right text-ui-base font-semibold tabular-nums text-fg">{fmtMoneyArs(t.mat)}</span>
                         <span className={`text-right text-ui-base font-semibold tabular-nums ${t.lab > 0 ? 'text-mdo' : 'text-faint'}`}>
                           {fmtMoneyArs(t.lab)}

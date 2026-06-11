@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
+import { IN } from '@/lib/ui-classes';
 import { updateLevel } from './actions';
 
 type LevelData = {
@@ -53,6 +54,9 @@ export default function EditLevelInline({
     return (
       <div className="px-3 py-3 border-b border-line bg-surface">
         <form onSubmit={handleSubmit} className="space-y-2">
+          {/* Inputs con la fuente única IN (bg-inset + text-fg + foco acento):
+             las clases sueltas previas no fijaban fondo ni color de texto y el
+             tipeo quedaba ilegible sobre superficie oscura. */}
           <input
             name="name"
             type="text"
@@ -61,7 +65,7 @@ export default function EditLevelInline({
             defaultValue={level.name}
             autoFocus
             placeholder="Nombre *"
-            className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
+            className={IN}
           />
           <input
             name="description"
@@ -69,7 +73,7 @@ export default function EditLevelInline({
             maxLength={300}
             defaultValue={level.description ?? ''}
             placeholder="Descripción"
-            className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
+            className={IN}
           />
           <div className="flex items-center gap-2">
             <input
@@ -77,7 +81,7 @@ export default function EditLevelInline({
               type="text"
               inputMode="decimal"
               defaultValue={String(level.multiplier)}
-              className="w-20 rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
+              className={`${IN} max-w-20`}
             />
             <span className="text-[10px] text-faint">multiplicador</span>
           </div>

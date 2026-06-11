@@ -255,3 +255,32 @@
     mask-image: radial-gradient(135% 135% at 50% 0%, #000 0%, rgba(0, 0, 0, .4) 55%, transparent 98%);
   }
 }
+
+@layer components {
+  /* ── Textura del ítem "ya pedido" (solo-lectura) ──────────────────────────
+     Pinstripe vertical hairline (1px / paso 5px) en --faint atenuado, sobre la
+     superficie de card. Elegida en la exploración C2 (reemplaza los puntos):
+     texturada pero formal, hermana de las hairlines diagonales de las cards.
+     Consumida por las filas "ya pedido" del panel Análisis (OT). Estática: no
+     transiciona (sin conflicto con el anti-bug de theming). */
+  .sent-texture {
+    background-color: var(--surface-2);
+    background-image: repeating-linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--faint) 42%, transparent) 0px,
+      color-mix(in srgb, var(--faint) 42%, transparent) 1px,
+      transparent 1px, transparent 5px
+    );
+  }
+
+  /* ── Realce "anillo" de la card Total cómputo ─────────────────────────────
+     Borde teñido de acento + halo exterior muy difuso (elegido en la
+     exploración C3). Sutil a propósito: la card "importa" sin brillar.
+     Estático (border + shadow por color-mix del token: sigue al tema). */
+  .card-accent-ring {
+    border-color: color-mix(in srgb, var(--accent) 32%, var(--line));
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent),
+      0 0 24px -8px color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+}

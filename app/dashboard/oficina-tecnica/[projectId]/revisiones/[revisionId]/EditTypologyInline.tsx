@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
+import { IN } from '@/lib/ui-classes';
 import { updateTypology } from './actions';
 
 type TypologyData = {
@@ -52,6 +53,9 @@ export default function EditTypologyInline({
     return (
       <div className="px-3 py-3 border-b border-line bg-surface">
         <form onSubmit={handleSubmit} className="space-y-2">
+          {/* Inputs con la fuente única IN (bg-inset + text-fg + foco acento):
+             las clases sueltas previas no fijaban fondo ni color de texto y el
+             tipeo quedaba ilegible sobre superficie oscura. */}
           <input
             name="name"
             type="text"
@@ -60,7 +64,7 @@ export default function EditTypologyInline({
             defaultValue={typology.name}
             autoFocus
             placeholder="Nombre *"
-            className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
+            className={IN}
           />
           <input
             name="description"
@@ -68,7 +72,7 @@ export default function EditTypologyInline({
             maxLength={300}
             defaultValue={typology.description ?? ''}
             placeholder="Descripción"
-            className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
+            className={IN}
           />
           <div className="flex items-center gap-2">
             <input
@@ -76,7 +80,7 @@ export default function EditTypologyInline({
               type="text"
               inputMode="decimal"
               defaultValue={String(typology.multiplier)}
-              className="w-20 rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
+              className={`${IN} max-w-20`}
             />
             <span className="text-[10px] text-faint">multiplicador</span>
           </div>
