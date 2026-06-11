@@ -78,6 +78,22 @@ No implementás ni reescribís nada: auditás y reportás.
 - Si el cambio no encaja en ninguna sección vigente o se desvía de una regla:
   la excepción debe estar declarada explícitamente. Si no lo está → hallazgo.
 
+**G. Invariantes de performance / no-regresión — MP §11**
+- ¿El diff introduce RPC-por-receta en loop (serial o paralelo)? Los compuestos
+  se resuelven en UN round-trip: `compute_composite_cascade` (árbol),
+  `compute_recipe_totals` (defaults de la org) o `compute_recipe_prices` (set).
+- ¿Reaparece un `router.refresh()` global como reflejo de una mutación?
+  (El refresh es solo reconciliación eventual: realtime filtrado, debounced.)
+- ¿Reaparece un poll de página entera por reloj (`setInterval` +
+  `router.refresh`)? El fallback de canal caído es el poller de
+  `lib/realtimeFallback.ts` (firma scoped + backoff + solo canal caído).
+- ¿Se re-trae el catálogo completo por reloj o como efecto de mutaciones?
+  (Se trae al entrar/navegar o ante cambio relevante, y se reusa.)
+- ¿Se introduce caché que pueda servir datos viejos? La fuente única es la DB;
+  las RPC batch leen la fuente viva (no almacenan).
+- ¿El diff des-evoluciona una optimización pagada sin declarar la excepción y
+  el costo/beneficio? → Bloqueante.
+
 ## Formato de salida
 
 1. **Veredicto:** `PASA` / `PASA CON OBSERVACIONES` / `NO PASA`.

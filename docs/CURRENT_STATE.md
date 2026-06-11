@@ -51,7 +51,7 @@
 
 ## 2. Migraciones aplicadas (032 → 047)
 
-Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructivos. Las **relevantes para compuestos** en negrita. **Migración vigente más alta: 048.** La remediación T1–T16 fue sólo app/helpers/tests/docs (sin migración); la única migración nueva de este ciclo es **048** (A1 — batch de totales, aditiva).
+Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructivos. Las **relevantes para compuestos** en negrita. **Migración vigente más alta: 049** (tanda egress — batch de precios por set de recetas, aditiva).
 
 | # | Qué hace |
 |---|----------|
@@ -72,8 +72,9 @@ Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructi
 | **046** | **RPC `compute_composite_cascade(recipe_id)`**: árbol anotado completo (estructura + `isOfficial` por hoja + total + madurez) en **1 round-trip**, reusando `_compute_recipe_impl`. Elimina el walk N+1 serial de `buildCascade`/`buildRecipeTree` (~6.8s → ~223ms). Aditiva, reversible. |
 | **047** | **`recipe_id_snapshot` en `price_request_items`** (FK `on delete set null` + índice parcial). Congela qué receta pidió OT por componente, para que el árbol que Compras muestra en el pedido se construya con esa receta — no con la viva del budget_item. Fallback legacy: snapshot null → `recipe_id` vivo. |
 | **048** | **RPC `compute_recipe_totals(org_id)`** (A1): total + `components_resolved` de la receta `is_default` de **cada** compuesto de la org en **1 round-trip**, para la LISTA de Compras A (antes ~31 RPC `compute_recipe_unit_price`, O(N)). Delega en `_compute_recipe_impl(r, 0)` → **parity exacto** con `compute_recipe_unit_price` y `compute_composite_cascade`. Aditiva (`CREATE FUNCTION`+`GRANT`), `SECURITY INVOKER`, reversible. NO es caché (lee la fuente viva en cada llamada). |
+| **049** | **RPC `compute_recipe_prices(recipe_ids[])`** (tanda egress): resultado completo de `_compute_recipe_impl` (total + `components_resolved` + `missing_count` + `is_ready`) para un **SET arbitrario** de recetas en **1 round-trip**. Cubre lo que 048 no: recetas no-default (pinneadas/publicadas) que la pantalla de revisión de OT (B6) y el editor de composiciones precomputan. Paridad verificada contra `compute_recipe_unit_price` (40/40 recetas, 0 diferencias). Aditiva, `SECURITY INVOKER` (el join RLS descarta ids no visibles), reversible. NO es caché. |
 
-> **Excepciones autorizadas a "no tocar `_compute_recipe_impl`":** mig 043 y 044 (CREATE OR REPLACE con comportamiento NULL-compatible). mig 045/046/047/048 NO tocan esa función — 046 y 048 sólo la **reusan** (parity exacto).
+> **Excepciones autorizadas a "no tocar `_compute_recipe_impl`":** mig 043 y 044 (CREATE OR REPLACE con comportamiento NULL-compatible). mig 045/046/047/048/049 NO tocan esa función — 046, 048 y 049 sólo la **reusan** (parity exacto).
 
 **Mig 029** (anterior, central): `resolve_price_requests_for_official` — resolución de solicitudes por **identidad estricta** (catalog_item + unidad efectiva + marca, normalizadas). NO se toca en ninguna tanda nueva.
 
@@ -179,6 +180,13 @@ En la tabla de ítems del pedido (Compras A), el violeta "Modificado por OT" mar
 ### 5.1 Lista de Compras A — A1 (mig 048): ~31 RPC → 1
 La LISTA de Compras A calculaba total + madurez de **cada** compuesto con una RPC `compute_recipe_unit_price` por compuesto (~31 RPC recursivas, **O(N)**, escala mal al crecer los compuestos). **A1** las colapsa en **1** vía `compute_recipe_totals(org)` (mig 048): mismo `_compute_recipe_impl`, **números idénticos** (parity §11), sólo cambia el nº de viajes. La madurez la sigue derivando el cliente desde `components_resolved` (`lib/priceMaturity`). Instrumentación `[perf]` (env `NEXT_PUBLIC_PERF_LOG` / `PERF_LOG`) mide stages + RPC counts + memoria del render.
 
+### 5.1bis Tanda egress (rama `chore/supabase-egress-local-dev`) — mig 049 + fallback barato + Supabase local
+El egress del Supabase de dev (>5,5 GB/mes) era **repetición, no volumen**. Cuatro frentes cerrados (normados en **MASTER_PLAN §11**, chequeados por `guardian-master-plan`):
+1. **Pantalla de revisión de OT** (`revisiones/[revisionId]/page.tsx`) — pantalla **nunca migrada** al patrón batch de 048: precomputaba TODAS las recetas publicadas (B6) con ~40 RPC `compute_recipe_unit_price` por render. Ahora **1 RPC** `compute_recipe_prices(set)` (mig 049). El editor de composiciones (`recetas/[compositeId]/page.tsx`) igual: N RPC → 1.
+2. **Fallback de Realtime caído** — los dos `setInterval(() => router.refresh(), 30s)` (RevisionWorkspace, CompositeEditorClient) re-ejecutaban la página entera por reloj; además el `CLOSED` tardío del canal podía **revivir el interval después del cleanup** → pollers huérfanos acumulándose al navegar. Reemplazados por `lib/realtimeFallback.ts` (`createFallbackPoller`): firma mínima scoped a los ids relevantes + backoff 30s→×2→5min + pausa con pestaña oculta + `refresh` SOLO si la firma cambió + `dispose()` inmune al CLOSED tardío. Vivo SOLO mientras el canal está caído.
+3. **E2E: login único por corrida** — proyecto `setup` de Playwright (`auth.setup.ts`) + `storageState`; `loginAs` corto-circuita con sesión activa (1 navegación). Antes: login completo por test. `smoke.spec.ts` opta por storage vacío (valida el flujo real de login).
+4. **Supabase local para dev y E2E** — `docs/LOCAL_SUPABASE.md`: `npm run db:seed:export` (seed con datos del piloto + usuarios auth con mismos UUID/hash, gitignoreado) → `db:start` → `db:reset` → `env:local` (switch de `.env.local`/`.env.test.local`, perfil hosted preservado en `.env.hosted.local`). **Pendiente de activación: instalar Docker Desktop** (esta máquina no lo tiene); todo lo demás queda listo.
+
 ### 5.2 Diagnóstico de performance vigente
 **La app está sana app-side.** Lo que pesa hoy es, en este orden: (1) **latencia de la DB remota** (Supabase ↔ Argentina, ~50-150 ms/query — piso físico), (2) **piso ~400 ms de auth + página** por request (`auth.getUser` + queries de página), y (3) **compilación de `next dev`** (JIT por ruta). Los tres **colapsan en un deploy co-localizado** (server en la misma región que Supabase + build de producción): NO son deuda de código. A1 ya quitó el O(N) de la lista de Compras A. Deudas app-side restantes (no urgentes, documentadas en `docs/PERFORMANCE_MEASUREMENTS.md` / `PERFORMANCE_AUDIT.md`): scope-down de Compras B / Gerencia (hoy cargan datasets globales del org) y auth claim-based (sacar la query a `organization_members` de cada server action).
 
@@ -265,6 +273,8 @@ La remediación dejó la **base** de diseño (Fase E: `Button`/`Badge`/`Tabs`/`M
 - `compute_recipe_unit_price(recipe_id)` (mig 032/035/043/044): precio + components_resolved + price_state recursivo.
 - `cascade_recipe_recompute(recipe_id, depth)` (mig 041): recompone hacia arriba cap 5.
 - `compute_composite_cascade(recipe_id)` (mig 046): árbol anotado completo (1 round-trip).
+- `compute_recipe_totals(org_id)` (mig 048): totales de las recetas default de la org (1 round-trip, lista Compras A).
+- `compute_recipe_prices(recipe_ids[])` (mig 049): resultado completo por SET de recetas (1 round-trip, revisión OT + editor).
 - `recipes_dependent_on(recipe_id)` (mig 042): CTE recursiva hacia arriba para supersede.
 - `create_price_review_request_atomic(...)` (mig 026/028): header + items en una transacción.
 
@@ -295,3 +305,5 @@ USD rate: `https://dolarapi.com/v1/dolares/oficial` (pública, revalida 3600s).
 ---
 
 > **Para el chat nuevo que vaya a atacar la sección 7 (invariantes):** empezar mapeando los display sites que aún derivan de cache redundante (auditoría parcial registrada al cierre de la Tanda 2). El criterio canónico está en `lib/priceMaturity.buildAnalysisRows` para items y en `compute_composite_cascade` (mig 046) para compuestos. Cualquier nuevo lugar que muestre estado/marca/categoría debe enchufarse a esas dos fuentes, no a snapshots redundantes en `budget_items`. No reintroducir `router.refresh` global ni el poll de 45s. Una sola fuente de verdad: la DB.
+>
+> **Estos criterios quedaron NORMADOS en `docs/MASTER_PLAN.md` §11** ("Invariantes de performance / no-regresión", tanda egress): compuestos en 1 round-trip (046/048/049), estado vía `lib/priceMaturity`, sin `router.refresh` global, sin poll pesado (fallback = `lib/realtimeFallback.ts`), catálogo traído al entrar y reusado, fuente única = la DB. `guardian-master-plan` los chequea en cada diff (sección G).

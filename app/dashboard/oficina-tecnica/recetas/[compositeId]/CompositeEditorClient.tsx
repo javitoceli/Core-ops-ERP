@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useMemo, useState, useTransition } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase as supabaseBrowser } from '@/lib/supabase/client';
+import { createFallbackPoller, stableSignature } from '@/lib/realtimeFallback';
 import { Modal } from '@/components/ui/Modal';
 import type { RecipeState, ComputeRecipePriceResult } from '@/types';
 import {
@@ -204,25 +205,78 @@ export default function CompositeEditorClient({
   const [recipeNameOverrides, setRecipeNameOverrides] = useState<Record<string, string>>({});
 
   // Realtime sobre supplier_prices + tablas de recetas para reflejar cambios
-  // de precios desde Compras A casi en vivo. Fallback de polling 30s si la
-  // suscripción cae. Trae precios nuevos del server (source of truth); el
+  // de precios desde Compras A casi en vivo. Si la suscripción cae, fallback
+  // de polling barato (MASTER_PLAN §11): firma mínima scoped a ESTE compuesto
+  // (sus recetas, sus componentes y los precios de esos ítems) + backoff;
+  // router.refresh() SOLO si la firma cambió — nunca re-ejecutar la página
+  // entera por reloj. Trae precios nuevos del server (source of truth); el
   // total que ve el usuario se computa localmente (ver localTotal) para no
   // mostrar un número stale mientras llega el refresh.
+  //
+  // Refs (no deps): el efecto monta canal+poller UNA vez; la firma lee los ids
+  // vigentes del último render sin re-suscribir en cada cambio de props.
+  const signatureIdsRef = useRef<{ recipeIds: string[]; itemIds: string[] }>({
+    recipeIds: [],
+    itemIds: [],
+  });
+  signatureIdsRef.current = {
+    recipeIds: recipes.map((r) => r.id),
+    itemIds: Array.from(new Set(components.map((c) => c.component_item_id))),
+  };
   useEffect(() => {
-    let fallback: ReturnType<typeof setInterval> | null = null;
-    const startFallback = () => { if (!fallback) fallback = setInterval(() => router.refresh(), 30_000); };
-    const stopFallback = () => { if (fallback) { clearInterval(fallback); fallback = null; } };
+    // `.order('id')`: subconjunto determinista ante el cap de 1000 filas de
+    // PostgREST (CLAUDE.md §13) → la firma no flapea. Sets chicos a escala
+    // piloto (recetas/componentes/precios de UN compuesto).
+    const fallbackPoller = createFallbackPoller({
+      fetchSignature: async () => {
+        const { recipeIds, itemIds } = signatureIdsRef.current;
+        const [recs, comps, prices] = await Promise.all([
+          supabaseBrowser
+            .from('catalog_item_recipes')
+            .select('id, name, is_default, state')
+            .eq('composite_item_id', composite.id)
+            .order('id'),
+          recipeIds.length > 0
+            ? supabaseBrowser
+                .from('catalog_item_components')
+                .select('id, recipe_id, component_item_id, quantity, brand_text, brand_locked, supplier_id, supplier_locked, selected_supplier_price_id, selected_recipe_id, pending_delete')
+                .in('recipe_id', recipeIds)
+                .order('id')
+            : Promise.resolve({ data: [], error: null }),
+          itemIds.length > 0
+            ? supabaseBrowser
+                .from('supplier_prices')
+                .select('id, net_price, currency, usd_rate, source, brand, price_date, pack_quantity')
+                .in('catalog_item_id', itemIds)
+                .eq('active', true)
+                .order('id')
+            : Promise.resolve({ data: [], error: null }),
+        ]);
+        if (recs.error || comps.error || prices.error) return null;
+        return stableSignature([recs.data ?? [], comps.data ?? [], prices.data ?? []]);
+      },
+      onChange: () => router.refresh(),
+    });
+    // Excepción declarada (MP §11 / §1): el canal refresca ante cualquier
+    // cambio org-wide de estas 3 tablas, sin filtro por ids ni debounce —
+    // comportamiento PRE-existente a esta tanda (el alcance acá fue el
+    // fallback). Acotarlo al patrón de RevisionWorkspace queda como deuda
+    // declarada, no como criterio nuevo.
     const channel = supabaseBrowser
       .channel('composite-editor-prices')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'supplier_prices' }, () => router.refresh())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_components' }, () => router.refresh())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_recipes' }, () => router.refresh())
       .subscribe((status) => {
-        if (status === 'SUBSCRIBED') stopFallback();
-        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') startFallback();
+        if (status === 'SUBSCRIBED') fallbackPoller.stop();
+        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') fallbackPoller.start();
       });
-    return () => { stopFallback(); void supabaseBrowser.removeChannel(channel); };
-  }, [router]);
+    return () => {
+      // dispose ANTES de removeChannel: el CLOSED tardío no revive el poller.
+      fallbackPoller.dispose();
+      void supabaseBrowser.removeChannel(channel);
+    };
+  }, [composite.id, router]);
 
   const itemsById = useMemo(() => {
     const m: Record<string, ItemSlim> = {};

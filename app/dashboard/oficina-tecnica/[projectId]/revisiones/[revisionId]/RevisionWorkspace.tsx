@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase as supabaseBrowser } from '@/lib/supabase/client';
+import { createFallbackPoller, stableSignature } from '@/lib/realtimeFallback';
 import type { RevisionStatus } from '@/types';
 import { REVISION_LOCKED_STATUSES, REV_STATUS_LABEL, REV_STATUS_STYLE, type ComputeSection } from '@/lib/constants';
 import NewLevelForm from './NewLevelForm';
@@ -124,9 +125,10 @@ export default function RevisionWorkspace({
   // ── Fase 2.B — Realtime acotado ────────────────────────────────────────
   // Suscribe a 3 tablas (supplier_prices, catalog_item_components,
   // catalog_item_recipes) y dispara router.refresh() SOLO si el evento
-  // toca un id relevante para esta revisión. Si la suscripción falla o
-  // se cae, activa setInterval de 30s como fallback; cancela el interval
-  // si la suscripción se restablece.
+  // toca un id relevante para esta revisión. Si la suscripción falla o se
+  // cae, activa el fallback de polling barato (MASTER_PLAN §11): firma
+  // mínima scoped a los ids relevantes + backoff; refresca SOLO si algo
+  // cambió. Se cancela al restablecerse la suscripción.
   const router = useRouter();
   const itemIdsKey = realtimeCatalogItemIds.join(',');
   const recipeIdsKey = realtimeRecipeIds.join(',');
@@ -134,7 +136,6 @@ export default function RevisionWorkspace({
   const recipeIdsSet = useMemo(() => new Set(realtimeRecipeIds), [recipeIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    let fallbackInterval: ReturnType<typeof setInterval> | null = null;
     // R8: coalescer ráfagas de eventos Realtime en un solo router.refresh (varios
     // postgres_changes seguidos no disparan N refresh). Ya está filtrado por IDs
     // relevantes; el debounce sólo reduce refreshes redundantes en ráfaga.
@@ -143,16 +144,48 @@ export default function RevisionWorkspace({
       if (refreshTimer) clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => { refreshTimer = null; router.refresh(); }, 400);
     };
-    const startFallback = () => {
-      if (fallbackInterval) return;
-      fallbackInterval = setInterval(() => router.refresh(), 30_000);
-    };
-    const stopFallback = () => {
-      if (fallbackInterval) {
-        clearInterval(fallbackInterval);
-        fallbackInterval = null;
-      }
-    };
+
+    // MASTER_PLAN §11 — fallback barato cuando el canal Realtime se cae.
+    // Firma mínima sobre las 3 tablas del canal, scoped a los ids relevantes
+    // de ESTA revisión (recetas publicadas/pinneadas + sus ítems);
+    // router.refresh() SOLO si la firma cambió. Prohibido reintroducir el
+    // poll que re-ejecutaba la página entera cada 30s.
+    // `.order('id')`: ante el cap de 1000 filas de PostgREST (CLAUDE.md §13)
+    // el subconjunto devuelto queda determinista → la firma no flapea. A
+    // escala piloto los sets están muy por debajo del cap.
+    const itemIds = Array.from(itemIdsSet);
+    const recipeIds = Array.from(recipeIdsSet);
+    const fallbackPoller = createFallbackPoller({
+      fetchSignature: async () => {
+        const [prices, comps, recs] = await Promise.all([
+          itemIds.length > 0
+            ? supabaseBrowser
+                .from('supplier_prices')
+                .select('id, net_price, currency, usd_rate, source, brand, price_date, pack_quantity, pack_unit_id')
+                .in('catalog_item_id', itemIds)
+                .eq('active', true)
+                .order('id')
+            : Promise.resolve({ data: [], error: null }),
+          recipeIds.length > 0
+            ? supabaseBrowser
+                .from('catalog_item_components')
+                .select('id, recipe_id, component_item_id, quantity, brand_text, brand_locked, supplier_id, supplier_locked, selected_supplier_price_id, selected_recipe_id, pending_delete')
+                .in('recipe_id', recipeIds)
+                .order('id')
+            : Promise.resolve({ data: [], error: null }),
+          recipeIds.length > 0
+            ? supabaseBrowser
+                .from('catalog_item_recipes')
+                .select('id, name, is_default, state')
+                .in('id', recipeIds)
+                .order('id')
+            : Promise.resolve({ data: [], error: null }),
+        ]);
+        if (prices.error || comps.error || recs.error) return null;
+        return stableSignature([prices.data ?? [], comps.data ?? [], recs.data ?? []]);
+      },
+      onChange: () => router.refresh(),
+    });
 
     type RtRow = Record<string, unknown>;
     const pickStr = (row: RtRow | null | undefined, key: string): string | undefined => {
@@ -189,15 +222,18 @@ export default function RevisionWorkspace({
 
     channel.subscribe((status) => {
       if (status === 'SUBSCRIBED') {
-        stopFallback();
+        fallbackPoller.stop();
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-        startFallback();
+        fallbackPoller.start();
       }
     });
 
     return () => {
       if (refreshTimer) clearTimeout(refreshTimer);
-      stopFallback();
+      // dispose ANTES de removeChannel: el CLOSED tardío que dispara el
+      // removeChannel no puede revivir el poller (antes quedaban intervals
+      // huérfanos refrescando la página desmontada).
+      fallbackPoller.dispose();
       void supabaseBrowser.removeChannel(channel);
     };
   }, [revisionId, itemIdsSet, recipeIdsSet, router]);

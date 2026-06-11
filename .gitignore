@@ -12,6 +12,8 @@ yarn-error.log*
 next-env.d.ts
 *.tsbuildinfo
 supabase/.temp/
+# Seed local generado desde el hosted (datos del piloto + hashes de password).
+supabase/seed.sql
 .claude/settings.local.json
 
 # MCP: contiene token de Supabase, nunca versionar
@@ -21,6 +23,8 @@ supabase/.temp/
 /test-results/
 /playwright-report/
 /playwright/.cache/
+# Sesión E2E persistida por auth.setup.ts (storageState): contiene tokens.
+/tests/e2e/.auth/
 
 # Coverage
 /coverage/
