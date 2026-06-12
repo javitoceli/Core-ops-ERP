@@ -12,6 +12,8 @@ yarn-error.log*
 next-env.d.ts
 *.tsbuildinfo
 supabase/.temp/
+# Branch-tracking del stack local (lo genera `supabase start`/`db reset`).
+supabase/.branches/
 # Seed local generado desde el hosted (datos del piloto + hashes de password).
 supabase/seed.sql
 .claude/settings.local.json
