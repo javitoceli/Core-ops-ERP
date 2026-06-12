@@ -213,8 +213,10 @@ export default function CompositeEditorClient({
   // total que ve el usuario se computa localmente (ver localTotal) para no
   // mostrar un número stale mientras llega el refresh.
   //
-  // Refs (no deps): el efecto monta canal+poller UNA vez; la firma lee los ids
-  // vigentes del último render sin re-suscribir en cada cambio de props.
+  // Refs (no deps): el efecto monta canal+poller UNA vez por composite; tanto
+  // el filtro del canal como la firma del fallback leen los ids vigentes del
+  // último render sin re-suscribir en cada cambio de props (alta/baja de
+  // componente, nueva receta).
   const signatureIdsRef = useRef<{ recipeIds: string[]; itemIds: string[] }>({
     recipeIds: [],
     itemIds: [],
@@ -224,6 +226,22 @@ export default function CompositeEditorClient({
     itemIds: Array.from(new Set(components.map((c) => c.component_item_id))),
   };
   useEffect(() => {
+    // R8 (idéntico a RevisionWorkspace): coalescer ráfagas de eventos Realtime
+    // en un solo router.refresh; ya está filtrado por ids, el debounce sólo
+    // reduce refreshes redundantes en ráfaga.
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const debouncedRefresh = () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => { refreshTimer = null; router.refresh(); }, 400);
+    };
+
+    type RtRow = Record<string, unknown>;
+    const pickStr = (row: RtRow | null | undefined, key: string): string | undefined => {
+      if (!row) return undefined;
+      const v = row[key];
+      return typeof v === 'string' ? v : undefined;
+    };
+
     // `.order('id')`: subconjunto determinista ante el cap de 1000 filas de
     // PostgREST (CLAUDE.md §13) → la firma no flapea. Sets chicos a escala
     // piloto (recetas/componentes/precios de UN compuesto).
@@ -257,21 +275,52 @@ export default function CompositeEditorClient({
       },
       onChange: () => router.refresh(),
     });
-    // Excepción declarada (MP §11 / §1): el canal refresca ante cualquier
-    // cambio org-wide de estas 3 tablas, sin filtro por ids ni debounce —
-    // comportamiento PRE-existente a esta tanda (el alcance acá fue el
-    // fallback). Acotarlo al patrón de RevisionWorkspace queda como deuda
-    // declarada, no como criterio nuevo.
+    // Canal scopeado a ESTE compuesto: nombre único por `composite.id` (evita
+    // colisión entre instancias / suscripciones zombi) y FILTRADO por los ids
+    // vigentes de la pantalla (mismo criterio que RevisionWorkspace). Refresca
+    // SOLO si el evento toca una receta/componente/precio de este compuesto,
+    // nunca por un cambio org-wide. Los ids se leen del ref vivo → el canal
+    // monta una sola vez por composite y no re-suscribe en cada edición.
     const channel = supabaseBrowser
-      .channel('composite-editor-prices')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'supplier_prices' }, () => router.refresh())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_components' }, () => router.refresh())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_recipes' }, () => router.refresh())
+      .channel(`composite-editor-${composite.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'supplier_prices' }, (payload) => {
+        const ciId =
+          pickStr(payload.new as RtRow | null, 'catalog_item_id') ??
+          pickStr(payload.old as RtRow | null, 'catalog_item_id');
+        if (ciId && signatureIdsRef.current.itemIds.includes(ciId)) debouncedRefresh();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_components' }, (payload) => {
+        const recId =
+          pickStr(payload.new as RtRow | null, 'recipe_id') ??
+          pickStr(payload.old as RtRow | null, 'recipe_id');
+        const compId =
+          pickStr(payload.new as RtRow | null, 'component_item_id') ??
+          pickStr(payload.old as RtRow | null, 'component_item_id');
+        const { recipeIds, itemIds } = signatureIdsRef.current;
+        if ((recId && recipeIds.includes(recId)) || (compId && itemIds.includes(compId))) {
+          debouncedRefresh();
+        }
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_recipes' }, (payload) => {
+        // Recetas de ESTE compuesto: por composite_item_id (cubre el alta de una
+        // receta nueva, aún no en el ref) o por id ∈ recetas vigentes (cubre la
+        // baja, donde OLD trae sólo la PK sin composite_item_id).
+        const compositeId =
+          pickStr(payload.new as RtRow | null, 'composite_item_id') ??
+          pickStr(payload.old as RtRow | null, 'composite_item_id');
+        const recId =
+          pickStr(payload.new as RtRow | null, 'id') ??
+          pickStr(payload.old as RtRow | null, 'id');
+        if (compositeId === composite.id || (recId && signatureIdsRef.current.recipeIds.includes(recId))) {
+          debouncedRefresh();
+        }
+      })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') fallbackPoller.stop();
         else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') fallbackPoller.start();
       });
     return () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
       // dispose ANTES de removeChannel: el CLOSED tardío no revive el poller.
       fallbackPoller.dispose();
       void supabaseBrowser.removeChannel(channel);
