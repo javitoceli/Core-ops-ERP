@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase as supabaseBrowser } from '@/lib/supabase/client';
-import { createFallbackPoller, stableSignature } from '@/lib/realtimeFallback';
+import { createFallbackPoller, stableSignature, pickStr, createDebouncer } from '@/lib/realtimeFallback';
 import { Modal } from '@/components/ui/Modal';
 import type { RecipeState, ComputeRecipePriceResult } from '@/types';
 import {
@@ -229,18 +229,7 @@ export default function CompositeEditorClient({
     // R8 (idéntico a RevisionWorkspace): coalescer ráfagas de eventos Realtime
     // en un solo router.refresh; ya está filtrado por ids, el debounce sólo
     // reduce refreshes redundantes en ráfaga.
-    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    const debouncedRefresh = () => {
-      if (refreshTimer) clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => { refreshTimer = null; router.refresh(); }, 400);
-    };
-
-    type RtRow = Record<string, unknown>;
-    const pickStr = (row: RtRow | null | undefined, key: string): string | undefined => {
-      if (!row) return undefined;
-      const v = row[key];
-      return typeof v === 'string' ? v : undefined;
-    };
+    const refresh = createDebouncer(() => router.refresh(), 400);
 
     // `.order('id')`: subconjunto determinista ante el cap de 1000 filas de
     // PostgREST (CLAUDE.md §13) → la firma no flapea. Sets chicos a escala
@@ -285,20 +274,20 @@ export default function CompositeEditorClient({
       .channel(`composite-editor-${composite.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'supplier_prices' }, (payload) => {
         const ciId =
-          pickStr(payload.new as RtRow | null, 'catalog_item_id') ??
-          pickStr(payload.old as RtRow | null, 'catalog_item_id');
-        if (ciId && signatureIdsRef.current.itemIds.includes(ciId)) debouncedRefresh();
+          pickStr(payload.new, 'catalog_item_id') ??
+          pickStr(payload.old, 'catalog_item_id');
+        if (ciId && signatureIdsRef.current.itemIds.includes(ciId)) refresh.trigger();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_components' }, (payload) => {
         const recId =
-          pickStr(payload.new as RtRow | null, 'recipe_id') ??
-          pickStr(payload.old as RtRow | null, 'recipe_id');
+          pickStr(payload.new, 'recipe_id') ??
+          pickStr(payload.old, 'recipe_id');
         const compId =
-          pickStr(payload.new as RtRow | null, 'component_item_id') ??
-          pickStr(payload.old as RtRow | null, 'component_item_id');
+          pickStr(payload.new, 'component_item_id') ??
+          pickStr(payload.old, 'component_item_id');
         const { recipeIds, itemIds } = signatureIdsRef.current;
         if ((recId && recipeIds.includes(recId)) || (compId && itemIds.includes(compId))) {
-          debouncedRefresh();
+          refresh.trigger();
         }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_recipes' }, (payload) => {
@@ -306,13 +295,13 @@ export default function CompositeEditorClient({
         // receta nueva, aún no en el ref) o por id ∈ recetas vigentes (cubre la
         // baja, donde OLD trae sólo la PK sin composite_item_id).
         const compositeId =
-          pickStr(payload.new as RtRow | null, 'composite_item_id') ??
-          pickStr(payload.old as RtRow | null, 'composite_item_id');
+          pickStr(payload.new, 'composite_item_id') ??
+          pickStr(payload.old, 'composite_item_id');
         const recId =
-          pickStr(payload.new as RtRow | null, 'id') ??
-          pickStr(payload.old as RtRow | null, 'id');
+          pickStr(payload.new, 'id') ??
+          pickStr(payload.old, 'id');
         if (compositeId === composite.id || (recId && signatureIdsRef.current.recipeIds.includes(recId))) {
-          debouncedRefresh();
+          refresh.trigger();
         }
       })
       .subscribe((status) => {
@@ -320,7 +309,7 @@ export default function CompositeEditorClient({
         else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') fallbackPoller.start();
       });
     return () => {
-      if (refreshTimer) clearTimeout(refreshTimer);
+      refresh.cancel();
       // dispose ANTES de removeChannel: el CLOSED tardío no revive el poller.
       fallbackPoller.dispose();
       void supabaseBrowser.removeChannel(channel);

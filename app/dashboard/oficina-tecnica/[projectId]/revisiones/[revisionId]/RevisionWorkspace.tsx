@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase as supabaseBrowser } from '@/lib/supabase/client';
-import { createFallbackPoller, stableSignature } from '@/lib/realtimeFallback';
+import { createFallbackPoller, stableSignature, pickStr, createDebouncer } from '@/lib/realtimeFallback';
 import type { RevisionStatus } from '@/types';
 import { REVISION_LOCKED_STATUSES, REV_STATUS_LABEL, REV_STATUS_STYLE, type ComputeSection } from '@/lib/constants';
 import NewLevelForm from './NewLevelForm';
@@ -139,11 +139,7 @@ export default function RevisionWorkspace({
     // R8: coalescer ráfagas de eventos Realtime en un solo router.refresh (varios
     // postgres_changes seguidos no disparan N refresh). Ya está filtrado por IDs
     // relevantes; el debounce sólo reduce refreshes redundantes en ráfaga.
-    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    const debouncedRefresh = () => {
-      if (refreshTimer) clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => { refreshTimer = null; router.refresh(); }, 400);
-    };
+    const refresh = createDebouncer(() => router.refresh(), 400);
 
     // MASTER_PLAN §11 — fallback barato cuando el canal Realtime se cae.
     // Firma mínima sobre las 3 tablas del canal, scoped a los ids relevantes
@@ -187,37 +183,30 @@ export default function RevisionWorkspace({
       onChange: () => router.refresh(),
     });
 
-    type RtRow = Record<string, unknown>;
-    const pickStr = (row: RtRow | null | undefined, key: string): string | undefined => {
-      if (!row) return undefined;
-      const v = row[key];
-      return typeof v === 'string' ? v : undefined;
-    };
-
     const channel = supabaseBrowser
       .channel(`revision-realtime-${revisionId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'supplier_prices' }, (payload) => {
         const ciId =
-          pickStr(payload.new as RtRow | null, 'catalog_item_id') ??
-          pickStr(payload.old as RtRow | null, 'catalog_item_id');
-        if (ciId && itemIdsSet.has(ciId)) debouncedRefresh();
+          pickStr(payload.new, 'catalog_item_id') ??
+          pickStr(payload.old, 'catalog_item_id');
+        if (ciId && itemIdsSet.has(ciId)) refresh.trigger();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_components' }, (payload) => {
         const recId =
-          pickStr(payload.new as RtRow | null, 'recipe_id') ??
-          pickStr(payload.old as RtRow | null, 'recipe_id');
+          pickStr(payload.new, 'recipe_id') ??
+          pickStr(payload.old, 'recipe_id');
         const compId =
-          pickStr(payload.new as RtRow | null, 'component_item_id') ??
-          pickStr(payload.old as RtRow | null, 'component_item_id');
+          pickStr(payload.new, 'component_item_id') ??
+          pickStr(payload.old, 'component_item_id');
         if ((recId && recipeIdsSet.has(recId)) || (compId && itemIdsSet.has(compId))) {
-          debouncedRefresh();
+          refresh.trigger();
         }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_recipes' }, (payload) => {
         const recId =
-          pickStr(payload.new as RtRow | null, 'id') ??
-          pickStr(payload.old as RtRow | null, 'id');
-        if (recId && recipeIdsSet.has(recId)) debouncedRefresh();
+          pickStr(payload.new, 'id') ??
+          pickStr(payload.old, 'id');
+        if (recId && recipeIdsSet.has(recId)) refresh.trigger();
       });
 
     channel.subscribe((status) => {
@@ -229,7 +218,7 @@ export default function RevisionWorkspace({
     });
 
     return () => {
-      if (refreshTimer) clearTimeout(refreshTimer);
+      refresh.cancel();
       // dispose ANTES de removeChannel: el CLOSED tardío que dispara el
       // removeChannel no puede revivir el poller (antes quedaban intervals
       // huérfanos refrescando la página desmontada).

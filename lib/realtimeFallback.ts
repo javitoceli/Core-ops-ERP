@@ -135,3 +135,41 @@ export function stableSignature(parts: unknown[][]): string {
     .map((rows) => rows.map((r) => JSON.stringify(r)).sort().join('|'))
     .join('||');
 }
+
+/**
+ * Extrae un campo string de una fila de payload Realtime (`payload.new` /
+ * `payload.old`). Devuelve `undefined` si la fila no es un objeto, el campo
+ * falta o no es string. Toma `unknown` a propósito: el call site pasa
+ * `payload.new`/`payload.old` directo, sin cast.
+ */
+export function pickStr(row: unknown, key: string): string | undefined {
+  if (!row || typeof row !== 'object') return undefined;
+  const v = (row as Record<string, unknown>)[key];
+  return typeof v === 'string' ? v : undefined;
+}
+
+export type Debouncer = {
+  /** (Re)programa la ejecución; cada llamada reinicia la ventana. */
+  trigger(): void;
+  /** Cancela una ejecución pendiente (usar en el cleanup del efecto). */
+  cancel(): void;
+};
+
+/**
+ * Debouncer de coalescencia para ráfagas de eventos Realtime (patrón "R8"):
+ * varios `postgres_changes` seguidos colapsan en una sola ejecución de `fn`
+ * tras `delayMs` de quietud. El filtrado por ids relevantes lo hace el caller;
+ * esto sólo evita N refresh redundantes en ráfaga.
+ */
+export function createDebouncer(fn: () => void, delayMs: number): Debouncer {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  return {
+    trigger() {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { timer = null; fn(); }, delayMs);
+    },
+    cancel() {
+      if (timer) { clearTimeout(timer); timer = null; }
+    },
+  };
+}
