@@ -1,6 +1,14 @@
 // Helper de login para tests E2E.
+import * as path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { expect } from '@playwright/test';
+
+// Login único por suite (storageState). El proyecto `setup` de Playwright corre
+// auth.setup.ts UNA vez: hace el login real y persiste la sesión acá; el
+// proyecto principal arranca cada test con esa sesión ya inyectada en el
+// contexto. Antes cada test logueaba de cero (≈55 sesiones nuevas por corrida
+// de suite contra la instancia de Supabase).
+export const STORAGE_STATE = path.resolve(process.cwd(), 'tests', 'e2e', '.auth', 'user.json');
 
 // El form de /login usa inputs controlados (useState). Playwright `fill()`
 // asigna `el.value` directamente, lo que NO dispara el setter sintético
@@ -32,7 +40,19 @@ export async function loginAs(page: Page, email: string, password: string): Prom
     );
   }
 
-  await page.goto('/login', { waitUntil: 'networkidle' });
+  // Corto-circuito storageState: con la sesión del setup project activa,
+  // /dashboard no redirige a /login y el "login" del test queda en UNA
+  // navegación barata (misma post-condición que el flujo completo: sesión
+  // activa parado en /dashboard). Sin sesión (setup project, smoke), el
+  // server redirige a /login y sigue el flujo real de abajo.
+  await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
+  if (page.url().includes('/setup')) {
+    throw new Error(
+      `El usuario ${email} no tiene organization asignada (redirect a /setup). ` +
+      'Crear una membership en organization_members antes de correr los tests.',
+    );
+  }
+  if (!page.url().includes('/login')) return;
 
   const emailInput = page.locator('input[type="email"]');
   const passwordInput = page.locator('input[type="password"]');

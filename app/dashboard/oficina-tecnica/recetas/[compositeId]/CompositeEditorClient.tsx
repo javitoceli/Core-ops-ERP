@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useMemo, useState, useTransition } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase as supabaseBrowser } from '@/lib/supabase/client';
+import { createFallbackPoller, stableSignature, pickStr, createDebouncer } from '@/lib/realtimeFallback';
 import { Modal } from '@/components/ui/Modal';
 import type { RecipeState, ComputeRecipePriceResult } from '@/types';
 import {
@@ -204,25 +205,116 @@ export default function CompositeEditorClient({
   const [recipeNameOverrides, setRecipeNameOverrides] = useState<Record<string, string>>({});
 
   // Realtime sobre supplier_prices + tablas de recetas para reflejar cambios
-  // de precios desde Compras A casi en vivo. Fallback de polling 30s si la
-  // suscripción cae. Trae precios nuevos del server (source of truth); el
+  // de precios desde Compras A casi en vivo. Si la suscripción cae, fallback
+  // de polling barato (MASTER_PLAN §11): firma mínima scoped a ESTE compuesto
+  // (sus recetas, sus componentes y los precios de esos ítems) + backoff;
+  // router.refresh() SOLO si la firma cambió — nunca re-ejecutar la página
+  // entera por reloj. Trae precios nuevos del server (source of truth); el
   // total que ve el usuario se computa localmente (ver localTotal) para no
   // mostrar un número stale mientras llega el refresh.
+  //
+  // Refs (no deps): el efecto monta canal+poller UNA vez por composite; tanto
+  // el filtro del canal como la firma del fallback leen los ids vigentes del
+  // último render sin re-suscribir en cada cambio de props (alta/baja de
+  // componente, nueva receta).
+  const signatureIdsRef = useRef<{ recipeIds: string[]; itemIds: string[] }>({
+    recipeIds: [],
+    itemIds: [],
+  });
+  signatureIdsRef.current = {
+    recipeIds: recipes.map((r) => r.id),
+    itemIds: Array.from(new Set(components.map((c) => c.component_item_id))),
+  };
   useEffect(() => {
-    let fallback: ReturnType<typeof setInterval> | null = null;
-    const startFallback = () => { if (!fallback) fallback = setInterval(() => router.refresh(), 30_000); };
-    const stopFallback = () => { if (fallback) { clearInterval(fallback); fallback = null; } };
+    // R8 (idéntico a RevisionWorkspace): coalescer ráfagas de eventos Realtime
+    // en un solo router.refresh; ya está filtrado por ids, el debounce sólo
+    // reduce refreshes redundantes en ráfaga.
+    const refresh = createDebouncer(() => router.refresh(), 400);
+
+    // `.order('id')`: subconjunto determinista ante el cap de 1000 filas de
+    // PostgREST (CLAUDE.md §13) → la firma no flapea. Sets chicos a escala
+    // piloto (recetas/componentes/precios de UN compuesto).
+    const fallbackPoller = createFallbackPoller({
+      fetchSignature: async () => {
+        const { recipeIds, itemIds } = signatureIdsRef.current;
+        const [recs, comps, prices] = await Promise.all([
+          supabaseBrowser
+            .from('catalog_item_recipes')
+            .select('id, name, is_default, state')
+            .eq('composite_item_id', composite.id)
+            .order('id'),
+          recipeIds.length > 0
+            ? supabaseBrowser
+                .from('catalog_item_components')
+                .select('id, recipe_id, component_item_id, quantity, brand_text, brand_locked, supplier_id, supplier_locked, selected_supplier_price_id, selected_recipe_id, pending_delete')
+                .in('recipe_id', recipeIds)
+                .order('id')
+            : Promise.resolve({ data: [], error: null }),
+          itemIds.length > 0
+            ? supabaseBrowser
+                .from('supplier_prices')
+                .select('id, net_price, currency, usd_rate, source, brand, price_date, pack_quantity')
+                .in('catalog_item_id', itemIds)
+                .eq('active', true)
+                .order('id')
+            : Promise.resolve({ data: [], error: null }),
+        ]);
+        if (recs.error || comps.error || prices.error) return null;
+        return stableSignature([recs.data ?? [], comps.data ?? [], prices.data ?? []]);
+      },
+      onChange: () => router.refresh(),
+    });
+    // Canal scopeado a ESTE compuesto: nombre único por `composite.id` (evita
+    // colisión entre instancias / suscripciones zombi) y FILTRADO por los ids
+    // vigentes de la pantalla (mismo criterio que RevisionWorkspace). Refresca
+    // SOLO si el evento toca una receta/componente/precio de este compuesto,
+    // nunca por un cambio org-wide. Los ids se leen del ref vivo → el canal
+    // monta una sola vez por composite y no re-suscribe en cada edición.
     const channel = supabaseBrowser
-      .channel('composite-editor-prices')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'supplier_prices' }, () => router.refresh())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_components' }, () => router.refresh())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_recipes' }, () => router.refresh())
+      .channel(`composite-editor-${composite.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'supplier_prices' }, (payload) => {
+        const ciId =
+          pickStr(payload.new, 'catalog_item_id') ??
+          pickStr(payload.old, 'catalog_item_id');
+        if (ciId && signatureIdsRef.current.itemIds.includes(ciId)) refresh.trigger();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_components' }, (payload) => {
+        const recId =
+          pickStr(payload.new, 'recipe_id') ??
+          pickStr(payload.old, 'recipe_id');
+        const compId =
+          pickStr(payload.new, 'component_item_id') ??
+          pickStr(payload.old, 'component_item_id');
+        const { recipeIds, itemIds } = signatureIdsRef.current;
+        if ((recId && recipeIds.includes(recId)) || (compId && itemIds.includes(compId))) {
+          refresh.trigger();
+        }
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'catalog_item_recipes' }, (payload) => {
+        // Recetas de ESTE compuesto: por composite_item_id (cubre el alta de una
+        // receta nueva, aún no en el ref) o por id ∈ recetas vigentes (cubre la
+        // baja, donde OLD trae sólo la PK sin composite_item_id).
+        const compositeId =
+          pickStr(payload.new, 'composite_item_id') ??
+          pickStr(payload.old, 'composite_item_id');
+        const recId =
+          pickStr(payload.new, 'id') ??
+          pickStr(payload.old, 'id');
+        if (compositeId === composite.id || (recId && signatureIdsRef.current.recipeIds.includes(recId))) {
+          refresh.trigger();
+        }
+      })
       .subscribe((status) => {
-        if (status === 'SUBSCRIBED') stopFallback();
-        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') startFallback();
+        if (status === 'SUBSCRIBED') fallbackPoller.stop();
+        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') fallbackPoller.start();
       });
-    return () => { stopFallback(); void supabaseBrowser.removeChannel(channel); };
-  }, [router]);
+    return () => {
+      refresh.cancel();
+      // dispose ANTES de removeChannel: el CLOSED tardío no revive el poller.
+      fallbackPoller.dispose();
+      void supabaseBrowser.removeChannel(channel);
+    };
+  }, [composite.id, router]);
 
   const itemsById = useMemo(() => {
     const m: Record<string, ItemSlim> = {};

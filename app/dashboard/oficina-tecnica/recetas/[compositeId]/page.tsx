@@ -99,11 +99,10 @@ export default async function CompositeEditorPage({
 
   if (!composite) notFound();
 
-  // Round 2 (paralelo): components + un RPC `compute_recipe_unit_price`
-  // por receta. Antes el loop estaba en serie: cada round-trip esperaba
-  // al anterior (N × ~150ms). Paralelizado, los N+1 round-trips colapsan
-  // al tiempo del más lento. Para 1-5 recetas es el ahorro más grande
-  // del cold path (medido ~6s → ~1s en revisiones reales del piloto IEC).
+  // Round 2 (paralelo): components + precios de TODAS las recetas del
+  // compuesto en UN solo RPC `compute_recipe_prices` (mig 049, paridad exacta
+  // con compute_recipe_unit_price vía _compute_recipe_impl). Antes era un RPC
+  // por receta — el patrón O(N) que el MASTER_PLAN §11 prohíbe reintroducir.
   type ComponentRow = {
     id: string;
     recipe_id: string;
@@ -126,7 +125,7 @@ export default async function CompositeEditorPage({
   };
   const recipeIds = (recipes ?? []).map((r) => r.id);
 
-  const [componentsRes, ...rpcResults] = await Promise.all([
+  const [componentsRes, batchPricesRes] = await Promise.all([
     recipeIds.length === 0
       ? Promise.resolve({ data: [] as ComponentRow[] })
       : supabase
@@ -135,31 +134,30 @@ export default async function CompositeEditorPage({
           .eq('organization_id', orgId)
           .in('recipe_id', recipeIds)
           .order('display_order', { ascending: true }),
-    ...((recipes ?? []).map((r) =>
-      supabase
-        .rpc('compute_recipe_unit_price', { p_recipe_id: r.id })
-        .then((res) => ({ recipeId: r.id, data: res.data })),
-    )),
+    recipeIds.length === 0
+      ? Promise.resolve({ data: [] as unknown[] })
+      : supabase.rpc('compute_recipe_prices', { p_recipe_ids: recipeIds }),
   ]);
   const components = ((componentsRes as { data: ComponentRow[] | null }).data ?? []) as ComponentRow[];
 
+  // null por receta = sin fila en el batch (no debería ocurrir: todas las
+  // recetas vienen de esta org). El cliente ya contempla null como "sin precio".
   const recipePrices: Record<string, ComputeRecipePriceResult | null> = {};
-  for (const r of rpcResults as Array<{ recipeId: string; data: unknown }>) {
-    const row = Array.isArray(r.data) ? (r.data as unknown[])[0] : r.data;
-    const typed = row as {
-      total?: number | string;
-      components_resolved?: unknown;
-      missing_count?: number | string;
-      is_ready?: boolean;
-    } | null | undefined;
-    recipePrices[r.recipeId] = typed
-      ? {
-          total: Number(typed.total ?? 0),
-          components_resolved: (typed.components_resolved ?? []) as RecipeComponentResolved[],
-          missing_count: Number(typed.missing_count ?? 0),
-          is_ready: Boolean(typed.is_ready),
-        }
-      : null;
+  for (const id of recipeIds) recipePrices[id] = null;
+  type BatchPriceRow = {
+    recipe_id: string;
+    total: number | string;
+    components_resolved?: unknown;
+    missing_count?: number | string;
+    is_ready?: boolean;
+  };
+  for (const row of ((batchPricesRes.data ?? []) as BatchPriceRow[])) {
+    recipePrices[row.recipe_id] = {
+      total: Number(row.total ?? 0),
+      components_resolved: (row.components_resolved ?? []) as RecipeComponentResolved[],
+      missing_count: Number(row.missing_count ?? 0),
+      is_ready: Boolean(row.is_ready),
+    };
   }
   t.end(`recipes=${recipeIds.length} comps=${components.length} items=${(allItemsSlim ?? []).length}`);
 
