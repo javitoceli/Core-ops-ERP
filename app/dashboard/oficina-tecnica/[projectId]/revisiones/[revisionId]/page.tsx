@@ -517,20 +517,17 @@ export default async function RevisionComputePage({
   }
 
   // Recetas que aún no tienen snapshot (o vista normal): precio en vivo.
-  // Fase 2.F (B3 perf) — antes era un for-await secuencial; con B6 (que precomputa
-  // TODAS las recetas publicadas) eso eran ~30+ round-trips en serie por carga de
-  // página → lentitud al entrar a una revisión. Ahora en paralelo (Promise.all).
+  // Mig 049 — TODO el set en UN round-trip vía compute_recipe_prices (delega en
+  // _compute_recipe_impl → paridad exacta con compute_recipe_unit_price). Antes
+  // era una RPC por receta (~40 por render con B6), el patrón O(N) que el
+  // MASTER_PLAN §11 prohíbe reintroducir.
   const recipeIdsToCompute = Array.from(pinnedRecipeIds).filter((rid) => !recipePricesById[rid]);
-  const computedRecipes = await Promise.all(
-    recipeIdsToCompute.map(async (recipeId) => {
-      const { data: pr } = await supabase.rpc('compute_recipe_unit_price', { p_recipe_id: recipeId });
-      const row = (Array.isArray(pr) ? pr[0] : pr) as RecipePriceRow | null;
-      return [recipeId, row] as const;
-    }),
-  );
-  for (const [recipeId, row] of computedRecipes) {
-    if (row) {
-      recipePricesById[recipeId] = {
+  if (recipeIdsToCompute.length > 0) {
+    const { data: batchRows } = await supabase.rpc('compute_recipe_prices', {
+      p_recipe_ids: recipeIdsToCompute,
+    });
+    for (const row of (batchRows ?? []) as Array<RecipePriceRow & { recipe_id: string }>) {
+      recipePricesById[row.recipe_id] = {
         total: Number(row.total ?? 0),
         components_resolved: Array.isArray(row.components_resolved)
           ? row.components_resolved

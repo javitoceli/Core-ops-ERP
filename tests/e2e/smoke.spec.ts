@@ -24,13 +24,17 @@
 //        TEST_USER_PASSWORD=<password>
 //
 // PRÓXIMOS PASOS:
-//  · Storage state guardado tras login (evitar relogin en cada test).
 //  · Cleanup del budget_item creado (hoy queda como artifact).
 //  · Medir core web vitals con `page.evaluate(() => performance.getEntries())`.
 // ============================================================================
 
 import { test, expect } from '@playwright/test';
 import { loginAs } from './helpers/auth';
+
+// Smoke corre SIN la sesión compartida del setup project: acá se valida el
+// flujo REAL de login y las redirecciones de rutas protegidas sin sesión.
+// Con storageState inyectado, ambas cosas perderían sentido.
+test.use({ storageState: { cookies: [], origins: [] } });
 
 const ROUTES = [
   { path: '/login', label: 'login (público)', expectAuth: false },

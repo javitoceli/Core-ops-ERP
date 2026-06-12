@@ -7,7 +7,7 @@
 > criterio entre módulos: un mismo problema se resuelve con un mismo patrón en
 > toda la app, salvo excepción declarada.
 >
-> **Versión:** v1 · **Última edición:** 2026-06-06
+> **Versión:** v1 · **Última edición:** 2026-06-11
 
 ---
 
@@ -314,6 +314,47 @@ falla por no localizar un elemento de interfaz (por estar mal especificada) no
 constituye un defecto de la aplicación, sino una prueba frágil. Las pruebas deben
 ser robustas y orientarse al comportamiento real del usuario, de modo que un fallo
 señale un defecto efectivo del sistema.
+
+---
+
+## 11. Invariantes de performance / no-regresión
+
+Reglas duras nacidas de optimizaciones ya pagadas (migs 046/048/049, Optimistic
+UI, realtime acotado, fallback barato). Refuerzan la nota de cierre de
+`docs/CURRENT_STATE.md`. **Regla de conducta:** al tocar estas zonas NO se
+des-evoluciona; si un cambio nuevo choca con un invariante, se plantea el
+costo/beneficio y se propone la mejor opción ANTES de implementar — nunca se
+re-rompe el invariante "porque era más fácil".
+
+- **Compuestos en un (1) round-trip.** El árbol completo de un compuesto se
+  resuelve vía `compute_composite_cascade` (mig 046); el precio de un conjunto
+  de recetas vía `compute_recipe_totals` (mig 048, defaults de la org) o
+  `compute_recipe_prices` (mig 049, set arbitrario de recetas). Prohibido el
+  patrón RPC-por-receta en loop (O(N) viajes), tanto serial como paralelo.
+  Las tres RPC delegan en `_compute_recipe_impl` (paridad de números); NO son
+  caché: leen la fuente viva en cada llamada.
+- **Estado/precio de ítems desde la fuente única.** La madurez y el display de
+  estado derivan de `lib/priceMaturity` (`buildAnalysisRows`, `compositeState`)
+  sobre datos vivos. Nada de cache redundante en `budget_items` ni
+  reimplementaciones locales (§5, §7, §8).
+- **Sin `router.refresh()` global como reflejo de mutaciones.** El reflejo de
+  una mutación es Optimistic UI + procesamiento acotado a lo afectado (§6).
+  `router.refresh()` queda para reconciliación eventual (evento realtime
+  filtrado por ids relevantes, debounced) — no como respuesta a cada mutación.
+- **Sin poll global pesado.** El fallback ante canal Realtime caído es el
+  poller barato de `lib/realtimeFallback.ts`: firma mínima scoped a los ids
+  relevantes de la pantalla + backoff exponencial + pausa con pestaña oculta,
+  refresh SOLO si la firma cambió, vivo SOLO mientras el canal está caído.
+  Prohibido reintroducir el poll de página entera por reloj (los viejos
+  45s/30s).
+- **El catálogo se trae al entrar y se reusa.** Un render de página puede traer
+  el catálogo completo una vez; lo prohibido es re-traerlo por reloj o como
+  efecto de cada mutación. El re-fetch ocurre al navegar o cuando algo
+  relevante cambió (realtime filtrado).
+- **Dev y E2E corren contra la instancia local de Supabase** (ver
+  `docs/LOCAL_SUPABASE.md`); el hosted no recibe tráfico de corridas normales.
+  En E2E, el login es ÚNICO por corrida (storageState del setup project), no
+  por test.
 
 ---
 

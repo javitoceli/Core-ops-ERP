@@ -2,6 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 import { loadEnvConfig } from '@next/env';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { STORAGE_STATE } from './tests/e2e/helpers/auth';
 
 // Cargar .env.local antes de definir la config para que los tests vean
 // TEST_USER_EMAIL / TEST_USER_PASSWORD y otras vars de runtime. Usamos el
@@ -81,6 +82,16 @@ export default defineConfig({
     stderr: 'pipe',
   },
   projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    // Login ÚNICO por corrida: auth.setup.ts hace el flujo real una vez y
+    // persiste la sesión en STORAGE_STATE. Antes cada test logueaba de cero
+    // (≈55 sesiones por corrida contra Supabase). loginAs() corto-circuita
+    // cuando la sesión inyectada ya está activa. smoke.spec.ts opta por
+    // storageState vacío (valida el flujo real de login y los redirects).
+    { name: 'setup', testMatch: /auth\.setup\.ts/, use: { ...devices['Desktop Chrome'] } },
+    {
+      name: 'chromium',
+      use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
+      dependencies: ['setup'],
+    },
   ],
 });
