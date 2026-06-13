@@ -2,7 +2,7 @@
 
 // ── Composite tooltip compartido ──────────────────────────────────────────────
 // Extraído de SubcategoryComputeSection (Fase 2.D.3) para reuso entre el cómputo
-// y el Panel de Análisis de revisión. Muestra el ícono Stack2 + un tooltip
+// y el panel Solicitud de precio. Muestra el ícono Stack2 + un tooltip
 // oscuro con los componentes resueltos (cantidad × nombre (marca) | precio |
 // pill de price_state). Posicionamiento portal-based con flip vertical.
 

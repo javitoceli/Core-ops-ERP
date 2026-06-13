@@ -1025,7 +1025,7 @@ export default function RevisionAnalysisPanel({
   return (
     // Overlay centrado (shell compartido): la cotización queda detrás, atenuada
     // y con blur; ESC y click afuera cierran; el botón de la topbar alterna.
-    <CenteredOverlay onClose={onClose} ariaLabel="Análisis de revisión">
+    <CenteredOverlay onClose={onClose} ariaLabel="Solicitud de precio">
       <div
         className="flex max-h-[calc(100vh-76px)] w-full max-w-[1020px] flex-col overflow-hidden rounded-modal border border-line-2 bg-surface shadow-modal motion-safe:animate-modal-in"
         style={FONT_FEATURES}
@@ -1036,7 +1036,7 @@ export default function RevisionAnalysisPanel({
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2.5">
                 <h2 className="text-[19px] font-bold leading-tight tracking-ui-tight text-fg">
-                  Análisis de revisión
+                  Solicitud de precio
                 </h2>
                 <span className="shrink-0 rounded-input border border-line bg-inset px-2 py-0.5 font-mono text-ui-sm font-semibold text-muted">
                   {revisionLabel}
@@ -1047,7 +1047,7 @@ export default function RevisionAnalysisPanel({
               </p>
             </div>
             <button
-              type="button" onClick={onClose} aria-label="Cerrar análisis"
+              type="button" onClick={onClose} aria-label="Cerrar"
               className="grid h-8 w-8 shrink-0 place-items-center rounded-btn border border-line-2 bg-surface-2 text-muted transition-theme hover:text-fg"
             >
               <X size={16} strokeWidth={2} aria-hidden />

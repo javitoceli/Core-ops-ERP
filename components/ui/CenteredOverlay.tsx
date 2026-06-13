@@ -1,7 +1,7 @@
 'use client';
 
 // ── components/ui/CenteredOverlay.tsx ────────────────────────────────────────
-// Overlay modal CENTRADO para paneles de trabajo (Análisis de revisión y
+// Overlay modal CENTRADO para paneles de trabajo (Solicitud de precio y
 // Resumen del cómputo de OT): backdrop atenuado + blur sobre la vista, panel
 // centrado con scroll interno (lo aporta el hijo), ESC y click afuera cierran,
 // hint "Esc para cerrar" bajo el panel. Fuente única del shell: los paneles

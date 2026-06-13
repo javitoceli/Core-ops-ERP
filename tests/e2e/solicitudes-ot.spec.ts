@@ -95,9 +95,9 @@ async function poll<T>(fn: () => Promise<T | null | undefined>, timeoutMs = 3000
 
 async function openAnalysisPanel(page: Page, projectId: string, revisionId: string) {
   await page.goto(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`, { waitUntil: 'domcontentloaded' });
-  const btn = page.getByRole('button', { name: /^análisis$/i }).first();
+  const btn = page.getByRole('button', { name: /^solicitud de precio$/i }).first();
   await btn.waitFor({ state: 'visible', timeout: 60_000 });
-  const header = page.getByText(/análisis de revisión/i).first();
+  const header = page.getByRole('heading', { name: /^solicitud de precio$/i }).first();
   await expect(async () => {
     if (!(await header.isVisible())) await btn.click();
     await expect(header).toBeVisible({ timeout: 4_000 });
@@ -217,7 +217,7 @@ test.describe('Feature Solicitudes — pestaña OT', () => {
 
       // Dashboard: los ítems volvieron al operativo de Análisis. T14 — el tab
       // "Análisis" del panel es role="tab" (componente <Tab>); se selecciona por
-      // rol, sin ambigüedad con el botón "Análisis" del header (que es role="button").
+      // rol, sin ambigüedad con el botón "Solicitud de precio" del header (role="button").
       await page.getByRole('tab', { name: /^Análisis$/ }).click();
       await expect(page.locator('tr', { hasText: a.designation })).toHaveCount(1, { timeout: 15_000 });
       await expect(page.locator('tr', { hasText: b.designation })).toHaveCount(1, { timeout: 15_000 });

@@ -166,9 +166,9 @@ async function openAnalysisPanel(page: Page, projectId: string, revisionId: stri
   // En dev la ruta compila on-demand la 1ra vez y el primer click puede caer
   // pre-hidratación (no-op). Click idempotente con reintento hasta que el
   // panel quede abierto.
-  const btn = page.getByRole('button', { name: /^análisis$/i });
+  const btn = page.getByRole('button', { name: /^solicitud de precio$/i });
   await btn.waitFor({ state: 'visible', timeout: 60_000 });
-  const header = page.getByText(/análisis de revisión/i).first();
+  const header = page.getByRole('heading', { name: /^solicitud de precio$/i }).first();
   await expect(async () => {
     if (!(await header.isVisible())) await btn.click();
     await expect(header).toBeVisible({ timeout: 4_000 });

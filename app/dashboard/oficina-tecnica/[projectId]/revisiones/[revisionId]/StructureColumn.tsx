@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { ChevronRight, ChevronDown, ChevronsDownUp, Plus, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { ChevronRight, ChevronDown, ChevronsDownUp, ChevronsUpDown, Plus, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import EditLevelInline from './EditLevelInline';
 import EditTypologyInline from './EditTypologyInline';
 import NewLevelForm from './NewLevelForm';
@@ -28,7 +28,7 @@ export default function StructureColumn({
   displayLevelId: string | null;
   displayTypologyId: string | null;
   onSelectLevel: (level: LevelRow) => void;
-  onSelectTypology: (typ: TypologyRow) => void;
+  onSelectTypology: (typ: TypologyRow, level: LevelRow) => void;
   projectId: string;
   revisionId: string;
   locked: boolean;
@@ -44,15 +44,15 @@ export default function StructureColumn({
   const [newTypLevelId, setNewTypLevelId] = useState<string | null>(null);
 
   // Árbol multi-expandido: el despliegue de tipologías es INDEPENDIENTE de la
-  // selección (antes sólo se veían las del nivel activo y abrir otro contraía
-  // el anterior). Click en un nivel = seleccionarlo + asegurarlo desplegado;
-  // segundo click en el nivel ya activo y desplegado = contraerlo (sin
-  // re-seleccionar). "Contraer todo" en el header colapsa el árbol entero.
+  // selección (abrir un nivel no contrae los demás). El header tiene un toggle
+  // único expandir/contraer todo (punto 2). El chevron y el nombre separan
+  // despliegue de selección (punto 4, handlers abajo).
   const [expandedLevelIds, setExpandedLevelIds] = useState<Set<string>>(
     () => new Set(displayLevelId ? [displayLevelId] : []),
   );
   // El nivel de la selección activa siempre queda visible: si la selección
-  // cambia desde afuera (p. ej. "ir a" desde el Resumen), desplegarlo.
+  // cambia desde afuera (p. ej. "ir a" desde el Resumen, o seleccionar una
+  // tipología de otro nivel — punto 3), desplegarlo.
   useEffect(() => {
     if (!displayLevelId) return;
     setExpandedLevelIds((prev) =>
@@ -60,21 +60,34 @@ export default function StructureColumn({
     );
   }, [displayLevelId, displayTypologyId]);
 
-  function handleLevelClick(level: LevelRow) {
-    const isExpanded = expandedLevelIds.has(level.id);
-    if (isExpanded && displayLevelId === level.id) {
-      // Toggle puro: contrae sin tocar la selección (evita que el resync de
-      // la selección vuelva a desplegarlo).
-      setExpandedLevelIds((prev) => {
-        const next = new Set(prev);
-        next.delete(level.id);
-        return next;
-      });
+  // Punto 2 — toggle único en el header: si hay algún nivel expandido, contrae
+  // todos; si están todos contraídos, expande todos. El ícono refleja el estado.
+  const anyExpanded = expandedLevelIds.size > 0;
+  function toggleExpandAll() {
+    setExpandedLevelIds(anyExpanded ? new Set() : new Set(levels.map((l) => l.id)));
+  }
+
+  // Punto 4 — chevron: alterna SOLO el despliegue de ese nivel; nunca cambia la
+  // selección (permite contraer/expandir un nivel sin seleccionarlo).
+  function toggleLevelExpanded(levelId: string) {
+    setExpandedLevelIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(levelId)) next.delete(levelId);
+      else next.add(levelId);
+      return next;
+    });
+  }
+
+  // Punto 4 — nombre: si el nivel no es el seleccionado → lo selecciona y lo
+  // despliega; si ya es el seleccionado → alterna su despliegue manteniéndolo
+  // seleccionado. El nombre NUNCA deselecciona; la selección sólo se mueve al
+  // clickear otro nivel (o una tipología, punto 3).
+  function handleLevelNameClick(level: LevelRow) {
+    if (displayLevelId === level.id) {
+      toggleLevelExpanded(level.id);
       return;
     }
-    if (!isExpanded) {
-      setExpandedLevelIds((prev) => new Set(prev).add(level.id));
-    }
+    setExpandedLevelIds((prev) => (prev.has(level.id) ? prev : new Set(prev).add(level.id)));
     onSelectLevel(level);
   }
 
@@ -102,12 +115,14 @@ export default function StructureColumn({
         <div className="flex items-center gap-0.5">
           <button
             type="button"
-            onClick={() => setExpandedLevelIds(new Set())}
+            onClick={toggleExpandAll}
             className="flex h-6 w-6 items-center justify-center rounded-input text-faint transition-theme hover:bg-raise hover:text-fg"
-            title="Contraer todos los niveles"
-            aria-label="Contraer todos los niveles"
+            title={anyExpanded ? 'Contraer todos los niveles' : 'Expandir todos los niveles'}
+            aria-label={anyExpanded ? 'Contraer todos los niveles' : 'Expandir todos los niveles'}
           >
-            <ChevronsDownUp size={16} strokeWidth={2} aria-hidden />
+            {anyExpanded
+              ? <ChevronsDownUp size={16} strokeWidth={2} aria-hidden />
+              : <ChevronsUpDown size={16} strokeWidth={2} aria-hidden />}
           </button>
           <button
             type="button"
@@ -150,12 +165,21 @@ export default function StructureColumn({
                 <div className="group relative flex items-center gap-2 px-3 py-2">
                   <button
                     type="button"
-                    onClick={() => handleLevelClick(level)}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    onClick={() => toggleLevelExpanded(level.id)}
+                    className={`-my-1 flex shrink-0 items-center py-1 transition-theme ${isActiveLevel ? 'text-accent-ink' : 'text-faint hover:text-fg'}`}
+                    title={isExpanded ? 'Contraer nivel' : 'Expandir nivel'}
+                    aria-label={isExpanded ? 'Contraer nivel' : 'Expandir nivel'}
+                    aria-expanded={isExpanded}
                   >
                     {isExpanded
-                      ? <ChevronDown size={13} strokeWidth={2} className={`shrink-0 ${isActiveLevel ? 'text-accent-ink' : 'text-faint'}`} aria-hidden />
-                      : <ChevronRight size={13} strokeWidth={2} className={`shrink-0 ${isActiveLevel ? 'text-accent-ink' : 'text-faint'}`} aria-hidden />}
+                      ? <ChevronDown size={13} strokeWidth={2} className="shrink-0" aria-hidden />
+                      : <ChevronRight size={13} strokeWidth={2} className="shrink-0" aria-hidden />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleLevelNameClick(level)}
+                    className="flex min-w-0 flex-1 items-center text-left"
+                  >
                     <span className={`truncate text-ui-base font-semibold ${isActiveLevel ? 'text-accent-ink' : 'text-fg'}`} title={level.name}>
                       {level.name}
                     </span>
@@ -193,7 +217,7 @@ export default function StructureColumn({
                               key={typ.id}
                               typology={typ}
                               isActive={on}
-                              onSelect={() => onSelectTypology(typ)}
+                              onSelect={() => onSelectTypology(typ, level)}
                               projectId={projectId}
                               revisionId={revisionId}
                               locked={locked}
@@ -206,7 +230,7 @@ export default function StructureColumn({
                           <div key={typ.id} className={`group relative flex items-center gap-1 rounded-r-input pr-3 transition-theme ${on ? 'bg-raise' : 'hover:bg-row-hover'}`}>
                             <button
                               type="button"
-                              onClick={() => onSelectTypology(typ)}
+                              onClick={() => onSelectTypology(typ, level)}
                               className={`relative flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-4 text-left text-ui-sm transition-theme ${
                                 on ? 'font-semibold text-accent-ink' : 'text-muted hover:text-fg'
                               }`}

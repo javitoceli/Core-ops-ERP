@@ -3,7 +3,7 @@
 // usada en más de un punto). NO calcula dinero (eso vive en lib/money.ts):
 // sólo presenta números ya calculados.
 //
-// Consumidores iniciales: paneles Análisis de revisión y Resumen del cómputo
+// Consumidores iniciales: paneles Solicitud de precio y Resumen del cómputo
 // (Oficina Técnica). Los call-sites legacy con fmtCurrency local se migran
 // gradualmente.
 

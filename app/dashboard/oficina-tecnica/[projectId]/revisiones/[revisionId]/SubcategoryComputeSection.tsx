@@ -7,7 +7,7 @@ import { updateSectionVariosPct } from './actions';
 import { matchesQuery } from '@/lib/textSearch';
 import { maturityLabel, type PriceMaturity } from '@/lib/priceMaturity';
 // Fase 2.D.3 — Stack2Icon + tooltip de componentes extraídos a un módulo
-// compartido para reuso en el Panel de Análisis de revisión.
+// compartido para reuso en el panel Solicitud de precio.
 import { Stack2Icon, CompositeDesignationCell } from './CompositeTooltip';
 import { useConfirmModal } from '@/components/ui/useConfirmModal';
 
@@ -1724,7 +1724,7 @@ export default function SubcategoryComputeSection({
                                 {fmtPesos(item.unit_price)}
                                 {hasPrice && !isOfficial && (
                                   <span
-                                    title="Precio no oficial — ver Análisis de revisión"
+                                    title="Precio no oficial — ver Solicitud de precio"
                                     className="inline-block h-1.5 w-1.5 rounded-full bg-warn"
                                   />
                                 )}
@@ -2044,7 +2044,10 @@ export default function SubcategoryComputeSection({
                     {/* Precio unit. — simple: auto-completado editable.
                         Fase 2.E (B6): compuesto: total de la receta, readonly.
                         B13: celda `relative` para anclar la etiqueta de madurez
-                        en `absolute` y NO empujar el alto de la fila de carga. */}
+                        en `absolute` (Proyectado/Sugerido). Ahora INLINE a la
+                        derecha del input —hacia Total base—, no apilada debajo;
+                        el `absolute` mantiene el input alineado con la columna y
+                        no empuja alto ni ancho. */}
                     <td className="relative px-2 py-1.5 text-right">
                       {rowSelItem?.kind === 'composite' ? (
                         <input
@@ -2072,11 +2075,11 @@ export default function SubcategoryComputeSection({
                         />
                       )}
                       {rowSelItem && rowSelItem.kind !== 'composite' && rowStatus !== 'actualizado' && (
-                        <div className={`pointer-events-none absolute right-2 top-full -mt-0.5 text-[9px] leading-none ${
+                        <span className={`pointer-events-none absolute left-full top-1/2 ml-1 -translate-y-1/2 whitespace-nowrap text-[9px] leading-none ${
                           rowStatus === 'sin_precio' ? 'text-faint' : 'text-warn'
                         }`}>
                           {maturityLabel(STATUS_TO_MATURITY[rowStatus])}
-                        </div>
+                        </span>
                       )}
                     </td>
 

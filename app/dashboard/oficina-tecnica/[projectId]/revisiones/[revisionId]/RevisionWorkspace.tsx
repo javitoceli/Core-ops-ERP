@@ -953,7 +953,10 @@ export default function RevisionWorkspace({
     setSelectedTypologyId(null); // auto-selecciona la primera tipología del nivel
   }
 
-  function handleSelectTypology(typ: TypologyRow) {
+  function handleSelectTypology(typ: TypologyRow, level: LevelRow) {
+    // Punto 3 — seleccionar una tipología fija su nivel padre como activo (la
+    // columna Estructura lo despliega vía efecto), para ver el cómputo en un click.
+    setSelectedLevelId(level.id);
     setSelectedTypologyId(typ.id);
   }
 
@@ -1017,9 +1020,9 @@ export default function RevisionWorkspace({
               type="button"
               onClick={() => { setShowAnalysis((p) => !p); setShowSummary(false); }}
               className="inline-flex items-center gap-1.5 rounded-input px-2.5 py-1 text-ui-base text-muted transition-theme hover:bg-raise hover:text-fg"
-              title="Análisis de madurez de precios y solicitudes a Compras"
+              title="Solicitud de precio: madurez de precios y envíos a Compras"
             >
-              <Calculator size={16} strokeWidth={2} aria-hidden /> Análisis
+              <Calculator size={16} strokeWidth={2} aria-hidden /> Solicitud de precio
             </button>
             <button
               type="button"
@@ -1149,7 +1152,7 @@ export default function RevisionWorkspace({
         </div>
       </div>
 
-      {/* ── Análisis de revisión (panel separado, madurez + solicitudes) ─────── */}
+      {/* ── Solicitud de precio (panel separado, madurez + solicitudes) ───────── */}
       <RevisionAnalysisPanel
         open={showAnalysis}
         onClose={() => setShowAnalysis(false)}
