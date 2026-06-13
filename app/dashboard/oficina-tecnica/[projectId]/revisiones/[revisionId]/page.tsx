@@ -6,7 +6,7 @@ import { fetchAllRows } from '@/lib/supabaseHelpers';
 import { perfStart } from '@/lib/perf';
 import RevisionWorkspace from './RevisionWorkspace';
 import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
-import type { OtRequestRow, OtRequestItemRow } from './RevisionAnalysisPanel';
+import type { OtRequestRow, OtRequestItemRow } from './PriceRequestPanel';
 
 // ── Tipos locales (shape esperada de Supabase) ────────────────────────────────
 

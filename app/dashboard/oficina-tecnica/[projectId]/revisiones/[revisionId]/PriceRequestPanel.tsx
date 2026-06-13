@@ -1,6 +1,6 @@
 'use client';
 
-// ── RevisionAnalysisPanel V3 — rediseño hi-fi (handoff Análisis/Resumen) ──────
+// ── PriceRequestPanel V3 — rediseño hi-fi (handoff Análisis/Resumen) ──────────
 // Reskin del panel V2 al diseño nuevo. Se presenta como MODAL CENTRADO sobre la
 // cotización (backdrop atenuado + blur, scroll interno; ESC y click afuera
 // cierran; el botón de la topbar alterna). La LÓGICA se conserva idéntica
@@ -334,7 +334,7 @@ function groupByCategory(rows: ConsolidatedRow[]): CategoryConsolGroup[] {
 
 // ── Componente principal ────────────────────────────────────────────────────────
 
-export default function RevisionAnalysisPanel({
+export default function PriceRequestPanel({
   open, onClose, projectId, revisionId, revisionLabel,
   items, levels, catalogData,
   existingRequests, existingRequestItems,

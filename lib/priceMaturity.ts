@@ -101,7 +101,7 @@ export function compositeTone(s: CompositeState): MaturityTone {
 }
 
 // ── Tono → clases Tailwind (capa visual única, por tokens) ────────────────────
-// Antes duplicado en RevisionAnalysisPanel (TONE_BG/TONE_TEXT/TONE_BADGE) y en
+// Antes duplicado en PriceRequestPanel (TONE_BG/TONE_TEXT/TONE_BADGE) y en
 // Compras A (MAT_STYLE/STATUS_STYLE/NODE_STATE_STYLE). Fuente única acá.
 // Tokens por rol (Design System): good = acento de marca ("al día"); warn = ámbar
 // (atención); bad = negativo (sin precio/error); info = neutro muted (proyectado,

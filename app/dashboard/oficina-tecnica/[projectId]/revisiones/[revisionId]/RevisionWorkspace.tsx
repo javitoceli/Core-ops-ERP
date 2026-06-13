@@ -13,7 +13,7 @@ import { REVISION_LOCKED_STATUSES, REV_STATUS_LABEL, type ComputeSection } from 
 import StructureColumn from './StructureColumn';
 import InsightGadget from './InsightGadget';
 import TypologyComputeBlock from './TypologyComputeBlock';
-import RevisionAnalysisPanel, { type OtRequestRow, type OtRequestItemRow } from './RevisionAnalysisPanel';
+import PriceRequestPanel, { type OtRequestRow, type OtRequestItemRow } from './PriceRequestPanel';
 import RevisionSummaryPanel, { type SummaryLevel } from './RevisionSummaryPanel';
 import type {
   ManualItemRow,
@@ -104,7 +104,7 @@ export default function RevisionWorkspace({
   // B9 — colapso de la columna Estructura (independiente del modo Foco).
   const [structureOpen, setStructureOpen] = useState(true);
   const [showSummary, setShowSummary] = useState(false);
-  const [showAnalysis, setShowAnalysis] = useState(false);
+  const [showPriceRequest, setShowPriceRequest] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
 
   // ── Estado lifted: items y secciones ───────────────────────────────────────
@@ -1018,7 +1018,7 @@ export default function RevisionWorkspace({
                cerrar) y abre uno solo a la vez (cierra al otro). */}
             <button
               type="button"
-              onClick={() => { setShowAnalysis((p) => !p); setShowSummary(false); }}
+              onClick={() => { setShowPriceRequest((p) => !p); setShowSummary(false); }}
               className="inline-flex items-center gap-1.5 rounded-input px-2.5 py-1 text-ui-base text-muted transition-theme hover:bg-raise hover:text-fg"
               title="Solicitud de precio: madurez de precios y envíos a Compras"
             >
@@ -1026,7 +1026,7 @@ export default function RevisionWorkspace({
             </button>
             <button
               type="button"
-              onClick={() => { setShowSummary((p) => !p); setShowAnalysis(false); }}
+              onClick={() => { setShowSummary((p) => !p); setShowPriceRequest(false); }}
               className="inline-flex items-center gap-1.5 rounded-input px-2.5 py-1 text-ui-base text-muted transition-theme hover:bg-raise hover:text-fg"
             >
               <FileText size={16} strokeWidth={2} aria-hidden /> Resumen
@@ -1153,9 +1153,9 @@ export default function RevisionWorkspace({
       </div>
 
       {/* ── Solicitud de precio (panel separado, madurez + solicitudes) ───────── */}
-      <RevisionAnalysisPanel
-        open={showAnalysis}
-        onClose={() => setShowAnalysis(false)}
+      <PriceRequestPanel
+        open={showPriceRequest}
+        onClose={() => setShowPriceRequest(false)}
         projectId={projectId}
         revisionId={revisionId}
         revisionLabel={`${fmtRev(revision.revision_number)}${revision.name ? ` · ${revision.name}` : ''}`}

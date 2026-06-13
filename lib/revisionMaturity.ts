@@ -1,5 +1,5 @@
 // ── lib/revisionMaturity.ts ──────────────────────────────────────────────────
-// Helpers de madurez de precios compartidos entre RevisionAnalysisPanel e
+// Helpers de madurez de precios compartidos entre PriceRequestPanel e
 // InsightGadget. Mueve la lógica inline del panel (COMPONENT_STATE_TO_MATURITY,
 // MATURITY_RANK, deriveCompositeMaturity, buildRevisionLookup, buildMultipliers)
 // a un helper puro importable, sin cambiar el cálculo.
