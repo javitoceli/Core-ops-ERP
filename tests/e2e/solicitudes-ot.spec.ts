@@ -153,8 +153,12 @@ test.describe('Feature Solicitudes — pestaña OT', () => {
       });
       expect(created, 'debería crearse el request_item').toBeTruthy();
 
-      // Dashboard: la fila ya no está en el operativo de Análisis.
-      await expect(page.locator('tr', { hasText: it.designation })).toHaveCount(0, { timeout: 15_000 });
+      // Dashboard (rediseño OT): el ítem enviado NO se quita del operativo — queda
+      // visible en solo-lectura con el badge "Ya pedido" (hundido al fondo de su
+      // globo). Antes el test esperaba su remoción (toHaveCount 0).
+      await expect(
+        page.locator('tr', { hasText: it.designation }).getByText('Ya pedido'),
+      ).toBeVisible({ timeout: 15_000 });
 
       // Solicitudes: aparece el globo con la designación y estado Pendiente.
       await gotoRequestsTab(page);
@@ -279,8 +283,14 @@ test.describe('Feature Solicitudes — pestaña OT', () => {
       // Dashboard: A volvió, B no (sigue enviado). T14 — el tab "Análisis" del
       // panel es role="tab" (componente <Tab>); se selecciona por rol.
       await page.getByRole('tab', { name: /^Análisis$/ }).click();
-      await expect(page.locator('tr', { hasText: a.designation })).toHaveCount(1, { timeout: 15_000 });
-      await expect(page.locator('tr', { hasText: b.designation })).toHaveCount(0);
+      // A volvió al operativo (seleccionable, sin "Ya pedido"); B sigue pedido y
+      // queda visible con el badge "Ya pedido" (rediseño OT: no se quita del panel).
+      const rowA = page.locator('tr', { hasText: a.designation });
+      await expect(rowA).toHaveCount(1, { timeout: 15_000 });
+      await expect(rowA.getByText('Ya pedido')).toHaveCount(0);
+      await expect(
+        page.locator('tr', { hasText: b.designation }).getByText('Ya pedido'),
+      ).toBeVisible({ timeout: 15_000 });
     } finally {
       await cleanup(sb, fx);
     }

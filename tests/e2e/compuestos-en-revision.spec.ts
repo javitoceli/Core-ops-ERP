@@ -242,8 +242,9 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
       const designation = `[E2E pin] ${compositeId.slice(0, 8)}`;
       // Por defecto (oficiales excluidos): no aparece.
       await expect(page.getByText(designation)).toHaveCount(0);
-      // Filtro Oficial: aparece.
-      await page.getByRole('button', { name: /^Actualizado \(/ }).click();
+      // Filtro Oficial: el chip de cobertura "Actualizado" (rediseño OT: label +
+      // conteo en spans separados, sin paréntesis) revela los oficiales.
+      await page.getByRole('button', { name: /^Actualizado/ }).click();
       await expect(page.getByText(designation)).toBeVisible({ timeout: 15000 });
     } finally {
       await cleanup(sb, fx);
@@ -263,6 +264,9 @@ test.describe('Fase 2.D.3 + B4 — compuestos en revisión', () => {
       if (!pin) return;
 
       await openAnalysisPanel(page, pin.projectId, pin.revisionId);
+      // Rediseño OT — el badge de estado per-fila vive en el modo "Por categoría"
+      // (en "Mayor impacto" el estado lo da el globo, no la fila).
+      await page.getByRole('button', { name: 'Por categoría' }).click();
       const designation = `[E2E pin] ${compositeId.slice(0, 8)}`;
       const row = await panelRow(page, designation);
       await expect(row.getByTestId('composite-icon')).toBeVisible();

@@ -16,7 +16,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAs } from './helpers/auth';
-import { hasServiceRole, getServiceClient, getTestUserOrgId } from './helpers/db';
+import { hasServiceRole, getServiceClient, getTestUserOrgId, driveRevisionToSentViaDb } from './helpers/db';
 import { clickUntilTrue, clickUntilVisible } from './helpers/ui';
 import {
   type Fixture,
@@ -75,22 +75,16 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
     return data ?? [];
   }
 
-  // Lleva la revisión a enviada_cliente vía la action real (crea el snapshot).
+  // Lleva la revisión a enviada_cliente a nivel de datos (status + snapshot de
+  // composiciones). El disparador de UI ("Marcar enviada al cliente") se difirió
+  // al módulo Gerencia (tren de estados): el rediseño de OT desmontó
+  // RevisionFlowControls. driveRevisionToSentViaDb replica markRevisionSentToClient.
   async function markSentToClient(
-    page: import('@playwright/test').Page,
     sb: import('@supabase/supabase-js').SupabaseClient,
-    projectId: string, revisionId: string,
+    orgId: string,
+    revisionId: string,
   ) {
-    await sb.from('budget_revisions').update({ status: 'aprobada_para_enviar' }).eq('id', revisionId);
-    await page.goto(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`, { waitUntil: 'domcontentloaded' });
-    await clickUntilVisible(
-      page.getByRole('button', { name: /^resumen$/i }),
-      page.getByRole('button', { name: /marcar enviada al cliente/i }),
-    );
-    await clickUntilTrue(
-      page.getByRole('button', { name: /marcar enviada al cliente/i }),
-      async () => (await sb.from('budget_revisions').select('status').eq('id', revisionId).maybeSingle()).data?.status === 'enviada_cliente',
-    );
+    await driveRevisionToSentViaDb(sb, orgId, revisionId);
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -447,6 +441,9 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
       expect(await budgetItemPrice(sb, pin.budgetItemId), 'el compuesto usa el manual_ot como fallback').toBe(850);
 
       await openAnalysisPanel(page, pin.projectId, pin.revisionId);
+      // Rediseño OT — la madurez §5 per-fila vive en el modo "Por categoría" (en
+      // "Mayor impacto" el estado lo da el globo, no la fila). Cambiamos de modo.
+      await page.getByRole('button', { name: 'Por categoría' }).click();
       const row = await panelRow(page, `[E2E pin] ${comp.compositeId.slice(0, 8)}`);
       // §5 — el compuesto con componente manual_ot (no oficial) es 'Incompleto',
       // NO 'Manual OT' (esa etiqueta sólo aplica a ítems simples) ni 'Sin precio'.
@@ -510,6 +507,9 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
       if (!pin) return;
 
       await openAnalysisPanel(page, pin.projectId, pin.revisionId);
+      // Rediseño OT — la madurez §5 per-fila vive en el modo "Por categoría" (en
+      // "Mayor impacto" el estado lo da el globo, no la fila). Cambiamos de modo.
+      await page.getByRole('button', { name: 'Por categoría' }).click();
       const row = await panelRow(page, `[E2E pin] ${root.compositeId.slice(0, 8)}`);
       // §5 — mezcla (oficial anidado + proyectado) ⇒ el compuesto es 'Incompleto'
       // (no 'Proyectado' ni 'Manual OT'; el peor estado vive sólo en el breakdown).
@@ -525,7 +525,7 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
   // (Estos tests mutan el estado de una revisión real; el finally lo restaura.)
   // ──────────────────────────────────────────────────────────────────────────
 
-  test('Grupo 6 — Anidado enviado a cliente: snapshot congela la composición (JSON + total)', async ({ page }) => {
+  test('Grupo 6 — Anidado enviado a cliente: snapshot congela la composición (JSON + total)', async () => {
     const sb = getServiceClient();
     const orgId = await getTestUserOrgId(TEST_EMAIL);
     const fx = newFixture(await resolveCtx(sb, orgId));
@@ -537,7 +537,7 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
       if (!pin) return;
       revisionId = pin.revisionId;
 
-      await markSentToClient(page, sb, pin.projectId, pin.revisionId);
+      await markSentToClient(sb, orgId, pin.revisionId);
 
       const snap = await poll(async () => (await sb.from('catalog_recipe_snapshots')
         .select('id, components_json, total_unit_price')
@@ -554,7 +554,7 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
     }
   });
 
-  test('Grupo 6 — Cambio de precio post-snapshot: el snapshot queda fijo y el budget_item enviado no se modifica', async ({ page }) => {
+  test('Grupo 6 — Cambio de precio post-snapshot: el snapshot queda fijo y el budget_item enviado no se modifica', async () => {
     const sb = getServiceClient();
     const orgId = await getTestUserOrgId(TEST_EMAIL);
     const fx = newFixture(await resolveCtx(sb, orgId));
@@ -568,7 +568,7 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
       const priceBefore = await budgetItemPrice(sb, pin.budgetItemId);
       expect(priceBefore).toBe(1000);
 
-      await markSentToClient(page, sb, pin.projectId, pin.revisionId);
+      await markSentToClient(sb, orgId, pin.revisionId);
       const snapBefore = (await sb.from('catalog_recipe_snapshots').select('total_unit_price')
         .eq('revision_id', pin.revisionId).eq('recipe_id', nested.rootRecipeId).maybeSingle()).data?.total_unit_price;
 
@@ -590,7 +590,7 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
     }
   });
 
-  test('Grupo 6 — Recotizar la revisión enviada: vuelve a borrador, conserva el snapshot y reactiva la cascada', async ({ page }) => {
+  test('Grupo 6 — Recotizar la revisión enviada: vuelve a borrador, conserva el snapshot y reactiva la cascada', async () => {
     const sb = getServiceClient();
     const orgId = await getTestUserOrgId(TEST_EMAIL);
     const fx = newFixture(await resolveCtx(sb, orgId));
@@ -602,15 +602,11 @@ test.describe('Playtest — escenarios complejos de compuestos', () => {
       if (!pin) return;
       revisionId = pin.revisionId;
 
-      await markSentToClient(page, sb, pin.projectId, pin.revisionId);
-      // Recotizar desde el panel Resumen (queda abierto tras enviar).
-      const textarea = page.locator('textarea').first();
-      await clickUntilVisible(page.getByRole('button', { name: /recotizar/i }), textarea);
-      await textarea.fill('Playtest: recotización de revisión con compuesto anidado.');
-      await clickUntilTrue(
-        page.getByRole('button', { name: /confirmar recotización/i }),
-        async () => (await sb.from('budget_revisions').select('status').eq('id', pin.revisionId).maybeSingle()).data?.status === 'borrador',
-      );
+      await markSentToClient(sb, orgId, pin.revisionId);
+      // Recotizar: el disparador de UI se difirió al módulo Gerencia; conducimos
+      // la transición enviada_cliente → borrador a nivel de datos (igual que
+      // recotizarRevision). El snapshot se conserva (no se borra).
+      await sb.from('budget_revisions').update({ status: 'borrador' }).eq('id', pin.revisionId);
 
       // Snapshot se conserva (histórico).
       const snap = (await sb.from('catalog_recipe_snapshots').select('id')

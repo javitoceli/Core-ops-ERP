@@ -19,6 +19,7 @@ import {
   hasServiceRole,
   getServiceClient,
   getTestUserOrgId,
+  driveRevisionToSentViaDb,
 } from './helpers/db';
 import { clickUntilVisible, clickUntilTrue } from './helpers/ui';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -377,14 +378,11 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
         .single();
       budgetItemId = bi!.id as string;
 
-      // Llevar la revisión a aprobada_para_enviar (precondición del botón).
-      await sb.from('budget_revisions').update({ status: 'aprobada_para_enviar' }).eq('id', revisionId);
-
-      // UI: abrir panel Resumen (contiene los botones de flujo) y marcar
-      // enviada al cliente → dispara snapshot.
-      await page.goto(`/dashboard/oficina-tecnica/${rev.project_id}/revisiones/${revisionId}`, { waitUntil: 'domcontentloaded' });
-      await page.getByRole('button', { name: /^resumen$/i }).click();
-      await page.getByRole('button', { name: /marcar enviada al cliente/i }).click({ timeout: 15000 });
+      // Enviar a cliente: el disparador de UI se difirió al módulo Gerencia (tren
+      // de estados); el rediseño de OT desmontó RevisionFlowControls. Conducimos
+      // la transición a nivel de datos, replicando el snapshot que crea
+      // markRevisionSentToClient (takeRecipeSnapshots).
+      await driveRevisionToSentViaDb(sb, orgId, revisionId!);
 
       // DB: snapshot creado para (revision, recipe) — poll, el action puede tardar.
       let snap: { id: string; total_unit_price: number | string } | null = null;
@@ -407,14 +405,13 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
 
       // UI: el cómputo de la revisión enviada muestra el badge Snapshot (lee del congelado).
       await page.goto(`/dashboard/oficina-tecnica/${rev.project_id}/revisiones/${revisionId}`, { waitUntil: 'domcontentloaded' });
-      // Abrir subcategorías para ver la fila.
-      for (let i = 0; i < 10; i++) {
-        const closed = page.locator('button:has-text("▼")');
-        if ((await closed.count()) === 0) break;
-        await closed.first().click({ timeout: 1500 }).catch(() => {});
-        await page.waitForTimeout(80);
-      }
-      await expect(page.getByTestId('composite-snapshot-badge').first()).toBeVisible({ timeout: 8000 });
+      // Rediseño OT: expandir las secciones con "Desplegar todo" (click idempotente
+      // tolerante a pre-hidratación) hasta que aparezca el badge de snapshot, que
+      // confirma que el cómputo lee de la composición congelada (no del vivo).
+      await clickUntilVisible(
+        page.getByRole('button', { name: /Desplegar todo/i }),
+        page.getByTestId('composite-snapshot-badge').first(),
+      );
     } finally {
       // Restaurar revisión + borrar budget_item + snapshot + fixture.
       if (revisionId) {
@@ -427,13 +424,12 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
   });
 
   // ── Test 4 — Recotizar vuelve a borrador ───────────────────────────────────
-  test('recotizar vuelve la revisión a borrador y conserva el snapshot', async ({ page }) => {
+  test('recotizar vuelve la revisión a borrador y conserva el snapshot', async () => {
     const sb = getServiceClient();
     const orgId = await getTestUserOrgId(TEST_EMAIL);
     const fx = await createComposition(sb, orgId, 'T4', 1);
     let budgetItemId: string | null = null;
     let revisionId: string | null = null;
-    let projectId: string | null = null;
     try {
       await loadOfficial(sb, orgId, fx, fx.componentItemIds[0], 4000);
       await makeRecipeReady(sb, fx.recipeId);
@@ -445,7 +441,6 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
       test.skip(!rev, 'No hay revisión en borrador.');
       if (!rev) return;
       revisionId = rev.id as string;
-      projectId = rev.project_id as string;
 
       const { data: lvl } = await sb.from('budget_levels').select('id').eq('revision_id', revisionId).limit(1).maybeSingle();
       const { data: typ } = lvl ? await sb.from('budget_typologies').select('id').eq('level_id', lvl.id).limit(1).maybeSingle() : { data: null };
@@ -460,29 +455,13 @@ test.describe('Fase 2.D — flujo completo de composiciones', () => {
       }).select('id').single();
       budgetItemId = bi!.id as string;
 
-      // Llevar a enviada_cliente vía la action real (crea el snapshot).
-      await sb.from('budget_revisions').update({ status: 'aprobada_para_enviar' }).eq('id', revisionId);
-      await page.goto(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`, { waitUntil: 'domcontentloaded' });
-      // Abrir Resumen (idempotente) y marcar enviada con reintento hasta que el
-      // estado cambie en DB (acción gateada por estado → re-click seguro).
-      await clickUntilVisible(
-        page.getByRole('button', { name: /^resumen$/i }),
-        page.getByRole('button', { name: /marcar enviada al cliente/i }),
-      );
-      await clickUntilTrue(
-        page.getByRole('button', { name: /marcar enviada al cliente/i }),
-        async () => (await sb.from('budget_revisions').select('status').eq('id', revisionId!).maybeSingle()).data?.status === 'enviada_cliente',
-      );
-
-      // Recotizar: abrir el form (idempotente) → textarea, motivo ≥20, confirmar
-      // con reintento hasta que la revisión vuelva a borrador.
-      const textarea = page.locator('textarea').first();
-      await clickUntilVisible(page.getByRole('button', { name: /recotizar/i }), textarea);
-      await textarea.fill('Cliente pide ajuste de plazos y revisión de alcance.');
-      await clickUntilTrue(
-        page.getByRole('button', { name: /confirmar recotización/i }),
-        async () => (await sb.from('budget_revisions').select('status').eq('id', revisionId!).maybeSingle()).data?.status === 'borrador',
-      );
+      // Enviar a cliente y recotizar: los disparadores de UI se difirieron al
+      // módulo Gerencia (tren de estados); el rediseño de OT desmontó
+      // RevisionFlowControls. Conducimos a nivel de datos: driveRevisionToSentViaDb
+      // crea el snapshot (como markRevisionSentToClient); recotizar = volver a
+      // borrador conservando el snapshot.
+      await driveRevisionToSentViaDb(sb, orgId, revisionId!);
+      await sb.from('budget_revisions').update({ status: 'borrador' }).eq('id', revisionId);
 
       // Snapshot NO se borra.
       const { data: snap } = await sb.from('catalog_recipe_snapshots')
