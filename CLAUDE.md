@@ -167,3 +167,17 @@ Todo test E2E limpia los datos que creó al finalizar (teardown). La suite no de
 - Red de seguridad: `globalTeardown` (`tests/e2e/global-teardown.ts`) corre al cerrar la suite y barre TODO lo marcado, aunque un test haya crasheado antes de su cleanup. La lógica vive en `scripts/clean-e2e-data.mjs` (fuente única; idempotente; sólo borra lo marcado).
 - Mantenimiento manual: `npm run clean:e2e` (barrido real) y `npm run clean:e2e:dry` (inventario sin borrar).
 - Regla dura: borrar EXCLUSIVAMENTE registros con marcador de test. Ante cualquier duda sobre si un registro es real o de test, NO borrar y reportar.
+
+## 18. Flujo de trabajo: trunk-based directo sobre `main`
+
+Contexto: un solo desarrollador, app NO productiva. **No hay flujo de ramas ni PRs.** Se trabaja directo sobre `main`.
+
+- **Sin ramas.** No abrir ramas de feature (`feat/*`, `fix/*`, etc.) ni proponerlas. Todo cambio se hace sobre `main`. El repo mantiene un único `main`, local = `origin/main`.
+- **Cierre de cada tarea (en este orden):**
+  1. Ejecutar el cambio sobre `main`.
+  2. Commitear (formato y reglas de §14 — sin atribución a IA).
+  3. **Push a `origin`** (GitHub es el respaldo; cada tarea cerrada queda pusheada).
+  4. **Actualizar `docs/CURRENT_STATE.md`** en el mismo cierre, reflejando el estado vigente. **Un solo `CURRENT_STATE.md` siempre al día** — nunca dejar una copia desactualizada ni una versión paralela en otra rama.
+- **Tests E2E:** correrlos **solo cuando el usuario los pida explícitamente**, no por tanda (sigue rigiendo el criterio de testing de §0; las validaciones livianas `lint`/`tsc` siguen siendo el default razonable al cerrar). 
+- **Reversión:** cuando el usuario pida deshacer algo, hacerlo **vía git** (`git revert` para cambios ya pusheados; `git reset` para lo local aún no pusheado), sin aislar en ramas. Preferir `revert` sobre `reset --hard` cuando el commit ya está en `origin`.
+- **Excepción:** usar una rama efímera solo si el usuario lo pide explícitamente para una tarea puntual; al terminar, se mergea a `main` y se borra. No es el modo por defecto.

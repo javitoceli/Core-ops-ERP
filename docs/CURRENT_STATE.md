@@ -33,10 +33,12 @@
 
 ## 1. Estado vigente
 
-La aplicación está **consolidada tras el cierre de Oficina Técnica**: el rediseño
-hi-fi de OT/Cómputo quedó integrado y las ramas de feature previas se limpiaron
-(base de consolidación `ff18031`). Sobre esa base, la **navegación por área/rol** es
-la última feature integrada. Dos bloques de UI cerrados:
+La aplicación está **consolidada en un único `main`** (= `origin/main`, sin ramas de
+feature): tras el cierre de Oficina Técnica y la integración de la **navegación por
+área/rol**, se trabaja **trunk-based directo sobre `main`** (CLAUDE.md §18 — un solo
+desarrollador, app no productiva; sin ramas ni PRs). El rediseño hi-fi de OT/Cómputo
+y la navegación por área/rol son las dos features integradas más recientes. Dos
+bloques de UI cerrados:
 
 ### ✅ Oficina Técnica / Cómputo — cerrada
 
