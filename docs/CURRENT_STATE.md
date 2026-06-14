@@ -1,21 +1,30 @@
-# IEC-ERP — Estado Actual (foto técnica, 2026-06-03 · act. 2026-06-09: rama `feat/ot-computo-rediseno`)
+# IEC-ERP — Estado Actual (foto técnica, act. 2026-06-14: cierre de Oficina Técnica)
 
 > **Propósito de este documento.** Foto de referencia técnica de la aplicación
 > HOY, pensada para que un chat nuevo (sin el historial de esta sesión) pueda
 > entender el subsistema de compuestos, el flujo OT⇄Compras, las migraciones
 > aplicadas y el próximo paso estratégico (sección 7). El changelog histórico
 > vive en el git log.
+>
+> **Foto al 2026-06-14.** **Oficina Técnica / Cómputo quedó CERRADA** (rediseño
+> hi-fi integrado a `main`). `main` está consolidada en `ff18031` como **único
+> branch limpio** (todas las ramas locales y remotas de feature borradas; local =
+> `origin`). El **único trabajo en curso** es la rama `feat/nav-por-area-rol`
+> (navegación por área/rol + previsualizador dev), NO mergeada — ver §1. El
+> próximo foco es el **rediseño área por área** (Compras A, Catálogo, Compras B,
+> Gerencia) usando ese previsualizador.
 
 ---
 
 ## 0. Stack y convenciones
 
-- **Next.js 15 App Router · React 19 · TypeScript strict (sin `any`) · Tailwind nativo** (sin tokens custom).
+- **Next.js 15 App Router · React 19 · TypeScript strict (sin `any`) · Tailwind con capa de tokens de identidad por rol** (white-label; 3 temas oscuro/grey/claro). Los componentes consumen utilidades semánticas (`bg-surface`, `text-fg`, `text-accent`, `border-line`…), **nunca colores crudos** de la paleta Tailwind. Documento canónico de UI: `docs/DESIGN_SYSTEM.md` (lectura obligatoria al tocar UI). La capa de tokens entró con el rediseño hi-fi de OT/Cómputo; los call-sites aún no re-skineados conservan la paleta default como compatibilidad transitoria.
 - **Supabase**: Postgres + RLS uniforme con `is_org_member(organization_id)`. Acceso desde la app vía `@supabase/ssr` (cliente PostgREST sobre HTTP, pool de requests chico → la saturación que se vio en perf históricas era de pool HTTP, no de conexiones PG crudas).
 - **Mutaciones**: Server Actions + `revalidatePath` (nivel ruta). **Sin `router.refresh` global en Compras A** (eliminado en 2.J/mig 046 — reflejo local vía estado + `PriceMutationContext`). RPC PL/pgSQL para operaciones atómicas y cálculo de precios.
 - **Optimistic UI obligatorio** en TODA mutación de usuario (regla dura §2.1 de `CLAUDE.md`). Patrón: estado local espejo de props, resync vía `useEffect([prop])`. **Única fuente de verdad = la DB; el optimistic refleja exactamente lo que hizo el server, no inventa.**
 - **Migraciones**: `scripts/db/apply_migration.py` (psycopg2 + `DATABASE_URL` de `.env.local`).
 - **E2E**: Playwright en build-mode (`npm run test:e2e` levanta `build && start`). Pre-hook `scripts/check-no-dev-server.cjs` aborta si :3000 está ocupado. NUNCA correr `npm run build` con `npm run dev` activo (corrompe `.next`). `globalTeardown` barre los datos de test al cerrar la suite (§17 de `CLAUDE.md`).
+- **Entorno local-first**: dev y E2E corren contra **Supabase local (Docker)** — no contra el hosted. El hosted recibe sólo **pruebas puntuales de latencia/feel** cuando se decide. "Correr E2E en local" implica **reconstruir el local antes de testear** (`npm run db:reset`, que reaplica las 49 migraciones + seed del piloto). Switch de perfil con `npm run env:local` / `env:hosted` (`.env.local`/`.env.test.local`; el perfil hosted se preserva en `.env.hosted.local`). Detalle en `docs/LOCAL_SUPABASE.md` y §5.1bis.
 - **MASTER_PLAN normativo**: `docs/MASTER_PLAN.md` es el documento de criterio del producto. **Lectura obligatoria antes de tocar código** (`CLAUDE.md` Regla 1): si la app ya resuelve un patrón se reutiliza; las excepciones se declaran explícitas. No improvisar criterio fuera de él.
 - **Helpers compartidos (fuente única)**: `lib/money.ts` (`netPriceArs`/`perBasePriceArs` — cálculo monetario ARS), `lib/textSearch.ts` (`matchesQuery`/`normalizeForSearch`/`normalizeIdentity` — búsqueda y normalización de identidad), `lib/priceMaturity.ts` (catálogo canónico de etiquetas/tonos de estado + `compositeState`), `lib/ui-classes.ts` (`IN`/`SEL`/`BTN` — constantes visuales, T6), `lib/auth/getActionCtx.ts` (auth único de server actions + `ActionResult<T>`, T4). Antes cada vista/action tenía sus propias tablas/normalizadores/helpers locales.
 - **Decisión de dinero vigente (A12, §7)**: el **neto en USD redondea a centavos** vía `netPriceArs` de `lib/money` — fuente única. La comparación de slots de Compras B dejó de hacer la conversión USD inline y consume el helper canónico (mismos números, redondeo consistente). **No se cambió ninguna fórmula de precio.**
@@ -24,70 +33,71 @@
 
 ## 1. Estado de la branch
 
-**`main` en HEAD = `8362e68`, sincronizado con `origin/main` (push al día).** Árbol de trabajo limpio. Sobre la base previa (Tandas A/B/C, modernización E2E, madurez 3-estados, feature **Solicitudes**, resaltado violeta de Compras A) se integró la **remediación completa T1–T16 + A12** (5 fases: correctness → invariantes/§7 → mantenibilidad/React → performance app-side → a11y/diseño visual base; plan en `docs/plan_remediacion_2026-05-31.md`), más el **post-trabajo H1 + A1**, los bumps de timeout E2E, la instrumentación `[perf]` de Compras A y el **fix del bug de "avisar actualización"** con su test endurecido. Todo HECHO, VERIFICADO (suite E2E **54/54** verde, `guardian`+`seguridad` OK) y PUSHEADO.
+**`main` en HEAD = `ff18031`, sincronizado con `origin/main` (push al día).** Árbol
+de trabajo limpio. Al cierre de OT, `main` quedó como **único branch limpio**: se
+**borraron todas las ramas de feature**, locales y remotas, y se consolidó el
+rediseño de OT/Cómputo en `main` (**local = `origin`**, sin ramas colgando ni
+trabajo huérfano). La **única rama viva hoy** es `feat/nav-por-area-rol`, creada
+después sobre `main` (trabajo en curso, NO mergeado — ver abajo).
 
-### Rama activa de feature — `feat/ot-computo-rediseno` (NO mergeada a `main`)
+### ✅ Oficina Técnica / Cómputo — CERRADA (integrada a `main`)
 
-> **Actualización 2026-06-09.** Sobre `main` corre la rama `feat/ot-computo-rediseno`
-> con el **rediseño de Oficina Técnica → Cómputo** (pantalla de revisión:
-> `app/dashboard/oficina-tecnica/[projectId]/revisiones/[revisionId]/`). Cubre los
-> dos specs de `docs/superpowers/specs/` (rediseño `2026-06-07` + refinamiento
-> `2026-06-08`): app shell (rail de íconos + topbar full-width + modo Foco), columna
-> **Estructura** única (niveles + tipologías con guía sutil y glow de acento), tabla
-> de cómputo "efecto sándwich" (header de categoría + área de carga como los dos
-> panes; Varios como un ítem más; cantidad editable inline), **omnibar** de carga
-> rápida, **gadget de insight** (donut Cobertura + gauge M.O./Material + barras Peso
-> por rubro), token **Manual OT = violeta** (`--info-violet`), conteos por identidad
-> y la regla de 3 estados del compuesto en el panel Análisis, y duplicar tipología
-> (cantidades vacías/iguales). **Invariante respetado:** el motor nivel×tipología y
-> los montos base persistidos NO se tocaron — todo es agregación/visualización y
-> skin tokenizado (sin colores crudos, 3 temas).
->
-> **Tanda de pulido (2026-06-09).** Cinco correcciones de remate sobre la misma rama:
-> 1. **Estructura — guía nivel→tipología**: del borde fuerte con opacidad
->    (`border-line-2/30`, se veía brillante) al **hairline por rol `border-line`**;
->    el glow verde de la tipología activa (`animate-navglow`) queda intacto.
-> 2. **Fila "Varios"**: misma altura de renglón que un ítem normal — el input del 15%
->    se hizo compacto (`leading-tight`, `text-fg`) y el helper largo "Default 15%
->    material — editable" salió de la celda Obs. (pasó al `title` del input). Sigue
->    editable; ya no sobresale por tamaño.
-> 3. **Grilla de columnas de la tabla**: **camino preferido** (sin columna Familia;
->    familia al hover de la designación). El `#` quedó **pegado a la izquierda**
->    (01/02/03) y el selector **Manual/familia** de la barra de carga se hizo
->    **compacto** (quitado el `min-w-[130px]` que inflaba la columna `#` en todos los
->    renglones vía table-layout auto); la Designación arranca en el mismo x en
->    encabezado, ítems y barra de carga. El fallback de columna Familia angosta no
->    fue necesario.
-> 4. **Panel Análisis — ítems ya pedidos (solo-lectura)** en AMBAS pestañas (Mayor
->    impacto y Por categoría; fuente única `renderRow`): textura de puntos tokenizada
->    ahora **visible** (base `--surface-2` + puntos `--faint`), **toda la fila
->    atenuada** (precio e impacto dejaron de forzar `text-fg`; badge de estado al
->    60%), **checkbox deshabilitado** con `cursor-not-allowed` + **ícono de prohibido
->    (`Ban`)** al hover, y badge **"Ya pedido"** en lugar de "N en solicitud". Las
->    filas parciales conservan su indicador (tokenizado a `text-accent-ink`).
-> 5. **Modal Nuevo nivel / Nueva tipología — texto legible**: el bug real estaba sólo
->    en **`NewLevelForm`** (inputs sin `bg-inset`/`text-fg` → fondo blanco del
->    user-agent + texto casi-blanco heredado en oscuro/grey = ilegible); se alinearon
->    al helper canónico **`IN`** de `lib/ui-classes`. **`NewTypologyModal` ya usaba
->    `IN`/`SEL`** y estaba correcto (reportado).
->
-> **Validación:** `npm run lint` ✓ · `tsc --noEmit` ✓ · `npm run build` ✓ (dev
-> apagado, Regla 16). **Commiteado y pusheado en `feat/ot-computo-rediseno`
-> (`origin`), SIN merge a `main`.**
->
-> **Pendiente para cerrar la rama (en orden):**
-> 1. **Una pasada más de correcciones visuales** que el usuario detectó en su
->    recorrida por la pantalla — el detalle puntual se recibe en la próxima sesión.
-> 2. **Verificación final en dev** (3 temas oscuro/grey/claro): números del gadget
->    de insight (**Tip/Rev**) y **conteos por identidad** del panel Análisis.
-> 3. Revisores **`guardian-master-plan`** + **`seguridad-liviano`** sobre el diff
->    de la rama.
-> 4. **Merge a `main`.** Con eso, **OT/Cómputo queda funcionalmente completa**.
+El **rediseño hi-fi de Oficina Técnica → Cómputo** (pantalla de revisión:
+`app/dashboard/oficina-tecnica/[projectId]/revisiones/[revisionId]/`) está
+**integrado a `main`** (merge `e515e64`). Cubre los dos specs de
+`docs/superpowers/specs/` (rediseño `2026-06-07` + refinamiento `2026-06-08`): app
+shell (rail de íconos + topbar full-width + modo Foco), columna **Estructura** única
+(niveles + tipologías con guía hairline y glow de acento), tabla de cómputo "efecto
+sándwich", **omnibar** de carga rápida, **gadget de insight** (donut Cobertura +
+gauge M.O./Material + barras Peso por rubro), panel **Solicitud de precio** +
+etiqueta de estado de precio (rediseño del panel de cómputo, commits `fb979a9` /
+`3999cc8` / `8a7aa65`), token **Manual OT = violeta**, conteos por identidad y la
+regla de 3 estados del compuesto en el panel Análisis. **Invariante respetado:** el
+motor nivel×tipología y los montos base persistidos NO se tocaron — todo es
+agregación/visualización y skin tokenizado (sin colores crudos, 3 temas).
+
+**Suite E2E al día con el rediseño** (commit `8a7aa65`): **55 passed / 0 fail / 6
+skips por diseño**. Estado de validación al cierre: `lint` ✓ · `tsc --noEmit` ✓ ·
+`build` ✓.
+
+> **Diferido a Gerencia — `RevisionFlowControls`.** El rediseño **desmontó el bloque
+> "Flujo de revisión"** (`RevisionFlowControls.tsx`): en el panel Resumen sólo
+> quedaron **Cancelar** y el CTA **"Enviar a Gerencia"** (barra hi-fi del footer,
+> reusa `sendRevisionToManagement`). El resto de transiciones post-envío (aprobar /
+> marcar enviada / aceptar / recotizar / reemplazo) quedó **sin punto de montaje en
+> UI**, **diferido al módulo Gerencia** (tren de estados). El componente sigue en el
+> repo (con `SENDABLE_REVISION_STATUSES` como espejo cosmético; el server valida
+> siempre). **En los tests E2E esas transiciones se conducen a nivel de datos**
+> (service-role, helper `snapshotRevisionCompositions` en `tests/e2e/helpers/db.ts`,
+> que replica fielmente `flowActions.takeRecipeSnapshots` para no debilitar las
+> aserciones de snapshot). Cuando Gerencia tenga su pantalla, esas transiciones se
+> reconducen por UI real.
+
+### 🚧 Trabajo en curso — `feat/nav-por-area-rol` (NO mergeada a `main`)
+
+Única rama viva. Andamiaje de **navegación derivada de una config única por
+área/rol**, listo-para-permisos **sin** implementar permisos todavía (no toca auth
+ni RLS). Tres piezas:
+- **Fuente única** tipada en `lib/nav/` (áreas → items; sólo rutas que YA existen en
+  `app/`). El sidebar deja de tener las áreas hardcodeadas.
+- **Sidebar derivado** (`components/layout/Sidebar.tsx`): vista **admin** (todas las
+  áreas; la activa despliega sus sub-items en cascada) y vista de **área** (sólo los
+  items de esa área, en plano; su "Inicio" ocupa el lugar del Panel General).
+- **Selector dev "Ver como…"** en la topbar (`NavViewSwitcher` + `NavViewContext`):
+  **SÓLO-DEV** (gateado por `NODE_ENV !== 'production'`, **no llega a producción**),
+  persistido en localStorage. Es previsualización visual, **no** control de acceso.
+
+**Validación de la rama:** `npm run lint` ✓ · `tsc --noEmit` ✓. **SIN E2E ni build**
+(decisión de esa tanda). **Pendiente al mergear:** smoke test del usuario (3 temas) +
+**reconciliación de la suite E2E** (que hoy navega asumiendo el sidebar admin). Sin
+push ni merge.
 
 ### Tandas recientes (más nueva primero)
 
 | Commit | Tag | Qué trae |
 |--------|-----|----------|
+| `e515e64` (merge) · `ff18031` | **Cierre de OT/Cómputo + consolidación de `main`** | Merge del rediseño hi-fi de OT a `main` y limpieza de ramas (local = `origin`, branch único). `ff18031` ignora logs locales de dev/test. Suite E2E actualizada al rediseño: **55 pass / 0 fail / 6 skips**. |
+| `fb979a9` · `3999cc8` · `8a7aa65` | **Rediseño del panel de cómputo (OT)** | Panel **Solicitud de precio** + rail + etiqueta de estado de precio (`PriceRequestPanel`, antes con otro rótulo). Suite E2E al día con el panel, el cómputo y el flujo de estados (transiciones post-envío conducidas a nivel de datos — ver §1, `RevisionFlowControls` diferido a Gerencia). |
 | `1eabaae`→`8362e68` | **Fix "avisar actualización" + test endurecido** | `notifyCompositionUpdate` ya **no duplica** solicitudes de componentes ya cotizados: (A) el envío por panel (`createPriceReviewRequest`) apaga `has_unsent_changes` de las recetas enviadas (igual que `publishCompositionForPricing`), así "avisar" sólo re-cotiza lo editado DESPUÉS; (B) `supersedeRevisionRequestsForRecipe` busca el item existente entre `open+resolved` y **reemplaza** el resuelto (superseded → nuevo open) en vez de duplicarlo. El test del Grupo 2 pasa a aserción **determinista** sobre el set vivo (antes `find()` sin `ORDER BY` flapeaba con el orden de filas de la DB remota). Sin migración. |
 | `a26c6d3` | **Bumps de timeout E2E** | polls de estado de DB remota 15s/12s→30s (la latencia remota generaba falsos rojos). |
 | `a669e92` | **A1 — batch de totales de compuestos (mig 048)** | RPC `compute_recipe_totals(org)` colapsa las **~31 RPC** de la LISTA de Compras A en **1** round-trip (**O(N)→O(1)**), **parity exacto** (delega en `_compute_recipe_impl`, misma fórmula y números). Aditiva, reversible, `SECURITY INVOKER`. **No es caché** (lee la fuente viva). |
@@ -103,13 +113,13 @@
 | `3b0b567` | **Tanda correctivos** | CASO A (fuente real del precio en cómputo OT), CASO B (familia Varios en una pasada), Tema 5 (re-resolución de marca/precio al duplicar), Tema 4 (badge "Oficial modificado" gobernado por `resolvedCount > 0`), solicitar revisión con marca fija anidada, helper compartido `cascadeNodeKey`, default-recipe hang. |
 | `5d1c7c1` | Merge `feat/compuestos-roles-y-pulido-catalogo` | Roles OT/Compras (mig 045), performance de cascada (mig **046** + reescritura del optimistic), 2.H/2.I/2.J completos. |
 
-**Estado de validación:** tsc + lint + build limpios. **Suite E2E: 54 passed / 6 skips por diseño / 0 fallas**, corrida estable en un solo `next start` con heap 8192 (H1). El build de producción se corre al cierre de cada tanda con el dev server bajado (Regla 16). Árbol de trabajo limpio.
+**Estado de validación:** tsc + lint + build limpios. **Suite E2E: 55 passed / 6 skips por diseño / 0 fallas** (actualizada al rediseño de OT), corrida estable en un solo `next start` con heap 8192 (H1). El build de producción se corre al cierre de cada tanda con el dev server bajado (Regla 16). Árbol de trabajo limpio. **La suite corre contra Supabase local** (Docker; ver §0 "Entorno local-first" y §5.1bis).
 
 ---
 
-## 2. Migraciones aplicadas (032 → 047)
+## 2. Migraciones aplicadas (001 → 049)
 
-Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructivos. Las **relevantes para compuestos** en negrita. **Migración vigente más alta: 049** (tanda egress — batch de precios por set de recetas, aditiva).
+Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructivos. Las **relevantes para compuestos** en negrita. **Migración vigente más alta: 049** (tanda egress — batch de precios por set de recetas, aditiva). El set vive en `supabase/migrations/` (001→049); abajo el detalle desde 032 (compuestos). El rediseño de OT y la rama de nav en curso **no agregaron migraciones** (cambios de UI/visualización).
 
 | # | Qué hace |
 |---|----------|
@@ -248,7 +258,11 @@ El egress del Supabase de dev (>5,5 GB/mes) era **repetición, no volumen**. Cua
 4. **Supabase local para dev y E2E** — `docs/LOCAL_SUPABASE.md`: `npm run db:seed:export` (seed con datos del piloto + usuarios auth con mismos UUID/hash, gitignoreado) → `db:start` → `db:reset` → `env:local` (switch de `.env.local`/`.env.test.local`, perfil hosted preservado en `.env.hosted.local`). **ACTIVADO**: Docker Desktop instalado (v4.77.0), stack local arriba (API :54321 / DB :54322), las 49 migraciones + seed cargados y validados (14/14 conteos, `net_price` recalculado, RPC 049 con paridad 0, login+RLS contra local OK). `env:local` activo → dev y E2E corren sin egress.
 
 ### 5.2 Diagnóstico de performance vigente
-**La app está sana app-side.** Lo que pesa hoy es, en este orden: (1) **latencia de la DB remota** (Supabase ↔ Argentina, ~50-150 ms/query — piso físico), (2) **piso ~400 ms de auth + página** por request (`auth.getUser` + queries de página), y (3) **compilación de `next dev`** (JIT por ruta). Los tres **colapsan en un deploy co-localizado** (server en la misma región que Supabase + build de producción): NO son deuda de código. A1 ya quitó el O(N) de la lista de Compras A. Deudas app-side restantes (no urgentes, documentadas en `docs/PERFORMANCE_MEASUREMENTS.md` / `PERFORMANCE_AUDIT.md`): scope-down de Compras B / Gerencia (hoy cargan datasets globales del org) y auth claim-based (sacar la query a `organization_members` de cada server action).
+**La app está sana app-side.** Lo que pesaba históricamente era, en este orden: (1) **latencia de la DB remota** (Supabase ↔ Argentina, ~50-150 ms/query — piso físico), (2) **piso ~400 ms de auth + página** por request (`auth.getUser` + queries de página), y (3) **compilación de `next dev`** (JIT por ruta). Los tres **colapsan en un deploy co-localizado** (server en la misma región que Supabase + build de producción): NO son deuda de código.
+
+**Matiz por el entorno local-first (2026-06):** dev y E2E **ya no pagan (1)** — corren contra Supabase local (round-trip de localhost). La latencia remota quedó como consideración **estricta de deploy / pruebas de feel en hosted**, no del trabajo diario. A1 ya quitó el O(N) de la lista de Compras A.
+
+**Deudas app-side restantes** (no urgentes, documentadas en `docs/PERFORMANCE_MEASUREMENTS.md` / `PERFORMANCE_AUDIT.md`): scope-down de **Compras B / Gerencia** (hoy **cargan datasets globales del org** — riesgo vigente al crecer el piloto) y auth claim-based (sacar la query a `organization_members` de cada server action).
 
 ---
 
@@ -276,6 +290,15 @@ Helper único para keys React en árboles de cascada (`cascadeNodeKey(parentKey,
 
 ## 7. Próximo paso estratégico — INVARIANTES
 
+> **ESTADO 2026-06-14.** El paso dedicado de **diseñar las invariantes del sistema
+> sigue SIN INICIAR** (la Fase B de la remediación ejecutó su núcleo —ver abajo—,
+> pero el trabajo explícito de invariantes como tal no se arrancó). Queda como
+> deuda/criterio permanente vigente. **El foco inmediato cambió**: tras el cierre de
+> OT, el próximo trabajo es el **rediseño visual área por área** (Compras A →
+> Catálogo → Compras B → Gerencia) apoyado en el previsualizador dev "Ver como…"
+> (rama `feat/nav-por-area-rol`, §1). Las invariantes se retoman después del barrido
+> de rediseño, o antes si reaparece el patrón "display lee proxy stale".
+>
 > **ACTUALIZACIÓN 2026-06-03:** la **Fase B de la remediación (T4–T6)** ejecutó el núcleo de este plan de invariantes — fuentes únicas de auth (`getActionCtx` + `ActionResult<T>`), rollup de solicitudes (`lib/priceRequests`), normalización de identidad (`normalizeIdentity`) y constantes visuales (`lib/ui-classes`). Queda vigente lo de abajo como **criterio permanente** y el "orden tentativo" siguiente (diseño visual/UX final, features de producto).
 >
 > **Decisión registrada al cierre de la Tanda 2.** Durante esta etapa apareció ~10 veces el mismo patrón: "una fila / un display lee proxy viejo o cache stale (snapshot, `family_code`, `derived_from`, `is_default`, brand sin filtrar por lock, etc.)". Cada vez se diagnosticó puntualmente y se aplicó un fix focal. Funcionó, pero es jugar al topo.
@@ -351,7 +374,8 @@ Suite Playwright en build-mode (`npm run test:e2e` → `build && start`). **Mode
 - **Compuestos**: `compuestos.spec.ts` (6), `composiciones-flujo-completo.spec.ts` (4), `compuestos-en-revision.spec.ts` (9), `composiciones-escenarios-complejos.spec.ts` (**recortada 26→18**; redundancia documentada en `RECORTE-scale-suite.md`), `avisos-compuestos-solicitudes.spec.ts`, `smoke.spec.ts`.
 - **Solicitudes**: `solicitudes-ot.spec.ts` — feature OT⇄Compras (escrito este ciclo).
 - **Auto-limpieza obligatoria** (`CLAUDE.md` §17): cada test borra lo que crea; red de seguridad vía `globalTeardown` (`tests/e2e/global-teardown.ts` → `scripts/clean-e2e-data.mjs`, barrido idempotente por marcador `[E2E…]` / `E2E-PROV-…`, orden FK-safe). La base queda como antes de correr. Mantenimiento manual: `npm run clean:e2e` / `clean:e2e:dry`.
-- **Estado actual: suite completa 54 passed / 6 skips por diseño / 0 fallas**, corrida estable en un solo `next start` con `NODE_OPTIONS=--max-old-space-size=8192` (**H1** — el límite de heap del full-run, antes diagnosticado en `DIAGNOSTICO-e2e.md` como ambiental, quedó resuelto subiendo el heap). Polls de estado contra DB remota a 30s (los 15s/12s previos daban falsos rojos por latencia). El test del Grupo 2 de `composiciones-escenarios-complejos.spec.ts` asevera el **set vivo determinista** (no `find()` sin orden), y se sumó cobertura E2E end-to-end de Compras B con precondición vía flujo real. Helpers en `tests/e2e/helpers/`.
+- **Estado actual: suite completa 55 passed / 6 skips por diseño / 0 fallas** (actualizada al rediseño de OT/Cómputo), corrida estable en un solo `next start` con `NODE_OPTIONS=--max-old-space-size=8192` (**H1** — el límite de heap del full-run, antes diagnosticado en `DIAGNOSTICO-e2e.md` como ambiental, quedó resuelto subiendo el heap). **Corre contra Supabase local** (ver §0 "Entorno local-first"; "correr E2E en local" reconstruye el local con `db:reset` antes de testear). El test del Grupo 2 de `composiciones-escenarios-complejos.spec.ts` asevera el **set vivo determinista** (no `find()` sin orden), y `compras-b-flujo-completo.spec.ts` cubre Compras B end-to-end con precondición vía flujo real. Helpers en `tests/e2e/helpers/`.
+- **Transiciones de estado de revisión a nivel de datos**: como el rediseño difirió `RevisionFlowControls` al módulo Gerencia (ver §1), los specs que necesitan llevar una revisión más allá de "Enviar a Gerencia" conducen esas transiciones **vía service-role** (helper `snapshotRevisionCompositions` en `helpers/db.ts`, réplica fiel de `flowActions.takeRecipeSnapshots`), no por clicks de UI inexistente.
 
 ## Apéndice D — Variables de entorno
 ```
