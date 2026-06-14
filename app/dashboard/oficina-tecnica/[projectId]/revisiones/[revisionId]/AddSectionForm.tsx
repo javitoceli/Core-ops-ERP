@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
+import { Plus } from 'lucide-react';
 import type { CostType } from '@/types';
 import { COST_TYPE_GROUP_LABEL } from '@/lib/constants';
 import { addRevisionComputeSection } from './actions';
@@ -48,9 +49,9 @@ export default function AddSectionForm({
         onClick={() => setOpen(true)}
         disabled={available.length === 0}
         title={available.length === 0 ? 'No hay categorías disponibles' : ''}
-        className="text-xs text-muted hover:text-fg hover:bg-raise rounded px-2 py-1 disabled:opacity-40 disabled:cursor-not-allowed transition-theme"
+        className="inline-flex items-center gap-1.5 rounded-btn border border-cta-border bg-cta-bg px-3 py-1.5 text-ui-base font-semibold text-white transition-theme hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed"
       >
-        + Agregar sección
+        <Plus size={16} strokeWidth={2} className="text-accent" aria-hidden /> Agregar categoría
       </button>
     );
   }

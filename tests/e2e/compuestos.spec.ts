@@ -467,18 +467,15 @@ function cleanRecipeName(s: string): string {
 // inicio, hacer click N veces en .first() (cada click hace ▼ → ▲ → ya no
 // matchea), con un pequeño wait entre operaciones para evitar carreras
 // con React.
-async function expandAllSubcategories(page: Page, max = 30): Promise<void> {
-  for (let i = 0; i < max; i++) {
-    const closed = page.locator('button:has-text("▼")');
-    const count = await closed.count();
-    if (count === 0) return;
-    const first = closed.first();
-    await first.scrollIntoViewIfNeeded().catch(() => {});
-    await first.click({ timeout: 2_000 }).catch(() => {});
-    // Pequeño wait para que React re-renderice y el siguiente ▼ se haga
-    // alcanzable. Sin esto, el siguiente ".first()" puede agarrar el mismo
-    // botón que ya cliqueamos (porque React aún no lo reemplazó por ▲).
-    await page.waitForTimeout(80);
+async function expandAllSubcategories(page: Page): Promise<void> {
+  // Rediseño OT: las secciones del cómputo arrancan colapsadas y se abren todas
+  // con el control único "Desplegar todo" del bloque (antes cada header tenía un
+  // "▼" individual). Idempotente: "Desplegar todo" setea el set abierto a todas.
+  const expandAll = page.getByRole('button', { name: /Desplegar todo/i }).first();
+  await expandAll.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {});
+  if (await expandAll.isVisible().catch(() => false)) {
+    await expandAll.click({ timeout: 5_000 }).catch(() => {});
+    await page.waitForTimeout(150);
   }
 }
 

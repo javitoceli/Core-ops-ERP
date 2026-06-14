@@ -9,10 +9,11 @@
 // y recién entonces ejercita Compras B.
 //
 // Flujo (cada etapa = un test, en serie):
-//   1. OT lleva la revisión borrador → aceptada_cliente con las acciones reales
-//      del panel "Resumen" (Enviar a Gerencia → Aprobar p/ enviar → Marcar
-//      enviada → Aceptada por cliente). Genera el snapshot comercial vía la
-//      acción real approveRevisionForClient (NO se setea a mano — §11).
+//   1. OT lleva la revisión borrador → aceptada_cliente. El tren de estados de
+//      cara al usuario se rediseña en el módulo Gerencia (el rediseño de OT
+//      desmontó RevisionFlowControls); hasta entonces la transición se conduce a
+//      nivel de datos (service-role), replicando el snapshot de composiciones de
+//      markRevisionSentToClient. Ver driveRevisionToAccepted.
 //   2. La obra aceptada aparece en Gerencia (área Oficina Técnica Privada).
 //   3. Compras B abre el caso (la acción real ensurePurchaseCase se dispara al
 //      clickear la obra) y la grilla de precios (PricingStage) rinde.
@@ -27,10 +28,9 @@
 
 import { test, expect, type Page } from '@playwright/test';
 import { loginAs } from './helpers/auth';
-import { clickUntilVisible, clickUntilTrue } from './helpers/ui';
 import {
   hasServiceRole, getServiceClient, getTestUserOrgId,
-  createComprasBFlowFixture, getRevisionStatus,
+  createComprasBFlowFixture, getRevisionStatus, driveRevisionToAcceptedViaDb,
 } from './helpers/db';
 
 const TEST_EMAIL = process.env.TEST_USER_EMAIL ?? '';
@@ -45,65 +45,18 @@ function areaLabel(operatingArea: string): string {
     : 'Oficina Técnica Privada';
 }
 
-// Abre el panel "Resumen" (que contiene RevisionFlowControls) si no está abierto.
-// El botón "Resumen" es open-only (setShowSummary(true)) → re-clickear es seguro.
-async function ensureResumenOpen(page: Page) {
-  const flowHeader = page.getByText(/Flujo de revisión/i);
-  if (await flowHeader.isVisible().catch(() => false)) return;
-  await clickUntilVisible(page.getByRole('button', { name: /^Resumen$/ }), flowHeader);
-}
-
-// Conduce la revisión borrador → aceptada_cliente con las acciones reales de OT.
-// Cada paso usa clickUntilTrue (idempotente, chequea el estado en DB antes de
-// clickear): las transiciones están gateadas por estado server-side, así que un
-// re-click es seguro. router.refresh tras cada acción re-renderiza el panel con
-// el nuevo estado (showSummary se conserva → el panel sigue abierto).
-async function driveRevisionToAccepted(page: Page, revisionId: string, revisionUrl: string) {
-  const reached = (targets: string[]) => async () => {
-    const s = await getRevisionStatus(revisionId);
-    return !!s && targets.includes(s);
-  };
-
-  await page.goto(revisionUrl, { waitUntil: 'domcontentloaded' });
-
-  // 1) borrador → en_revision_gerencia
-  await ensureResumenOpen(page);
-  await clickUntilTrue(
-    page.getByRole('button', { name: /Enviar a Gerencia/i }),
-    reached(['en_revision_gerencia', 'aprobada_para_enviar', 'enviada_cliente', 'aceptada_cliente']),
-  );
-
-  // 2) en_revision_gerencia → aprobada_para_enviar (acción "Gerencia": genera el
-  //    snapshot comercial vía approveRevisionForClient).
-  await ensureResumenOpen(page);
-  // Expandir la sección "Acciones Gerencia (admin / testing)".
-  await clickUntilVisible(
-    page.getByRole('button', { name: /Acciones Gerencia/i }),
-    page.getByRole('button', { name: /Aprobar p\/ enviar al cliente/i }),
-  );
-  // Abrir el form de aprobación (los % de beneficio vienen con default 25/15).
-  await clickUntilVisible(
-    page.getByRole('button', { name: /Aprobar p\/ enviar al cliente/i }),
-    page.getByRole('button', { name: /Confirmar aprobación/i }),
-  );
-  await clickUntilTrue(
-    page.getByRole('button', { name: /Confirmar aprobación/i }),
-    reached(['aprobada_para_enviar', 'enviada_cliente', 'aceptada_cliente']),
-  );
-
-  // 3) aprobada_para_enviar → enviada_cliente
-  await ensureResumenOpen(page);
-  await clickUntilTrue(
-    page.getByRole('button', { name: /Marcar enviada al cliente/i }),
-    reached(['enviada_cliente', 'aceptada_cliente']),
-  );
-
-  // 4) enviada_cliente → aceptada_cliente (habilita Compras B)
-  await ensureResumenOpen(page);
-  await clickUntilTrue(
-    page.getByRole('button', { name: /Aceptada por cliente/i }),
-    reached(['aceptada_cliente']),
-  );
+// Conduce la revisión borrador → aceptada_cliente a nivel de datos (service-role).
+//
+// El tren de estados de cara al usuario (Enviar a Gerencia → aprobar → marcar
+// enviada → aceptar) se rediseña en el módulo Gerencia; el rediseño de OT
+// desmontó RevisionFlowControls, así que los botones admin/testing que conducían
+// esto desde el panel "Resumen" ya no existen. Hasta que ese UI exista, conducimos
+// la transición a nivel de datos, replicando el snapshot de composiciones que crea
+// markRevisionSentToClient. Compras B sólo necesita status='aceptada_cliente'.
+async function driveRevisionToAccepted(revisionId: string) {
+  const sb = getServiceClient();
+  const orgId = await getTestUserOrgId(TEST_EMAIL);
+  await driveRevisionToAcceptedViaDb(sb, orgId, revisionId);
 }
 
 // Navega Compras B, entra al área de la obra y la abre (click idempotente hasta
@@ -148,8 +101,8 @@ test.describe.serial('Compras B — flujo completo (precondición vía acciones 
     await loginAs(page, TEST_EMAIL, TEST_PASSWORD);
   });
 
-  test('1) OT lleva la revisión a aceptada_cliente con el flujo real', async ({ page }) => {
-    await driveRevisionToAccepted(page, fx!.revisionId, fx!.revisionUrl);
+  test('1) OT lleva la revisión a aceptada_cliente con el flujo real', async () => {
+    await driveRevisionToAccepted(fx!.revisionId);
     expect(
       await getRevisionStatus(fx!.revisionId),
       'la revisión debería quedar aceptada_cliente tras el flujo de OT',

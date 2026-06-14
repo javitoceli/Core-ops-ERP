@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
+import { IN } from '@/lib/ui-classes';
 import { updateLevel } from './actions';
 
 type LevelData = {
@@ -21,7 +22,9 @@ export default function EditLevelInline({
   onSelect,
   projectId,
   revisionId,
-  locked,
+  locked: _locked, // reservado para uso futuro del modo vista
+  startEditing = false,
+  onDone,
 }: {
   level: LevelData;
   isActive: boolean;
@@ -29,8 +32,10 @@ export default function EditLevelInline({
   projectId: string;
   revisionId: string;
   locked: boolean;
+  startEditing?: boolean;
+  onDone?: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(startEditing);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
@@ -41,7 +46,7 @@ export default function EditLevelInline({
     startTransition(async () => {
       const result = await updateLevel(projectId, revisionId, level.id, new FormData(form));
       if (result.error) setError(result.error);
-      else setEditing(false);
+      else { setEditing(false); onDone?.(); }
     });
   }
 
@@ -49,6 +54,9 @@ export default function EditLevelInline({
     return (
       <div className="px-3 py-3 border-b border-line bg-surface">
         <form onSubmit={handleSubmit} className="space-y-2">
+          {/* Inputs con la fuente única IN (bg-inset + text-fg + foco acento):
+             las clases sueltas previas no fijaban fondo ni color de texto y el
+             tipeo quedaba ilegible sobre superficie oscura. */}
           <input
             name="name"
             type="text"
@@ -57,7 +65,7 @@ export default function EditLevelInline({
             defaultValue={level.name}
             autoFocus
             placeholder="Nombre *"
-            className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
+            className={IN}
           />
           <input
             name="description"
@@ -65,7 +73,7 @@ export default function EditLevelInline({
             maxLength={300}
             defaultValue={level.description ?? ''}
             placeholder="Descripción"
-            className="w-full rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
+            className={IN}
           />
           <div className="flex items-center gap-2">
             <input
@@ -73,7 +81,7 @@ export default function EditLevelInline({
               type="text"
               inputMode="decimal"
               defaultValue={String(level.multiplier)}
-              className="w-20 rounded border border-line-2 px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
+              className={`${IN} max-w-20`}
             />
             <span className="text-[10px] text-faint">multiplicador</span>
           </div>
@@ -88,7 +96,7 @@ export default function EditLevelInline({
             </button>
             <button
               type="button"
-              onClick={() => { setEditing(false); setError(null); }}
+              onClick={() => { setEditing(false); setError(null); onDone?.(); }}
               className="text-[10px] text-muted hover:text-fg transition-theme"
             >
               Cancelar
@@ -99,12 +107,13 @@ export default function EditLevelInline({
     );
   }
 
+  // modo vista — no se usa desde StructureColumn (siempre startEditing), pero se mantiene por robustez
   return (
     <div className="relative">
       <button
         type="button"
         onClick={onSelect}
-        className={`w-full text-left px-4 py-2.5 pr-14 transition-theme ${
+        className={`w-full text-left px-4 py-2.5 transition-theme ${
           isActive ? 'bg-raise text-fg' : 'text-fg hover:bg-row-hover'
         }`}
       >
@@ -118,17 +127,6 @@ export default function EditLevelInline({
           {fmtMult(level.multiplier)} · {level.budget_typologies.length} tip.
         </p>
       </button>
-      {!locked && (
-        <button
-          type="button"
-          onClick={() => setEditing(true)}
-          className={`absolute right-2 top-2 text-[10px] px-1.5 py-0.5 rounded hover:bg-black/10 transition-theme ${
-            isActive ? 'text-faint hover:text-fg' : 'text-faint hover:text-muted'
-          }`}
-        >
-          editar
-        </button>
-      )}
     </div>
   );
 }

@@ -26,7 +26,7 @@ import {
   REQUEST_STATUS_LABEL, REQUEST_STATUS_STYLE, REQUEST_ITEM_STATUS_LABEL,
   isRequestActive,
 } from '@/lib/priceRequests';
-import type { OtRequestRow, OtRequestItemRow } from './RevisionAnalysisPanel';
+import type { OtRequestRow, OtRequestItemRow } from './PriceRequestPanel';
 
 type Props = {
   requests: OtRequestRow[];

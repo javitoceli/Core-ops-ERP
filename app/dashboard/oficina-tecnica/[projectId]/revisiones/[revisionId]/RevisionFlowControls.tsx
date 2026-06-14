@@ -18,9 +18,22 @@ type Props = {
   projectId: string;
   revisionId: string;
   status: RevisionStatus;
+  /** Rediseño Resumen — el CTA "Enviar a Gerencia" vive en el footer hi-fi del
+   *  panel; este flag lo oculta acá para no duplicar la misma acción. */
+  hideSend?: boolean;
 };
 
-export default function RevisionFlowControls({ projectId, revisionId, status }: Props) {
+/** Estados desde los que OT puede enviar la revisión a Gerencia. Fuente única
+ *  en cliente (hoy la consume el CTA del panel Resumen; este control quedó sin
+ *  punto de montaje al quitarse del Resumen — pendiente de pantalla propia).
+ *  Espejo COSMÉTICO de la whitelist autoritativa del server (SEND_TO_MGMT_FROM
+ *  en flowActions.ts): un drift acá solo muestra/oculta el botón; el server
+ *  valida siempre. */
+export const SENDABLE_REVISION_STATUSES: string[] = [
+  'borrador', 'observada', 'en_revision_tecnica', 'en_revision_gerencial',
+];
+
+export default function RevisionFlowControls({ projectId, revisionId, status, hideSend }: Props) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -54,7 +67,7 @@ export default function RevisionFlowControls({ projectId, revisionId, status }: 
   }
 
   // Acciones de Oficina Técnica (flujo principal de cierre/envío)
-  const canSend = ['borrador', 'observada', 'en_revision_tecnica', 'en_revision_gerencial'].includes(status);
+  const canSend = SENDABLE_REVISION_STATUSES.includes(status);
   const canRequestChanges = ['en_revision_gerencia', 'en_revision_gerencial'].includes(status);
   const canSendClient = ['aprobada_para_enviar', 'aprobado'].includes(status);
   const canAccept = ['enviada_cliente', 'aprobada_para_enviar', 'emitido'].includes(status);
@@ -80,7 +93,7 @@ export default function RevisionFlowControls({ projectId, revisionId, status }: 
           Flujo de revisión
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {canSend && (
+          {canSend && !hideSend && (
             <Btn onClick={() => run(() => sendRevisionToManagement(revisionId))} disabled={isPending}>
               → Enviar a Gerencia
             </Btn>

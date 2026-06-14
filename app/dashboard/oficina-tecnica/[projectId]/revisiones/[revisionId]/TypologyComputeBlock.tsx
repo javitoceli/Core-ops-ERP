@@ -8,6 +8,8 @@ import SubcategoryComputeSection, {
   type EditItemPatch,
 } from './SubcategoryComputeSection';
 import AddSectionForm from './AddSectionForm';
+import ComputeOmnibar from './ComputeOmnibar';
+import CategoryChips from './CategoryChips';
 
 type Props = {
   projectId: string;
@@ -31,6 +33,13 @@ type Props = {
   onItemRecipeChange?: (itemId: string, recipeId: string) => void;
   onVariosChanged: (sectionId: string, pct: number) => void;
   allRevisionItems?: ManualItemRow[];
+  // ── Tanda 4 — omnibar de carga rápida + chips de categoría ───────────
+  onOmnibarAdd: (catalogItemId: string, fields: NewItemFields) => Promise<{ ok?: boolean; error?: string }>;
+  // B1 — apertura en paralelo: set de keys abiertas + toggles.
+  openSections: Set<string>;
+  onToggleSection: (key: string) => void;
+  onExpandAllSections: () => void;
+  onCollapseAllSections: () => void;
 };
 
 export default function TypologyComputeBlock({
@@ -53,6 +62,11 @@ export default function TypologyComputeBlock({
   onItemRecipeChange,
   onVariosChanged,
   allRevisionItems,
+  onOmnibarAdd,
+  openSections,
+  onToggleSection,
+  onExpandAllSections,
+  onCollapseAllSections,
 }: Props) {
   // Agrupar items por subcategory_key
   const itemsBySubKey: Record<string, ManualItemRow[]> = {};
@@ -101,17 +115,27 @@ export default function TypologyComputeBlock({
 
   return (
     <div>
-      <div className="flex items-center gap-2 mb-3">
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-faint">
-          Cómputo
-        </p>
-        {sectionsOrigin === 'legacy_fallback' && (
+      {sectionsOrigin === 'legacy_fallback' && (
+        <div className="mb-3 flex items-center gap-2">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-faint">
+            Cómputo
+          </p>
           <span className="text-[10px] font-medium border rounded px-1.5 py-0.5 text-warn bg-warn-soft border-warn">
             Legacy — plantilla no asignada
           </span>
-        )}
-        {sectionsOrigin !== 'legacy_fallback' && (
-          <div className="ml-auto">
+        </div>
+      )}
+
+      <ComputeOmnibar catalogData={catalogData} onAdd={onOmnibarAdd} disabled={locked} />
+      <CategoryChips
+        sections={computeSections}
+        isOpen={(key) => openSections.has(key)}
+        onSelect={onToggleSection}
+        onExpandAll={onExpandAllSections}
+        onCollapseAll={onCollapseAllSections}
+        itemCount={items.length}
+        rightAddSlot={
+          sectionsOrigin !== 'legacy_fallback' ? (
             <AddSectionForm
               projectId={projectId}
               revisionId={revisionId}
@@ -119,9 +143,9 @@ export default function TypologyComputeBlock({
               usedCategoryIds={usedCategoryIds}
               locked={locked}
             />
-          </div>
-        )}
-      </div>
+          ) : null
+        }
+      />
 
       <div className="space-y-4">
         {groupOrder.map((costType) => {
@@ -131,7 +155,9 @@ export default function TypologyComputeBlock({
           return (
             <div key={costType}>
               <p className="text-xs font-semibold text-muted mb-1.5">{groupLabel}</p>
-              <div className="space-y-1">
+              {/* B7 — más aire ENTRE secciones de categoría (las filas internas
+                  quedan compactas dentro de cada sección). */}
+              <div className="space-y-3">
                 {secs.map((sec) => (
                   <SubcategoryComputeSection
                     key={sec.key}
@@ -158,6 +184,8 @@ export default function TypologyComputeBlock({
                     onItemRecipeChange={onItemRecipeChange}
                     onVariosChanged={onVariosChanged}
                     allRevisionItems={allRevisionItems}
+                    controlledOpen={openSections.has(sec.key)}
+                    onToggleOpen={onToggleSection}
                   />
                 ))}
               </div>

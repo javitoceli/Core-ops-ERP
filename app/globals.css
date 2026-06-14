@@ -75,9 +75,25 @@
     --accent-soft: rgba(168, 232, 58, .13);
     --warn-soft: rgba(227, 177, 58, .13);
     --neg-soft: rgba(232, 104, 90, .13);
+    --info-violet: #a78bfa;
+    --info-violet-soft: rgba(167, 139, 250, .16);
+    /* Azul informativo (estado "Incompleto" — handoff Análisis/Resumen). */
+    --info: #5aa0d8;
+    --info-soft: rgba(90, 160, 216, .14);
+    /* Teal de Mano de obra (contraparte de Material=acento en gráficos). */
+    --mdo: #3aadc4;
+    /* Glow sutil del acento (barrita de categoría). Excepción tema claro = none. */
+    --accent-glow: 0 0 7px 0 var(--accent), 0 0 2px 0 var(--accent);
+    /* Glow del teal MdO (barras neón finas, p. ej. split de tipología en el
+       Resumen). Mismo criterio que --accent-glow: none en tema claro. */
+    --mdo-glow: 0 0 7px 0 var(--mdo), 0 0 2px 0 var(--mdo);
 
     --bar-track: rgba(255, 255, 255, .07);
     --bar-fill: rgba(255, 255, 255, .22);
+
+    /* Textura de acabado (líneas diagonales hairline sobre cards/paneles).
+       Apenas perceptible: sube/baja SOLO desde acá, por tema. */
+    --texture-line: rgba(255, 255, 255, .035);
   }
 
   [data-theme="grey"] {
@@ -109,9 +125,17 @@
     --accent-soft: rgba(163, 223, 60, .14);
     --warn-soft: rgba(223, 176, 73, .14);
     --neg-soft: rgba(224, 115, 101, .14);
+    --info-violet: #b29bff;
+    --info-violet-soft: rgba(178, 155, 255, .16);
+    --info: #62a9de;
+    --info-soft: rgba(98, 169, 222, .15);
+    --mdo: #46b8cb;
+    --accent-glow: 0 0 7px 0 var(--accent), 0 0 2px 0 var(--accent);
+    --mdo-glow: 0 0 7px 0 var(--mdo), 0 0 2px 0 var(--mdo);
 
     --bar-track: rgba(255, 255, 255, .08);
     --bar-fill: rgba(255, 255, 255, .24);
+    --texture-line: rgba(255, 255, 255, .035);
   }
 
   [data-theme="light"] {
@@ -143,9 +167,19 @@
     --accent-soft: rgba(132, 187, 36, .15);
     --warn-soft: rgba(176, 125, 30, .13);
     --neg-soft: rgba(193, 72, 60, .11);
+    --info-violet: #6d4fcb;
+    --info-violet-soft: rgba(109, 79, 203, .13);
+    --info: #2e6f9e;
+    --info-soft: rgba(46, 111, 158, .12);
+    --mdo: #1c8398;
+    /* Tema claro: sin glow (queda mejor plano). */
+    --accent-glow: none;
+    --mdo-glow: none;
 
     --bar-track: rgba(30, 38, 28, .09);
     --bar-fill: rgba(30, 38, 28, .32);
+    /* Sobre superficies casi blancas la trama necesita un pelo más de tinta. */
+    --texture-line: rgba(30, 38, 28, .05);
   }
 
   /* ── Tipografía base de interfaz ── */
@@ -190,3 +224,63 @@
    Las transiciones de elementos pintados por token usan la utilidad
    `transition-theme` (border-color, box-shadow, transform, color, filter),
    NO `transition-colors` (que incluye background-color). */
+
+@layer components {
+  /* ── Textura de acabado: líneas diagonales hairline ───────────────────────
+     Trama de 1px a 45° en --texture-line (por tema), pintada en un ::before
+     detrás del contenido y FUNDIDA hacia los bordes inferiores con una máscara
+     radial (la trama "nace" arriba y se disuelve en la superficie). Estática:
+     no transiciona ni anima (sin conflicto con el anti-bug de theming).
+     `isolation: isolate` permite el z-index:-1 sin caer detrás del fondo del
+     propio card; los popovers del contenido son portal-based, no los afecta. */
+  .texture-diag {
+    position: relative;
+    isolation: isolate;
+  }
+  .texture-diag::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    background-image: repeating-linear-gradient(
+      -45deg,
+      var(--texture-line) 0px,
+      var(--texture-line) 1px,
+      transparent 1px,
+      transparent 9px
+    );
+    -webkit-mask-image: radial-gradient(135% 135% at 50% 0%, #000 0%, rgba(0, 0, 0, .4) 55%, transparent 98%);
+    mask-image: radial-gradient(135% 135% at 50% 0%, #000 0%, rgba(0, 0, 0, .4) 55%, transparent 98%);
+  }
+}
+
+@layer components {
+  /* ── Textura del ítem "ya pedido" (solo-lectura) ──────────────────────────
+     Pinstripe vertical hairline (1px / paso 5px) en --faint atenuado, sobre la
+     superficie de card. Elegida en la exploración C2 (reemplaza los puntos):
+     texturada pero formal, hermana de las hairlines diagonales de las cards.
+     Consumida por las filas "ya pedido" del panel Análisis (OT). Estática: no
+     transiciona (sin conflicto con el anti-bug de theming). */
+  .sent-texture {
+    background-color: var(--surface-2);
+    background-image: repeating-linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--faint) 42%, transparent) 0px,
+      color-mix(in srgb, var(--faint) 42%, transparent) 1px,
+      transparent 1px, transparent 5px
+    );
+  }
+
+  /* ── Realce "anillo" de la card Total cómputo ─────────────────────────────
+     Borde teñido de acento + halo exterior muy difuso (elegido en la
+     exploración C3). Sutil a propósito: la card "importa" sin brillar.
+     Estático (border + shadow por color-mix del token: sigue al tema). */
+  .card-accent-ring {
+    border-color: color-mix(in srgb, var(--accent) 32%, var(--line));
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent),
+      0 0 24px -8px color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+}

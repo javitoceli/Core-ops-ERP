@@ -52,6 +52,86 @@ export async function getTestUserOrgId(email: string): Promise<string> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Flujo de estados conducido a nivel de datos (service-role).
+//
+// El rediseño de OT desmontó RevisionFlowControls: el disparador de UI de las
+// transiciones post-"Enviar a Gerencia" (aprobar / marcar enviada / aceptar /
+// recotizar) se difirió al módulo Gerencia (tren de estados). Hasta que ese UI
+// exista, el E2E conduce esas transiciones a nivel de datos, replicando el
+// snapshot de composiciones que la action markRevisionSentToClient crea
+// (flowActions.takeRecipeSnapshots) para NO debilitar las aserciones de snapshot.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Réplica fiel de flowActions.takeRecipeSnapshots: por cada receta usada por la
+// revisión (budget_items.recipe_id), compute_recipe_unit_price → upsert
+// idempotente en catalog_recipe_snapshots (onConflict revision_id,recipe_id).
+export async function snapshotRevisionCompositions(
+  sb: SupabaseClient,
+  orgId: string,
+  revisionId: string,
+): Promise<void> {
+  const { data: levels } = await sb.from('budget_levels').select('id').eq('revision_id', revisionId);
+  const levelIds = (levels ?? []).map((l) => l.id as string);
+  if (levelIds.length === 0) return;
+  const { data: typs } = await sb.from('budget_typologies').select('id').in('level_id', levelIds);
+  const typIds = (typs ?? []).map((t) => t.id as string);
+  if (typIds.length === 0) return;
+  const { data: items } = await sb
+    .from('budget_items')
+    .select('recipe_id')
+    .in('typology_id', typIds)
+    .not('recipe_id', 'is', null);
+  const recipeIds = Array.from(
+    new Set((items ?? []).map((i) => i.recipe_id as string).filter(Boolean)),
+  );
+  for (const recipeId of recipeIds) {
+    const { data: pr } = await sb.rpc('compute_recipe_unit_price', { p_recipe_id: recipeId });
+    const row = (Array.isArray(pr) ? pr[0] : pr) as
+      | { total?: number | string; components_resolved?: unknown }
+      | null;
+    const components = Array.isArray(row?.components_resolved) ? row!.components_resolved : [];
+    const total = Number(row?.total ?? 0);
+    await sb.from('catalog_recipe_snapshots').upsert(
+      {
+        organization_id: orgId,
+        revision_id: revisionId,
+        recipe_id: recipeId,
+        components_json: components,
+        total_unit_price: total,
+      },
+      { onConflict: 'revision_id,recipe_id', ignoreDuplicates: true },
+    );
+  }
+}
+
+// Conduce la revisión a 'enviada_cliente' a nivel de datos (status + snapshots de
+// composición), equivalente a markRevisionSentToClient sin el disparador de UI.
+export async function driveRevisionToSentViaDb(
+  sb: SupabaseClient,
+  orgId: string,
+  revisionId: string,
+): Promise<void> {
+  await snapshotRevisionCompositions(sb, orgId, revisionId);
+  await sb
+    .from('budget_revisions')
+    .update({ status: 'enviada_cliente', emitted_at: new Date().toISOString() })
+    .eq('id', revisionId);
+}
+
+// Conduce la revisión a 'aceptada_cliente' (habilita Compras B).
+export async function driveRevisionToAcceptedViaDb(
+  sb: SupabaseClient,
+  orgId: string,
+  revisionId: string,
+): Promise<void> {
+  await driveRevisionToSentViaDb(sb, orgId, revisionId);
+  await sb
+    .from('budget_revisions')
+    .update({ status: 'aceptada_cliente', closed_at: new Date().toISOString() })
+    .eq('id', revisionId);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Fixture: crear un compuesto con N recetas todas en borrador.
 // Devuelve el catalog_item.id para que el test lo use en el combobox y lo
 // limpie al final via deleteCompositeCascade().

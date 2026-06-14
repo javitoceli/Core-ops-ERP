@@ -121,6 +121,7 @@ export async function addRevisionComputeSection(
   projectId: string,
   revisionId: string,
   formData: FormData,
+  opts?: { skipRevalidate?: boolean },
 ) {
   const ctx = await getActionCtx();
   if ('error' in ctx) return ctx;
@@ -160,7 +161,10 @@ export async function addRevisionComputeSection(
     .limit(1)
     .maybeSingle();
 
-  const { error } = await supabase
+  // Aditivo: devolvemos el id de la sección creada para que el alta optimista
+  // del omnibar pueda construir la sección temporal con su sectionId real
+  // (Tanda 4). No cambia el comportamiento ni la firma de entrada.
+  const { data: createdSection, error } = await supabase
     .from('budget_revision_compute_sections')
     .insert({
       organization_id: orgId,
@@ -170,7 +174,9 @@ export async function addRevisionComputeSection(
       display_order: last ? last.display_order + 1 : 0,
       // Default 15% Varios para material, 0 para resto.
       varios_pct: costType === 'material' ? 0.15 : 0,
-    });
+    })
+    .select('id')
+    .single();
 
   if (error) {
     if (error.code === '23505')
@@ -178,8 +184,14 @@ export async function addRevisionComputeSection(
     return { error: error.message };
   }
 
-  revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
-  return { success: true };
+  // C5 — el omnibar pide skipRevalidate para el alta optimista de categoría
+  // nueva: el revalidate refrescaría props ANTES de que exista el ítem y borraría
+  // su fila optimista (B16). El createBudgetItem del ítem revalida después, con
+  // sección + ítem ya en DB.
+  if (!opts?.skipRevalidate) {
+    revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
+  }
+  return { success: true, sectionId: createdSection.id as string };
 }
 
 // ── updateSectionVariosPct ───────────────────────────────────────────────────
@@ -957,6 +969,106 @@ export async function createTypology(
 
   revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
   return { success: true };
+}
+
+// ── duplicateTypology ─────────────────────────────────────────────────────
+// Crea una tipología nueva en `levelId` y copia los budget_items de
+// `sourceTypologyId` con quantity_base = 0 (el usuario recarga cantidades).
+// Conserva todos los vínculos vivos (catálogo, receta, derivadas, marca, unidad,
+// precio, observación). NO toca schema/RLS/precios/estados (§11). Sigue el
+// patrón de createTypology + insert de budget_items.
+export async function duplicateTypology(
+  projectId: string,
+  revisionId: string,
+  levelId: string,
+  sourceTypologyId: string,
+  formData: FormData,
+) {
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+
+  // Validar nivel y tipología origen pertenecen a la org.
+  const { data: level } = await supabase
+    .from('budget_levels')
+    .select('id')
+    .eq('id', levelId)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (!level) return { error: 'Nivel no encontrado' };
+
+  const { data: source } = await supabase
+    .from('budget_typologies')
+    .select('id')
+    .eq('id', sourceTypologyId)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (!source) return { error: 'Tipología de origen no encontrada' };
+
+  const name = (formData.get('name') as string)?.trim();
+  if (!name) return { error: 'El nombre es obligatorio' };
+  const description = (formData.get('description') as string)?.trim() || null;
+  const multiplier = parseFloat(formData.get('multiplier') as string) || 1;
+  // F1 — cantidades de la copia: 'empty' (default, en 0) o 'same' (iguales al origen).
+  const quantityMode = (formData.get('quantity_mode') as string) === 'same' ? 'same' : 'empty';
+
+  const { data: last } = await supabase
+    .from('budget_typologies')
+    .select('display_order')
+    .eq('level_id', levelId)
+    .order('display_order', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const { data: created, error: insErr } = await supabase
+    .from('budget_typologies')
+    .insert({
+      organization_id: orgId,
+      level_id: levelId,
+      name,
+      description,
+      multiplier,
+      display_order: last !== null ? last.display_order + 1 : 0,
+    })
+    .select('id')
+    .single();
+  if (insErr || !created) return { error: insErr?.message ?? 'No se pudo crear la tipología' };
+
+  // Copiar líneas de la origen con cantidades en 0.
+  const { data: srcItems } = await supabase
+    .from('budget_items')
+    .select(
+      'subcategory_key, family_code, free_description, brand, unit_symbol, unit_price, notes, display_order, catalog_item_id, derived_from_catalog_item_id, derived_from_supplier_price_id, supplier_price_id, recipe_id, quantity_base',
+    )
+    .eq('typology_id', sourceTypologyId)
+    .order('display_order', { ascending: true });
+
+  if (srcItems && srcItems.length > 0) {
+    const rows = srcItems.map((it) => ({
+      organization_id: orgId,
+      typology_id: created.id,
+      // F1 — 'same' copia las cantidades del origen; 'empty' (default) las deja en 0.
+      quantity_base: quantityMode === 'same' ? (it.quantity_base ?? 0) : 0,
+      subcategory_key: it.subcategory_key,
+      family_code: it.family_code,
+      free_description: it.free_description,
+      brand: it.brand,
+      unit_symbol: it.unit_symbol,
+      unit_price: it.unit_price,
+      notes: it.notes,
+      display_order: it.display_order,
+      catalog_item_id: it.catalog_item_id,
+      derived_from_catalog_item_id: it.derived_from_catalog_item_id,
+      derived_from_supplier_price_id: it.derived_from_supplier_price_id,
+      supplier_price_id: it.supplier_price_id,
+      recipe_id: it.recipe_id,
+    }));
+    const { error: copyErr } = await supabase.from('budget_items').insert(rows);
+    if (copyErr) return { error: `Tipología creada pero falló la copia de ítems: ${copyErr.message}` };
+  }
+
+  revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
+  return { success: true, typologyId: created.id };
 }
 
 // ── createPriceReviewRequest (V1.2.1) ─────────────────────────────────────
