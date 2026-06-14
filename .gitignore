@@ -9,6 +9,9 @@
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+# Logs locales de dev/test (no versionar)
+dev-server.log
+e2e-run*.log
 next-env.d.ts
 *.tsbuildinfo
 supabase/.temp/
