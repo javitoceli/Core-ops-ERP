@@ -1,115 +1,123 @@
-# IEC-ERP — Estado Actual (foto técnica, 2026-06-03 · act. 2026-06-09: rama `feat/ot-computo-rediseno`)
+# IEC-ERP — Estado Actual (foto técnica · act. 2026-06-14: OT cerrada + navegación por área/rol)
 
 > **Propósito de este documento.** Foto de referencia técnica de la aplicación
 > HOY, pensada para que un chat nuevo (sin el historial de esta sesión) pueda
 > entender el subsistema de compuestos, el flujo OT⇄Compras, las migraciones
 > aplicadas y el próximo paso estratégico (sección 7). El changelog histórico
 > vive en el git log.
+>
+> **Foto al 2026-06-14.** **Oficina Técnica / Cómputo está CERRADA** (rediseño
+> hi-fi integrado) y la **navegación por área/rol** es la **última feature
+> integrada**: el sidebar se deriva de una config única filtrable por área, con un
+> **selector solo-dev "Ver como…"** para previsualizar cada área como la vería su
+> usuario final y volver a la vista de administrador. El próximo foco es el
+> **rediseño visual área por área** (Compras A, Catálogo, Compras B, Gerencia)
+> apoyado en ese previsualizador.
 
 ---
 
 ## 0. Stack y convenciones
 
-- **Next.js 15 App Router · React 19 · TypeScript strict (sin `any`) · Tailwind nativo** (sin tokens custom).
+- **Next.js 15 App Router · React 19 · TypeScript strict (sin `any`) · Tailwind con capa de tokens de identidad por rol** (white-label; 3 temas oscuro/grey/claro). Los componentes consumen utilidades semánticas (`bg-surface`, `text-fg`, `text-accent`, `border-line`…), **nunca colores crudos** de la paleta Tailwind. Documento canónico de UI: `docs/DESIGN_SYSTEM.md` (lectura obligatoria al tocar UI). La capa de tokens entró con el rediseño hi-fi de OT/Cómputo; los call-sites aún no re-skineados conservan la paleta default como compatibilidad transitoria.
 - **Supabase**: Postgres + RLS uniforme con `is_org_member(organization_id)`. Acceso desde la app vía `@supabase/ssr` (cliente PostgREST sobre HTTP, pool de requests chico → la saturación que se vio en perf históricas era de pool HTTP, no de conexiones PG crudas).
 - **Mutaciones**: Server Actions + `revalidatePath` (nivel ruta). **Sin `router.refresh` global en Compras A** (eliminado en 2.J/mig 046 — reflejo local vía estado + `PriceMutationContext`). RPC PL/pgSQL para operaciones atómicas y cálculo de precios.
 - **Optimistic UI obligatorio** en TODA mutación de usuario (regla dura §2.1 de `CLAUDE.md`). Patrón: estado local espejo de props, resync vía `useEffect([prop])`. **Única fuente de verdad = la DB; el optimistic refleja exactamente lo que hizo el server, no inventa.**
 - **Migraciones**: `scripts/db/apply_migration.py` (psycopg2 + `DATABASE_URL` de `.env.local`).
 - **E2E**: Playwright en build-mode (`npm run test:e2e` levanta `build && start`). Pre-hook `scripts/check-no-dev-server.cjs` aborta si :3000 está ocupado. NUNCA correr `npm run build` con `npm run dev` activo (corrompe `.next`). `globalTeardown` barre los datos de test al cerrar la suite (§17 de `CLAUDE.md`).
+- **Entorno local-first**: dev y E2E corren contra **Supabase local (Docker)** — no contra el hosted. El hosted recibe sólo **pruebas puntuales de latencia/feel** cuando se decide. "Correr E2E en local" implica **reconstruir el local antes de testear** (`npm run db:reset`, que reaplica las 49 migraciones + seed del piloto). Switch de perfil con `npm run env:local` / `env:hosted` (`.env.local`/`.env.test.local`; el perfil hosted se preserva en `.env.hosted.local`). El **login admin local** lo garantiza `npm run db:bootstrap-admin` (Auth Admin API de gotrue; corre solo al final de `db:reset`), así no depende del hash del seed. Detalle en `docs/LOCAL_SUPABASE.md` y §5.1bis.
 - **MASTER_PLAN normativo**: `docs/MASTER_PLAN.md` es el documento de criterio del producto. **Lectura obligatoria antes de tocar código** (`CLAUDE.md` Regla 1): si la app ya resuelve un patrón se reutiliza; las excepciones se declaran explícitas. No improvisar criterio fuera de él.
-- **Helpers compartidos (fuente única)**: `lib/money.ts` (`netPriceArs`/`perBasePriceArs` — cálculo monetario ARS), `lib/textSearch.ts` (`matchesQuery`/`normalizeForSearch`/`normalizeIdentity` — búsqueda y normalización de identidad), `lib/priceMaturity.ts` (catálogo canónico de etiquetas/tonos de estado + `compositeState`), `lib/ui-classes.ts` (`IN`/`SEL`/`BTN` — constantes visuales, T6), `lib/auth/getActionCtx.ts` (auth único de server actions + `ActionResult<T>`, T4). Antes cada vista/action tenía sus propias tablas/normalizadores/helpers locales.
+- **Helpers compartidos (fuente única)**: `lib/money.ts` (`netPriceArs`/`perBasePriceArs` — cálculo monetario ARS), `lib/textSearch.ts` (`matchesQuery`/`normalizeForSearch`/`normalizeIdentity` — búsqueda y normalización de identidad), `lib/priceMaturity.ts` (catálogo canónico de etiquetas/tonos de estado + `compositeState`), `lib/ui-classes.ts` (`IN`/`SEL`/`BTN` — constantes visuales, T6), `lib/auth/getActionCtx.ts` (auth único de server actions + `ActionResult<T>`, T4), `lib/nav/` (fuente única de navegación por área/rol). Antes cada vista/action tenía sus propias tablas/normalizadores/helpers locales.
 - **Decisión de dinero vigente (A12, §7)**: el **neto en USD redondea a centavos** vía `netPriceArs` de `lib/money` — fuente única. La comparación de slots de Compras B dejó de hacer la conversión USD inline y consume el helper canónico (mismos números, redondeo consistente). **No se cambió ninguna fórmula de precio.**
 
 ---
 
-## 1. Estado de la branch
+## 1. Estado vigente
 
-**`main` en HEAD = `8362e68`, sincronizado con `origin/main` (push al día).** Árbol de trabajo limpio. Sobre la base previa (Tandas A/B/C, modernización E2E, madurez 3-estados, feature **Solicitudes**, resaltado violeta de Compras A) se integró la **remediación completa T1–T16 + A12** (5 fases: correctness → invariantes/§7 → mantenibilidad/React → performance app-side → a11y/diseño visual base; plan en `docs/plan_remediacion_2026-05-31.md`), más el **post-trabajo H1 + A1**, los bumps de timeout E2E, la instrumentación `[perf]` de Compras A y el **fix del bug de "avisar actualización"** con su test endurecido. Todo HECHO, VERIFICADO (suite E2E **54/54** verde, `guardian`+`seguridad` OK) y PUSHEADO.
+La aplicación está **consolidada tras el cierre de Oficina Técnica**: el rediseño
+hi-fi de OT/Cómputo quedó integrado y las ramas de feature previas se limpiaron
+(base de consolidación `ff18031`). Sobre esa base, la **navegación por área/rol** es
+la última feature integrada. Dos bloques de UI cerrados:
 
-### Rama activa de feature — `feat/ot-computo-rediseno` (NO mergeada a `main`)
+### ✅ Oficina Técnica / Cómputo — cerrada
 
-> **Actualización 2026-06-09.** Sobre `main` corre la rama `feat/ot-computo-rediseno`
-> con el **rediseño de Oficina Técnica → Cómputo** (pantalla de revisión:
-> `app/dashboard/oficina-tecnica/[projectId]/revisiones/[revisionId]/`). Cubre los
-> dos specs de `docs/superpowers/specs/` (rediseño `2026-06-07` + refinamiento
-> `2026-06-08`): app shell (rail de íconos + topbar full-width + modo Foco), columna
-> **Estructura** única (niveles + tipologías con guía sutil y glow de acento), tabla
-> de cómputo "efecto sándwich" (header de categoría + área de carga como los dos
-> panes; Varios como un ítem más; cantidad editable inline), **omnibar** de carga
-> rápida, **gadget de insight** (donut Cobertura + gauge M.O./Material + barras Peso
-> por rubro), token **Manual OT = violeta** (`--info-violet`), conteos por identidad
-> y la regla de 3 estados del compuesto en el panel Análisis, y duplicar tipología
-> (cantidades vacías/iguales). **Invariante respetado:** el motor nivel×tipología y
-> los montos base persistidos NO se tocaron — todo es agregación/visualización y
-> skin tokenizado (sin colores crudos, 3 temas).
->
-> **Tanda de pulido (2026-06-09).** Cinco correcciones de remate sobre la misma rama:
-> 1. **Estructura — guía nivel→tipología**: del borde fuerte con opacidad
->    (`border-line-2/30`, se veía brillante) al **hairline por rol `border-line`**;
->    el glow verde de la tipología activa (`animate-navglow`) queda intacto.
-> 2. **Fila "Varios"**: misma altura de renglón que un ítem normal — el input del 15%
->    se hizo compacto (`leading-tight`, `text-fg`) y el helper largo "Default 15%
->    material — editable" salió de la celda Obs. (pasó al `title` del input). Sigue
->    editable; ya no sobresale por tamaño.
-> 3. **Grilla de columnas de la tabla**: **camino preferido** (sin columna Familia;
->    familia al hover de la designación). El `#` quedó **pegado a la izquierda**
->    (01/02/03) y el selector **Manual/familia** de la barra de carga se hizo
->    **compacto** (quitado el `min-w-[130px]` que inflaba la columna `#` en todos los
->    renglones vía table-layout auto); la Designación arranca en el mismo x en
->    encabezado, ítems y barra de carga. El fallback de columna Familia angosta no
->    fue necesario.
-> 4. **Panel Análisis — ítems ya pedidos (solo-lectura)** en AMBAS pestañas (Mayor
->    impacto y Por categoría; fuente única `renderRow`): textura de puntos tokenizada
->    ahora **visible** (base `--surface-2` + puntos `--faint`), **toda la fila
->    atenuada** (precio e impacto dejaron de forzar `text-fg`; badge de estado al
->    60%), **checkbox deshabilitado** con `cursor-not-allowed` + **ícono de prohibido
->    (`Ban`)** al hover, y badge **"Ya pedido"** en lugar de "N en solicitud". Las
->    filas parciales conservan su indicador (tokenizado a `text-accent-ink`).
-> 5. **Modal Nuevo nivel / Nueva tipología — texto legible**: el bug real estaba sólo
->    en **`NewLevelForm`** (inputs sin `bg-inset`/`text-fg` → fondo blanco del
->    user-agent + texto casi-blanco heredado en oscuro/grey = ilegible); se alinearon
->    al helper canónico **`IN`** de `lib/ui-classes`. **`NewTypologyModal` ya usaba
->    `IN`/`SEL`** y estaba correcto (reportado).
->
-> **Validación:** `npm run lint` ✓ · `tsc --noEmit` ✓ · `npm run build` ✓ (dev
-> apagado, Regla 16). **Commiteado y pusheado en `feat/ot-computo-rediseno`
-> (`origin`), SIN merge a `main`.**
->
-> **Pendiente para cerrar la rama (en orden):**
-> 1. **Una pasada más de correcciones visuales** que el usuario detectó en su
->    recorrida por la pantalla — el detalle puntual se recibe en la próxima sesión.
-> 2. **Verificación final en dev** (3 temas oscuro/grey/claro): números del gadget
->    de insight (**Tip/Rev**) y **conteos por identidad** del panel Análisis.
-> 3. Revisores **`guardian-master-plan`** + **`seguridad-liviano`** sobre el diff
->    de la rama.
-> 4. **Merge a `main`.** Con eso, **OT/Cómputo queda funcionalmente completa**.
+El **rediseño hi-fi de Oficina Técnica → Cómputo** (pantalla de revisión:
+`app/dashboard/oficina-tecnica/[projectId]/revisiones/[revisionId]/`) está
+integrado. Cubre los dos specs de `docs/superpowers/specs/` (rediseño `2026-06-07` +
+refinamiento `2026-06-08`): app shell (rail de íconos + topbar full-width + modo
+Foco), columna **Estructura** única (niveles + tipologías con guía hairline y glow de
+acento), tabla de cómputo "efecto sándwich", **omnibar** de carga rápida, **gadget de
+insight** (donut Cobertura + gauge M.O./Material + barras Peso por rubro), panel
+**Solicitud de precio** (`PriceRequestPanel`) + rail + etiqueta de estado de precio,
+token **Manual OT = violeta**, conteos por identidad y la regla de 3 estados del
+compuesto en el panel Análisis. **Invariante respetado:** el motor nivel×tipología y
+los montos base persistidos NO se tocaron — todo es agregación/visualización y skin
+tokenizado (sin colores crudos, 3 temas).
+
+> **Diferido a Gerencia — `RevisionFlowControls`.** El rediseño **desmontó el bloque
+> "Flujo de revisión"** (`RevisionFlowControls.tsx`): en el panel Resumen sólo
+> quedaron **Cancelar** y el CTA **"Enviar a Gerencia"** (barra hi-fi del footer,
+> reusa `sendRevisionToManagement`). El resto de transiciones post-envío (aprobar /
+> marcar enviada / aceptar / recotizar / reemplazo) quedó **sin punto de montaje en
+> UI**, **diferido al módulo Gerencia** (tren de estados). El componente sigue en el
+> repo (con `SENDABLE_REVISION_STATUSES` como espejo cosmético; el server valida
+> siempre). **En los tests E2E esas transiciones se conducen a nivel de datos**
+> (service-role, helper `snapshotRevisionCompositions` en `tests/e2e/helpers/db.ts`,
+> que replica fielmente `flowActions.takeRecipeSnapshots` para no debilitar las
+> aserciones de snapshot). Cuando Gerencia tenga su pantalla, esas transiciones se
+> reconducen por UI real.
+
+### ✅ Navegación por área/rol + previsualizador solo-dev
+
+El sidebar dejó de tener las áreas hardcodeadas: ahora se **deriva de una fuente
+única tipada** (`lib/nav/`). Andamiaje **listo-para-permisos** sin implementar
+permisos todavía (no toca auth ni RLS; no es control de acceso). Tres piezas:
+
+- **Config única** (`lib/nav/config.ts` + `types.ts` + `match.ts`): universo de áreas
+  — Panel General, Oficina Técnica, Compras A, Compras B, Gerencia, Catálogo, y
+  **Pañol / Técnicos de Obra como "Pronto"** (deshabilitadas) — cada una con su id,
+  label, ícono (lucide), flag de habilitada y un array de items (`label`, `href`,
+  ícono). Los `href` apuntan **sólo a rutas que ya existen** en `app/`; un área sin
+  navegación interna propia queda con una sola entrada "Inicio" a su landing.
+  Extensible: agregar items por área no toca componentes. `match.ts` resuelve
+  ítem/área activa por prefijo más largo.
+- **Sidebar derivado** (`components/layout/Sidebar.tsx`): vista **admin** (todas las
+  áreas; la activa despliega sus sub-items en cascada) y vista de **área** (sólo los
+  items de esa área, en plano; su "Inicio" ocupa el lugar del Panel General).
+- **Selector "Ver como…"** en la topbar (`NavViewSwitcher` + `NavViewContext`):
+  **SÓLO-DEV** (gateado por `NODE_ENV !== 'production'`, **no llega a producción**),
+  persistido en localStorage. Cambia qué muestra el sidebar y a qué landing salta,
+  nada más: como admin se elige "ver como Oficina Técnica", se ve sólo el mundo de
+  OT, y se vuelve a admin. La futura capa de permisos (login + permisos por área, hoy
+  inexistente) reemplazará este andamiaje.
+
+**Validación:** `npm run lint` ✓ · `tsc --noEmit` ✓. La feature de nav se validó con
+lint + tsc; la **suite E2E no se re-corrió** contra el sidebar nuevo. La vista admin
+conserva los enlaces de área existentes (mismas rutas), así que la navegación de los
+specs se espera intacta — confirmar en la próxima corrida completa.
 
 ### Tandas recientes (más nueva primero)
 
 | Commit | Tag | Qué trae |
 |--------|-----|----------|
+| `8e53348` | **Navegación por área/rol + selector dev "Ver como…"** | Fuente única `lib/nav` (áreas→items, sólo rutas existentes); sidebar derivado (vista admin en cascada / vista de área plana); selector de previsualización **solo-dev** gateado por `NODE_ENV`. Listo-para-permisos, sin tocar auth/RLS. Validado lint + tsc. |
+| `e515e64` (merge) · `ff18031` | **Cierre de OT/Cómputo + consolidación** | Integración del rediseño hi-fi de OT y limpieza de ramas de feature. `ff18031` ignora logs locales de dev/test. Suite E2E actualizada al rediseño: **55 pass / 0 fail / 6 skips**. |
+| `fb979a9` · `3999cc8` · `8a7aa65` | **Rediseño del panel de cómputo (OT)** | Panel **Solicitud de precio** + rail + etiqueta de estado de precio (`PriceRequestPanel`). Suite E2E al día con el panel, el cómputo y el flujo de estados (transiciones post-envío conducidas a nivel de datos — `RevisionFlowControls` diferido a Gerencia). |
 | `1eabaae`→`8362e68` | **Fix "avisar actualización" + test endurecido** | `notifyCompositionUpdate` ya **no duplica** solicitudes de componentes ya cotizados: (A) el envío por panel (`createPriceReviewRequest`) apaga `has_unsent_changes` de las recetas enviadas (igual que `publishCompositionForPricing`), así "avisar" sólo re-cotiza lo editado DESPUÉS; (B) `supersedeRevisionRequestsForRecipe` busca el item existente entre `open+resolved` y **reemplaza** el resuelto (superseded → nuevo open) en vez de duplicarlo. El test del Grupo 2 pasa a aserción **determinista** sobre el set vivo (antes `find()` sin `ORDER BY` flapeaba con el orden de filas de la DB remota). Sin migración. |
 | `a26c6d3` | **Bumps de timeout E2E** | polls de estado de DB remota 15s/12s→30s (la latencia remota generaba falsos rojos). |
 | `a669e92` | **A1 — batch de totales de compuestos (mig 048)** | RPC `compute_recipe_totals(org)` colapsa las **~31 RPC** de la LISTA de Compras A en **1** round-trip (**O(N)→O(1)**), **parity exacto** (delega en `_compute_recipe_impl`, misma fórmula y números). Aditiva, reversible, `SECURITY INVOKER`. **No es caché** (lee la fuente viva). |
 | `fc07fa6` · `80f4713` · `aac15c3` | **Harness + instrumentación E2E** | **H1**: heap del server de test a **8192** → suite estable en un solo `next start`. Instrumentación `[perf]` del render de Compras A (stages + RPC counts + memoria). Cobertura E2E end-to-end de Compras B con precondición vía flujo real. |
 | `da396a4`→`3ed9ed8` | **Remediación T1–T16 + A12** | **Fase A (correctness):** snapshot comercial acotado por revisión (T1, §11 con OK), reversión optimista + cancelación parcial con aviso (T2), `window.confirm`→modal in-app (T3). **Fase B (invariantes/§7):** auth único `getActionCtx` + `ActionResult<T>` (T4), rollup único en `lib/priceRequests` + `cancelled_at` (T5), `normalizeIdentity` + helper subcategoría + `lib/ui-classes` (T6). **Fase C (React):** memoización/higiene de hooks + debounce Realtime (T7), fragmentar `PurchasesClient` (T8) y `CasePanel` (T9). **Fase D (perf app-side):** scoping de queries por revisión/caso (T10), batching de pins/upserts + paralelización + type-safety (T11). **A12:** neto USD de Compras B vía `netPriceArs` (fuente única §7). **Fase E (a11y + visual base):** aria-labels (T12), `Button`+`Badge` (T13), `Tabs`→gray-900 (T14), `Modal` `<dialog>`+focus trap (T15), escala tipográfica+tracking (T16). Sin migración (salvo 048 de A1). |
-| `03e1324` | **Resaltado violeta — campos manuales** | `diffsForGroup` (Compras A) resalta marca/unidad/precio que OT cargó a mano (`current_source='manual_ot'`), además del delta existente sobre un oficial derivado (intacto). Cubre el ítem manual sobre un `catalog_item` normal, que antes no marcaba ningún campo. No pinta designación/categoría ni la fila entera. |
 | `2c5cb5d` | **Feature Solicitudes (OT⇄Compras)** | Pestaña "Solicitudes" en el panel de Análisis de OT: ítems enviados a Compras agrupados en **globos** (uno por `price_review_request`), con estado de workflow canónico, fecha de envío / `target_date` y compuestos agrupados por receta. Sólo lectura + cancelar (solicitud / ítem) con Optimistic UI. Etiquetas unificadas OT⇄Compras en `lib/priceRequests.ts`. **Cero migración**: reusa `price_review_requests`/`price_request_items`. E2E `solicitudes-ot.spec.ts`, spec en `docs/specs/`. |
-| `5e2f159` | **E2E + limpieza** | Suite E2E modernizada y recortada (scale-suite 26→18), cobertura nueva de Catálogo / Compras A / Compras B / Gerencia. Auto-limpieza de datos de test: `globalTeardown` + `scripts/clean-e2e-data.mjs` (barrido idempotente por marcador, FK-safe) + regla `CLAUDE.md` §17. Borró 133 `catalog_items [E2E]` huérfanos acumulados. |
 | `6df8a04` | **Madurez compuesto = 3 estados** | `compositeState` en `lib/priceMaturity`: un compuesto es **Actualizado** (todos oficiales) / **Sin precio** (todos sin precio) / **Incompleto** (cualquier mezcla, incl. *todos con precio pero alguno no oficial*). Fuente única; aplica en todas las vistas (incl. cascada de catálogo de Compras A). MASTER_PLAN §5. |
-| `880b961`→`948dc27` | **Etiquetas de estado unificadas** | La columna Estado del ítem muestra **SOLO la madurez canónica** (`lib/priceMaturity`) en toda la app (panel OT, árbol de Solicitudes). El workflow de la solicitud (pendiente/resuelto, "Cargar oficial", contadores) sale de la columna Estado (gating `all_open` conservado; vista de workflow diferida). |
-| `265fd8a`→`21786e7` | **Tandas A · B · C** (merge a `main`) | **A** — helpers unificados (`lib/money.ts`, `lib/textSearch` con `normalizeIdentity`). **B** — estado de precio unificado contra el catálogo canónico de `lib/priceMaturity`; `family_code` vivo en grilla OT. **C** — optimistic UI en **Compras B** y **Gerencia** (espejo local + reload acotado, sin `revalidatePath`/`router.refresh` global). |
-| `53a9476` | **Tanda 2** | Marca bloqueada + variante (sin migración), mig **047** (`recipe_id_snapshot` + congelamiento del árbol del pedido), fix badge "Abierta" filtrado por receta del miembro, fix marca de compuesto coherente con receta viva, S1 (buscador de recetas OT → `matchesQuery`). |
-| `3b0b567` | **Tanda correctivos** | CASO A (fuente real del precio en cómputo OT), CASO B (familia Varios en una pasada), Tema 5 (re-resolución de marca/precio al duplicar), Tema 4 (badge "Oficial modificado" gobernado por `resolvedCount > 0`), solicitar revisión con marca fija anidada, helper compartido `cascadeNodeKey`, default-recipe hang. |
-| `5d1c7c1` | Merge `feat/compuestos-roles-y-pulido-catalogo` | Roles OT/Compras (mig 045), performance de cascada (mig **046** + reescritura del optimistic), 2.H/2.I/2.J completos. |
+| `265fd8a`→`21786e7` | **Tandas A · B · C** | **A** — helpers unificados (`lib/money.ts`, `lib/textSearch` con `normalizeIdentity`). **B** — estado de precio unificado contra el catálogo canónico de `lib/priceMaturity`; `family_code` vivo en grilla OT. **C** — optimistic UI en **Compras B** y **Gerencia** (espejo local + reload acotado, sin `revalidatePath`/`router.refresh` global). |
 
-**Estado de validación:** tsc + lint + build limpios. **Suite E2E: 54 passed / 6 skips por diseño / 0 fallas**, corrida estable en un solo `next start` con heap 8192 (H1). El build de producción se corre al cierre de cada tanda con el dev server bajado (Regla 16). Árbol de trabajo limpio.
+**Estado de validación:** tsc + lint + build limpios. **Suite E2E: 55 passed / 6 skips por diseño / 0 fallas** (al cierre de OT/Cómputo); la feature de navegación por área/rol se validó con lint + tsc y aún no se re-corrió contra el sidebar nuevo (ver arriba). La suite corre **contra Supabase local** (Docker; ver §0 "Entorno local-first" y §5.1bis), estable en un solo `next start` con heap 8192 (H1). El build de producción se corre al cierre de cada tanda con el dev server bajado (Regla 16).
 
 ---
 
-## 2. Migraciones aplicadas (032 → 047)
+## 2. Migraciones aplicadas (001 → 049)
 
-Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructivos. Las **relevantes para compuestos** en negrita. **Migración vigente más alta: 049** (tanda egress — batch de precios por set de recetas, aditiva).
+Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructivos. Las **relevantes para compuestos** en negrita. **Migración vigente más alta: 049** (tanda egress — batch de precios por set de recetas, aditiva). El set vive en `supabase/migrations/` (001→049); abajo el detalle desde 032 (compuestos). El rediseño de OT y la navegación por área/rol **no agregaron migraciones** (cambios de UI/visualización).
 
 | # | Qué hace |
 |---|----------|
@@ -238,17 +246,21 @@ En la tabla de ítems del pedido (Compras A), el violeta "Modificado por OT" mar
 ### 5.1 Lista de Compras A — A1 (mig 048): ~31 RPC → 1
 La LISTA de Compras A calculaba total + madurez de **cada** compuesto con una RPC `compute_recipe_unit_price` por compuesto (~31 RPC recursivas, **O(N)**, escala mal al crecer los compuestos). **A1** las colapsa en **1** vía `compute_recipe_totals(org)` (mig 048): mismo `_compute_recipe_impl`, **números idénticos** (parity §11), sólo cambia el nº de viajes. La madurez la sigue derivando el cliente desde `components_resolved` (`lib/priceMaturity`). Instrumentación `[perf]` (env `NEXT_PUBLIC_PERF_LOG` / `PERF_LOG`) mide stages + RPC counts + memoria del render.
 
-### 5.1bis Tanda egress (rama `chore/supabase-egress-local-dev`) — mig 049 + fallback barato + Supabase local
+### 5.1bis Tanda egress (mig 049 + fallback barato + Supabase local)
 El egress del Supabase de dev (>5,5 GB/mes) era **repetición, no volumen**. Cuatro frentes cerrados (normados en **MASTER_PLAN §11**, chequeados por `guardian-master-plan`):
 1. **Pantalla de revisión de OT** (`revisiones/[revisionId]/page.tsx`) — pantalla **nunca migrada** al patrón batch de 048: precomputaba TODAS las recetas publicadas (B6) con ~40 RPC `compute_recipe_unit_price` por render. Ahora **1 RPC** `compute_recipe_prices(set)` (mig 049). El editor de composiciones (`recetas/[compositeId]/page.tsx`) igual: N RPC → 1.
 2. **Fallback de Realtime caído** — los dos `setInterval(() => router.refresh(), 30s)` (RevisionWorkspace, CompositeEditorClient) re-ejecutaban la página entera por reloj; además el `CLOSED` tardío del canal podía **revivir el interval después del cleanup** → pollers huérfanos acumulándose al navegar. Reemplazados por `lib/realtimeFallback.ts` (`createFallbackPoller`): firma mínima scoped a los ids relevantes + backoff 30s→×2→5min + pausa con pestaña oculta + `refresh` SOLO si la firma cambió + `dispose()` inmune al CLOSED tardío. Vivo SOLO mientras el canal está caído.
-   - **Cierre (commit follow-up).** El **canal en vivo** del editor de composiciones quedaba como observación del guardián: nombre global estático (`'composite-editor-prices'` → colisión entre instancias / suscripciones zombi) y handlers `() => router.refresh()` sin filtro ni debounce (cualquier cambio org-wide de `supplier_prices`/`catalog_item_components`/`catalog_item_recipes` refrescaba el editor). Alineado al patrón de `RevisionWorkspace`: nombre **scopeado** por `composite.id`, **filtro por ids vigentes** (leídos de un ref → sin re-suscribir en cada edición) y **debounce 400ms**. Observación cerrada; invariante §11 sin deuda pendiente en esta zona.
-   - **Consolidación (commit follow-up 2).** El helper `pickStr` (extraer campo string de un payload Realtime) y el debouncer R8 (coalescer ráfagas, 400ms) quedaban duplicados textualmente entre `RevisionWorkspace` y `CompositeEditorClient`. Extraídos a **`lib/realtimeFallback.ts`** (`pickStr` + `createDebouncer`) y consumidos desde ahí por ambos (§7 lógica compartida). Sin cambio de comportamiento: mismo scoping, mismo debounce, mismo cleanup (`refresh.cancel()` en vez del `clearTimeout` inline). `lib/realtimeFallback.ts` es ahora la fuente única de Realtime client-side: `createFallbackPoller`, `stableSignature`, `pickStr`, `createDebouncer`.
-3. **E2E: login único por corrida** — proyecto `setup` de Playwright (`auth.setup.ts`) + `storageState`; `loginAs` corto-circuita con sesión activa (1 navegación). Antes: login completo por test. `smoke.spec.ts` opta por storage vacío (valida el flujo real de login).
-4. **Supabase local para dev y E2E** — `docs/LOCAL_SUPABASE.md`: `npm run db:seed:export` (seed con datos del piloto + usuarios auth con mismos UUID/hash, gitignoreado) → `db:start` → `db:reset` → `env:local` (switch de `.env.local`/`.env.test.local`, perfil hosted preservado en `.env.hosted.local`). **ACTIVADO**: Docker Desktop instalado (v4.77.0), stack local arriba (API :54321 / DB :54322), las 49 migraciones + seed cargados y validados (14/14 conteos, `net_price` recalculado, RPC 049 con paridad 0, login+RLS contra local OK). `env:local` activo → dev y E2E corren sin egress.
+   - **Cierre (commit follow-up).** El **canal en vivo** del editor de composiciones quedaba como observación del guardián: nombre global estático (`'composite-editor-prices'` → colisión entre instancias / suscripciones zombi) y handlers `() => router.refresh()` sin filtro ni debounce. Alineado al patrón de `RevisionWorkspace`: nombre **scopeado** por `composite.id`, **filtro por ids vigentes** y **debounce 400ms**. Observación cerrada; invariante §11 sin deuda pendiente en esta zona.
+   - **Consolidación (commit follow-up 2).** El helper `pickStr` y el debouncer R8 quedaban duplicados textualmente entre `RevisionWorkspace` y `CompositeEditorClient`. Extraídos a **`lib/realtimeFallback.ts`** (`pickStr` + `createDebouncer`) y consumidos desde ahí por ambos (§7 lógica compartida). `lib/realtimeFallback.ts` es ahora la fuente única de Realtime client-side: `createFallbackPoller`, `stableSignature`, `pickStr`, `createDebouncer`.
+3. **E2E: login único por corrida** — proyecto `setup` de Playwright (`auth.setup.ts`) + `storageState`; `loginAs` corto-circuita con sesión activa (1 navegación). `smoke.spec.ts` opta por storage vacío (valida el flujo real de login).
+4. **Supabase local para dev y E2E** — `docs/LOCAL_SUPABASE.md`: `npm run db:seed:export` (seed con datos del piloto + usuarios auth con mismos UUID/hash, gitignoreado) → `db:start` → `db:reset` → `env:local`. **ACTIVADO**: stack local arriba (API :54321 / DB :54322), las 49 migraciones + seed cargados; `env:local` activo → dev y E2E corren sin egress. El **login admin local** lo garantiza `npm run db:bootstrap-admin` (Auth Admin API; encadenado a `db:reset`).
 
 ### 5.2 Diagnóstico de performance vigente
-**La app está sana app-side.** Lo que pesa hoy es, en este orden: (1) **latencia de la DB remota** (Supabase ↔ Argentina, ~50-150 ms/query — piso físico), (2) **piso ~400 ms de auth + página** por request (`auth.getUser` + queries de página), y (3) **compilación de `next dev`** (JIT por ruta). Los tres **colapsan en un deploy co-localizado** (server en la misma región que Supabase + build de producción): NO son deuda de código. A1 ya quitó el O(N) de la lista de Compras A. Deudas app-side restantes (no urgentes, documentadas en `docs/PERFORMANCE_MEASUREMENTS.md` / `PERFORMANCE_AUDIT.md`): scope-down de Compras B / Gerencia (hoy cargan datasets globales del org) y auth claim-based (sacar la query a `organization_members` de cada server action).
+**La app está sana app-side.** Lo que pesaba históricamente era, en este orden: (1) **latencia de la DB remota** (Supabase ↔ Argentina, ~50-150 ms/query — piso físico), (2) **piso ~400 ms de auth + página** por request (`auth.getUser` + queries de página), y (3) **compilación de `next dev`** (JIT por ruta). Los tres **colapsan en un deploy co-localizado** (server en la misma región que Supabase + build de producción): NO son deuda de código.
+
+**Matiz por el entorno local-first:** dev y E2E **ya no pagan (1)** — corren contra Supabase local (round-trip de localhost). La latencia remota quedó como consideración **estricta de deploy / pruebas de feel en hosted**, no del trabajo diario. A1 ya quitó el O(N) de la lista de Compras A.
+
+**Deudas app-side restantes** (no urgentes, documentadas en `docs/PERFORMANCE_MEASUREMENTS.md` / `PERFORMANCE_AUDIT.md`): scope-down de **Compras B / Gerencia** (hoy **cargan datasets globales del org** — riesgo vigente al crecer el piloto) y auth claim-based (sacar la query a `organization_members` de cada server action).
 
 ---
 
@@ -276,7 +288,16 @@ Helper único para keys React en árboles de cascada (`cascadeNodeKey(parentKey,
 
 ## 7. Próximo paso estratégico — INVARIANTES
 
-> **ACTUALIZACIÓN 2026-06-03:** la **Fase B de la remediación (T4–T6)** ejecutó el núcleo de este plan de invariantes — fuentes únicas de auth (`getActionCtx` + `ActionResult<T>`), rollup de solicitudes (`lib/priceRequests`), normalización de identidad (`normalizeIdentity`) y constantes visuales (`lib/ui-classes`). Queda vigente lo de abajo como **criterio permanente** y el "orden tentativo" siguiente (diseño visual/UX final, features de producto).
+> **ESTADO 2026-06-14.** El paso dedicado de **diseñar las invariantes del sistema
+> sigue SIN INICIAR** (la Fase B de la remediación ejecutó su núcleo —ver abajo—,
+> pero el trabajo explícito de invariantes como tal no se arrancó). Queda como
+> deuda/criterio permanente vigente. **El foco inmediato** es el **rediseño visual
+> área por área** (Compras A → Catálogo → Compras B → Gerencia): con el
+> previsualizador **"Ver como…"** YA integrado (§1), se puede entrar a cada área
+> como su usuario final y rediseñarla de forma ordenada. Las invariantes se retoman
+> después de ese barrido, o antes si reaparece el patrón "display lee proxy stale".
+>
+> **ACTUALIZACIÓN 2026-06-03:** la **Fase B de la remediación (T4–T6)** ejecutó el núcleo de este plan de invariantes — fuentes únicas de auth (`getActionCtx` + `ActionResult<T>`), rollup de solicitudes (`lib/priceRequests`), normalización de identidad (`normalizeIdentity`) y constantes visuales (`lib/ui-classes`). Queda vigente lo de abajo como **criterio permanente**.
 >
 > **Decisión registrada al cierre de la Tanda 2.** Durante esta etapa apareció ~10 veces el mismo patrón: "una fila / un display lee proxy viejo o cache stale (snapshot, `family_code`, `derived_from`, `is_default`, brand sin filtrar por lock, etc.)". Cada vez se diagnosticó puntualmente y se aplicó un fix focal. Funcionó, pero es jugar al topo.
 >
@@ -286,7 +307,7 @@ Helper único para keys React en árboles de cascada (`cascadeNodeKey(parentKey,
 > - Los lookups que filtran "tiene oficial" / "pendiente" siempre respetan `brand_locked + brand_text` y `selected_recipe_id ?? is_default`.
 > - Tipos canónicos: un `AnalysisRow` debería traer su brand/categoría/familia ya resueltos desde el lookup vivo, no campos opcionales que cada componente reinterpreta.
 >
-> Tras invariantes, orden tentativo: (2) Superpowers + subagentes (workflow tooling). (3) **Definir un "Master Plan de UX"** + diseño visual / UX/UI (componentizar y unificar antes de la capa visual final). (4) Próximas features de producto: **precios proyectados/sugeridos** y el módulo **Gerencia**. (5) Extensión de variante a compuestos (hoy `allowVariant=false`).
+> Tras invariantes, orden tentativo: (2) Superpowers + subagentes (workflow tooling). (3) Diseño visual / UX final por área (en curso vía el rediseño área por área). (4) Próximas features de producto: **precios proyectados/sugeridos** y el módulo **Gerencia**. (5) Extensión de variante a compuestos (hoy `allowVariant=false`).
 
 ---
 
@@ -299,11 +320,12 @@ Helper único para keys React en árboles de cascada (`cascadeNodeKey(parentKey,
 5. **Pulidos menores de Solicitudes**: ajustes finos de la pestaña de globos (UX, copy, edge cases) tras uso real.
 6. ~~**Compras B — archivo grande a dividir**~~ → **RESUELTO (T9)**: `CasePanel.tsx` partido en stages (`PricingStage` / `StrategyStage` / `ExecutionStage`) + `caseShared`. `PurchasesClient.tsx` también fragmentado por sección (T8).
 
-### Fase visual/UX (próxima — NO son bugs)
-La remediación dejó la **base** de diseño (Fase E: `Button`/`Badge`/`Tabs`/`Modal`/escala tipográfica). Pendientes de esa fase:
-7. **`InlineDropdown` (diferido)**: la generalización de los dropdowns inline con portal (`UnitSelectorInline` / `BrandSelectorInline` / `RecipeSelectorInline` de `SubcategoryComputeSection`, parte de T9) quedó **diferida** — el intento no-verbatim dejó rojo en `compuestos-en-revision`. Retomar con cuidado (la versión que funciona es la actual, no la generalizada).
-8. **Deudas visuales incrementales**: migrar los últimos usos de la clase `BTN` vieja a `<Button>`; completar la migración de `text-[Npx]` arbitrarios a la escala (`ui-label`/`ui-sm`/`ui-base`/`ui-body`/`ui-heading`); modales inline sueltos aún sin migrar al `Modal` base (p. ej. "Renombrar composición"). Todo incremental, sin bloqueo.
-9. **UX del "doble pedido" al avisar (observación, no bug)**: cuando OT "avisa" un cambio de un compuesto que **no** tiene solicitud de composición activa, `notifyCompositionUpdate` propaga el supersede a la solicitud de **revisión** Y además crea una solicitud `type='composition'` (publish-fallback documentado desde el diseño original; excluye correctamente oficiales/resueltos → no es el bug que se arregló). Genera dos "asks" para el mismo componente. Decidir si se mantiene o se acota.
+### Módulos por construir / rediseñar
+7. **Rediseño visual área por área** (foco inmediato — ver §7): Compras A, Catálogo, Compras B, Gerencia, usando el previsualizador "Ver como…". Aún sobre la base de tokens (Fase E: `Button`/`Badge`/`Tabs`/`Modal`/escala tipográfica).
+8. **Gerencia — tren de estados de revisión**: pantalla propia que reciba las transiciones post-"Enviar a Gerencia" hoy diferidas (`RevisionFlowControls` desmontado — ver §1).
+9. **Áreas "Pronto"**: Pañol y Técnicos de Obra están declaradas en la config de navegación pero deshabilitadas (sin pantalla todavía).
+10. **Deudas visuales incrementales**: migrar los últimos usos de la clase `BTN` vieja a `<Button>`; completar la migración de `text-[Npx]` arbitrarios a la escala (`ui-label`/`ui-sm`/`ui-base`/`ui-body`/`ui-heading`); modales inline sueltos aún sin migrar al `Modal` base. Todo incremental, sin bloqueo.
+11. **UX del "doble pedido" al avisar (observación, no bug)**: cuando OT "avisa" un cambio de un compuesto que **no** tiene solicitud de composición activa, `notifyCompositionUpdate` propaga el supersede a la solicitud de **revisión** Y además crea una solicitud `type='composition'`. Genera dos "asks" para el mismo componente. Decidir si se mantiene o se acota.
 
 ### Archivado / feature futura (explícitamente diferido)
 - **Editor de cómputo OT — swap por ítem de la misma familia** (cambiar 100mm por 150mm desde un desplegable).
@@ -346,12 +368,14 @@ La remediación dejó la **base** de diseño (Fase E: `Button`/`Badge`/`Tabs`/`M
 - **31 compuestos** activos.
 
 ## Apéndice C — Tests E2E
-Suite Playwright en build-mode (`npm run test:e2e` → `build && start`). **Modernizada y recortada** este ciclo:
-- **Cobertura nueva** (antes inexistente): `catalogo.spec.ts`, `compras-a.spec.ts`, `compras-b.spec.ts`, `gerencia.spec.ts`.
-- **Compuestos**: `compuestos.spec.ts` (6), `composiciones-flujo-completo.spec.ts` (4), `compuestos-en-revision.spec.ts` (9), `composiciones-escenarios-complejos.spec.ts` (**recortada 26→18**; redundancia documentada en `RECORTE-scale-suite.md`), `avisos-compuestos-solicitudes.spec.ts`, `smoke.spec.ts`.
-- **Solicitudes**: `solicitudes-ot.spec.ts` — feature OT⇄Compras (escrito este ciclo).
-- **Auto-limpieza obligatoria** (`CLAUDE.md` §17): cada test borra lo que crea; red de seguridad vía `globalTeardown` (`tests/e2e/global-teardown.ts` → `scripts/clean-e2e-data.mjs`, barrido idempotente por marcador `[E2E…]` / `E2E-PROV-…`, orden FK-safe). La base queda como antes de correr. Mantenimiento manual: `npm run clean:e2e` / `clean:e2e:dry`.
-- **Estado actual: suite completa 54 passed / 6 skips por diseño / 0 fallas**, corrida estable en un solo `next start` con `NODE_OPTIONS=--max-old-space-size=8192` (**H1** — el límite de heap del full-run, antes diagnosticado en `DIAGNOSTICO-e2e.md` como ambiental, quedó resuelto subiendo el heap). Polls de estado contra DB remota a 30s (los 15s/12s previos daban falsos rojos por latencia). El test del Grupo 2 de `composiciones-escenarios-complejos.spec.ts` asevera el **set vivo determinista** (no `find()` sin orden), y se sumó cobertura E2E end-to-end de Compras B con precondición vía flujo real. Helpers en `tests/e2e/helpers/`.
+Suite Playwright en build-mode (`npm run test:e2e` → `build && start`), contra **Supabase local** (ver §0 "Entorno local-first"; "correr E2E en local" reconstruye el local con `db:reset` antes de testear).
+- **Cobertura por área**: `catalogo.spec.ts`, `compras-a.spec.ts`, `compras-b.spec.ts`, `gerencia.spec.ts`, `smoke.spec.ts`.
+- **Compuestos**: `compuestos.spec.ts`, `composiciones-flujo-completo.spec.ts`, `compuestos-en-revision.spec.ts`, `composiciones-escenarios-complejos.spec.ts` (recortada 26→18; redundancia documentada en `RECORTE-scale-suite.md`), `avisos-compuestos-solicitudes.spec.ts`.
+- **Compras B end-to-end**: `compras-b-flujo-completo.spec.ts` (precondición vía flujo real).
+- **Solicitudes**: `solicitudes-ot.spec.ts` — feature OT⇄Compras.
+- **Auto-limpieza obligatoria** (`CLAUDE.md` §17): cada test borra lo que crea; red de seguridad vía `globalTeardown` (`tests/e2e/global-teardown.ts` → `scripts/clean-e2e-data.mjs`, barrido idempotente por marcador `[E2E…]` / `E2E-PROV-…`, orden FK-safe). Mantenimiento manual: `npm run clean:e2e` / `clean:e2e:dry`.
+- **Estado actual: suite completa 55 passed / 6 skips por diseño / 0 fallas** (al cierre de OT/Cómputo), corrida estable en un solo `next start` con `NODE_OPTIONS=--max-old-space-size=8192` (**H1**). El test del Grupo 2 de `composiciones-escenarios-complejos.spec.ts` asevera el **set vivo determinista** (no `find()` sin orden). La feature de **navegación por área/rol** se validó con lint + tsc; la suite **no se re-corrió** contra el sidebar nuevo (la vista admin conserva los enlaces de área existentes — pendiente confirmarlo en una corrida).
+- **Transiciones de estado de revisión a nivel de datos**: como el rediseño difirió `RevisionFlowControls` al módulo Gerencia (ver §1), los specs que necesitan llevar una revisión más allá de "Enviar a Gerencia" conducen esas transiciones **vía service-role** (helper `snapshotRevisionCompositions` en `helpers/db.ts`, réplica fiel de `flowActions.takeRecipeSnapshots`), no por clicks de UI inexistente.
 
 ## Apéndice D — Variables de entorno
 ```
@@ -361,6 +385,7 @@ SUPABASE_SERVICE_ROLE_KEY   # solo server actions / scripts
 DATABASE_URL                # psycopg2, scripts/db + scripts/import (URL-encode @ → %40)
 ```
 USD rate: `https://dolarapi.com/v1/dolares/oficial` (pública, revalida 3600s).
+Login admin local + credenciales de test E2E: `.env.test.local` (`TEST_USER_EMAIL` / `TEST_USER_PASSWORD`); garantizadas por `npm run db:bootstrap-admin` (ver `docs/LOCAL_SUPABASE.md`).
 
 ---
 
