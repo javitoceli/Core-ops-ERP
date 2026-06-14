@@ -44,12 +44,29 @@ Desde acá, `npm run dev` y `npm run test:e2e` corren 100% contra local.
 | Comando | Qué hace |
 |---|---|
 | `npm run db:start` / `db:stop` | Levanta / detiene el stack local (Docker). |
-| `npm run db:reset` | Recrea la DB local: migraciones + `supabase/seed.sql`. |
+| `npm run db:reset` | Recrea la DB local: migraciones + `supabase/seed.sql`, y al final **garantiza el admin local** (encadena `db:bootstrap-admin`). |
+| `npm run db:bootstrap-admin` | Fija la contraseña del admin local por el **Auth Admin API** de gotrue (encrypted_password válido + email confirmado) y **verifica el login real**. Idempotente; habla siempre con el stack local. |
 | `npm run db:seed:export` | Regenera el seed leyendo del hosted (usa `.env.hosted.local` si existe, si no `.env.local`). |
 | `npm run env:local` / `env:hosted` | Cambia `NEXT_PUBLIC_SUPABASE_URL` / `ANON_KEY` / `DATABASE_URL` (`.env.local`) y `SUPABASE_SERVICE_ROLE_KEY` (`.env.test.local`) entre instancias. |
 | `npm run env:status` | Muestra a qué instancia apunta el repo. |
 
 Studio local: http://127.0.0.1:54323 · API: http://127.0.0.1:54321.
+
+## Usuario admin local (login)
+
+- **Email:** `iec.cao2026@gmail.com` · **Contraseña:** `prueba321` (usuario de
+  prueba LOCAL — no producción; es admin de la org → cae en `/dashboard`, no
+  `/setup`).
+- La credencial la **garantiza `npm run db:bootstrap-admin`** (Auth Admin API:
+  contraseña bien formada + email confirmado, y verifica el login). **`db:reset`
+  la re-aplica automáticamente** al final, así el login **no depende del hash del
+  seed** (gitignoreado) ni se pierde en cada reset. **Nunca** se setea con un
+  INSERT/UPDATE crudo en `auth.users` (produce credenciales que no abren).
+- **Pre-requisito**: stack local arriba (Docker + `npm run db:start`). Si el login
+  "rechaza", lo primero a chequear es que el stack esté corriendo (`docker ps` /
+  `npm run env:status`), no la contraseña.
+- **Cambiar la contraseña**: editar `TEST_USER_PASSWORD` en `.env.test.local` y
+  correr `npm run db:bootstrap-admin` (también la consume el E2E, `TEST_USER_*`).
 
 ## Reglas operativas
 
