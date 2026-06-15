@@ -16,35 +16,35 @@
 -- Naturaleza:
 --   · ADITIVA: sólo CREATE TABLE + RLS + índice. No toca tablas, triggers ni datos
 --     existentes.
---   · REVERSIBLE: drop table public.item_price_min_weekly;
+--   · REVERSIBLE: drop table item_price_min_weekly;
 -- ==========================================================================
 
-create table if not exists public.item_price_min_weekly (
+create table if not exists item_price_min_weekly (
   id uuid primary key default gen_random_uuid(),
-  organization_id uuid not null references public.organizations(id) on delete cascade,
-  catalog_item_id uuid not null references public.catalog_items(id) on delete cascade,
+  organization_id uuid not null references organizations(id) on delete cascade,
+  catalog_item_id uuid not null references catalog_items(id) on delete cascade,
   week_start date not null,                       -- lunes (ISO) de la semana
   best_net_ars numeric not null,
-  supplier_id uuid references public.suppliers(id) on delete set null,
+  supplier_id uuid references suppliers(id) on delete set null,
   supplier_name text,
   updated_at timestamptz not null default now(),
   unique (organization_id, catalog_item_id, week_start)
 );
 
-alter table public.item_price_min_weekly enable row level security;
+alter table item_price_min_weekly enable row level security;
 
-create policy item_price_min_weekly_rw on public.item_price_min_weekly
+create policy item_price_min_weekly_rw on item_price_min_weekly
   for all using (is_org_member(organization_id)) with check (is_org_member(organization_id));
 
 create index item_price_min_weekly_lookup
-  on public.item_price_min_weekly (organization_id, catalog_item_id, week_start desc);
+  on item_price_min_weekly (organization_id, catalog_item_id, week_start desc);
 
-grant select, insert, update, delete on public.item_price_min_weekly to authenticated, service_role;
+grant select, insert, update, delete on item_price_min_weekly to authenticated, service_role;
 
-comment on table public.item_price_min_weekly is
+comment on table item_price_min_weekly is
   'Muestreo semanal del menor precio comparable (unidad base, ARS) por ítem. La semana en curso se computa viva; las pasadas se congelan acá.';
 
 -- ==========================================================================
 -- FIN 050_item_price_min_weekly.sql
--- Reversión: drop table public.item_price_min_weekly;
+-- Reversión: drop table item_price_min_weekly;
 -- ==========================================================================
