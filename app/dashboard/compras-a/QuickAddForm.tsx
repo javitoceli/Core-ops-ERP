@@ -90,12 +90,12 @@ export function QuickAddForm({
         Nuevos ítems en esta familia
       </p>
 
-      {/* Cabecera de columnas */}
+      {/* Cabecera de columnas — anchos alineados EXACTO con los inputs de cada fila */}
       <div className="flex gap-1.5 mb-1 px-0.5">
         <span className="flex-1 min-w-40 text-[10px] text-faint">Designación *</span>
-        <span className="w-20 text-[10px] text-faint">Unidad</span>
-        <span className="w-36 text-[10px] text-faint">Tipo de costo</span>
-        <span className="w-14" />
+        <span className="w-20 shrink-0 text-[10px] text-faint">Unidad</span>
+        <span className="w-36 shrink-0 text-[10px] text-faint">Tipo de costo</span>
+        <span className="w-16 shrink-0" />
       </div>
 
       <div className="space-y-1.5 mb-2">
@@ -111,7 +111,7 @@ export function QuickAddForm({
             <select
               value={row.unit_id}
               onChange={(e) => updateRow(idx, 'unit_id', e.target.value)}
-              className={`${SEL} w-20`}
+              className={`${SEL} w-20 shrink-0`}
             >
               <option value="">—</option>
               {units.map((u) => (
@@ -121,7 +121,7 @@ export function QuickAddForm({
             <select
               value={row.cost_type}
               onChange={(e) => updateRow(idx, 'cost_type', e.target.value)}
-              className={`${SEL} w-36`}
+              className={`${SEL} w-36 shrink-0`}
             >
               <option value="material">Material</option>
               <option value="labor">Mano de Obra</option>
@@ -129,24 +129,26 @@ export function QuickAddForm({
               <option value="equipment">Equipo</option>
               <option value="subcontract">Subcontrato</option>
             </select>
-            <button
-              type="button"
-              onClick={() => dupRow(idx)}
-              title="Duplicar fila (hereda unidad y tipo)"
-              className={BTN_S}
-            >
-              ⊕
-            </button>
-            {rows.length > 1 && (
+            <div className="flex w-16 shrink-0 gap-1.5">
               <button
                 type="button"
-                onClick={() => removeRow(idx)}
-                title="Eliminar fila"
-                className="rounded border border-neg-soft px-2 py-0.5 text-[10px] text-neg hover:bg-neg-soft transition-theme"
+                onClick={() => dupRow(idx)}
+                title="Duplicar fila (hereda unidad y tipo)"
+                className={BTN_S}
               >
-                ✕
+                ⊕
               </button>
-            )}
+              {rows.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => removeRow(idx)}
+                  title="Eliminar fila"
+                  className="rounded border border-neg-soft px-2 py-0.5 text-[10px] text-neg hover:bg-neg-soft transition-theme"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
           </div>
         ))}
       </div>
