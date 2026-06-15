@@ -255,25 +255,137 @@ git push origin main
 
 ---
 
-## Tanda 5 — Funciones nuevas de datos (historial de precio + histórico de dólar) · requiere decisión
+## Tanda 5 — Funciones nuevas de datos (decididas)
 
-> **Bloque de diseño funcional, NO puro re-skin.** Requiere acordar fuente de datos. **No tocar la lógica de precios/estados (§11).** Si la fuente no se puede resolver sin schema/cambios sensibles, **frenar y reportar opciones** en vez de improvisar. Esta tanda puede ejecutarse después (las Tandas 1–4 dejan la pantalla funcionando con el número de dólar y el placeholder de historial).
+> **Bloque funcional (no puro re-skin).** Incluye una **migración aditiva** (5b) → seguir el flujo de migraciones (CLAUDE.md §11.1, `scripts/db/apply_migration.py`); dev/E2E corren contra **Supabase local** (aplicar ahí primero). No tocar la lógica de resolución de `source`/madurez. Reusar lógica compartida (§7). Respetar invariantes §11 (sin loops RPC, sin re-fetch por reloj).
 
-**Files (tentativo, según decisión):**
-- Modify: `app/dashboard/compras-a/page.tsx` (consulta de serie histórica)
-- Posible: `lib/usd-rate.ts` (histórico de cotización), `lib/priceHistory.ts` (nuevo helper de serie)
+### 5a — Dólar oficial vía BCRA (+ fallback)
 
-- [ ] **Paso 1 — Historial de precio (serie del menor precio por ítem).** Decidir la fuente: derivar de `supplier_prices` por `price_date` (incluyendo filas históricas/desactivadas si se conservan) agregando el **menor precio comparable por semana**, con el proveedor que lo tenía. Definir:
-  - Bucketing semanal y rango (p. ej. últimas 8–12 semanas).
-  - **Anti-error de carga** (pedido del usuario): regla para que un valor atípico (p. ej. un "$1" tipeado por error) no entre como punto de referencia (descartar outliers / requerir confirmación / marcar sospechosos). **Esta regla se acuerda antes de implementar.**
-  - Construir la serie como `PricePoint[]` (contrato de Tanda 4) y pasarla al gadget para el ítem abierto.
-  - Respetar invariantes §11 (1 round-trip, sin loops RPC, sin re-fetch por reloj).
+**Files:**
+- Modify: `lib/usd-rate.ts`
+- Reference: el call-site actual que usa `dolarapi.com/v1/dolares/oficial` (mantener como fallback)
 
-- [ ] **Paso 2 — Histórico de dólar (sparkline).** Decidir fuente del histórico de cotización (endpoint con histórico de `dolarapi` u otra). Si existe, alimentar `MiniSparkline` del gadget; si no, dejar el número grande solo y **documentar** el faltante (no inventar datos).
+- [ ] **Paso 1 — Verificar la API del BCRA.** "Estadísticas Cambiarias" del BCRA es oficial y gratuita (sin API key). Probar el endpoint real antes de codear (puede tener particularidad de TLS/cadena de certificados):
+```bash
+curl -s "https://api.bcra.gob.ar/estadisticascambiarias/v1.0/Cotizaciones/USD" | head -c 800
+```
+Si responde JSON con la cotización oficial → usar BCRA. Si la cadena TLS falla en Node y no se resuelve limpio, **documentarlo** y quedarse con una alternativa gratuita bien reputada (la actual `dolarapi` funciona) — no romper el feature.
 
-- [ ] **Paso 3 — Validar + commit + push** (según lo implementado), con evidencia funcional (la curva refleja datos reales; el anti-error descarta el caso de prueba acordado).
+- [ ] **Paso 2 — Implementar con fallback.** En `lib/usd-rate.ts`, `fetchOfficialUsdRate()` intenta **BCRA primero** y cae a `dolarapi` si BCRA falla/timeout. Conservar el contrato `UsdRateInfo` (campos `available`, `rate`, `source`, etc.) y el `revalidate` (~3600s). `source` refleja la fuente real ("BCRA" / "dolarapi"). No cambiar los consumidores.
 
-> Si esta tanda se difiere, dejar registrado en `CURRENT_STATE.md` que el gadget muestra Dólar (número) + Historial (placeholder/serie parcial) hasta resolver la fuente.
+- [ ] **Paso 3 — Serie histórica para el sparkline.** Agregar `fetchUsdRateHistory(days = 30): Promise<number[]>` desde el endpoint con rango de fechas del BCRA (`?fechadesde=&fechahasta=`); fallback: si no hay histórico disponible, devolver `[]` (el `MiniSparkline` no dibuja la curva y la card del Dólar muestra sólo el número — sin inventar datos). Alimentar el gadget (Tanda 4) con estos puntos.
+
+- [ ] **Paso 4 — Validar + commit + push.** Verificar que el número del Dólar sale del BCRA (o fallback documentado) y, si hay histórico, el sparkline dibuja la tendencia. `lint`/`tsc`/`build`.
+```bash
+git add lib/usd-rate.ts app/dashboard/compras-a
+git commit -m "feat(compras-a): cotizacion del dolar via BCRA con fallback + serie para sparkline"
+git push origin main
+```
+
+### 5b — Historial de precio (menor) semanal del ítem
+
+Modelo acordado: **un punto por semana**. La semana en curso es **viva** (su punto = el mejor precio comparable actual, calculado del estado local → se ve al instante al cargar). Al pasar la semana, el punto queda **congelado** (persistido). Las semanas pasadas se leen de una tabla; la semana en curso se computa en el cliente.
+
+**Files:**
+- Create: `supabase/migrations/0NN_item_price_min_weekly.sql` (migración aditiva)
+- Create: `lib/priceCompare.ts` (helpers puros compartidos)
+- Create: `lib/priceHistory.ts` (upsert semanal + lectura de serie)
+- Modify: `app/dashboard/compras-a/helpers.tsx` (re-exportar desde `lib/priceCompare`)
+- Modify: `app/dashboard/compras-a/actions.ts` (`addSupplierPrice`/`updatePrice`/`deletePrice` → upsert semanal; nueva action `getItemPriceHistory`)
+- Modify: `app/dashboard/compras-a/HelpGadget.tsx` / `PurchasesClient.tsx` (cablear serie del ítem abierto)
+
+- [ ] **Paso 1 — Migración (tabla de muestreo semanal).** Verificar los nombres reales de tablas/política RLS del proyecto (`organizations`, `catalog_items`, `suppliers`, helper `is_org_member`) y crear la migración aditiva/reversible:
+```sql
+-- item_price_min_weekly: muestreo semanal del menor precio comparable (unidad base, ARS) por ítem.
+create table if not exists public.item_price_min_weekly (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references public.organizations(id) on delete cascade,
+  catalog_item_id uuid not null references public.catalog_items(id) on delete cascade,
+  week_start date not null,                       -- lunes de la semana
+  best_net_ars numeric not null,
+  supplier_id uuid references public.suppliers(id) on delete set null,
+  supplier_name text,
+  updated_at timestamptz not null default now(),
+  unique (organization_id, catalog_item_id, week_start)
+);
+alter table public.item_price_min_weekly enable row level security;
+create policy item_price_min_weekly_rw on public.item_price_min_weekly
+  for all using (is_org_member(organization_id)) with check (is_org_member(organization_id));
+create index item_price_min_weekly_lookup on public.item_price_min_weekly (organization_id, catalog_item_id, week_start desc);
+-- Reversión: drop table public.item_price_min_weekly;
+```
+Aplicar con `scripts/db/apply_migration.py` contra **local** primero (§11.1).
+
+- [ ] **Paso 2 — Helpers puros compartidos.** Crear `lib/priceCompare.ts` con las funciones puras (sin React) — mover desde `compras-a/helpers.tsx` `comparableArs` e `isBaseUnitVariant`, y agregar:
+```ts
+export type ComparablePrice = { net_price: number | null; currency: string; usd_rate: number | null; pack_quantity: number | null; pack_unit_id: string | null; pack_size_label: string | null };
+export function comparableArs(p: ComparablePrice): number | null { /* mover tal cual desde helpers.tsx */ }
+export function isBaseUnitVariant(p: ComparablePrice, itemUnitId: string | null): boolean { /* mover tal cual */ }
+/** Mejor precio comparable por unidad base (ARS) del ítem; null si no hay comparable. */
+export function bestComparableArs(prices: ComparablePrice[], itemUnitId: string | null): number | null {
+  let best: number | null = null;
+  for (const p of prices) {
+    if (!isBaseUnitVariant(p, itemUnitId)) continue;
+    const ars = comparableArs(p); if (ars == null) continue;
+    const perBase = p.pack_quantity && p.pack_quantity > 1 ? ars / p.pack_quantity : ars;
+    if (best == null || perBase < best) best = perBase;
+  }
+  return best;
+}
+```
+`compras-a/helpers.tsx` re-exporta `comparableArs`/`isBaseUnitVariant` desde `lib/priceCompare` (no romper imports existentes, §7).
+
+- [ ] **Paso 3 — Upsert semanal + lectura de serie.** Crear `lib/priceHistory.ts`:
+```ts
+import 'server-only';
+// lunes (ISO) de una fecha, en YYYY-MM-DD
+export function weekStartOf(d: Date): string { const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); const dow = (x.getUTCDay() + 6) % 7; x.setUTCDate(x.getUTCDate() - dow); return x.toISOString().slice(0, 10); }
+// Upsert del punto de la SEMANA EN CURSO con el mejor comparable actual del ítem + su proveedor.
+export async function recordWeeklyMin(supabase, orgId, catalogItemId): Promise<void> { /* leer prices activos del ítem + catalog_items.unit_id, calcular bestComparableArs + proveedor del ganador, upsert (org, item, weekStartOf(hoy)) con best_net_ars/supplier_id/supplier_name/updated_at=now() */ }
+// Serie de semanas PASADAS (congeladas): week_start < lunes de hoy, últimas N.
+export async function getWeeklyHistory(supabase, orgId, catalogItemId, weeks = 10): Promise<{ ars: number; provider: string; date: string }[]> { /* select ... order week_start asc; map a PricePoint */ }
+```
+En `compras-a/actions.ts`, tras una mutación que cambia el mejor del ítem (`addSupplierPrice`, edición y borrado de precio), llamar `recordWeeklyMin(supabase, orgId, catalog_item_id)` (no bloquear el reflejo optimista; es persistencia). Agregar la server action `getItemPriceHistory(catalogItemId)` → `getWeeklyHistory(...)`.
+
+- [ ] **Paso 4 — Cablear el gadget.** Cuando se abre un ítem (`priceViewId`), invocar `getItemPriceHistory(itemId)` → semanas pasadas. La **semana en curso** se computa en el cliente con `bestComparableArs(localPricesDelItem, unitId)` (estado local que ya actualiza `PriceMutationContext` → **se ve al instante**). `series = [pasadas, puntoSemanaEnCurso]` → `PriceHistoryChart`. Si no hay datos suficientes, placeholder (ya soportado en Tanda 4).
+
+- [ ] **Paso 5 — Validar + commit + push.** Cargar un precio menor y verificar que el punto de la semana en curso se mueve al instante; las semanas pasadas se ven congeladas. `lint`/`tsc`/`build`.
+```bash
+git add supabase/migrations lib/priceCompare.ts lib/priceHistory.ts app/dashboard/compras-a
+git commit -m "feat(compras-a): historial de precio semanal del item (semana viva + congelado al cierre)"
+git push origin main
+```
+
+### 5c — Advertencia anti-error en la carga de precio
+
+Guarda de UX (modal in-app, NO `window.confirm` — CLAUDE.md). No cambia la resolución de precios: sólo intercepta el submit cuando el valor es groseramente atípico y pide confirmación.
+
+**Files:**
+- Create: `lib/priceGuards.ts`
+- Modify: `app/dashboard/compras-a/PriceAddForm.tsx` (y `PriceEditForm.tsx`)
+
+- [ ] **Paso 1 — Umbrales.** Crear `lib/priceGuards.ts`:
+```ts
+export const PRICE_DROP_WARN_RATIO = 0.7;  // avisar si el nuevo es ≥70% MENOR que el mejor actual (típico: faltó un cero)
+export const PRICE_RISE_WARN_FACTOR = 4;   // avisar si el nuevo es ≥4× el mejor actual
+export function priceLoadWarning(newPerBaseArs: number, currentBestArs: number | null): { kind: 'drop' | 'rise'; pct: number } | null {
+  if (currentBestArs == null || currentBestArs <= 0 || newPerBaseArs <= 0) return null;
+  if (newPerBaseArs <= currentBestArs * (1 - PRICE_DROP_WARN_RATIO)) return { kind: 'drop', pct: Math.round((1 - newPerBaseArs / currentBestArs) * 100) };
+  if (newPerBaseArs >= currentBestArs * PRICE_RISE_WARN_FACTOR) return { kind: 'rise', pct: Math.round((newPerBaseArs / currentBestArs - 1) * 100) };
+  return null;
+}
+```
+
+- [ ] **Paso 2 — Pasar el mejor actual al form.** El caller (globos / Tanda 3) ya tiene los precios del ítem: pasar `currentBestArs={bestComparableArs(itemPrices, itemUnitId)}` como prop a `PriceAddForm`/`PriceEditForm`.
+
+- [ ] **Paso 3 — Interceptar el submit.** En `onSubmit`, antes de `addSupplierPrice`, calcular el **neto por unidad base en ARS** del valor tipeado (mismas reglas: neto = informado − desc; ÷ pack si aplica; × usd_rate si USD) y llamar `priceLoadWarning(newPerBaseArs, currentBestArs)`. Si devuelve algo y el usuario aún no confirmó, abrir un **`Modal`** (`components/ui/Modal`): *"El menor precio actual es {$X}. Estás cargando {$Y} ({Z}% {menor/mayor}). ¿Es correcto?"* con botones **"Revisar"** (cierra, no guarda) y **"Sí, es correcto"** (set flag `confirmed=true` y reenvía). Si no hay warning, guarda normal. Resetear `confirmed` al cambiar el valor.
+
+- [ ] **Paso 4 — Validar + commit + push.** Caso de prueba: mejor actual $15.000, tipear $1.400 → sale la advertencia; "Revisar" no guarda; "Sí, es correcto" guarda; $13.000 (normal) no molesta. `lint`/`tsc`/`build`.
+```bash
+git add lib/priceGuards.ts app/dashboard/compras-a/PriceAddForm.tsx app/dashboard/compras-a/PriceEditForm.tsx
+git commit -m "feat(compras-a): advertencia anti-error al cargar un precio groseramente atipico"
+git push origin main
+```
 
 ---
 
@@ -306,9 +418,9 @@ git push origin main
 - **Detalle: resumen + dispersión (hover prov·marca·precio, comparación simple) + globos OT sin barras proporcionales + pack en token** → Tanda 3. ✓
 - **Resalte del mejor = verde sage + propagación a OT** → Tanda 0 (token) + Tanda 3 (aplicación) + Tanda 6 (registro). ✓
 - **Gadget derecho (Dólar / Historial / Alta proveedor) + foco + columnas colapsables** → Tanda 4 (+ Tanda 1 foco/árbol). ✓
-- **Funciones nuevas de datos (serie historial + anti-error, histórico dólar)** → Tanda 5 (flagged, requiere decisión). ✓
+- **Funciones nuevas de datos (decididas):** Dólar BCRA + fallback → Tanda 5a · Historial semanal (semana viva + congelado al cierre, tabla `item_price_min_weekly`) → Tanda 5b · Advertencia anti-error de carga (≥70% menor / ≥4× mayor, modal in-app) → Tanda 5c. ✓
 - **Alta proveedor campos extra (CUIT/email/tel)** → declarado fuera de alcance (migración §11), comentado en Tanda 4. ✓
 - **Invariantes (Optimistic sin router.refresh, estados desde lib/priceMaturity, comparación simple, tokens 3 temas, anti-bug theming)** → reglas en pre-flight + validación por tanda. ✓
 - **Cierre §18 (commit + push + CURRENT_STATE)** → cada tanda pushea; Tanda 6 actualiza CURRENT_STATE. ✓
 
-Gaps: ninguno bloqueante. La única dependencia externa es la **fuente de datos** de la Tanda 5 (historial/dólar), explícitamente marcada como decisión previa a implementar.
+Gaps: ninguno. La Tanda 5 quedó decidida (BCRA + fallback, historial semanal con tabla aditiva, advertencia anti-error). Única dependencia externa real: que el endpoint del BCRA responda limpio en Node (Paso 5a.1 lo verifica; hay fallback documentado si no).

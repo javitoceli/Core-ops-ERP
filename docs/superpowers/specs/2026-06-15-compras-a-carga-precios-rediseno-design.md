@@ -157,6 +157,23 @@ Se pueden separar en su propia tanda; partes son entregables ya y partes quedan 
   la conexión futura con "la otra área de compras" requieren **columnas nuevas en `suppliers`
   (migración aditiva, §11)** → **fuera de esta tanda**; se documenta como mejora futura.
 
+**Decisiones resueltas (2026-06-15) — antes diferidas en §4.C, ahora definidas (ver plan Tanda 5):**
+- **Dólar:** conectar a la API del **BCRA** (Estadísticas Cambiarias, oficial/gratuita) como
+  primaria, con **fallback** a la fuente actual (`dolarapi`) si BCRA no responde limpio en Node.
+  La serie histórica del BCRA alimenta el sparkline; si no hay histórico, se muestra sólo el
+  número (sin inventar datos).
+- **Historial de precio = muestreo semanal con corte al cierre de semana.** Un punto por semana:
+  la semana en curso es **viva** (= mejor precio comparable actual, calculado del estado local →
+  se ve al instante); al pasar la semana, el punto se **congela** (persistido en tabla aditiva
+  `item_price_min_weekly`). Las semanas pasadas se leen de la tabla; la semana en curso se
+  computa en el cliente. El precio se mide siempre **por unidad base** (comparación simple).
+- **Anti-error de carga = advertencia in-app al guardar** (no se toca el gráfico ni la
+  resolución de precios). Si el valor tipeado es groseramente atípico vs el mejor actual
+  (default **≥70% menor** — caso "faltó un cero" — o **≥4× mayor**), un modal pide confirmación
+  ("el menor es $X, estás cargando $Y, ¿es correcto?"); recién con OK se guarda. Doble función:
+  evita el pico espurio en la curva y actúa como llamada de atención en la carga repetitiva.
+  Umbrales en `lib/priceGuards.ts` (tuneables).
+
 ## 5. Criterio de unificación con OT (normativo)
 
 Cada problema se resuelve **igual que en OT**; los patrones quedan registrados para que las
