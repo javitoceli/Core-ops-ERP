@@ -39,6 +39,8 @@ const config: Config = {
         neg: "var(--neg)",
         warn: "var(--warn)",
         "accent-soft": "var(--accent-soft)",
+        "win-soft": "var(--win-soft)",
+        "win": "var(--win-border)",
         "warn-soft": "var(--warn-soft)",
         "neg-soft": "var(--neg-soft)",
         "info-violet": "var(--info-violet)",

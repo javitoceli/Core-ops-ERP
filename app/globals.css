@@ -73,6 +73,8 @@
     --neg: #e8685a;
     --warn: #e3b13a;
     --accent-soft: rgba(168, 232, 58, .13);
+    --win-soft: color-mix(in srgb, var(--pos) 13%, transparent);
+    --win-border: color-mix(in srgb, var(--pos) 32%, var(--line));
     --warn-soft: rgba(227, 177, 58, .13);
     --neg-soft: rgba(232, 104, 90, .13);
     --info-violet: #a78bfa;
@@ -123,6 +125,8 @@
     --neg: #e07365;
     --warn: #dfb049;
     --accent-soft: rgba(163, 223, 60, .14);
+    --win-soft: color-mix(in srgb, var(--pos) 14%, transparent);
+    --win-border: color-mix(in srgb, var(--pos) 34%, var(--line));
     --warn-soft: rgba(223, 176, 73, .14);
     --neg-soft: rgba(224, 115, 101, .14);
     --info-violet: #b29bff;
@@ -165,6 +169,8 @@
     --neg: #c1483c;
     --warn: #b07d1e;
     --accent-soft: rgba(132, 187, 36, .15);
+    --win-soft: var(--accent-soft);
+    --win-border: var(--cta-border);
     --warn-soft: rgba(176, 125, 30, .13);
     --neg-soft: rgba(193, 72, 60, .11);
     --info-violet: #6d4fcb;
