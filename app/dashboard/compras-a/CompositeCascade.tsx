@@ -130,7 +130,7 @@ function CascadeLeafPrices({
   return (
     <div className="rounded border border-line bg-surface-2 p-2 space-y-1.5" data-testid="cascade-leaf-prices">
       {node.brandLocked && node.brandText && (
-        <p className="text-[10px] text-violet-700">Marca fijada por OT: <b>{node.brandText}</b> — sólo precios de esa marca.</p>
+        <p className="text-[10px] text-info-violet">Marca fijada por OT: <b>{node.brandText}</b> — sólo precios de esa marca.</p>
       )}
       {prices.length === 0 ? (
         <p className="text-[11px] text-faint italic">Sin precios cargados{lockedBrand ? ' de esa marca' : ''}. Cargá uno abajo.</p>
@@ -222,7 +222,7 @@ function CascadeNode({
           ) : (
             <span className="w-4 shrink-0" />
           )}
-          <Stack2Icon className="w-3 h-3 text-blue-500 shrink-0" />
+          <Stack2Icon className="w-3 h-3 text-info shrink-0" />
           <span className={`flex-1 min-w-0 truncate ${nameTone}`}>
             {node.quantity}× {node.designation}
             <span className="ml-1 text-[9px] text-faint">
@@ -284,10 +284,10 @@ function CascadeNode({
         <span className={`flex-1 min-w-0 truncate ${nameTone}`}>
           {node.quantity}× {node.designation}
           {node.brandLocked && node.brandText && (
-            <span className="ml-1 text-[9px] text-violet-700">· marca: {node.brandText}</span>
+            <span className="ml-1 text-[9px] text-info-violet">· marca: {node.brandText}</span>
           )}
           {node.selectedSupplierPriceId && (
-            <span className="ml-1 text-[9px] text-indigo-600">· elegido</span>
+            <span className="ml-1 text-[9px] text-accent-ink">· elegido</span>
           )}
         </span>
         <span className="w-24 shrink-0 text-right">
@@ -510,7 +510,7 @@ export function CompositeCascade({
         {' · total '}<span className="font-mono">{fmtArsInt(view.total)}</span>
         {' · '}estructura definida por Oficina Técnica (readonly). Cargás precios/marcas de los componentes.
       </p>
-      <div className="rounded border border-blue-100 bg-white px-2">
+      <div className="rounded border border-line bg-surface-2 px-2">
         {view.nodes.length === 0 ? (
           <p className="text-[11px] text-faint italic px-1 py-2">{loading ? 'Cargando…' : 'Sin componentes.'}</p>
         ) : (

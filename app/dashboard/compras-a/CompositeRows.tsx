@@ -39,7 +39,7 @@ export function CompositeListRow({
       <tr className="hover:bg-row-hover" data-testid="composite-catalog-row">
         <td className="px-3 py-2 text-fg">
           <span className="inline-flex items-center gap-1.5">
-            <Stack2Icon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            <Stack2Icon className="w-3.5 h-3.5 text-info shrink-0" />
             {item.designation}
           </span>
         </td>
@@ -68,7 +68,7 @@ export function CompositeListRow({
       </tr>
       {expanded && (
         <tr>
-          <td colSpan={8} className="px-4 py-3 bg-blue-50/20 border-b border-blue-100">
+          <td colSpan={8} className="px-4 py-3 bg-inset border-b border-line">
             <CompositeCascade
               info={info} pricesByItem={pricesByItem} suppliers={suppliers}
               units={units} unitMap={unitMap} usdRateInfo={usdRateInfo}
@@ -104,7 +104,7 @@ export function CompositeItemRow({
       <tr className="hover:bg-row-hover" data-testid="composite-catalog-row">
         <td className="px-3 py-2 text-fg">
           <span className="inline-flex items-center gap-1.5">
-            <Stack2Icon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            <Stack2Icon className="w-3.5 h-3.5 text-info shrink-0" />
             {item.designation}
           </span>
         </td>
@@ -129,7 +129,7 @@ export function CompositeItemRow({
       </tr>
       {expanded && (
         <tr>
-          <td colSpan={9} className="px-4 py-3 bg-blue-50/20 border-b border-blue-100">
+          <td colSpan={9} className="px-4 py-3 bg-inset border-b border-line">
             <CompositeCascade
               info={info} pricesByItem={pricesByItem} suppliers={suppliers}
               units={units} unitMap={unitMap} usdRateInfo={usdRateInfo}
@@ -211,7 +211,7 @@ export function CompositesFilterSection({
         return (
           <div key={cg.key} className="space-y-2">
             <div className="flex items-center gap-1.5 border-b border-line pb-1">
-              <Stack2Icon className="w-4 h-4 text-blue-600" />
+              <Stack2Icon className="w-4 h-4 text-info" />
               <span className="text-xs font-semibold uppercase tracking-wider text-fg">{cg.catName}</span>
             </div>
             {fams.map((fg) => (
