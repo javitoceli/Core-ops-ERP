@@ -25,7 +25,9 @@
   - **Columna de acciones PUENTE** conservada (8 columnas del mockup + 1 de acciones con "Precios"/"+ Proveedor") para no orfanar el alta del primer precio; se elimina en Tanda 3 cuando el detalle absorba "Agregar proveedor".
   - **Columna "Prov." = conteo de proveedores distintos** (no el nombre del mejor); el nombre vuelve en el detalle/dispersión (Tanda 3).
   - Follow-ups anotados (no de esta tanda): filas de **compuesto** (`CompositeRows`) no comparten el caret/fila-clickeable de las simples (modelo de interacción mixto en la misma tabla); `<tr>` clickeable sin keyboard affordance (acción accesible sigue viva en el `<button>` "Precios").
-- ⬜ **Tandas 3–6** pendientes.
+- 🟡 **Tanda 3 (reshape del detalle)** — `PriceDispersion` (nuevo) + `helpers.providerBests` + reshape de `PriceListView` a resumen + dispersión + globos por proveedor (lógica de precios INTACTA), footer "Agregar proveedor" (alta del primer precio desde el detalle, incl. ítems sin precios vía `itemId` por prop), resalte del mejor en **sage** (`bg-win-soft`/`border-win`) + ★, pack en `text-info-violet` (se eliminó `text-violet-700` crudo). Commits `2cb1053` (reshape) + `8eb32b3` (fix footer 0-precios) + `b5b3008` (guarda anti-NaN + a11y/role/fade tooltip). Pusheada. Reviews spec ✅ + calidad ✅ (APPROVED). **Pendiente: verificación visual del usuario en 3 temas.**
+  - **3b DIFERIDO (decisión del usuario):** quitar la columna de acciones puente resultó entrelazado con la interacción de los **compuestos**: `CompositeItemRow`/`CompositeListRow` comparten esa última columna (botón "Ver/Editar composiciones") y `CompositeListRow` se reusa en la tabla standalone de "Compuestos". Quitarla limpio para las filas simples exige unificar la interacción de compuestos (click-to-open sin botón) — cambio de UX que NO se hace sin pedido. La columna puente queda por ahora (redundante pero funcional); el detalle ya absorbe "Agregar proveedor".
+- ⬜ **Tandas 4–6** pendientes.
 
 **Decisiones en vivo (rigen en todas las tandas):**
 - **"Solicitudes" NO se elimina** del topbar todavía (su nav propia es tanda futura / fuera de alcance): quitarlo orfanaría la función. Queda **tokenizado** con su estado de "hay pendientes" (`border-accent bg-accent-soft text-accent-ink`).
@@ -188,7 +190,7 @@ Reemplaza la vista expandida (`PriceListView` tabla-por-proveedor) por: **resume
 - Create/Modify: `app/dashboard/compras-a/helpers.tsx` (helper de bests por proveedor)
 - Modify: `app/dashboard/compras-a/PriceListView.tsx`
 
-- [ ] **Paso 1 — Helper de comparables por proveedor.** En `helpers.tsx`, agregar (reusando `comparableArs`/`isBaseUnitVariant` existentes):
+- [x] **Paso 1 — Helper de comparables por proveedor.** En `helpers.tsx`, agregar (reusando `comparableArs`/`isBaseUnitVariant` existentes):
 
 ```tsx
 /** Mejor precio comparable (unidad base, ARS) por proveedor. Para dispersión + resumen.
@@ -212,14 +214,14 @@ export function providerBests(
 }
 ```
 
-- [ ] **Paso 2 — Componente de dispersión.** Crear `components/ui/charts/PriceDispersion.tsx` (tokenizado, 3 temas), portando `.disp` del mockup: eje con gradiente accent→neg, un punto por proveedor (`left` proporcional a su precio comparable), punto mínimo agrandado (`bg-accent`), máximo `bg-neg`-tint, **tooltip en hover = proveedor · marca · precio**, ticks min/max, meta "N ofertas comparables · amplitud $X · Y% dispersión". Props:
+- [x] **Paso 2 — Componente de dispersión.** Crear `components/ui/charts/PriceDispersion.tsx` (tokenizado, 3 temas), portando `.disp` del mockup: eje con gradiente accent→neg, un punto por proveedor (`left` proporcional a su precio comparable), punto mínimo agrandado (`bg-accent`), máximo `bg-neg`-tint, **tooltip en hover = proveedor · marca · precio**, ticks min/max, meta "N ofertas comparables · amplitud $X · Y% dispersión". Props:
 
 ```tsx
 export function PriceDispersion({ points }: { points: { name: string; brand: string | null; ars: number }[] }) { /* … */ }
 ```
 Si `points.length < 2`, no renderiza (igual que el mockup).
 
-- [ ] **Paso 3 — Reshape de `PriceListView` a globos + dispersión.** Sin tocar la lógica (grupos `groups`, sort, `is_min_price`, `addFormatFor`, `editingId`, `confirmDelete`/`inUseModal`, `mutatePrices`):
+- [x] **Paso 3 — Reshape de `PriceListView` a globos + dispersión.** Sin tocar la lógica (grupos `groups`, sort, `is_min_price`, `addFormatFor`, `editingId`, `confirmDelete`/`inUseModal`, `mutatePrices`):
   - Arriba: **resumen** (N proveedores · mejor `money` · ahorro % vs más caro) usando `providerBests`. Conteos en `text-fg`.
   - Debajo: `<PriceDispersion points={providerBests(prices, itemUnitId, supMap)} />`.
   - Cada grupo de proveedor pasa de tabla a **globo**: contenedor `rounded-card border border-line bg-surface` (sobre el detalle `bg-inset`); header `bg-surface-2 border-b border-line` con nombre, "N formatos", ★ + "mejor precio" si el grupo tiene el `is_min_price`, precio del grupo a la derecha y **"+ Formato"** (`bg-accent-soft border-cta-border text-accent-ink`, ícono `Plus`). Filas de formato en una tabla interna densa (`.ftab`): Formato · Marca · Mon. · P. informado · Desc. · P. neto · ≈/u base · Fecha · acciones (editar/eliminar). **Sin barras proporcionales.**
@@ -228,9 +230,9 @@ Si `points.length < 2`, no renderiza (igual que el mockup).
   - Mantener inline: "+ Formato" (`PriceAddForm` con `lockedSupplierId`), edición (`PriceEditForm`), eliminación (modal), y el footer "Agregar proveedor" (`PriceAddForm`) en tinte sutil de acento.
   - Los `PriceAddForm`/`PriceEditForm` se reusan; sólo ajustar el contenedor que los envuelve a `bg-inset`/tokens (no la lógica del form).
 
-- [ ] **Paso 4 — Validar.** `lint` + `tsc` + `build`. Render 3 temas: globos más claros que el fondo + hairline; dispersión con hover proveedor·marca·precio; mejor en sage + ★. Smoke completo de la lógica conservada: abrir detalle, "+ Formato", editar precio, eliminar (incl. modal "precio en uso"), y que el reflejo optimista (`PriceMutationContext`) siga al instante sin `router.refresh`.
+- [x] **Paso 4 — Validar.** `lint` + `tsc` + `build`. Render 3 temas: globos más claros que el fondo + hairline; dispersión con hover proveedor·marca·precio; mejor en sage + ★. Smoke completo de la lógica conservada: abrir detalle, "+ Formato", editar precio, eliminar (incl. modal "precio en uso"), y que el reflejo optimista (`PriceMutationContext`) siga al instante sin `router.refresh`.
 
-- [ ] **Paso 5 — Commit + push.**
+- [x] **Paso 5 — Commit + push.** Hecho en 3 commits (`2cb1053` reshape + `8eb32b3` fix footer + `b5b3008` pulido), pusheados. Nota: el reshape también tocó `ItemsSection.tsx`/`SearchSection.tsx` (1-2 líneas: props `itemId`/`itemUnitId`).
 ```bash
 git add components/ui/charts/PriceDispersion.tsx app/dashboard/compras-a/helpers.tsx app/dashboard/compras-a/PriceListView.tsx
 git commit -m "feat(compras-a): detalle con resumen + dispersion + globos por proveedor"
