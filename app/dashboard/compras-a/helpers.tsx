@@ -112,6 +112,26 @@ export function pickBestForRow(prices: Price[], itemUnitId: string | null): Pric
   })[0];
 }
 
+/** Mejor precio comparable (unidad base, ARS) por proveedor. Para dispersión + resumen.
+ *  Sólo entra el que tiene oferta en la unidad base (comparación simple). */
+export type ProviderBest = { supplierId: string | null; name: string; brand: string | null; ars: number };
+export function providerBests(
+  prices: Price[], itemUnitId: string | null, supMap: Record<string, string>,
+): ProviderBest[] {
+  const byProv = new Map<string, ProviderBest>();
+  for (const p of prices) {
+    if (!isBaseUnitVariant(p, itemUnitId)) continue;
+    const ars = comparableArs(p);
+    if (ars == null) continue;
+    const key = p.supplier_id ?? '__none__';
+    const cur = byProv.get(key);
+    if (!cur || ars < cur.ars) {
+      byProv.set(key, { supplierId: p.supplier_id, name: p.supplier_id ? (supMap[p.supplier_id] ?? '—') : 'Sin prov.', brand: p.brand ?? null, ars });
+    }
+  }
+  return Array.from(byProv.values()).sort((a, b) => a.ars - b.ars);
+}
+
 // ── Fase 2.G (B5) — display de moneda consistente en toda la app ──────────────
 // El número GRANDE siempre en ARS (convertido al dólar oficial si el origen es
 // USD). Si el precio se cotiza en USD, se muestra el origen en chico: inline

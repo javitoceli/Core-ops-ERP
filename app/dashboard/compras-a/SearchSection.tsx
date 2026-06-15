@@ -161,6 +161,7 @@ export function SearchSection({
                           suppliers={suppliers}
                           usdRateInfo={usdRateInfo}
                           itemUnitSymbol={item.unit_id ? (unitMap[item.unit_id] ?? null) : null}
+                          itemUnitId={item.unit_id ?? null}
                           units={units}
                           unitMap={unitMap}
                         />
