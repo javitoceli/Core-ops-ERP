@@ -290,7 +290,9 @@ export default function PurchasesClient({
             className={`inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-btn border px-3 text-ui-base font-medium transition-theme ${
               showRequests
                 ? 'border-cta-border bg-nav-on text-accent-ink'
-                : 'border-line-2 bg-surface-2 text-muted hover:bg-raise'
+                : openRequestCount > 0
+                  ? 'border-accent bg-accent-soft text-accent-ink'
+                  : 'border-line-2 bg-surface-2 text-muted hover:bg-raise'
             }`}
           >
             Solicitudes

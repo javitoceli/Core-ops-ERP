@@ -10,9 +10,9 @@ import type { Cat, Fam, Item, Price } from './types';
 // `docs/superpowers/mockups/compras-a-carga-precios-v2.html` (sección `.tree`)
 // a utilidades Tailwind tokenizadas.
 //
-// Sólo SHELL/navegación: reusa los handlers `selCat`/`selFam` del padre (que ya
-// limpian priceViewId/priceFormId) y el bridge `famCatId` para filtrar familias
-// por categoría. Cero queries nuevas: counts y cobertura se derivan de `items`
+// Sólo SHELL/navegación: reusa el handler `selFam` del padre (que ya limpia
+// priceViewId/priceFormId) y el bridge `famCatId` para filtrar familias por
+// categoría. Cero queries nuevas: counts y cobertura se derivan de `items`
 // + `pricesByItem` ya disponibles en el padre.
 
 export default function CatalogTree({
@@ -182,7 +182,7 @@ export default function CatalogTree({
                       fams.map((fam) => {
                         const on = selectedFamId === fam.id;
                         const cov = covByFam[fam.id] ?? 0;
-                        const covLvl = cov >= 70 ? 'hi' : cov >= 1 ? 'mid' : 'zero';
+                        const isHiCov = cov >= 70;
                         return (
                           <button
                             key={fam.id}
@@ -220,7 +220,7 @@ export default function CatalogTree({
                               {cov > 0 && (
                                 <span
                                   className={`block h-full rounded-full ${
-                                    covLvl === 'hi' ? 'bg-accent' : 'bg-warn'
+                                    isHiCov ? 'bg-accent' : 'bg-warn'
                                   }`}
                                   style={{ width: `${Math.max(cov, 2)}%` }}
                                 />
