@@ -26,8 +26,9 @@
   - **Columna "Prov." = conteo de proveedores distintos** (no el nombre del mejor); el nombre vuelve en el detalle/dispersión (Tanda 3).
   - Follow-ups anotados (no de esta tanda): filas de **compuesto** (`CompositeRows`) no comparten el caret/fila-clickeable de las simples (modelo de interacción mixto en la misma tabla); `<tr>` clickeable sin keyboard affordance (acción accesible sigue viva en el `<button>` "Precios").
 - 🟡 **Tanda 3 (reshape del detalle)** — `PriceDispersion` (nuevo) + `helpers.providerBests` + reshape de `PriceListView` a resumen + dispersión + globos por proveedor (lógica de precios INTACTA), footer "Agregar proveedor" (alta del primer precio desde el detalle, incl. ítems sin precios vía `itemId` por prop), resalte del mejor en **sage** (`bg-win-soft`/`border-win`) + ★, pack en `text-info-violet` (se eliminó `text-violet-700` crudo). Commits `2cb1053` (reshape) + `8eb32b3` (fix footer 0-precios) + `b5b3008` (guarda anti-NaN + a11y/role/fade tooltip). Pusheada. Reviews spec ✅ + calidad ✅ (APPROVED). **Pendiente: verificación visual del usuario en 3 temas.**
-  - **3b DIFERIDO (decisión del usuario):** quitar la columna de acciones puente resultó entrelazado con la interacción de los **compuestos**: `CompositeItemRow`/`CompositeListRow` comparten esa última columna (botón "Ver/Editar composiciones") y `CompositeListRow` se reusa en la tabla standalone de "Compuestos". Quitarla limpio para las filas simples exige unificar la interacción de compuestos (click-to-open sin botón) — cambio de UX que NO se hace sin pedido. La columna puente queda por ahora (redundante pero funcional); el detalle ya absorbe "Agregar proveedor".
-- ⬜ **Tandas 4–6** pendientes.
+  - **3b DIFERIDO (decisión del usuario):** quitar la columna de acciones puente resultó entrelazado con la interacción de los **compuestos**: `CompositeItemRow`/`CompositeListRow` comparten esa última columna (botón "Ver/Editar composiciones") y `CompositeListRow` se reusa en la tabla standalone de "Compuestos". Quitarla limpio para las filas simples exige unificar la interacción de compuestos (click-to-open sin botón) — cambio de UX que NO se hace sin pedido. **Usuario decidió: dejar la columna puente** (redundante pero funcional; el detalle ya absorbe "Agregar proveedor") y tratar la unificación de compuestos en la tanda de nav/interacción.
+- 🟡 **Tanda 4 (gadget + foco completo)** — `MiniSparkline` + `PriceHistoryChart` (nuevos, contra contrato; series vacías hasta Tanda 5) + `HelpGadget` (Dólar número grande / Historial placeholder / Alta proveedor patrón `SuppliersSection`) + montaje de la columna gadget colapsable (~312px) en `PurchasesClient` con grid de 5 estados y **foco que ahora oculta árbol Y gadget**. Commits `ae07dcf` (gadget+foco) + `33293bd` (a11y role/aria en charts). Pusheada. Reviews spec ✅ + calidad ✅ (APPROVED). **Pendiente: verificación visual del usuario en 3 temas (idealmente 24").** Nota: sparkline del dólar y serie de historial quedan VACÍOS hasta Tanda 5 (a/b).
+- ⬜ **Tandas 5–6** pendientes.
 
 **Decisiones en vivo (rigen en todas las tandas):**
 - **"Solicitudes" NO se elimina** del topbar todavía (su nav propia es tanda futura / fuera de alcance): quitarlo orfanaría la función. Queda **tokenizado** con su estado de "hay pendientes" (`border-accent bg-accent-soft text-accent-ink`).
@@ -251,9 +252,9 @@ Agrega la columna gadget (colapsable) con **Dólar** (número grande, entregable
 - Create: `components/ui/charts/PriceHistoryChart.tsx`
 - Modify: `app/dashboard/compras-a/PurchasesClient.tsx` (montar gadget + estado de colapso/foco; pasar `usdRateInfo`, ítem abierto, `createSupplier`)
 
-- [ ] **Paso 1 — Sparkline reutilizable.** Crear `components/ui/charts/MiniSparkline.tsx`: SVG `viewBox="0 0 100 32" preserveAspectRatio="none"`, polilínea `stroke="var(--accent)"` `vector-effect="non-scaling-stroke"` + área `fill` accent al ~12% (mapa del mockup `spark()`). Prop: `points: number[]`. Si `points.length < 2`, no renderiza la curva (deja sólo el número del caller).
+- [x] **Paso 1 — Sparkline reutilizable.** Crear `components/ui/charts/MiniSparkline.tsx`: SVG `viewBox="0 0 100 32" preserveAspectRatio="none"`, polilínea `stroke="var(--accent)"` `vector-effect="non-scaling-stroke"` + área `fill` accent al ~12% (mapa del mockup `spark()`). Prop: `points: number[]`. Si `points.length < 2`, no renderiza la curva (deja sólo el número del caller).
 
-- [ ] **Paso 2 — Gráfico de historial.** Crear `components/ui/charts/PriceHistoryChart.tsx` portando `.hist` del mockup. Contrato de datos:
+- [x] **Paso 2 — Gráfico de historial.** Crear `components/ui/charts/PriceHistoryChart.tsx` portando `.hist` del mockup. Contrato de datos:
 
 ```tsx
 export type PricePoint = { ars: number; provider: string; date: string };
@@ -261,16 +262,16 @@ export function PriceHistoryChart({ series }: { series: PricePoint[] }) { /* cur
 ```
 Si `series.length < 2`, render del placeholder "Abrí un ítem con precios cargados para ver su historial". (La obtención real de `series` es Tanda 5; acá el componente queda listo.)
 
-- [ ] **Paso 3 — Gadget.** Crear `app/dashboard/compras-a/HelpGadget.tsx` con 3 cards (`rounded-card border border-line bg-surface-2 p-3`, título `text-[10.5px] uppercase tracking-label text-muted`):
+- [x] **Paso 3 — Gadget.** Crear `app/dashboard/compras-a/HelpGadget.tsx` con 3 cards (`rounded-card border border-line bg-surface-2 p-3`, título `text-[10.5px] uppercase tracking-label text-muted`):
   - **Dólar oficial**: número grande (`usdRateInfo.rate`, `text-fg`, tabular) + `<MiniSparkline points={…} />` (si hay histórico; si no, sólo el número) + fuente/fecha (`usdRateInfo.source`). Props: `usdRateInfo`.
   - **Historial de precio (menor)**: `<PriceHistoryChart series={openItemHistory} />` del ítem abierto; placeholder si no hay ítem abierto o sin serie.
   - **Alta rápida de proveedor**: form con campos **existentes** (`name` requerido + `contact`), `onSubmit` → `createSupplier(formData)` (acción existente), Optimistic/`reset` como en `SuppliersSection`. Mostrar "N activos · Ver todos". **No** agregar CUIT/email/teléfono separados (requiere migración — fuera de alcance; dejar comentario `// TODO futuro: campos extra de proveedor requieren migración (spec §4.C)`).
 
-- [ ] **Paso 4 — Montar gadget + foco.** En `PurchasesClient`, agregar `const [gadgetOpen, setGadgetOpen] = useState(true)`. Layout final (24"): `rail(global) · árbol · main · gadget(~312px)`. El gadget es colapsable (botón en su header + pestaña para reabrir). **Foco** (de Tanda 1) ahora oculta árbol **y** gadget, dejando topbar + tabla; al salir, reabre ambos (patrón OT `RevisionWorkspace`). Pasar al gadget: `usdRateInfo` (ya viene a la página), el ítem actualmente abierto (de `priceViewId` + lookup), y la lista de proveedores para el contador.
+- [x] **Paso 4 — Montar gadget + foco.** En `PurchasesClient`, agregar `const [gadgetOpen, setGadgetOpen] = useState(true)`. Layout final (24"): `rail(global) · árbol · main · gadget(~312px)`. El gadget es colapsable (botón en su header + pestaña para reabrir). **Foco** (de Tanda 1) ahora oculta árbol **y** gadget, dejando topbar + tabla; al salir, reabre ambos (patrón OT `RevisionWorkspace`). Pasar al gadget: `usdRateInfo` (ya viene a la página), el ítem actualmente abierto (de `priceViewId` + lookup), y la lista de proveedores para el contador.
 
-- [ ] **Paso 5 — Validar.** `lint` + `tsc` + `build`. Render 3 temas: gadget con Dólar (número grande + sparkline si hay datos), historial del ítem abierto (o placeholder), alta de proveedor; colapsar gadget/árbol y Foco andan; alta de proveedor crea y refleja. Verificar 24" (≈1920): sin "desierto" a la derecha.
+- [x] **Paso 5 — Validar.** `lint` + `tsc` + `build`. Render 3 temas: gadget con Dólar (número grande + sparkline si hay datos), historial del ítem abierto (o placeholder), alta de proveedor; colapsar gadget/árbol y Foco andan; alta de proveedor crea y refleja. Verificar 24" (≈1920): sin "desierto" a la derecha.
 
-- [ ] **Paso 6 — Commit + push.**
+- [x] **Paso 6 — Commit + push.** Hecho (`ae07dcf` + pulido a11y `33293bd`), pusheado.
 ```bash
 git add app/dashboard/compras-a/HelpGadget.tsx components/ui/charts/MiniSparkline.tsx components/ui/charts/PriceHistoryChart.tsx app/dashboard/compras-a/PurchasesClient.tsx
 git commit -m "feat(compras-a): gadget de ayuda rapida (dolar/historial/alta proveedor) + foco completo"
