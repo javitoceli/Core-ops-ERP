@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { Search, Layers, Handshake, Focus, ChevronRight } from 'lucide-react';
+import { Search, Layers, Handshake, Focus, ChevronRight, ChevronLeft } from 'lucide-react';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import { matchesQuery, normalizeForSearch } from '@/lib/textSearch';
 import { PriceMutationContext, type PriceMutation } from './PriceMutationContext';
@@ -12,6 +12,7 @@ import { SearchSection } from './SearchSection';
 import { ItemsSection } from './ItemsSection';
 import { CompositesFilterSection } from './CompositeRows';
 import { RequestsSection } from './RequestsSection';
+import { HelpGadget } from './HelpGadget';
 import type {
   Cat, Sub, SubFam, Fam, Unit, Item, Supplier, Price,
   ProjectRow, RevisionRow, RequestRow, RequestItemRow,
@@ -69,12 +70,13 @@ export default function PurchasesClient({
   const [priceFormId,   setPriceFormId]   = useState<string | null>(null);
   const [showQuickAdd,  setShowQuickAdd]  = useState(false);
 
-  // Tanda 1 — estado de layout del shell (cascada única + topbar tokenizado):
+  // Estado de layout del shell (24": árbol · main · gadget):
   //  · treeOpen: colapso del árbol cascada (criterio OT RevisionWorkspace).
-  //  · focusMode: oculta el árbol dejando topbar + contenido (la tabla a foco).
-  // El gadget derecho NO es de esta tanda.
-  const [treeOpen,  setTreeOpen]  = useState(true);
-  const [focusMode, setFocusMode] = useState(false);
+  //  · gadgetOpen: colapso de la columna derecha "Ayuda rápida" (Tanda 4).
+  //  · focusMode: oculta árbol Y gadget dejando topbar + tabla (foco completo).
+  const [treeOpen,   setTreeOpen]   = useState(true);
+  const [gadgetOpen, setGadgetOpen] = useState(true);
+  const [focusMode,  setFocusMode]  = useState(false);
 
   // La tab "Solicitudes" recibe DOS clases de pedidos:
   //  · revisión (request_type='revision'): cotizaciones de revisiones de OT,
@@ -179,15 +181,30 @@ export default function PurchasesClient({
 
   const selectedFam = selectedFamId ? famMap[selectedFamId] : null;
 
+  // Ítem cuyo detalle está abierto (alimenta la card de historial del gadget).
+  const openItem = priceViewId
+    ? items.find((i) => i.id === priceViewId) ?? null
+    : null;
+
+  // Grid del shell (24"): árbol · main · gadget. El foco oculta árbol Y gadget;
+  // si no, cada columna lateral cae a 0 según su toggle. Sólo transiciona
+  // grid-template-columns; los backgrounds NO (anti-bug de theming §5).
+  // Las clases se escriben LITERALES (no interpoladas) para que el JIT de Tailwind
+  // las genere: una clase construida con template string no la detecta el scanner.
+  const treeShown   = !focusMode && treeOpen;
+  const gadgetShown = !focusMode && gadgetOpen;
+  const gridCols =
+    treeShown && gadgetShown   ? 'grid-cols-[270px_1fr_312px]'
+    : treeShown && !gadgetShown ? 'grid-cols-[270px_1fr_0px]'
+    : !treeShown && gadgetShown ? 'grid-cols-[0px_1fr_312px]'
+    :                             'grid-cols-[0px_1fr_0px]';
+
   return (
     <PriceMutationContext.Provider value={mutatePrices}>
-    {/* Shell cascada: árbol (colapsable / oculto en foco) + workspace. El ancho
-        de la columna del árbol transiciona; los backgrounds NO (anti-bug de
-        theming §5 — sólo grid-template-columns). */}
+    {/* Shell cascada (24"): árbol (colapsable / oculto en foco) · workspace ·
+        gadget "Ayuda rápida" (colapsable / oculto en foco). */}
     <div
-      className={`grid h-full overflow-hidden bg-surface-2 transition-[grid-template-columns] duration-200 ease-ease ${
-        focusMode || !treeOpen ? 'grid-cols-[0_1fr]' : 'grid-cols-[270px_1fr]'
-      }`}
+      className={`grid h-full overflow-hidden bg-surface-2 transition-[grid-template-columns] duration-200 ease-ease ${gridCols}`}
     >
 
       {/* ── Árbol cascada categoría → familia ── */}
@@ -335,6 +352,20 @@ export default function PurchasesClient({
             <Focus size={15} strokeWidth={2} aria-hidden />
             {focusMode ? 'Salir' : 'Foco'}
           </button>
+
+          {/* Reabrir gadget (cuando está colapsado y no en foco) — mismo afford
+              que el reabrir-árbol, en el extremo derecho del topbar. */}
+          {!focusMode && !gadgetOpen && (
+            <button
+              type="button"
+              onClick={() => setGadgetOpen(true)}
+              title="Abrir ayuda rápida"
+              aria-label="Abrir ayuda rápida"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-input text-faint transition-theme hover:bg-raise hover:text-fg"
+            >
+              <ChevronLeft size={18} strokeWidth={2} aria-hidden />
+            </button>
+          )}
         </div>
 
         {/* Content */}
@@ -413,6 +444,44 @@ export default function PurchasesClient({
           )}
         </div>
       </div>
+
+      {/* ── Gadget "Ayuda rápida" (columna derecha 24") ── */}
+      <aside className="flex min-w-0 flex-col overflow-hidden border-l border-line bg-surface">
+        {!focusMode && gadgetOpen && (
+          <>
+            {/* Header del gadget: label + colapsar (ChevronRight, simétrico al árbol) */}
+            <div className="flex h-[54px] shrink-0 items-center gap-2 border-b border-line px-3">
+              <span className="text-[10.5px] font-semibold uppercase tracking-label text-muted">
+                Ayuda rápida
+              </span>
+              <span className="flex-1" />
+              <button
+                type="button"
+                onClick={() => setGadgetOpen(false)}
+                title="Colapsar panel"
+                aria-label="Colapsar panel"
+                className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-input border border-transparent text-muted transition-theme hover:bg-raise hover:text-fg"
+              >
+                <ChevronRight size={16} strokeWidth={2} aria-hidden />
+              </button>
+            </div>
+            {/* Scroll del gadget */}
+            <div className="flex-1 overflow-y-auto px-3 pb-10 pt-3">
+              <HelpGadget
+                usdRateInfo={usdRateInfo}
+                openItem={openItem}
+                suppliers={suppliers}
+                onSeeAllSuppliers={() => {
+                  setShowSuppliers(true);
+                  setShowRequests(false);
+                  setShowCompositeFilter(false);
+                }}
+                historySeries={[]}
+              />
+            </div>
+          </>
+        )}
+      </aside>
     </div>
     </PriceMutationContext.Provider>
   );
