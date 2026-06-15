@@ -242,6 +242,7 @@ export function PriceListView({
                       units={units}
                       lockedSupplierId={g.id}
                       lockedSupplierName={g.name}
+                      currentBestArs={pb[0]?.ars ?? null}
                       onDone={() => setAddFormatFor(null)}
                     />
                   </div>
@@ -381,6 +382,7 @@ export function PriceListView({
                                     usdRateInfo={usdRateInfo}
                                     itemUnitSymbol={itemUnitSymbol}
                                     units={units}
+                                    currentBestArs={pb[0]?.ars ?? null}
                                     onDone={() => setEditingId(null)}
                                     onError={setErr}
                                   />
@@ -426,6 +428,7 @@ export function PriceListView({
                   usdRateInfo={usdRateInfo}
                   itemUnitSymbol={itemUnitSymbol}
                   units={units}
+                  currentBestArs={pb[0]?.ars ?? null}
                   onDone={() => setShowAddProvider(false)}
                 />
               </div>

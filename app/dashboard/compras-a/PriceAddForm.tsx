@@ -5,7 +5,9 @@ import type { UsdRateInfo } from '@/lib/usd-rate';
 import { IN, SEL, BTN } from '@/lib/ui-classes';
 import { addSupplierPrice } from './actions';
 import { PriceMutationContext } from './PriceMutationContext';
-import { fmtPrice, BTN_S } from './helpers';
+import { fmtPrice, fmtArsInt, BTN_S } from './helpers';
+import { priceLoadWarning, type PriceLoadWarning } from '@/lib/priceGuards';
+import { Modal } from '@/components/ui/Modal';
 import type { Supplier, Unit, Price } from './types';
 
 // ── PriceAddForm ──────────────────────────────────────────────────────────────
@@ -16,6 +18,7 @@ import type { Supplier, Unit, Price } from './types';
 export function PriceAddForm({
   itemId, suppliers, onDone, onSaved, requestItemId, usdRateInfo, itemUnitSymbol, units,
   lockedSupplierId, lockedSupplierName, defaultPackUnitId, lockedBrand, allowVariant,
+  currentBestArs,
 }: {
   itemId: string;
   suppliers: Supplier[];
@@ -48,9 +51,15 @@ export function PriceAddForm({
   // que pedían la marca original. Para componentes de receta: false (la marca
   // fija del componente vive en catálogo, no se reasigna por pedido).
   allowVariant?: boolean;
+  // Tanda 5c — menor precio comparable actual del ítem (ARS por unidad base,
+  // = pb[0]?.ars de PriceListView). Si se pasa, el submit se intercepta cuando
+  // el valor tipeado es groseramente atípico (faltó un cero / valor ≥4×) y se
+  // pide confirmación. Los call-sites que no la pasan → sin guarda.
+  currentBestArs?: number | null;
 }) {
   const [unitPrice, setUnitPrice] = useState('');
   const [discPct,   setDiscPct]   = useState('0');
+  const [packQty,   setPackQty]   = useState('');
   const [currency,  setCurrency]  = useState('ARS');
   // Pre-poblamos con cotización oficial vía dolarapi/BCRA cuando el form
   // arranca en USD. El usuario puede sobrescribir manualmente. No hay
@@ -81,20 +90,23 @@ export function PriceAddForm({
     : null;
   const today    = new Date().toISOString().slice(0, 10);
 
-  function onSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (saving) return; // idempotencia: ya hay un guardado en curso
-    setError(null);
-    const fd = new FormData(e.currentTarget);
-    // 2.K — Validación variant: con el toggle tildado la marca DEBE venir tipeada
-    // (no podemos resolver el pedido con marca vacía + propagar a hermanos).
-    if (variantEligible && variantOn) {
-      const brandTyped = ((fd.get('brand') as string) ?? '').trim();
-      if (!brandTyped) {
-        setError('Marca requerida cuando asignás variante');
-        return;
-      }
-    }
+  // Tanda 5c — guarda anti-error: neto por unidad base en ARS del valor tipeado,
+  // con las MISMAS reglas que `comparableArs` (neto = informado·(1−desc/100); si
+  // USD → ·usd_rate; si pack > 1 → /pack). Si es groseramente atípico vs el menor
+  // comparable actual, se intercepta el submit y se pide confirmación.
+  const netArsTyped = currency === 'USD'
+    ? netPrice * (parseFloat(usdRate) || 0)
+    : netPrice;
+  const packN = parseFloat(packQty) || 0;
+  const newPerBaseArs = packN > 1 ? netArsTyped / packN : netArsTyped;
+  const [warn, setWarn] = useState<PriceLoadWarning | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  // Tanda 5c — FormData capturada al interceptar el submit por warning, para
+  // reenviar el guardado al confirmar desde el modal (los valores no cambian:
+  // tocar cualquier campo resetea `confirmed` y cierra el warning).
+  const [pendingFd, setPendingFd] = useState<FormData | null>(null);
+
+  function save(fd: FormData) {
     setSaving(true);
     // Plain async (NO useTransition): así el cierre del form (onDone) es una
     // actualización URGENTE que se ve al instante, no queda detrás del refetch.
@@ -112,6 +124,29 @@ export function PriceAddForm({
       onSaved?.(resolvedIds);
       onDone();
     })();
+  }
+
+  function onSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (saving) return; // idempotencia: ya hay un guardado en curso
+    setError(null);
+    const fd = new FormData(e.currentTarget);
+    // 2.K — Validación variant: con el toggle tildado la marca DEBE venir tipeada
+    // (no podemos resolver el pedido con marca vacía + propagar a hermanos).
+    if (variantEligible && variantOn) {
+      const brandTyped = ((fd.get('brand') as string) ?? '').trim();
+      if (!brandTyped) {
+        setError('Marca requerida cuando asignás variante');
+        return;
+      }
+    }
+    // Tanda 5c — si el valor es groseramente atípico y el usuario aún no
+    // confirmó, abrir el modal y NO guardar. No cambia la resolución de precios.
+    if (!confirmed) {
+      const w = priceLoadWarning(newPerBaseArs, currentBestArs ?? null);
+      if (w) { setWarn(w); setPendingFd(fd); return; }
+    }
+    save(fd);
   }
 
   return (
@@ -203,7 +238,7 @@ export function PriceAddForm({
               name="currency"
               className={SEL}
               value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
+              onChange={(e) => { setConfirmed(false); setCurrency(e.target.value); }}
             >
               <option value="ARS">ARS</option>
               <option value="USD">USD</option>
@@ -221,7 +256,7 @@ export function PriceAddForm({
               placeholder="0,00"
               className={IN}
               value={unitPrice}
-              onChange={(e) => setUnitPrice(e.target.value)}
+              onChange={(e) => { setConfirmed(false); setUnitPrice(e.target.value); }}
             />
           </div>
           <div>
@@ -234,7 +269,7 @@ export function PriceAddForm({
               max="100"
               className={IN}
               value={discPct}
-              onChange={(e) => setDiscPct(e.target.value)}
+              onChange={(e) => { setConfirmed(false); setDiscPct(e.target.value); }}
             />
           </div>
           <div>
@@ -261,12 +296,12 @@ export function PriceAddForm({
                 placeholder="Ej: 1450"
                 className={IN}
                 value={usdRate}
-                onChange={(e) => setUsdRate(e.target.value)}
+                onChange={(e) => { setConfirmed(false); setUsdRate(e.target.value); }}
               />
               {usdRateInfo.available && usdRateInfo.rate && (
                 <button
                   type="button"
-                  onClick={() => setUsdRate(String(usdRateInfo.rate))}
+                  onClick={() => { setConfirmed(false); setUsdRate(String(usdRateInfo.rate)); }}
                   className="mt-1 text-[10px] text-warn underline hover:brightness-110"
                 >
                   Usar oficial: {usdRateInfo.rate}
@@ -337,6 +372,8 @@ export function PriceAddForm({
               name="pack_quantity" type="number" step="0.01" min="0.01"
               placeholder="ej: 100"
               className={IN}
+              value={packQty}
+              onChange={(e) => { setConfirmed(false); setPackQty(e.target.value); }}
             />
           </div>
         </div>
@@ -353,6 +390,46 @@ export function PriceAddForm({
         </div>
         {error && <p className="mt-1.5 text-[10px] text-neg">{error}</p>}
       </form>
+
+      {/* Tanda 5c — aviso anti-error: el precio tipeado es groseramente atípico
+          vs el menor comparable actual. "Revisar" cierra sin guardar; "Sí, es
+          correcto" marca confirmado y reenvía el guardado capturado. */}
+      {warn && (
+        <Modal onClose={() => { setWarn(null); setPendingFd(null); }} ariaLabel="Revisá el precio">
+          <div className="bg-surface-2 rounded-lg border border-line p-4 w-full max-w-sm">
+            <h3 className="text-sm font-semibold text-fg mb-1">Revisá el precio</h3>
+            <p className="text-xs text-muted mb-3">
+              El menor precio actual es{' '}
+              <span className="font-medium text-fg tabular-nums">{fmtArsInt(currentBestArs ?? 0)}</span>.
+              Estás cargando{' '}
+              <span className="font-medium text-fg tabular-nums">{fmtArsInt(newPerBaseArs)}</span>{' '}
+              (<span className="tabular-nums">{warn.pct}%</span> {warn.kind === 'drop' ? 'menor' : 'mayor'}). ¿Es correcto?
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => { setWarn(null); setPendingFd(null); }}
+                className="text-xs text-muted hover:text-fg px-2 py-1.5"
+              >
+                Revisar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const fd = pendingFd;
+                  setConfirmed(true);
+                  setWarn(null);
+                  setPendingFd(null);
+                  if (fd) save(fd);
+                }}
+                className={BTN}
+              >
+                Sí, es correcto
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

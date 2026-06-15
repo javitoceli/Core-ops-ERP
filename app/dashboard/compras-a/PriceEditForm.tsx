@@ -5,7 +5,9 @@ import type { UsdRateInfo } from '@/lib/usd-rate';
 import { IN, SEL, BTN } from '@/lib/ui-classes';
 import { updateSupplierPrice, getCatalogItemUsage } from './actions';
 import { PriceMutationContext } from './PriceMutationContext';
-import { fmtPrice, BTN_S } from './helpers';
+import { fmtPrice, fmtArsInt, BTN_S } from './helpers';
+import { priceLoadWarning, type PriceLoadWarning } from '@/lib/priceGuards';
+import { Modal } from '@/components/ui/Modal';
 import type { Supplier, Unit, Price } from './types';
 
 // ── PriceEditForm ────────────────────────────────────────────────────────────
@@ -15,7 +17,7 @@ import type { Supplier, Unit, Price } from './types';
 // marca, notes), la action mantiene price_date original — no infla la
 // vigencia artificialmente.
 export function PriceEditForm({
-  price, suppliers, usdRateInfo, onDone, onError, itemUnitSymbol, units,
+  price, suppliers, usdRateInfo, onDone, onError, itemUnitSymbol, units, currentBestArs,
 }: {
   price: Price;
   suppliers: Supplier[];
@@ -25,11 +27,17 @@ export function PriceEditForm({
   onError?: (msg: string) => void;
   itemUnitSymbol?: string | null;
   units: Unit[];
+  // Tanda 5c — menor precio comparable actual del ítem (ARS por unidad base).
+  // Si se pasa, el submit se intercepta cuando el valor editado es groseramente
+  // atípico (faltó un cero / valor ≥4×) y se pide confirmación ANTES del cierre
+  // optimista. Sin la prop → sin guarda.
+  currentBestArs?: number | null;
 }) {
   const [unitPrice, setUnitPrice] = useState(String(price.unit_price));
   const [discPct,   setDiscPct]   = useState(String(price.discount_pct));
   const [currency,  setCurrency]  = useState(price.currency);
   const [usdRate,   setUsdRate]   = useState(price.usd_rate ? String(price.usd_rate) : '');
+  const [packQty,   setPackQty]   = useState(price.pack_quantity != null ? String(price.pack_quantity) : '');
 
   // Fase 2.G (B4) — la fecha se refresca a hoy cuando cambia el monto (dato
   // económico), salvo que el usuario la edite a mano. Antes el form mandaba la
@@ -62,10 +70,21 @@ export function PriceEditForm({
     ? netPrice * (parseFloat(usdRate) || 0)
     : null;
 
+  // Tanda 5c — neto por unidad base en ARS del valor editado, con las MISMAS
+  // reglas que `comparableArs` (neto·usd_rate si USD; /pack si pack > 1).
+  const netArsTyped = currency === 'USD'
+    ? netPrice * (parseFloat(usdRate) || 0)
+    : netPrice;
+  const packN = parseFloat(packQty) || 0;
+  const newPerBaseArs = packN > 1 ? netArsTyped / packN : netArsTyped;
+  const [warn, setWarn] = useState<PriceLoadWarning | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  // FormData capturada al interceptar por warning, para reenviar al confirmar.
+  const [pendingFd, setPendingFd] = useState<FormData | null>(null);
+
   const mutatePrices = useContext(PriceMutationContext);
-  function onSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const fd = new FormData(e.currentTarget);
+
+  function save(fd: FormData) {
     // Fase 2.G (B2) — optimista: cerrar el form al instante (no congelar la UI
     // esperando el round-trip); persistir en background. Si el server falla, el
     // error se muestra en el banner del padre (PriceView). El precio editado se
@@ -76,6 +95,19 @@ export function PriceEditForm({
       if (r.error) { onError?.(r.error); return; }
       if (r.price) mutatePrices({ kind: 'update', price: r.price as unknown as Price });
     })();
+  }
+
+  function onSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    // Tanda 5c — el chequeo va ARRIBA del cierre optimista: si el valor es
+    // groseramente atípico y aún no se confirmó, abrir el modal y NO cerrar el
+    // form ni guardar. No cambia la resolución de precios.
+    if (!confirmed) {
+      const w = priceLoadWarning(newPerBaseArs, currentBestArs ?? null);
+      if (w) { setWarn(w); setPendingFd(fd); return; }
+    }
+    save(fd);
   }
 
   return (
@@ -115,7 +147,7 @@ export function PriceEditForm({
               name="currency"
               className={SEL}
               value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
+              onChange={(e) => { setConfirmed(false); setCurrency(e.target.value); }}
             >
               <option value="ARS">ARS</option>
               <option value="USD">USD</option>
@@ -131,7 +163,7 @@ export function PriceEditForm({
               required
               className={IN}
               value={unitPrice}
-              onChange={(e) => setUnitPrice(e.target.value)}
+              onChange={(e) => { setConfirmed(false); setUnitPrice(e.target.value); }}
             />
           </div>
           <div>
@@ -144,7 +176,7 @@ export function PriceEditForm({
               max="100"
               className={IN}
               value={discPct}
-              onChange={(e) => setDiscPct(e.target.value)}
+              onChange={(e) => { setConfirmed(false); setDiscPct(e.target.value); }}
             />
           </div>
           <div>
@@ -169,12 +201,12 @@ export function PriceEditForm({
                 required
                 className={IN}
                 value={usdRate}
-                onChange={(e) => setUsdRate(e.target.value)}
+                onChange={(e) => { setConfirmed(false); setUsdRate(e.target.value); }}
               />
               {usdRateInfo.available && usdRateInfo.rate && (
                 <button
                   type="button"
-                  onClick={() => setUsdRate(String(usdRateInfo.rate))}
+                  onClick={() => { setConfirmed(false); setUsdRate(String(usdRateInfo.rate)); }}
                   className="mt-1 text-[10px] text-warn underline hover:brightness-110"
                 >
                   Usar oficial: {usdRateInfo.rate}
@@ -242,7 +274,8 @@ export function PriceEditForm({
             </label>
             <input
               name="pack_quantity" type="number" step="0.01" min="0.01"
-              defaultValue={price.pack_quantity != null ? String(price.pack_quantity) : ''}
+              value={packQty}
+              onChange={(e) => { setConfirmed(false); setPackQty(e.target.value); }}
               placeholder="ej: 100"
               className={IN}
             />
@@ -263,6 +296,48 @@ export function PriceEditForm({
           </div>
         </div>
       </form>
+
+      {/* Tanda 5c — aviso anti-error: el precio editado es groseramente atípico
+          vs el menor comparable actual. El chequeo corre ANTES del cierre
+          optimista, así que el form sigue abierto mientras el modal está visible.
+          "Revisar" cierra sin guardar; "Sí, es correcto" marca confirmado y
+          reenvía el guardado capturado (que recién ahí dispara el onDone optimista). */}
+      {warn && (
+        <Modal onClose={() => { setWarn(null); setPendingFd(null); }} ariaLabel="Revisá el precio">
+          <div className="bg-surface-2 rounded-lg border border-line p-4 w-full max-w-sm">
+            <h3 className="text-sm font-semibold text-fg mb-1">Revisá el precio</h3>
+            <p className="text-xs text-muted mb-3">
+              El menor precio actual es{' '}
+              <span className="font-medium text-fg tabular-nums">{fmtArsInt(currentBestArs ?? 0)}</span>.
+              Estás cargando{' '}
+              <span className="font-medium text-fg tabular-nums">{fmtArsInt(newPerBaseArs)}</span>{' '}
+              (<span className="tabular-nums">{warn.pct}%</span> {warn.kind === 'drop' ? 'menor' : 'mayor'}). ¿Es correcto?
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => { setWarn(null); setPendingFd(null); }}
+                className="text-xs text-muted hover:text-fg px-2 py-1.5"
+              >
+                Revisar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const fd = pendingFd;
+                  setConfirmed(true);
+                  setWarn(null);
+                  setPendingFd(null);
+                  if (fd) save(fd);
+                }}
+                className={BTN}
+              >
+                Sí, es correcto
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
