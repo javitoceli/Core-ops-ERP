@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Compras A · Carga de precios — mockup v1 (tokens reales)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+/* ============================================================
+   Mockup con los TOKENS REALES de la app (app/globals.css).
+   No es el sistema del boceto: estos valores son los de Core Ops ERP.
+   ============================================================ */
+:root{
+  --font-ui:'Inter',ui-sans-serif,system-ui,sans-serif;
+  --font-mono:'JetBrains Mono',ui-monospace,monospace;
+  --r-xs:5px;--r-sm:6px;--r:8px;--r-lg:10px;--r-xl:13px;
+  --dur:200ms;--ease:cubic-bezier(.4,0,.2,1);
+  /* OSCURO (default) */
+  --bg:#0d0f0e;--surface:#15181a;--surface-2:#181c1e;--card:#1b1f21;--raise:#23282b;--inset:#101314;
+  --line:rgba(255,255,255,.07);--line-2:rgba(255,255,255,.12);
+  --text:#f1f3f0;--muted:#969d97;--faint:#5e655f;
+  --row-hover:rgba(255,255,255,.025);--nav-on:rgba(255,255,255,.05);
+  --accent:#a8e83a;--accent-ink:#a8e83a;--accent-deep:#1f7a3a;--cta-bg:#243018;--cta-border:rgba(168,232,58,.16);
+  --pos:#8fe23f;--neg:#e8685a;--warn:#e3b13a;
+  --accent-soft:rgba(168,232,58,.13);--warn-soft:rgba(227,177,58,.13);--neg-soft:rgba(232,104,90,.13);
+  --info-violet:#a78bfa;--info-violet-soft:rgba(167,139,250,.16);
+  --bar-track:rgba(255,255,255,.07);--bar-fill:rgba(255,255,255,.22);
+}
+[data-theme="grey"]{
+  --bg:#272d2c;--surface:#2d3433;--surface-2:#313938;--card:#353e3c;--raise:#3d4644;--inset:#252c2b;
+  --line:rgba(255,255,255,.065);--line-2:rgba(255,255,255,.11);
+  --text:#e3e7e0;--muted:#9aa39a;--faint:#6b736b;
+  --row-hover:rgba(255,255,255,.028);--nav-on:rgba(255,255,255,.05);
+  --accent:#a3df3c;--accent-ink:#aee64a;--accent-deep:#2a8a44;--cta-bg:#2c3d22;--cta-border:rgba(168,232,58,.18);
+  --pos:#86d847;--neg:#e07365;--warn:#dfb049;
+  --accent-soft:rgba(163,223,60,.14);--warn-soft:rgba(223,176,73,.14);--neg-soft:rgba(224,115,101,.14);
+  --info-violet:#b29bff;--info-violet-soft:rgba(178,155,255,.16);
+  --bar-track:rgba(255,255,255,.08);--bar-fill:rgba(255,255,255,.24);
+}
+[data-theme="light"]{
+  --bg:#edeeea;--surface:#fbfbf9;--surface-2:#fdfdfb;--card:#fdfdfb;--raise:#f1f1ec;--inset:#f3f3ee;
+  --line:rgba(30,38,28,.10);--line-2:rgba(30,38,28,.16);
+  --text:#1c221b;--muted:#5f665c;--faint:#9aa098;
+  --row-hover:rgba(30,38,28,.028);--nav-on:rgba(132,187,36,.14);
+  --accent:#84bb24;--accent-ink:#3f7a16;--accent-deep:#1f7a3a;--cta-bg:#234b27;--cta-border:rgba(30,38,28,.16);
+  --pos:#4f9a2c;--neg:#c1483c;--warn:#b07d1e;
+  --accent-soft:rgba(132,187,36,.15);--warn-soft:rgba(176,125,30,.13);--neg-soft:rgba(193,72,60,.11);
+  --info-violet:#6d4fcb;--info-violet-soft:rgba(109,79,203,.13);
+  --bar-track:rgba(30,38,28,.09);--bar-fill:rgba(30,38,28,.32);
+}
+*{box-sizing:border-box;}
+html,body{margin:0;height:100%;}
+body{font-family:var(--font-ui);background:var(--bg);color:var(--text);font-size:14px;letter-spacing:-.011em;-webkit-font-smoothing:antialiased;}
+.tabnum{font-variant-numeric:tabular-nums;font-feature-settings:"tnum";font-family:var(--font-mono);}
+.mono{font-family:var(--font-mono);}
+
+/* ---------- barra de control del mockup (no es parte del diseño) ---------- */
+.ctl{position:sticky;top:0;z-index:50;display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;
+  padding:10px 16px;background:#000;color:#cfe;border-bottom:1px solid #2a2; font-size:12px;}
+.ctl b{color:#9f9;font-weight:600;}
+.ctl .grp{display:flex;align-items:center;gap:6px;}
+.ctl button{font:inherit;cursor:pointer;border:1px solid #355;background:#112;color:#cfe;border-radius:6px;padding:3px 9px;}
+.ctl button.on{background:#9f9;color:#020;border-color:#9f9;font-weight:600;}
+.ctl .note{color:#7a8;margin-left:auto;font-size:11px;}
+
+/* ---------- shell ---------- */
+.ws{display:grid;grid-template-columns:54px 286px 1fr;height:calc(100vh - 43px);}
+
+/* rail (app shell existente — NO se rediseña acá) */
+.rail{background:var(--surface);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding-top:12px;gap:4px;}
+.rail .logo{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;font-weight:800;font-size:13px;color:var(--accent-ink);margin-bottom:8px;letter-spacing:.02em;}
+.rail .ri{width:38px;height:38px;border-radius:8px;display:grid;place-items:center;color:var(--faint);position:relative;}
+.rail .ri.on{color:var(--accent-ink);background:var(--nav-on);}
+.rail .ri.on::before{content:"";position:absolute;left:-12px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--accent);box-shadow:0 0 7px var(--accent);}
+.rail svg{width:19px;height:19px;}
+
+/* árbol cascada categoría→familia */
+.tree{background:var(--surface);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;}
+.tree-h{height:56px;flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--line);}
+.tree-h .lbl{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);font-weight:600;}
+.tree-h .navitems{margin-left:auto;display:flex;gap:2px;}
+.tree-scroll{flex:1;overflow-y:auto;padding:8px 8px 28px;}
+
+.tcat{margin-bottom:2px;}
+.tcat-h{display:flex;align-items:center;gap:7px;height:36px;padding:0 8px;border-radius:6px;cursor:pointer;color:var(--text);transition:color var(--dur),background var(--dur);}
+.tcat-h:hover{background:var(--row-hover);}
+.tcat-h .cv{color:var(--faint);width:14px;height:14px;flex:0 0 auto;transition:transform 180ms var(--ease);}
+.tcat.open>.tcat-h .cv{transform:rotate(90deg);color:var(--accent-ink);}
+.tcat-h .nm{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.tcat.open>.tcat-h .nm{color:var(--accent-ink);}      /* CATEGORÍA activa = verde */
+.tcat-h .warn{width:6px;height:6px;border-radius:99px;background:var(--warn);flex:0 0 auto;}
+.tcat-h .cnt{margin-left:auto;font-size:10.5px;color:var(--faint);}
+.tcat-body{display:none;padding:2px 0 6px 8px;margin-left:8px;border-left:1px solid var(--line);}  /* guía hairline */
+.tcat.open>.tcat-body{display:block;}
+
+.tfam{position:relative;display:flex;flex-direction:column;gap:5px;padding:7px 9px 8px;border-radius:6px;cursor:pointer;transition:background var(--dur);}
+.tfam:hover{background:var(--row-hover);}
+.tfam .top{display:flex;align-items:center;gap:8px;}
+.tfam .nm{font-size:12.5px;font-weight:450;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.tfam:hover .nm{color:var(--text);}
+.tfam .cnt{margin-left:auto;font-size:10px;color:var(--faint);flex:0 0 auto;}
+.tfam.on{background:var(--raise);}                     /* FAMILIA activa = recuadro tenue */
+.tfam.on .nm{color:var(--accent-ink);font-weight:600;}
+.tfam.on::before{content:"";position:absolute;left:-9px;top:6px;bottom:6px;width:2.5px;border-radius:3px;background:var(--accent);animation:navglow 3.4s ease-in-out infinite;}  /* guioncito navglow */
+@keyframes navglow{0%,100%{box-shadow:0 0 7px rgba(168,232,58,.45);opacity:.8;}50%{box-shadow:0 0 13px rgba(168,232,58,.9);opacity:1;}}
+
+/* === Cobertura de precios por familia — 3 estilos minimalistas (switcheable) ===
+   Niveles: hi (≥70% cargada) · mid (parcial) · zero (sin precios). */
+/* a) Punto de estado (default, lo más minimal) */
+.tfam .covdot{width:6px;height:6px;border-radius:99px;flex:0 0 auto;margin-left:6px;}
+.covlvl-hi  .covdot{background:var(--accent);}
+.covlvl-mid .covdot{background:var(--warn);}
+.covlvl-zero .covdot{background:transparent;box-shadow:inset 0 0 0 1.5px var(--faint);}
+/* b) Barra fina (2px) debajo del nombre */
+.tfam .cov{height:2px;border-radius:99px;background:var(--bar-track);overflow:hidden;margin-top:1px;}
+.tfam .cov>span{display:block;height:100%;border-radius:99px;background:var(--bar-fill);}
+.covlvl-hi  .cov>span{background:var(--accent);}
+.covlvl-mid .cov>span{background:var(--warn);}
+/* visibilidad por modo */
+body.cov-dot   .tfam .cov{display:none;}
+body.cov-bar   .tfam .covdot{display:none;}
+body.cov-count .tfam .cov{display:none;}
+body.cov-count .tfam .covdot{display:none;}
+/* c) Conteo teñido (sin elementos extra) */
+body.cov-count .covlvl-hi  .cnt{color:var(--accent-ink);}
+body.cov-count .covlvl-mid .cnt{color:var(--warn);}
+body.cov-count .covlvl-zero .cnt{color:var(--faint);}
+
+/* ---------- main ---------- */
+.main{display:flex;flex-direction:column;min-width:0;overflow:hidden;}
+.topbar{height:56px;flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:0 18px;border-bottom:1px solid var(--line);}
+.crumb{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);white-space:nowrap;}
+.crumb b{color:var(--text);font-weight:700;}
+.crumb .sep{color:var(--faint);}
+.spacer{flex:1;}
+/* buscador — patrón OT: bg-inset + border-line-2 + focus border accent (alto contraste oscuro) */
+.search{display:flex;align-items:center;gap:8px;height:34px;padding:0 11px;border-radius:8px;border:1px solid var(--line-2);background:var(--inset);color:var(--faint);width:270px;transition:border-color 150ms;}
+.search:focus-within{border-color:var(--accent);}
+.search svg{width:15px;height:15px;flex:0 0 auto;}
+.search input{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--text);font-family:inherit;font-size:12.5px;}
+.search input::placeholder{color:var(--faint);}
+.search .hint{font-size:10px;color:var(--faint);border:1px solid var(--line-2);border-radius:5px;padding:1px 5px;}
+/* botones secundarios tokenizados (reemplazan blue-600/indigo-600 crudos de hoy) */
+.btn{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 13px;border-radius:8px;border:1px solid var(--line-2);background:var(--surface-2);color:var(--text);font-weight:500;font-size:12.5px;font-family:inherit;cursor:pointer;white-space:nowrap;transition:background var(--dur),border-color var(--dur),color var(--dur),filter var(--dur);}
+.btn svg{width:15px;height:15px;}
+.btn:hover{background:var(--raise);}
+.btn.sm{height:30px;padding:0 10px;font-size:12px;}
+.btn.ghost{background:none;border-color:transparent;color:var(--muted);}
+.btn.ghost:hover{background:var(--raise);color:var(--text);}
+.btn.toggle.on{background:var(--nav-on);border-color:var(--cta-border);color:var(--accent-ink);}
+.btn.toggle.on svg{color:var(--accent-ink);}
+/* CTA primario (musgo) — canónico del Design System */
+.btn.cta{background:var(--cta-bg);border-color:var(--cta-border);color:#fff;font-weight:600;}
+.btn.cta:hover{filter:brightness(1.14);background:var(--cta-bg);}
+.btn.cta svg{color:var(--accent);}
+/* CTA en variante "tinte sutil" */
+body.btn-soft .btn.cta{background:transparent;border-color:var(--cta-border);color:var(--accent-ink);font-weight:600;}
+body.btn-soft .btn.cta:hover{background:var(--accent-soft);filter:none;}
+body.btn-soft .btn.cta svg{color:var(--accent-ink);}
+/* botón "+ liviano" de acento sutil (usado dentro del detalle, p. ej. + Formato) */
+.btn-add{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border-radius:6px;border:1px solid var(--cta-border);background:var(--accent-soft);color:var(--accent-ink);font-size:11px;font-weight:600;font-family:inherit;cursor:pointer;}
+.btn-add:hover{filter:brightness(1.1);}
+.btn-add svg{width:12px;height:12px;}
+
+.body{flex:1;overflow-y:auto;padding:16px 18px 80px;}
+
+/* cabecera de familia */
+.fhead{display:flex;align-items:center;gap:12px;margin:2px 2px 14px;}
+.fhead h1{margin:0;font-size:20px;font-weight:700;letter-spacing:-.02em;}
+.fhead .sub{font-size:12.5px;color:var(--faint);}
+.fhead .pill{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 11px;border-radius:8px;font-size:11.5px;border:1px solid var(--line-2);color:var(--muted);background:var(--surface-2);}
+.fhead .pill b{color:var(--text);font-weight:700;}   /* conteo en blanco fuerte */
+.fhead .pill .dot{width:6px;height:6px;border-radius:99px;background:var(--accent);}
+
+/* ---------- tabla de ítems (cerrada) ---------- */
+.icard{border:1px solid var(--line);border-radius:10px;background:var(--surface-2);overflow:hidden;}
+.itab{width:100%;border-collapse:collapse;font-size:13px;}
+.itab th{text-align:left;font-size:10px;letter-spacing:.05em;text-transform:uppercase;color:var(--faint);font-weight:600;padding:9px 14px;border-bottom:1px solid var(--line);white-space:nowrap;background:var(--surface);}
+.itab td{padding:9px 14px;border-bottom:1px solid var(--line);color:var(--muted);vertical-align:middle;}
+.itab tbody tr.irow{cursor:pointer;}
+.itab tbody tr.irow:hover{background:var(--row-hover);}
+.itab .desig{color:var(--text);font-weight:600;white-space:nowrap;}
+.itab .desig .cv{color:var(--faint);width:13px;height:13px;display:inline-flex;vertical-align:-2px;margin-right:7px;transition:transform 180ms var(--ease);}
+.itab tr.irow.open .desig .cv{transform:rotate(90deg);color:var(--accent-ink);}
+.itab .un{font-size:12px;color:var(--faint);}
+.itab .right{text-align:right;}
+.itab .best{font-weight:700;color:var(--text);white-space:nowrap;}
+.itab .best .cur{color:var(--faint);font-weight:500;margin-right:2px;}
+.itab .best.none{color:var(--neg);font-weight:600;font-size:12px;}
+.itab .nprov{color:var(--text);}
+.itab .fecha{display:inline-flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap;}
+.fdot{width:7px;height:7px;border-radius:99px;display:inline-block;}
+.fdot.ok{background:var(--pos);}.fdot.old{background:var(--warn);}
+tr.irow.open{background:var(--row-hover);}
+tr.irow.open td{border-bottom-color:transparent;}
+
+/* badges de estado (catálogo canónico real — NO el del boceto) */
+.st{display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 8px;border-radius:6px;font-size:11px;font-weight:600;white-space:nowrap;border:1px solid transparent;}
+.st .d{width:5px;height:5px;border-radius:99px;background:currentColor;}
+.st.actu{color:var(--accent-ink);background:var(--accent-soft);}
+.st.proy{color:var(--warn);background:var(--warn-soft);}
+.st.manual{color:var(--info-violet);background:var(--info-violet-soft);}
+.st.sin{color:var(--neg);background:var(--neg-soft);}
+
+/* ---------- detalle expandido ---------- */
+tr.xrow>td{padding:0!important;background:var(--inset);border-bottom:1px solid var(--line-2)!important;}
+.detail{padding:14px 16px 18px;}
+.det-h{display:flex;align-items:center;gap:14px;margin-bottom:12px;flex-wrap:wrap;}
+.det-h .lbl{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;}
+.det-h .summ{font-size:12px;color:var(--muted);}
+.det-h .summ b{color:var(--text);}                      /* conteos en blanco fuerte */
+.det-h .save{color:var(--accent-ink);font-weight:700;}
+.det-h .unit-note{font-size:11px;color:var(--faint);margin-left:auto;}
+.det-h .unit-note b{color:var(--muted);}
+
+/* dispersión (sólo ofertas comparables en la unidad base) */
+.disp{display:flex;align-items:center;gap:18px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);padding:13px 18px 15px;margin-bottom:14px;}
+.disp-l{font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--faint);font-weight:600;display:flex;align-items:center;gap:7px;white-space:nowrap;}
+.disp-l svg{width:13px;height:13px;}
+.disp-rail{position:relative;flex:1;height:30px;min-width:160px;}
+.disp-axis{position:absolute;left:0;right:0;top:13px;height:2px;border-radius:2px;background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 55%,var(--bar-track)),var(--bar-track) 55%,color-mix(in srgb,var(--neg) 45%,var(--bar-track)));}
+.disp-dot{position:absolute;top:8px;width:12px;height:12px;border-radius:99px;transform:translateX(-50%);background:var(--bar-fill);border:2px solid var(--surface-2);cursor:default;}
+.disp-dot.lo{background:var(--accent);width:15px;height:15px;top:6px;box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 20%,transparent);}
+.disp-dot.hi{background:color-mix(in srgb,var(--neg) 60%,var(--bar-fill));}
+.disp-dot .tip{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:10.5px;color:var(--text);font-weight:600;background:var(--card);border:1px solid var(--line-2);border-radius:6px;padding:3px 7px;opacity:0;pointer-events:none;transition:opacity 120ms;z-index:5;}
+.disp-dot:hover .tip{opacity:1;}
+.disp-tick{position:absolute;top:20px;transform:translateX(-50%);font-size:10px;color:var(--faint);white-space:nowrap;}
+.disp-tick.lo{color:var(--accent-ink);font-weight:700;left:6%;}
+.disp-tick.hi{color:var(--muted);left:94%;}
+.disp-meta{font-size:11.5px;color:var(--muted);white-space:nowrap;line-height:1.5;}
+.disp-meta b{color:var(--text);}
+.disp-meta .sp{color:var(--accent-ink);font-weight:700;}
+
+/* globos por proveedor (contraste OT: globo bg-surface sobre fondo bg-inset + hairline) */
+.globos{display:flex;flex-direction:column;gap:10px;}
+.globo{border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden;}
+.globo.best{border-color:var(--cta-border);}
+.globo-h{display:flex;align-items:center;gap:9px;padding:8px 12px;background:var(--surface-2);border-bottom:1px solid var(--line);}
+.globo-h .pn{font-size:13px;font-weight:600;color:var(--text);display:flex;align-items:center;gap:6px;}
+.globo-h .pn .star{color:var(--accent);width:13px;height:13px;}
+.globo-h .cfmt{font-size:11px;color:var(--faint);}
+.globo-h .best-tag{font-size:10.5px;color:var(--accent-ink);font-weight:600;display:inline-flex;align-items:center;gap:4px;}
+.globo-h .gp{margin-left:auto;display:flex;align-items:center;gap:10px;}
+.globo-h .gp .price{font-size:14px;font-weight:700;color:var(--text);}
+.globo.best .globo-h .gp .price{color:var(--accent-ink);}
+.ftab{width:100%;border-collapse:collapse;font-size:12px;}
+.ftab th{text-align:left;font-size:9.5px;letter-spacing:.04em;text-transform:uppercase;color:var(--faint);font-weight:600;padding:6px 12px;border-bottom:1px solid var(--line);white-space:nowrap;}
+.ftab td{padding:7px 12px;border-bottom:1px solid var(--line);color:var(--muted);white-space:nowrap;}
+.ftab tr:last-child td{border-bottom:0;}
+.ftab tr.win{background:var(--accent-soft);}
+.ftab .right{text-align:right;}
+.ftab .fmt-base{color:var(--muted);}
+.ftab .fmt-pack{color:var(--info-violet);font-weight:600;}   /* pack = violeta token (no crudo) */
+.ftab .neto{color:var(--text);font-weight:600;}
+.ftab .base{color:var(--accent-ink);font-weight:600;}
+.ftab .acts{display:flex;gap:4px;justify-content:flex-end;}
+.ftab .ib{width:24px;height:24px;border-radius:5px;border:1px solid transparent;background:none;color:var(--faint);display:grid;place-items:center;cursor:pointer;}
+.ftab .ib:hover{background:var(--raise);color:var(--text);}
+.ftab .ib svg{width:13px;height:13px;}
+.globo-f{display:flex;justify-content:flex-end;padding:8px 12px;border-top:1px solid var(--line);}
+.det-foot{display:flex;align-items:center;gap:9px;margin-top:13px;padding-top:13px;border-top:1px solid var(--line);}
+.det-foot .gap{flex:1;}
+</style>
+</head>
+<body class="cov-dot">
+
+<!-- ===== barra de control del mockup (no es parte del diseño) ===== -->
+<div class="ctl">
+  <span class="grp"><b>Tema:</b>
+    <button data-theme-btn="dark" class="on">Oscuro</button>
+    <button data-theme-btn="grey">Grey</button>
+    <button data-theme-btn="light">Claro</button>
+  </span>
+  <span class="grp"><b>Cobertura por familia (estilo minimalista):</b>
+    <button data-t="cov" data-v="dot" class="on">Punto</button>
+    <button data-t="cov" data-v="bar">Barra fina</button>
+    <button data-t="cov" data-v="count">Conteo teñido</button>
+  </span>
+  <span class="note">v2 · Rango de mercado quitado · CTA canónico · cobertura: elegí el estilo ↑</span>
+</div>
+
+<div class="ws">
+
+  <!-- rail (app shell existente — fuera de alcance de este rediseño) -->
+  <aside class="rail">
+    <div class="logo">IEC</div>
+    <div class="ri" title="Panel general"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3.5" y="3.5" width="7" height="7"/><rect x="13.5" y="3.5" width="7" height="7"/><rect x="3.5" y="13.5" width="7" height="7"/><rect x="13.5" y="13.5" width="7" height="7"/></svg></div>
+    <div class="ri" title="Oficina Técnica"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3.5" width="16" height="17" rx="1.5"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></div>
+    <div class="ri on" title="Compras A — Carga de precios"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h2.3l2.2 12.3a1 1 0 0 0 1 .8h8.7a1 1 0 0 0 1-.8L20 7H6"/></svg></div>
+    <div class="ri" title="Gerencia"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4v16h16"/><path d="M7.5 15l3.5-4 3 2.5 4.5-6"/></svg></div>
+  </aside>
+
+  <!-- árbol categoría → familia (cascada única, criterio OT) -->
+  <aside class="tree">
+    <div class="tree-h">
+      <span class="lbl">Catálogo</span>
+      <span class="navitems">
+        <button class="btn ghost sm" title="Buscar familia"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20.5 20.5 15.6 15.6"/></svg></button>
+      </span>
+    </div>
+    <div class="tree-scroll" id="tree"></div>
+  </aside>
+
+  <!-- main -->
+  <main class="main">
+    <div class="topbar">
+      <div class="crumb"><b>BPC Perforada</b><span class="sep">·</span><span>Canalización</span></div>
+      <span class="spacer"></span>
+      <div class="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20.5 20.5 15.6 15.6"/></svg>
+        <input placeholder="Buscar ítem en esta familia…" />
+        <span class="hint">/</span>
+      </div>
+      <button class="btn toggle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 21 7.5l-9 4.5L3 7.5 12 3Z"/><path d="M3 12 12 16.5 21 12M3 16.5 12 21l9-4.5"/></svg> Compuestos</button>
+      <button class="btn toggle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8.5h4l3-2 4 2.5 4-2.5h3v8h-3l-4 4-2.5-2.5"/></svg> Proveedores</button>
+    </div>
+
+    <div class="body">
+      <div class="fhead">
+        <h1>BPC Perforada</h1>
+        <span class="sub">Canalización</span>
+        <span class="spacer"></span>
+        <span class="pill"><b>7</b> ítems</span>
+        <span class="pill"><span class="dot"></span><b>4</b> al día</span>
+        <button class="btn cta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg> Nuevo ítem</button>
+      </div>
+
+      <div class="icard">
+        <table class="itab">
+          <thead><tr>
+            <th>Designación</th><th>Un.</th><th>Tipo</th><th>Estado</th><th>Marca</th>
+            <th class="right">Mejor precio</th>
+            <th class="right">Prov.</th><th>Actualizado</th><th></th>
+          </tr></thead>
+          <tbody id="items"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+/* ---------- íconos mínimos ---------- */
+function ic(p,w){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="'+(w||2)+'">'+p+'</svg>';}
+var IC={
+  caret:'<path d="M9.5 5 16 12l-6.5 7"/>',
+  star:'<path d="M12 3.5 14.6 9l6 .8-4.4 4.2 1.1 6L12 17.2 6.7 20l1.1-6L3.4 9.8l6-.8L12 3.5Z"/>',
+  spread:'<path d="M7 8 3.5 11.5 7 15M3.5 11.5H14M17 16l3.5-3.5L17 9M20.5 12.5H10"/>',
+  pencil:'<path d="M14.5 5.5 18.5 9.5M4 20l1-4 11-11 3 3-11 11-4 1Z"/>',
+  trash:'<path d="M4.5 6.5h15M9 6.5V4.5h6v2M6.5 6.5l1 14h9l1-14"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>'
+};
+
+/* ---------- árbol ---------- */
+var CATS=[
+  {name:'Canalización',warn:true,open:true,fams:[
+    {name:'BPC Escalera',n:9,cov:78},{name:'BPC Escalera — Acc.',n:14,cov:64},
+    {name:'BPC Perforada',n:7,cov:42,on:true},{name:'BPC Perforada — Acc.',n:11,cov:45},
+    {name:'Caño Acero Galv.',n:8,cov:38},{name:'Caño Plástico Rígido',n:7,cov:86},
+    {name:'Pisoducto',n:3,cov:0},{name:'Soportes y Fijación',n:16,cov:81}]},
+  {name:'Cables',warn:true,fams:[{name:'Cable Subterráneo CU',n:12,cov:33},{name:'Cable Unipolar',n:9,cov:67}]},
+  {name:'Cajas',fams:[{name:'Cajas PVC',n:8,cov:75},{name:'Cajas Metálicas',n:10,cov:60}]},
+  {name:'Gabinetes',warn:true,fams:[{name:'Gabinetes Metálicos',n:9,cov:44}]},
+  {name:'Protecciones',fams:[{name:'Termomagnéticas',n:12,cov:83},{name:'Diferenciales',n:9,cov:78}]}
+];
+document.getElementById('tree').innerHTML=CATS.map(function(c){
+  var fams=c.fams.map(function(f){
+    var lvl=f.cov>=70?'hi':(f.cov<=0?'zero':'mid');
+    return '<div class="tfam covlvl-'+lvl+(f.on?' on':'')+'" title="Cobertura de precios '+f.cov+'%">'+
+      '<div class="top"><span class="nm">'+f.name+'</span><span class="cnt">'+f.n+'</span><span class="covdot"></span></div>'+
+      '<div class="cov"><span style="width:'+Math.max(f.cov,2)+'%"></span></div></div>';
+  }).join('');
+  return '<div class="tcat'+(c.open?' open':'')+'"><div class="tcat-h">'+ic(IC.caret)+
+    '<span class="nm">'+c.name+'</span>'+(c.warn?'<span class="warn" title="Tiene precios vencidos/incompletos"></span>':'')+
+    '<span class="cnt">'+c.fams.reduce(function(a,f){return a+f.n;},0)+'</span></div><div class="tcat-body">'+fams+'</div></div>';
+}).join('');
+// interacción mínima del árbol
+document.getElementById('tree').addEventListener('click',function(e){
+  var h=e.target.closest('.tcat-h'); if(h){h.parentNode.classList.toggle('open');return;}
+  var f=e.target.closest('.tfam'); if(f){document.querySelectorAll('.tfam').forEach(function(x){x.classList.remove('on');});f.classList.add('on');}
+});
+
+/* ---------- ítems (estados canónicos reales) ---------- */
+function money(n){return '$ '+Math.round(n).toLocaleString('es-AR');}
+var ST={actu:['Actualizado','actu'],proy:['Proyectado','proy'],manual:['Manual OT','manual'],sin:['Sin precio','sin']};
+var ITEMS=[
+  {d:'BPC Perforada 50mm — Tramo recto',un:'m',tipo:'Material',st:'proy',marca:'Ind. Básica',best:13551,max:null,nprov:1,fecha:'08/01/26',fdot:'old'},
+  {d:'BPC Perforada 100mm — Tramo recto',un:'m',tipo:'Material',st:'actu',marca:'Ind. Básica',best:13240,max:15600,nprov:4,fecha:'06/06/26',fdot:'ok',open:true,
+    offers:[
+      {prov:'Feyro',marca:'Ind. Básica',best:true,price:13240,rows:[
+        {fmt:'tira 3m',pack:true,marca:'Ind. Básica',mon:'ARS',inf:'39.720',desc:'0%',neto:'$ 39.720',base:13240,fecha:'06/06/26',win:true}]},
+      {prov:'LPD S.A',marca:'1992',price:13980,rows:[
+        {fmt:'m',pack:false,marca:'1992',mon:'ARS',inf:'13.980',desc:'0%',neto:'$ 13.980',base:13980,fecha:'02/06/26'}]},
+      {prov:'Darsie',marca:'NUEVA',price:14510,rows:[
+        {fmt:'m',pack:false,marca:'NUEVA',mon:'ARS',inf:'14.510',desc:'0%',neto:'$ 14.510',base:14510,fecha:'25/05/26'}]},
+      {prov:'Metal Ce',marca:'línea std',price:15600,rows:[
+        {fmt:'tira 3m',pack:true,marca:'línea std',mon:'ARS',inf:'46.800',desc:'0%',neto:'$ 46.800',base:15600,fecha:'20/05/26'}]}
+    ],
+    dots:[{p:'Feyro',m:'Ind. Básica',v:13240,cls:'lo'},{p:'LPD S.A',m:'1992',v:13980},{p:'Darsie',m:'NUEVA',v:14510},{p:'Metal Ce',m:'línea std',v:15600,cls:'hi'}]},
+  {d:'BPC Perforada 150mm — Tramo recto',un:'m',tipo:'Material',st:'actu',marca:'1992',best:19900,max:21450,nprov:3,fecha:'04/06/26',fdot:'ok'},
+  {d:'BPC Perforada 200mm — Tramo recto',un:'m',tipo:'Material',st:'manual',marca:'—',best:22199,max:23100,nprov:2,fecha:'02/06/26',fdot:'ok'},
+  {d:'BPC Perforada 300mm — Tramo recto',un:'m',tipo:'Material',st:'proy',marca:'Ind. Básica',best:27039,max:null,nprov:1,fecha:'22/04/26',fdot:'old'},
+  {d:'BPC Perforada 450mm — Tramo recto',un:'m',tipo:'Material',st:'sin',marca:'—',best:null,max:null,nprov:0,fecha:'—',fdot:''},
+  {d:'BPC Perforada 600mm — Tramo recto',un:'m',tipo:'Material',st:'actu',marca:'Ind. Básica',best:57620,max:61200,nprov:2,fecha:'30/04/26',fdot:'ok'}
+];
+
+function dispersion(it){
+  if(!it.dots) return '';
+  var lo=it.best,hi=it.max,span=(hi-lo)||1;
+  var dots=it.dots.map(function(o){var left=6+(o.v-lo)/span*88;var cls=o.cls||'';
+    return '<div class="disp-dot '+cls+'" style="left:'+left+'%"><span class="tip">'+o.p+' · '+o.m+' · '+money(o.v)+'</span></div>';}).join('');
+  var pct=Math.round((hi-lo)/hi*100);
+  return '<div class="disp"><div class="disp-l">'+ic(IC.spread)+' Dispersión de ofertas</div>'+
+    '<div class="disp-rail"><div class="disp-axis"></div>'+dots+
+    '<span class="disp-tick lo">'+money(lo)+'</span><span class="disp-tick hi">'+money(hi)+'</span></div>'+
+    '<div class="disp-meta"><b>'+it.dots.length+'</b> ofertas comparables<br>amplitud <b>'+money(hi-lo)+'</b> · <span class="sp">'+pct+'% dispersión</span></div></div>';
+}
+function globo(g,un){
+  var rows=g.rows.map(function(r){
+    return '<tr'+(r.win?' class="win"':'')+'>'+
+      '<td><span class="'+(r.pack?'fmt-pack':'fmt-base')+'">'+r.fmt+'</span></td>'+
+      '<td>'+r.marca+'</td><td class="mono">'+r.mon+'</td>'+
+      '<td class="right mono">'+r.inf+'</td><td class="right">'+r.desc+'</td>'+
+      '<td class="right neto mono">'+r.neto+'</td>'+
+      '<td class="right base mono">'+money(r.base)+'<span style="color:var(--faint);font-size:9px"> /'+un+'</span></td>'+
+      '<td class="mono">'+r.fecha+'</td>'+
+      '<td><span class="acts"><button class="ib" title="Editar">'+ic(IC.pencil)+'</button><button class="ib" title="Eliminar">'+ic(IC.trash)+'</button></span></td>'+
+    '</tr>';
+  }).join('');
+  return '<div class="globo'+(g.best?' best':'')+'">'+
+    '<div class="globo-h"><span class="pn">'+(g.best?ic(IC.star).replace("<svg","<svg class=\"star\""):'')+g.prov+'</span>'+
+      '<span class="cfmt">'+g.rows.length+' formato'+(g.rows.length!==1?'s':'')+'</span>'+
+      (g.best?'<span class="best-tag">'+ic(IC.star).replace("<svg","<svg style=\"width:11px;height:11px\"")+' mejor precio</span>':'')+
+      '<span class="gp"><span class="price">'+money(g.price)+'</span><button class="btn-add">'+ic(IC.plus)+' Formato</button></span></div>'+
+    '<table class="ftab"><thead><tr><th>Formato</th><th>Marca</th><th>Mon.</th><th class="right">P. informado</th><th class="right">Desc.</th><th class="right">P. neto</th><th class="right">≈ /u base</th><th>Fecha</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'+
+  '</div>';
+}
+function detail(it){
+  var ahorro=it.max&&it.nprov>1?Math.round((it.max-it.best)/it.max*100):0;
+  var summ='<b>'+it.nprov+'</b> proveedor'+(it.nprov!==1?'es':'')+' · mejor <b>'+money(it.best)+'</b>'+
+    (it.nprov>1?' · <span class="save">ahorro '+ahorro+'% vs más caro ('+money(it.max)+')</span>':'');
+  var globos=it.offers.map(function(g){return globo(g,it.un);}).join('');
+  return '<tr class="xrow"><td colspan="9"><div class="detail">'+
+    '<div class="det-h"><span class="lbl">Ofertas por proveedor</span><span class="summ">'+summ+'</span>'+
+    '<span class="unit-note">unidad base: <b>'+it.un+'</b> · sólo compiten ofertas en la misma unidad base</span></div>'+
+    dispersion(it)+'<div class="globos">'+globos+'</div>'+
+    '<div class="det-foot"><button class="btn-add">'+ic(IC.plus)+' Agregar proveedor</button><span class="gap"></span>'+
+    '<button class="btn ghost sm">Pedir actualización</button></div>'+
+    '</div></td></tr>';
+}
+function row(it,i){
+  var best=it.best==null?'<span class="best none">— pedir</span>':'<span class="best"><span class="cur">$</span>'+Math.round(it.best).toLocaleString('es-AR')+'</span>';
+  var fecha=it.best==null?'<span class="fecha" style="color:var(--faint)">—</span>':'<span class="fecha"><span class="fdot '+it.fdot+'"></span>'+it.fecha+'</span>';
+  return '<tr class="irow'+(it.open?' open':'')+'" data-i="'+i+'">'+
+    '<td class="desig">'+ic(IC.caret).replace('<svg','<svg class="cv"')+it.d+'</td>'+
+    '<td class="un mono">'+it.un+'</td><td>'+it.tipo+'</td>'+
+    '<td><span class="st '+ST[it.st][1]+'"><span class="d"></span>'+ST[it.st][0]+'</span></td>'+
+    '<td>'+it.marca+'</td>'+
+    '<td class="right">'+best+'</td>'+
+    '<td class="right nprov mono">'+it.nprov+'</td>'+
+    '<td>'+fecha+'</td>'+
+    '<td class="right"></td></tr>'+
+    (it.open?detail(it):'');
+}
+function render(){document.getElementById('items').innerHTML=ITEMS.map(row).join('');}
+render();
+document.getElementById('items').addEventListener('click',function(e){
+  if(e.target.closest('.btn-add,.ib,.btn')) return;
+  var tr=e.target.closest('.irow'); if(!tr) return;
+  var i=+tr.dataset.i; ITEMS.forEach(function(x,j){x.open=(j==i)?!x.open:false;}); render();
+});
+
+/* ---------- controles del mockup ---------- */
+document.querySelectorAll('[data-theme-btn]').forEach(function(b){b.addEventListener('click',function(){
+  document.documentElement.setAttribute('data-theme',b.dataset.themeBtn);
+  document.querySelectorAll('[data-theme-btn]').forEach(function(x){x.classList.toggle('on',x===b);});
+});});
+document.querySelectorAll('[data-t="cov"]').forEach(function(b){b.addEventListener('click',function(){
+  var v=b.dataset.v;
+  document.querySelectorAll('[data-t="cov"]').forEach(function(x){x.classList.toggle('on',x===b);});
+  document.body.classList.remove('cov-dot','cov-bar','cov-count');
+  document.body.classList.add('cov-'+v);
+});});
+</script>
+</body>
+</html>
