@@ -1,10 +1,11 @@
 'use client';
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import { Search, Layers, Handshake, Focus, ChevronRight } from 'lucide-react';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import { matchesQuery, normalizeForSearch } from '@/lib/textSearch';
 import { PriceMutationContext, type PriceMutation } from './PriceMutationContext';
-import { Stack2Icon } from './helpers';
+import CatalogTree from './CatalogTree';
 import { EmptySection } from './EmptySection';
 import { SuppliersSection } from './SuppliersSection';
 import { SearchSection } from './SearchSection';
@@ -67,6 +68,13 @@ export default function PurchasesClient({
   const [priceViewId,   setPriceViewId]   = useState<string | null>(null);
   const [priceFormId,   setPriceFormId]   = useState<string | null>(null);
   const [showQuickAdd,  setShowQuickAdd]  = useState(false);
+
+  // Tanda 1 — estado de layout del shell (cascada única + topbar tokenizado):
+  //  · treeOpen: colapso del árbol cascada (criterio OT RevisionWorkspace).
+  //  · focusMode: oculta el árbol dejando topbar + contenido (la tabla a foco).
+  // El gadget derecho NO es de esta tanda.
+  const [treeOpen,  setTreeOpen]  = useState(true);
+  const [focusMode, setFocusMode] = useState(false);
 
   // La tab "Solicitudes" recibe DOS clases de pedidos:
   //  · revisión (request_type='revision'): cotizaciones de revisiones de OT,
@@ -132,10 +140,6 @@ export default function PurchasesClient({
     setItems((prev) => (prev.some((x) => x.id === it.id) ? prev : [...prev, it]));
   }, []);
 
-  const filteredFamilies = selectedCatId
-    ? families.filter((f) => famCatId[f.id] === selectedCatId)
-    : families;
-
   const filteredItems = selectedFamId
     ? items.filter((i) => i.family_id === selectedFamId)
     : [];
@@ -153,12 +157,14 @@ export default function PurchasesClient({
       }).slice(0, SEARCH_LIMIT)
     : [];
 
-  function selCat(id: string) {
-    setSelectedCatId(id); setSelectedFamId('');
-    setPriceViewId(null); setPriceFormId(null); setShowSuppliers(false);
-  }
   function selFam(id: string) {
     setSelectedFamId(id);
+    // Cascada (Tanda 1): elegir una familia fija su categoría padre como activa,
+    // para que el breadcrumb, ItemsSection (catId) y el alta rápida (QuickAddForm
+    // → category_id) sigan recibiendo la categoría correcta. Antes la categoría se
+    // elegía en su propia columna; ahora deriva del bridge famCatId.
+    const catId = famCatId[id];
+    if (catId) setSelectedCatId(catId);
     setPriceViewId(null); setPriceFormId(null);
     setShowQuickAdd(false); setShowSuppliers(false);
   }
@@ -175,149 +181,157 @@ export default function PurchasesClient({
 
   return (
     <PriceMutationContext.Provider value={mutatePrices}>
-    <div className="flex h-full overflow-hidden bg-surface-2">
+    {/* Shell cascada: árbol (colapsable / oculto en foco) + workspace. El ancho
+        de la columna del árbol transiciona; los backgrounds NO (anti-bug de
+        theming §5 — sólo grid-template-columns). */}
+    <div
+      className={`grid h-full overflow-hidden bg-surface-2 transition-[grid-template-columns] duration-200 ease-ease ${
+        focusMode || !treeOpen ? 'grid-cols-[0_1fr]' : 'grid-cols-[270px_1fr]'
+      }`}
+    >
 
-      {/* ── Left: Categories ── */}
-      <div className="w-40 shrink-0 border-r border-line flex flex-col">
-        <div className="px-3 py-2.5 bg-inset border-b border-line shrink-0">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-faint">
-            Categorías
-          </p>
-        </div>
-        <div className="flex-1 overflow-y-auto">
-          <button
-            onClick={() => selCat('')}
-            className={`w-full text-left px-3 py-2 text-xs transition-theme ${
-              !selectedCatId
-                ? 'bg-raise text-fg font-medium'
-                : 'text-muted hover:bg-row-hover'
-            }`}
-          >
-            Todas
-          </button>
-          {categories.map((cat) => (
+      {/* ── Árbol cascada categoría → familia ── */}
+      <div className="min-w-0 overflow-hidden">
+        {!focusMode && treeOpen && (
+          <CatalogTree
+            categories={categories}
+            families={families}
+            items={items}
+            pricesByItem={pricesByItem}
+            famCatId={famCatId}
+            selectedCatId={selectedCatId}
+            selectedFamId={selectedFamId}
+            selFam={selFam}
+            onCollapse={() => setTreeOpen(false)}
+          />
+        )}
+      </div>
+
+      {/* ── Workspace ── */}
+      <div className="flex min-w-0 flex-col overflow-hidden">
+        {/* Topbar tokenizado */}
+        <div className="flex h-[54px] shrink-0 items-center gap-2.5 border-b border-line px-4">
+          {/* Reabrir árbol (cuando está colapsado y no en foco) */}
+          {!focusMode && !treeOpen && (
             <button
-              key={cat.id}
-              onClick={() => selCat(cat.id)}
-              className={`w-full text-left px-3 py-2 text-xs leading-snug transition-theme ${
-                selectedCatId === cat.id
-                  ? 'bg-raise text-fg font-medium'
-                  : 'text-fg hover:bg-row-hover'
-              }`}
+              type="button"
+              onClick={() => setTreeOpen(true)}
+              title="Abrir árbol"
+              aria-label="Abrir árbol"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-input text-faint transition-theme hover:bg-raise hover:text-fg"
             >
-              {cat.name}
+              <ChevronRight size={18} strokeWidth={2} aria-hidden />
             </button>
-          ))}
-        </div>
-      </div>
-
-      {/* ── Center: Families ── */}
-      <div className="w-48 shrink-0 border-r border-line flex flex-col">
-        <div className="px-3 py-2.5 bg-inset border-b border-line shrink-0">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-faint">
-            Familias / Códigos
-          </p>
-        </div>
-        <div className="flex-1 overflow-y-auto">
-          {filteredFamilies.length === 0 ? (
-            <p className="px-3 py-4 text-[10px] text-faint italic">
-              {selectedCatId ? 'Sin familias en esta categoría.' : 'Sin familias.'}
-            </p>
-          ) : (
-            filteredFamilies.map((fam) => (
-              <button
-                key={fam.id}
-                onClick={() => selFam(fam.id)}
-                className={`w-full text-left px-3 py-2 transition-theme ${
-                  selectedFamId === fam.id ? 'bg-raise text-fg' : 'hover:bg-row-hover'
-                }`}
-              >
-                <span
-                  className={`block text-xs truncate ${
-                    selectedFamId === fam.id ? 'text-fg font-medium' : 'text-fg'
-                  }`}
-                >
-                  {fam.name}
-                </span>
-              </button>
-            ))
           )}
-        </div>
-      </div>
 
-      {/* ── Right: Workspace ── */}
-      <div className="flex-1 flex flex-col overflow-hidden">
-        {/* Toolbar */}
-        <div className="shrink-0 flex items-center gap-3 px-4 py-2 bg-surface-2 border-b border-line">
-          <div className="flex-1 min-w-0">
+          {/* Breadcrumb (familia · categoría) */}
+          <div className="flex min-w-0 flex-1 items-center gap-2 text-ui-base">
             {selectedFam ? (
-              <p className="text-xs truncate">
-                <span className="font-medium text-fg">{selectedFam.name}</span>
+              <p className="truncate">
+                <span className="font-semibold text-fg">{selectedFam.name}</span>
                 {selectedCatId && (
                   <span className="text-faint"> · {catMap[selectedCatId]}</span>
                 )}
               </p>
             ) : (
-              <p className="text-xs text-faint">
-                Seleccioná una familia para gestionar precios
+              <p className="truncate text-faint">
+                {focusMode
+                  ? 'Modo foco'
+                  : 'Seleccioná una familia para gestionar precios'}
               </p>
             )}
           </div>
-          <input
-            type="search"
-            placeholder="Buscar designación, familia, categoría…"
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              if (e.target.value) { setPriceViewId(null); setPriceFormId(null); }
-            }}
-            className="w-64 rounded border border-line-2 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
-          />
+
+          {/* Buscador (contraste OT) */}
+          <div className="flex h-[34px] w-64 shrink-0 items-center gap-2 rounded-btn border border-line-2 bg-inset px-3 transition-theme focus-within:border-accent">
+            <Search size={15} strokeWidth={2} className="shrink-0 text-faint" aria-hidden />
+            <input
+              type="search"
+              placeholder="Buscar designación, familia, categoría…"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                if (e.target.value) { setPriceViewId(null); setPriceFormId(null); }
+              }}
+              aria-label="Buscar"
+              className="min-w-0 flex-1 bg-transparent text-ui-base text-fg outline-none placeholder:text-faint"
+            />
+            <span className="shrink-0 rounded-chip border border-line-2 px-1.5 text-[10px] text-faint">/</span>
+          </div>
+
+          {/* Compuestos (toggle) */}
           <button
+            type="button"
             onClick={() => {
               setShowCompositeFilter((p) => !p);
               setShowRequests(false);
               setShowSuppliers(false);
             }}
-            className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-theme inline-flex items-center gap-1.5 ${
+            className={`inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-btn border px-3 text-ui-base font-medium transition-theme ${
               showCompositeFilter
-                ? 'bg-blue-600 text-white border-blue-600'
-                : 'border-line-2 text-muted hover:bg-row-hover'
+                ? 'border-cta-border bg-nav-on text-accent-ink'
+                : 'border-line-2 bg-surface-2 text-muted hover:bg-raise'
             }`}
             data-testid="filtro-compuestos"
           >
-            <Stack2Icon className="w-3.5 h-3.5" />
+            <Layers size={15} strokeWidth={2} aria-hidden />
             Compuestos
           </button>
+
+          {/* Solicitudes (toggle) — su nueva casa es una tanda futura; acá sólo
+              se tokeniza (sin orfanar la función). */}
           <button
+            type="button"
             onClick={() => {
               setShowRequests((p) => !p);
               setShowSuppliers(false);
               setShowCompositeFilter(false);
             }}
-            className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-theme ${
+            className={`inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-btn border px-3 text-ui-base font-medium transition-theme ${
               showRequests
-                ? 'bg-indigo-600 text-white border-indigo-600'
-                : openRequestCount > 0
-                  ? 'border-indigo-300 text-indigo-700 bg-indigo-50 hover:bg-indigo-100'
-                  : 'border-line-2 text-muted hover:bg-row-hover'
+                ? 'border-cta-border bg-nav-on text-accent-ink'
+                : 'border-line-2 bg-surface-2 text-muted hover:bg-raise'
             }`}
           >
-            Solicitudes{openRequestCount > 0 ? ` (${openRequestCount})` : ''}
+            Solicitudes
+            {openRequestCount > 0 && (
+              <span className="rounded-chip bg-accent-soft px-1.5 text-[11px] font-semibold text-accent-ink">
+                {openRequestCount}
+              </span>
+            )}
           </button>
+
+          {/* Proveedores (secundario/toggle) */}
           <button
+            type="button"
             onClick={() => {
               setShowSuppliers((p) => !p);
               setShowRequests(false);
               setShowCompositeFilter(false);
             }}
-            className={`shrink-0 rounded border px-3 py-1.5 text-xs font-medium transition-theme ${
+            className={`inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-btn border px-3 text-ui-base font-medium transition-theme ${
               showSuppliers
-                ? 'bg-raise text-fg border-line-2'
-                : 'border-line-2 text-muted hover:bg-row-hover'
+                ? 'border-cta-border bg-nav-on text-accent-ink'
+                : 'border-line-2 bg-surface-2 text-muted hover:bg-raise'
             }`}
           >
+            <Handshake size={15} strokeWidth={2} aria-hidden />
             Proveedores{suppliers.length > 0 ? ` (${suppliers.length})` : ''}
+          </button>
+
+          {/* Foco (ghost) */}
+          <button
+            type="button"
+            onClick={() => setFocusMode((p) => !p)}
+            title={focusMode ? 'Salir de modo foco' : 'Modo foco: sólo la tabla'}
+            className={`inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-btn border px-3 text-ui-base font-medium transition-theme ${
+              focusMode
+                ? 'border-line-2 bg-raise text-fg'
+                : 'border-transparent text-muted hover:bg-raise hover:text-fg'
+            }`}
+          >
+            <Focus size={15} strokeWidth={2} aria-hidden />
+            {focusMode ? 'Salir' : 'Foco'}
           </button>
         </div>
 
