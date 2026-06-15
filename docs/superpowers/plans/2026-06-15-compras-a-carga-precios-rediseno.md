@@ -14,6 +14,22 @@
 
 ---
 
+## Estado de ejecución (en vivo — actualizar al cerrar cada tanda)
+
+**Modo:** subagent-driven (un subagente fresco por tanda + revisión spec → calidad). **Sobre `main`, sin ramas/worktrees** (§18). **NO TDD** (§0): validar con `lint` + `tsc` + `build` + **verificación visual del usuario en 3 temas**. **`build` SÓLO con el dev server abajo** (§16; el pre-hook `check-no-dev-server` aborta si :3000 está ocupado). Dev/E2E corren contra **Supabase local (Docker)**: si el server tira `fetch failed` de auth (`GoTrueClient`), es que Docker/Supabase local está caído → `npm run db:start` (y `db:reset` si faltan datos/login).
+
+**Progreso:**
+- ✅ **Tanda 0** — token sage (`80d7e97`, pusheado). Decisión: **OT NO se tocó** (OT no tiene resalte de "mejor precio" equivalente a los globos); el token queda listo y se aplica sólo en Compras A (Tanda 3).
+- ✅ **Tanda 1** — cascada + topbar tokenizado + foco (`590f831`) + fix tipografía conteos (`8f1f8e1`). **Verificada visualmente por el usuario.**
+- ⬜ **Tandas 2–6** pendientes.
+
+**Decisiones en vivo (rigen en todas las tandas):**
+- **"Solicitudes" NO se elimina** del topbar todavía (su nav propia es tanda futura / fuera de alcance): quitarlo orfanaría la función. Queda **tokenizado** con su estado de "hay pendientes" (`border-accent bg-accent-soft text-accent-ink`).
+- **Verificación visual por tanda:** al cerrar cada tanda visible, el usuario la mira en su dev server (3 temas) antes de seguir. Para que el subagente corra `build`, el dev queda abajo durante la tanda.
+- **Números:** ver "Convención de números" en Pre-flight (precios/conteos = `tabular-nums` Inter; `font-mono` sólo unidades/×N).
+
+---
+
 ## Pre-flight (leer antes de empezar)
 
 - [ ] **Confirmar entorno:** dev server apagado antes de cualquier `build` (pre-hook `scripts/check-no-dev-server.cjs`). Trabajar sobre `main` (local = `origin/main`).
@@ -45,6 +61,8 @@ Traducir el mockup a clases del proyecto con esta tabla (Design System §2). **P
 | `animate-navglow` | `animate-navglow` | guioncito de familia activa |
 
 Transiciones en superficies tokenizadas: **`transition-theme`** (nunca `transition-colors`/`transition-all`) — anti-bug §5.
+
+**Convención de números (igual que OT — OBLIGATORIA en todas las tandas):** montos / precios / conteos → **`tabular-nums`** (Inter, la familia del `body`; NO monoespaciada). **`font-mono`** (JetBrains) SÓLO para **símbolos de unidad** (m, u, rollo…) y **multiplicadores** (×N). **NO usar `font-mono` en precios/montos** — se ven "rectos". El mockup v2 usó `.mono` en precios por practicidad: al portar, los **precios van con `tabular-nums`, no mono**.
 
 ---
 
