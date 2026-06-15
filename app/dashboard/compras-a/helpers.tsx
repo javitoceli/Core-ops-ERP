@@ -3,7 +3,13 @@
 import { ChevronRight } from 'lucide-react';
 import type { CostType } from '@/types';
 import type { PriceMaturity } from '@/lib/priceMaturity';
+import { comparableArs, isBaseUnitVariant } from '@/lib/priceCompare';
 import type { Price, PriceStatus, CompositeInfo } from './types';
+
+// Re-export de los puros de comparación (fuente única: @/lib/priceCompare). Los
+// ~9 archivos del folder que los importan de `./helpers` siguen funcionando.
+// `providerBests`/`pickBestForRow` de este archivo los usan importados.
+export { comparableArs, isBaseUnitVariant } from '@/lib/priceCompare';
 
 // ── Display constants ─────────────────────────────────────────────────────────
 export const COST_LABEL: Record<CostType, string> = {
@@ -62,14 +68,6 @@ export function fmtDate(d: string): string {
   });
 }
 
-/** Precio comparable en ARS para ordenar/mostrar. USD sin cotización → null. */
-export function comparableArs(p: Price): number | null {
-  if (p.currency === 'ARS') return p.net_price;
-  if (p.currency === 'USD' && p.usd_rate && p.net_price !== null)
-    return p.net_price * p.usd_rate;
-  return null;
-}
-
 /**
  * V2.2 — selección del "mejor precio principal" para la fila del ítem.
  *
@@ -87,18 +85,6 @@ export function comparableArs(p: Price): number | null {
  * (el ítem aún no tiene precio en su unidad base, hay solo packs).
  * is_min_price del trigger se conserva como ★ pero solo informa.
  */
-export function isBaseUnitVariant(p: Price, itemUnitId: string | null): boolean {
-  const packQty = p.pack_quantity ?? 0;
-  if (packQty > 1) return false; // pack con > 1 base → no compite directo
-  // Si pack_unit_id explícito, debe ser igual a la unidad base.
-  if (p.pack_unit_id) return p.pack_unit_id === itemUnitId;
-  // Sin pack_unit_id: legacy. Si pack_size_label set, asumimos pack legacy
-  // (no podemos verificar unidad) → excluir.
-  if (p.pack_size_label && p.pack_size_label.trim() !== '') return false;
-  // Variante simple sin pack info → unidad base.
-  return true;
-}
-
 export function pickBestForRow(prices: Price[], itemUnitId: string | null): Price | undefined {
   if (prices.length === 0) return undefined;
   const base = prices.filter((p) => isBaseUnitVariant(p, itemUnitId));
