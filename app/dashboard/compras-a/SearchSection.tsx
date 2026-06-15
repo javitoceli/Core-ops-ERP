@@ -157,6 +157,7 @@ export function SearchSection({
                       <td colSpan={8} className="px-4 py-3 bg-inset border-b border-line">
                         <PriceListView
                           prices={itemPrices}
+                          itemId={item.id}
                           supMap={supMap}
                           suppliers={suppliers}
                           usdRateInfo={usdRateInfo}

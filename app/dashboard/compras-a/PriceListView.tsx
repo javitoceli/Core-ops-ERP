@@ -22,9 +22,13 @@ import { Modal } from '@/components/ui/Modal';
 // trigger). Para variantes con pack distinto, el ganador absoluto puede no
 // coincidir con el ganador per-base — esto es intencional y conservador.
 export function PriceListView({
-  prices, supMap, suppliers, usdRateInfo, itemUnitSymbol, itemUnitId, units, unitMap,
+  prices, itemId, supMap, suppliers, usdRateInfo, itemUnitSymbol, itemUnitId, units, unitMap,
 }: {
   prices: Price[];
+  // Tanda 3a — catalog_item.id del ítem abierto. Se pasa por prop (no se deriva
+  // de prices[0]) para que el alta funcione también con 0 precios cargados:
+  // el footer "Agregar proveedor" necesita el itemId aun cuando no hay filas.
+  itemId: string;
   supMap: Record<string, string>;
   suppliers: Supplier[];
   usdRateInfo: UsdRateInfo;
@@ -54,8 +58,6 @@ export function PriceListView({
   // Tanda 3a — footer "Agregar proveedor": PriceAddForm SIN lock (alta de
   // proveedor nuevo / primer precio del ítem desde el detalle).
   const [showAddProvider, setShowAddProvider] = useState(false);
-  // itemId derivado de la primera fila — todas comparten catalog_item.
-  const itemId = prices[0]?.catalog_item_id ?? null;
 
   // Fase 2.H (B5) — "Eliminar" (no "Desactivar"): elimina de verdad si el precio
   // no está en uso; si está pinneado en revisiones, abre una alerta con la lista
