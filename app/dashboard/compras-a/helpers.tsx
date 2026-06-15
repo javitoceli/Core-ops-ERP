@@ -1,5 +1,6 @@
 'use client';
 
+import { ChevronRight } from 'lucide-react';
 import type { CostType } from '@/types';
 import type { PriceMaturity } from '@/lib/priceMaturity';
 import type { Price, PriceStatus, CompositeInfo } from './types';
@@ -40,6 +41,12 @@ export function calcStatus(prices: Price[]): PriceStatus {
   if (days <= 30) return 'actualizado';
   if (days <= 60) return 'a_revisar';
   return 'vencido';
+}
+
+/** Cantidad de proveedores distintos entre los precios de un ítem.
+ *  Las ofertas sin proveedor colapsan en un único bucket. */
+export function countSuppliers(prices: Price[]): number {
+  return new Set(prices.map((p) => p.supplier_id ?? '__none__')).size;
 }
 
 export function fmtPrice(n: number | null, currency = 'ARS'): string {
@@ -154,6 +161,20 @@ export function cascadeNodeKey(parentKey: string | null, idx: number, catalogIte
 }
 
 export const EMPTY_COMPOSITE_INFO: CompositeInfo = { recipeId: null, recipeName: null, total: 0, maturity: 'sin_precio', compositeState: 'sin_precio', nodes: [], recipes: [] };
+
+/** Caret de fila de tabla (Designación). Rota 90° + accent-ink cuando la fila está abierta. */
+export function RowCaret({ open }: { open: boolean }) {
+  return (
+    <ChevronRight
+      size={13}
+      strokeWidth={2}
+      aria-hidden
+      className={`mr-1.5 inline-block shrink-0 align-[-2px] transition-transform duration-200 ${
+        open ? 'rotate-90 text-accent-ink' : 'text-faint'
+      }`}
+    />
+  );
+}
 
 // ── Fase 2.C — Composiciones ────────────────────────────────────────────────
 // SVG inline (tabler ti-stack-2), mismo patrón "sin lib de íconos".

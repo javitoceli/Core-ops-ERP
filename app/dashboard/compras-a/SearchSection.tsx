@@ -1,12 +1,12 @@
 'use client';
 
 import { Fragment } from 'react';
-import { ChevronRight } from 'lucide-react';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import { MATURITY_TONE, maturityLabel } from '@/lib/priceMaturity';
 import { Badge } from '@/components/ui/Badge';
 import {
   calcStatus, pickBestForRow, MoneyDual, STATUS_TO_MATURITY, BTN_S, EMPTY_COMPOSITE_INFO,
+  countSuppliers, RowCaret,
 } from './helpers';
 import { CompositeListRow } from './CompositeRows';
 import { PriceListView } from './PriceListView';
@@ -91,9 +91,7 @@ export function SearchSection({
               const status     = calcStatus(itemPrices);
               const best       = pickBestForRow(itemPrices, item.unit_id ?? null);
               const isOpen     = priceViewId === item.id;
-              const provCount  = itemPrices.length > 0
-                ? new Set(itemPrices.map((p) => p.supplier_id ?? '__none__')).size
-                : 0;
+              const provCount  = countSuppliers(itemPrices);
               return (
                 <Fragment key={item.id}>
                   <tr
@@ -101,14 +99,7 @@ export function SearchSection({
                     className={`cursor-pointer transition-theme ${isOpen ? 'bg-row-hover' : 'hover:bg-row-hover'}`}
                   >
                     <td className="px-3 py-2 text-fg font-medium truncate" title={item.designation}>
-                      <ChevronRight
-                        size={13}
-                        strokeWidth={2}
-                        aria-hidden
-                        className={`mr-1.5 inline-block shrink-0 align-[-2px] transition-transform duration-200 ${
-                          isOpen ? 'rotate-90 text-accent-ink' : 'text-faint'
-                        }`}
-                      />
+                      <RowCaret open={isOpen} />
                       {item.designation}
                     </td>
                     <td className="px-3 py-2 text-muted truncate">
