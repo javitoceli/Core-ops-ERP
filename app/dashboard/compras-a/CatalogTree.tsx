@@ -170,7 +170,7 @@ export default function CatalogTree({
                       aria-hidden
                     />
                   )}
-                  <span className="shrink-0 text-ui-label text-faint">{catCount}</span>
+                  <span className="shrink-0 text-ui-label tabular-nums text-faint">{catCount}</span>
                 </button>
 
                 {/* Familias de la categoría desplegada (guía hairline) */}
@@ -210,7 +210,7 @@ export default function CatalogTree({
                               >
                                 {fam.name}
                               </span>
-                              <span className="shrink-0 text-[10px] text-faint">
+                              <span className="shrink-0 text-[10px] tabular-nums text-faint">
                                 {itemCountByFam[fam.id] ?? 0}
                               </span>
                             </span>
