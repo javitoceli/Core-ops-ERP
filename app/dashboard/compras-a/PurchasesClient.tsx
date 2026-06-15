@@ -29,7 +29,7 @@ export default function PurchasesClient({
   units, items: itemsProp, suppliers, prices: pricesProp,
   requests, requestItems, projects, revisions,
   compositeTrees, compositeInfoByItemId, compositeRequestMeta,
-  usdRateInfo,
+  usdRateInfo, usdHistory,
 }: {
   categories: Cat[];
   subcategories: Sub[];
@@ -52,6 +52,8 @@ export default function PurchasesClient({
   // para mostrar las solicitudes de composición en la tab "Solicitudes".
   compositeRequestMeta: Record<string, { designation: string; recipeName: string }>;
   usdRateInfo: UsdRateInfo;
+  // Serie histórica del dólar oficial (BCRA) para el sparkline del gadget. [] = no dibuja.
+  usdHistory: number[];
 }) {
   const [selectedCatId, setSelectedCatId] = useState('');
   const [selectedFamId, setSelectedFamId] = useState('');
@@ -469,6 +471,7 @@ export default function PurchasesClient({
             <div className="flex-1 overflow-y-auto px-3 pb-10 pt-3">
               <HelpGadget
                 usdRateInfo={usdRateInfo}
+                usdHistory={usdHistory}
                 openItem={openItem}
                 suppliers={suppliers}
                 onSeeAllSuppliers={() => {

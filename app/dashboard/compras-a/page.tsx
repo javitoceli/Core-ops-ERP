@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
-import { fetchOfficialUsdRate } from '@/lib/usd-rate';
+import { fetchOfficialUsdRate, fetchUsdRateHistory } from '@/lib/usd-rate';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
 import PurchasesClient, { type CompositeTree, type CompositeTreeNode, type CompositeInfo } from './PurchasesClient';
 import { compositeState, type CompositeState, type PriceMaturity } from '@/lib/priceMaturity';
@@ -44,6 +44,7 @@ export default async function ComprasAPage() {
     { data: revisionsRaw },
     usdRateInfo,
     { data: recipesRaw },
+    usdHistory,
   ] = await Promise.all([
     supabase
       .from('catalog_categories')
@@ -117,8 +118,11 @@ export default async function ComprasAPage() {
       .from('catalog_item_recipes')
       .select('id, name, composite_item_id, is_default, state')
       .eq('organization_id', orgId),
+    // Serie histórica del dólar (BCRA) para el sparkline del gadget. Si BCRA no
+    // está disponible devuelve [] (el sparkline no dibuja).
+    fetchUsdRateHistory(),
   ]);
-  t.lap('skeleton(14q)');
+  t.lap('skeleton(15q)');
 
   // Fase 2.D.3 — los request_items de componentes de un compuesto llevan
   // budget_item_id = el budget_item compuesto. Reconstruimos el árbol recursivo
@@ -341,6 +345,7 @@ export default async function ComprasAPage() {
       compositeInfoByItemId={compositeInfoByItemId}
       compositeRequestMeta={compositeRequestMeta}
       usdRateInfo={  usdRateInfo}
+      usdHistory={   usdHistory}
     />
   );
 }

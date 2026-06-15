@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { DollarSign, Truck, Plus } from 'lucide-react';
+import { DollarSign, Truck, Plus, TrendingUp, TrendingDown } from 'lucide-react';
 import { MiniSparkline } from '@/components/ui/charts/MiniSparkline';
 import { PriceHistoryChart, type PricePoint } from '@/components/ui/charts/PriceHistoryChart';
 import type { UsdRateInfo } from '@/lib/usd-rate';
@@ -28,12 +28,15 @@ function fmtDate(iso: string | null): string {
 
 export function HelpGadget({
   usdRateInfo,
+  usdHistory = [],
   openItem,
   suppliers,
   onSeeAllSuppliers,
   historySeries = [],
 }: {
   usdRateInfo: UsdRateInfo;
+  // Serie histórica del dólar oficial (BCRA). Con < 2 puntos → sin curva ni badge.
+  usdHistory?: number[];
   openItem: Item | null;
   suppliers: Supplier[];
   onSeeAllSuppliers: () => void;
@@ -57,6 +60,15 @@ export function HelpGadget({
   }
 
   const usdOk = usdRateInfo.available && usdRateInfo.rate != null;
+
+  // Tendencia de la ventana: (último - primero) / primero. Con < 2 puntos o
+  // primero == 0 → sin badge (anti-NaN). Alza ▲ en text-pos, baja ▼ en text-neg.
+  const first = usdHistory[0];
+  const last = usdHistory[usdHistory.length - 1];
+  const usdTrend =
+    usdHistory.length >= 2 && typeof first === 'number' && first !== 0 && typeof last === 'number'
+      ? Math.round(((last - first) / first) * 1000) / 10
+      : null;
   const fld =
     'h-[30px] w-full rounded-input border border-line-2 bg-inset px-[9px] text-ui-base text-fg placeholder:text-faint transition-theme duration-200 focus:outline-none focus:border-accent';
 
@@ -72,7 +84,7 @@ export function HelpGadget({
           </span>
         </div>
 
-        <div className="mt-2.5 flex items-end justify-between">
+        <div className="mt-2.5 flex items-end justify-between gap-2">
           <div className="text-[30px] font-bold leading-none tracking-ui-tight tabular-nums text-fg">
             {usdOk ? (
               <>
@@ -83,10 +95,26 @@ export function HelpGadget({
               <span className="text-muted">—</span>
             )}
           </div>
+
+          {/* % de tendencia de la ventana (BCRA). Alza ▲ pos / baja ▼ neg. */}
+          {usdTrend != null && (
+            <span
+              className={`inline-flex items-center gap-0.5 text-[11px] font-semibold tabular-nums ${
+                usdTrend >= 0 ? 'text-pos' : 'text-neg'
+              }`}
+            >
+              {usdTrend >= 0 ? (
+                <TrendingUp size={13} strokeWidth={2} aria-hidden />
+              ) : (
+                <TrendingDown size={13} strokeWidth={2} aria-hidden />
+              )}
+              {usdTrend >= 0 ? '+' : ''}{usdTrend.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
+            </span>
+          )}
         </div>
 
-        {/* sparkline: serie histórica del dólar es tanda posterior → [] no dibuja */}
-        <MiniSparkline points={[]} />
+        {/* sparkline: serie histórica del dólar (BCRA). [] o < 2 puntos → no dibuja. */}
+        <MiniSparkline points={usdHistory} />
 
         <div className="mt-2 flex justify-between text-[10.5px] text-faint">
           <span>ARS por USD</span>
