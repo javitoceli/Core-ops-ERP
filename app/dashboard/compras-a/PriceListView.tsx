@@ -128,7 +128,7 @@ export function PriceListView({
   const summN = pb.length;
   const summBest = pb[0]?.ars;
   const summMax = pb[pb.length - 1]?.ars;
-  const summAhorro = (summMax != null && summBest != null && summN > 1)
+  const summAhorro = (summMax != null && summMax > 0 && summBest != null && summN > 1)
     ? Math.round((summMax - summBest) / summMax * 100)
     : 0;
 

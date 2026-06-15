@@ -23,10 +23,14 @@ export function PriceDispersion({
   const lo = Math.min(...vals);
   const hi = Math.max(...vals);
   const span = hi - lo || 1;
-  const pct = Math.round((hi - lo) / hi * 100);
+  const pct = hi > 0 ? Math.round((hi - lo) / hi * 100) : 0;
 
   return (
-    <div className="mb-3.5 flex flex-wrap items-center gap-x-[18px] gap-y-3 rounded-card border border-line bg-surface-2 px-[18px] pt-[13px] pb-[15px]">
+    <div
+      role="img"
+      aria-label={`Dispersión de ofertas: ${points.length} proveedores, amplitud ${fmtArs(hi - lo)} (${pct}% dispersión)`}
+      className="mb-3.5 flex flex-wrap items-center gap-x-[18px] gap-y-3 rounded-card border border-line bg-surface-2 px-[18px] pt-[13px] pb-[15px]"
+    >
       <div className="flex items-center gap-1.5 whitespace-nowrap text-[10.5px] font-semibold uppercase tracking-wider text-faint">
         <Spline size={13} strokeWidth={2} aria-hidden />
         Dispersión de ofertas
@@ -66,7 +70,7 @@ export function PriceDispersion({
                 }
               />
               {/* tooltip en hover: name · brand · $ars */}
-              <div className="pointer-events-none absolute bottom-5 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-input border border-line-2 bg-card px-1.5 py-1 text-[10.5px] font-semibold text-fg opacity-0 transition-theme group-hover:opacity-100">
+              <div className="pointer-events-none absolute bottom-5 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-input border border-line-2 bg-card px-1.5 py-1 text-[10.5px] font-semibold text-fg opacity-0 transition-[opacity,border-color,box-shadow,transform,color,filter] duration-150 group-hover:opacity-100">
                 {p.name}
                 {p.brand && <span className="text-muted"> · {p.brand}</span>}
                 <span className="tabular-nums"> · {fmtArs(p.ars)}</span>
