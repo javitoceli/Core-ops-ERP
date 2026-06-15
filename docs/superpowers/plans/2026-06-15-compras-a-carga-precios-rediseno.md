@@ -21,7 +21,11 @@
 **Progreso:**
 - ✅ **Tanda 0** — token sage (`80d7e97`, pusheado). Decisión: **OT NO se tocó** (OT no tiene resalte de "mejor precio" equivalente a los globos); el token queda listo y se aplica sólo en Compras A (Tanda 3).
 - ✅ **Tanda 1** — cascada + topbar tokenizado + foco (`590f831`) + fix tipografía conteos (`8f1f8e1`). **Verificada visualmente por el usuario.**
-- ⬜ **Tandas 2–6** pendientes.
+- 🟡 **Tanda 2** — tabla compacta + alta de ítem alineada (`2f677c6`) + extracción `countSuppliers`/`RowCaret` a helpers (`23a5f4c`). Pusheada. Reviews spec ✅ + calidad ✅ (APPROVED). **Pendiente: verificación visual del usuario en 3 temas.** Decisiones en vivo de esta tanda:
+  - **Columna de acciones PUENTE** conservada (8 columnas del mockup + 1 de acciones con "Precios"/"+ Proveedor") para no orfanar el alta del primer precio; se elimina en Tanda 3 cuando el detalle absorba "Agregar proveedor".
+  - **Columna "Prov." = conteo de proveedores distintos** (no el nombre del mejor); el nombre vuelve en el detalle/dispersión (Tanda 3).
+  - Follow-ups anotados (no de esta tanda): filas de **compuesto** (`CompositeRows`) no comparten el caret/fila-clickeable de las simples (modelo de interacción mixto en la misma tabla); `<tr>` clickeable sin keyboard affordance (acción accesible sigue viva en el `<button>` "Precios").
+- ⬜ **Tandas 3–6** pendientes.
 
 **Decisiones en vivo (rigen en todas las tandas):**
 - **"Solicitudes" NO se elimina** del topbar todavía (su nav propia es tanda futura / fuera de alcance): quitarlo orfanaría la función. Queda **tokenizado** con su estado de "hay pendientes" (`border-accent bg-accent-soft text-accent-ink`).
@@ -158,15 +162,15 @@ Compacta la tabla cerrada (anchos controlados, dimensionada 24") y corrige el la
 - Modify: `app/dashboard/compras-a/SearchSection.tsx`
 - Modify: `app/dashboard/compras-a/QuickAddForm.tsx`
 
-- [ ] **Paso 1 — Tabla compacta.** En `ItemsSection` (y replicar en `SearchSection`), aplicar `table-layout: fixed` con `<colgroup>` de anchos controlados (mockup: `.c-de auto`, `.c-un 46`, `.c-ti 84`, `.c-es 118`, `.c-ma 120`, `.c-pr 118`, `.c-np 54`, `.c-fe 108`). Celdas con `truncate` (overflow/ellipsis) y `title` en Designación/Marca. Columnas: Designación · Un. · Tipo · Estado · Marca · Mejor precio (right) · Prov. (right) · Actualizado. **Sin** columna Rango de mercado. Mantener el badge de estado actual (`Badge` / `TONE_BADGE_CLASS`) y `pickBestForRow`/`MoneyDual` sin cambios. CTA "Nuevo ítem" = `<Button variant="primary">` (canónico).
+- [x] **Paso 1 — Tabla compacta.** En `ItemsSection` (y replicar en `SearchSection`), aplicar `table-layout: fixed` con `<colgroup>` de anchos controlados (mockup: `.c-de auto`, `.c-un 46`, `.c-ti 84`, `.c-es 118`, `.c-ma 120`, `.c-pr 118`, `.c-np 54`, `.c-fe 108`). Celdas con `truncate` (overflow/ellipsis) y `title` en Designación/Marca. Columnas: Designación · Un. · Tipo · Estado · Marca · Mejor precio (right) · Prov. (right) · Actualizado. **Sin** columna Rango de mercado. Mantener el badge de estado actual (`Badge` / `TONE_BADGE_CLASS`) y `pickBestForRow`/`MoneyDual` sin cambios. CTA "Nuevo ítem" = `<Button variant="primary">` (canónico).
 
-- [ ] **Paso 2 — Caret de fila.** La fila abre el detalle (Tanda 3). Mantener el toggle existente (`toggleView`); agregar el caret `ChevronRight` al inicio de Designación que rota 90° + `text-accent-ink` cuando la fila está abierta (clase del mockup `.desig .cv`).
+- [x] **Paso 2 — Caret de fila.** La fila abre el detalle (Tanda 3). Mantener el toggle existente (`toggleView`); agregar el caret `ChevronRight` al inicio de Designación que rota 90° + `text-accent-ink` cuando la fila está abierta (clase del mockup `.desig .cv`).
 
-- [ ] **Paso 3 — Fix "Nuevo ítem".** En `QuickAddForm`, alinear las columnas Designación (flex-1) · Unidad (ancho fijo) · Tipo de costo (ancho fijo, **no debe colapsar**) · acciones, con cabecera de columnas alineada a los inputs (mismos anchos). Inputs tokenizados (`IN`/`SEL` de `lib/ui-classes`). Verificar que "Tipo de costo" siempre se ve y no se desproporciona.
+- [x] **Paso 3 — Fix "Nuevo ítem".** En `QuickAddForm`, alinear las columnas Designación (flex-1) · Unidad (ancho fijo) · Tipo de costo (ancho fijo, **no debe colapsar**) · acciones, con cabecera de columnas alineada a los inputs (mismos anchos). Inputs tokenizados (`IN`/`SEL` de `lib/ui-classes`). Verificar que "Tipo de costo" siempre se ve y no se desproporciona.
 
-- [ ] **Paso 4 — Validar.** `lint` + `tsc` + `build`. Render 3 temas: tabla compacta sin "desierto" a la derecha (recordar: el gadget de Tanda 4 ocupa la derecha); "Nuevo ítem" con las 3 columnas parejas. Smoke: alta de ítem optimista sigue andando (aparece al instante vía `onItemCreated`).
+- [x] **Paso 4 — Validar.** `lint` + `tsc` + `build`. Render 3 temas: tabla compacta sin "desierto" a la derecha (recordar: el gadget de Tanda 4 ocupa la derecha); "Nuevo ítem" con las 3 columnas parejas. Smoke: alta de ítem optimista sigue andando (aparece al instante vía `onItemCreated`).
 
-- [ ] **Paso 5 — Commit + push.**
+- [x] **Paso 5 — Commit + push.** Hecho en 2 commits (`2f677c6` tabla + `23a5f4c` extracción de helpers), pusheados a `origin/main`.
 ```bash
 git add app/dashboard/compras-a/ItemsSection.tsx app/dashboard/compras-a/SearchSection.tsx app/dashboard/compras-a/QuickAddForm.tsx
 git commit -m "feat(compras-a): tabla de items compacta + alta de item alineada"
