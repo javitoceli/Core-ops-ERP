@@ -68,7 +68,11 @@ export function PriceHistoryChart({ series }: { series: PricePoint[] }) {
       </div>
 
       {/* Riel con curva + dots posicionados (dato → style). */}
-      <div className="relative mt-3.5 h-[66px]">
+      <div
+        role="img"
+        aria-label={`Historial de precio: mínimo ${fmtArs(mn)}, máximo ${fmtArs(mx)}, ${up ? '+' : ''}${delta}% en ${series.length} semanas`}
+        className="relative mt-3.5 h-[66px]"
+      >
         <svg
           viewBox="0 0 100 100"
           preserveAspectRatio="none"

@@ -31,7 +31,8 @@ export function MiniSparkline({ points }: { points: number[] }) {
       viewBox="0 0 100 32"
       preserveAspectRatio="none"
       className="mt-2.5 block h-[38px] w-full"
-      aria-hidden
+      role="img"
+      aria-label="Tendencia"
     >
       <polygon
         points={area}
