@@ -92,7 +92,7 @@ function HoverTip({ x, y, content }: { x: number; y: number; content: React.Reac
   const top = Math.max(y - 10, PAD);
   return createPortal(
     <div
-      className="pointer-events-none fixed z-[9999] -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-input border border-line-2 bg-card px-1.5 py-1 text-[10.5px] font-semibold text-fg shadow-md"
+      className="pointer-events-none fixed z-[9999] -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-input border border-line-2 bg-card px-1.5 py-1 text-[10.5px] font-semibold text-fg shadow-pop"
       style={{ left, top }}
     >
       {content}
