@@ -348,6 +348,15 @@ Patrones unificados que **Catálogo / Compras B / Gerencia** heredan sin reinven
 - **Botón "add" liviano** — tinte sutil de acento: `border-cta-border` +
   `bg-accent-soft` + `text-accent-ink` + ícono `Plus` (ej. "+ Formato",
   "Agregar proveedor").
+- **Tabla de ítems 100% click-to-open** — la tabla de ítems **no tiene columna de
+  acciones**: **la fila ES el único modo de abrir**. Click en la fila togglea el
+  detalle (ítem simple) o la cascada de composiciones (compuesto), con un **caret**
+  que rota + `text-accent-ink` al abrir (`RowCaret`). Filas operables por teclado:
+  `role="button"` + `tabIndex` + Enter/Espacio (helper único `rowToggleProps`); si
+  hubiera un control interactivo dentro de la fila cerrada, ese control hace
+  `e.stopPropagation()`. El alta del primer precio se hace desde el footer
+  "Agregar proveedor" del detalle, no desde la fila. (Heredable a toda lista de
+  ítems del producto.)
 
 ---
 

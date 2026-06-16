@@ -7,18 +7,17 @@ import { MATURITY_TONE, TONE_BADGE_CLASS, maturityLabel } from '@/lib/priceMatur
 import { Button } from '@/components/ui/Button';
 import {
   calcStatus, pickBestForRow, MoneyDual, fmtDate, COST_LABEL, STATUS_TO_MATURITY,
-  BTN_S, EMPTY_COMPOSITE_INFO, countSuppliers, RowCaret,
+  EMPTY_COMPOSITE_INFO, countSuppliers, RowCaret, rowToggleProps,
 } from './helpers';
 import { CompositeItemRow } from './CompositeRows';
 import { PriceListView } from './PriceListView';
-import { PriceAddForm } from './PriceAddForm';
 import { QuickAddForm } from './QuickAddForm';
 import type { Item, Supplier, Unit, Price, CompositeInfo } from './types';
 
 // ── ItemsSection ──────────────────────────────────────────────────────────────
 export function ItemsSection({
   items, catId, famId, unitMap, supMap, pricesByItem,
-  priceViewId, priceFormId, toggleView, toggleForm,
+  priceViewId, toggleView,
   showQuickAdd, setShowQuickAdd, units, suppliers, usdRateInfo,
   compositeInfoByItemId, onItemCreated,
 }: {
@@ -29,9 +28,7 @@ export function ItemsSection({
   supMap: Record<string, string>;
   pricesByItem: Record<string, Price[]>;
   priceViewId: string | null;
-  priceFormId: string | null;
   toggleView: (id: string) => void;
-  toggleForm: (id: string) => void;
   showQuickAdd: boolean;
   setShowQuickAdd: (v: boolean) => void;
   units: Unit[];
@@ -88,7 +85,6 @@ export function ItemsSection({
               <col className="w-[118px]" />
               <col className="w-[54px]" />
               <col className="w-[108px]" />
-              <col className="w-[140px]" />
             </colgroup>
             <thead>
               <tr className="bg-inset text-muted text-left">
@@ -100,7 +96,6 @@ export function ItemsSection({
                 <th className="px-3 py-2 font-medium text-right whitespace-nowrap">Mejor precio</th>
                 <th className="px-3 py-2 font-medium text-right">Prov.</th>
                 <th className="px-3 py-2 font-medium">Actualizado</th>
-                <th className="px-3 py-2 font-medium"></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
@@ -130,7 +125,8 @@ export function ItemsSection({
                 return (
                   <Fragment key={item.id}>
                     <tr
-                      onClick={() => toggleView(item.id)}
+                      {...rowToggleProps(() => toggleView(item.id))}
+                      aria-expanded={isOpen}
                       className={`cursor-pointer transition-theme ${isOpen ? 'bg-row-hover' : 'hover:bg-row-hover'}`}
                     >
                       <td className="px-3 py-2 text-fg font-medium truncate" title={item.designation}>
@@ -168,29 +164,11 @@ export function ItemsSection({
                       <td className="px-3 py-2 text-faint tabular-nums truncate">
                         {best ? fmtDate(best.price_date) : '—'}
                       </td>
-                      <td className="px-3 py-2 whitespace-nowrap">
-                        <div className="flex gap-1 justify-end">
-                          {itemPrices.length > 0 && (
-                            <button
-                              onClick={(e) => { e.stopPropagation(); toggleView(item.id); }}
-                              className={BTN_S}
-                            >
-                              {isOpen ? 'Cerrar' : `Precios (${itemPrices.length})`}
-                            </button>
-                          )}
-                          <button
-                            onClick={(e) => { e.stopPropagation(); toggleForm(item.id); }}
-                            className={BTN_S}
-                          >
-                            {priceFormId === item.id ? 'Cerrar' : '+ Proveedor'}
-                          </button>
-                        </div>
-                      </td>
                     </tr>
 
                     {priceViewId === item.id && (
                       <tr>
-                        <td colSpan={9} className="px-4 py-3 bg-inset border-b border-line">
+                        <td colSpan={8} className="px-4 py-3 bg-inset border-b border-line">
                           <PriceListView
                             prices={itemPrices}
                             itemId={item.id}
@@ -201,20 +179,6 @@ export function ItemsSection({
                             itemUnitId={item.unit_id ?? null}
                             units={units}
                             unitMap={unitMap}
-                          />
-                        </td>
-                      </tr>
-                    )}
-                    {priceFormId === item.id && (
-                      <tr>
-                        <td colSpan={9} className="px-4 py-3 bg-warn-soft border-b border-warn">
-                          <PriceAddForm
-                            itemId={item.id}
-                            suppliers={suppliers}
-                            usdRateInfo={usdRateInfo}
-                            itemUnitSymbol={item.unit_id ? (unitMap[item.unit_id] ?? null) : null}
-                            units={units}
-                            onDone={() => toggleForm(item.id)}
                           />
                         </td>
                       </tr>

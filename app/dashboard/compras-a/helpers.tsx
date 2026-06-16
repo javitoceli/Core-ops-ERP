@@ -1,5 +1,6 @@
 'use client';
 
+import type { KeyboardEvent } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { CostType } from '@/types';
 import type { PriceMaturity } from '@/lib/priceMaturity';
@@ -167,6 +168,25 @@ export function cascadeNodeKey(parentKey: string | null, idx: number, catalogIte
 }
 
 export const EMPTY_COMPOSITE_INFO: CompositeInfo = { recipeId: null, recipeName: null, total: 0, maturity: 'sin_precio', compositeState: 'sin_precio', nodes: [], recipes: [] };
+
+/** Props para una <tr> 100% click-to-open (toggle del detalle/cascada) con acceso
+ *  por teclado. La fila ES el único modo de abrir el ítem (simple o compuesto): no
+ *  hay columna de acciones. role/tabIndex/onKeyDown aseguran operación por teclado
+ *  (Enter/Espacio). Si hay un control interactivo DENTRO de la fila, ese control
+ *  debe hacer e.stopPropagation() para no togglear la fila. */
+export function rowToggleProps(onToggle: () => void) {
+  return {
+    role: 'button' as const,
+    tabIndex: 0,
+    onClick: onToggle,
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onToggle();
+      }
+    },
+  };
+}
 
 /** Caret de fila de tabla (Designación). Rota 90° + accent-ink cuando la fila está abierta. */
 export function RowCaret({ open }: { open: boolean }) {

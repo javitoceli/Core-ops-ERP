@@ -4,15 +4,15 @@ import { useState, useEffect, Fragment } from 'react';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import { matchesQuery, normalizeForSearch } from '@/lib/textSearch';
 import { TONE_BADGE_CLASS, compositeLabel, compositeTone } from '@/lib/priceMaturity';
-import { fmtArsInt, COST_LABEL, BTN_S, Stack2Icon, EMPTY_COMPOSITE_INFO } from './helpers';
+import { fmtArsInt, COST_LABEL, Stack2Icon, EMPTY_COMPOSITE_INFO, RowCaret, rowToggleProps } from './helpers';
 import { CompositeCascade } from './CompositeCascade';
 import type { Fam, Item, Supplier, Unit, Price, CompositeInfo } from './types';
 
 // ── CompositeListRow (Fase 2.E — B4/B7) ───────────────────────────────────────
-// Fila de un compuesto en la lista de Compras A (layout de 8 columnas, igual que
+// Fila de un compuesto en la lista de Compras A (layout de 7 columnas, igual que
 // SearchSection / filtro Compuestos): ícono Stack2, estado/marca/precio readonly
-// derivados de la receta default, SIN "+ Proveedor" (un compuesto nunca recibe
-// precio simple), con "Ver/Editar composiciones" que despliega la cascada.
+// derivados de la receta default. SIN columna de acciones: la FILA es clickeable
+// (caret) y despliega/colapsa la cascada de composiciones (mismo onToggle).
 export function CompositeListRow({
   item, info, catMap, famMap, unitMap, pricesByItem, suppliers, units, usdRateInfo,
   expanded, onToggle,
@@ -36,9 +36,15 @@ export function CompositeListRow({
   useEffect(() => { setLocalTotal(info.total); }, [info.total]);
   return (
     <Fragment>
-      <tr className="hover:bg-row-hover" data-testid="composite-catalog-row">
+      <tr
+        {...rowToggleProps(onToggle)}
+        aria-expanded={expanded}
+        data-testid="composite-catalog-row"
+        className={`cursor-pointer transition-theme ${expanded ? 'bg-row-hover' : 'hover:bg-row-hover'}`}
+      >
         <td className="px-3 py-2 text-fg">
           <span className="inline-flex items-center gap-1.5">
+            <RowCaret open={expanded} />
             <Stack2Icon className="w-3.5 h-3.5 text-info shrink-0" />
             {item.designation}
           </span>
@@ -60,15 +66,10 @@ export function CompositeListRow({
         <td className="px-3 py-2 text-muted whitespace-nowrap">{info.recipeName ?? '—'}</td>
         <td className="px-3 py-2 tabular-nums font-medium text-fg whitespace-nowrap">{fmtArsInt(localTotal)}</td>
         <td className="px-3 py-2 text-faint whitespace-nowrap">Compuesto</td>
-        <td className="px-3 py-2 whitespace-nowrap text-right">
-          <button onClick={onToggle} className={BTN_S} data-testid="ver-editar-composiciones">
-            {expanded ? 'Cerrar' : 'Ver/Editar composiciones'}
-          </button>
-        </td>
       </tr>
       {expanded && (
         <tr>
-          <td colSpan={8} className="px-4 py-3 bg-inset border-b border-line">
+          <td colSpan={7} className="px-4 py-3 bg-inset border-b border-line">
             <CompositeCascade
               info={info} pricesByItem={pricesByItem} suppliers={suppliers}
               units={units} unitMap={unitMap} usdRateInfo={usdRateInfo}
@@ -101,9 +102,15 @@ export function CompositeItemRow({
   useEffect(() => { setLocalTotal(info.total); }, [info.total]);
   return (
     <Fragment>
-      <tr className="hover:bg-row-hover" data-testid="composite-catalog-row">
+      <tr
+        {...rowToggleProps(onToggle)}
+        aria-expanded={expanded}
+        data-testid="composite-catalog-row"
+        className={`cursor-pointer transition-theme ${expanded ? 'bg-row-hover' : 'hover:bg-row-hover'}`}
+      >
         <td className="px-3 py-2 text-fg">
           <span className="inline-flex items-center gap-1.5">
+            <RowCaret open={expanded} />
             <Stack2Icon className="w-3.5 h-3.5 text-info shrink-0" />
             {item.designation}
           </span>
@@ -121,15 +128,10 @@ export function CompositeItemRow({
         <td className="px-3 py-2 tabular-nums font-medium text-fg whitespace-nowrap">{fmtArsInt(localTotal)}</td>
         <td className="px-3 py-2 text-faint whitespace-nowrap">Compuesto</td>
         <td className="px-3 py-2 text-faint">—</td>
-        <td className="px-3 py-2 whitespace-nowrap text-right">
-          <button onClick={onToggle} className={BTN_S} data-testid="ver-editar-composiciones">
-            {expanded ? 'Cerrar' : 'Ver/Editar composiciones'}
-          </button>
-        </td>
       </tr>
       {expanded && (
         <tr>
-          <td colSpan={9} className="px-4 py-3 bg-inset border-b border-line">
+          <td colSpan={8} className="px-4 py-3 bg-inset border-b border-line">
             <CompositeCascade
               info={info} pricesByItem={pricesByItem} suppliers={suppliers}
               units={units} unitMap={unitMap} usdRateInfo={usdRateInfo}
@@ -229,7 +231,6 @@ export function CompositesFilterSection({
                       <th className="px-3 py-1.5 font-medium">Estado</th>
                       <th className="px-3 py-1.5 font-medium">Composición</th>
                       <th className="px-3 py-1.5 font-medium whitespace-nowrap">Precio (ARS)</th>
-                      <th className="px-3 py-1.5 font-medium"></th>
                       <th className="px-3 py-1.5 font-medium"></th>
                     </tr>
                   </thead>

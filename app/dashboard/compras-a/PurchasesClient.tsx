@@ -72,7 +72,6 @@ export default function PurchasesClient({
   // Fase 2.E (B8) — filtro "Compuestos" del buscador (lista todos los compuestos vivos).
   const [showCompositeFilter, setShowCompositeFilter] = useState(false);
   const [priceViewId,   setPriceViewId]   = useState<string | null>(null);
-  const [priceFormId,   setPriceFormId]   = useState<string | null>(null);
   const [showQuickAdd,  setShowQuickAdd]  = useState(false);
 
   // Estado de layout del shell (24": árbol · main · gadget):
@@ -174,16 +173,14 @@ export default function PurchasesClient({
     // elegía en su propia columna; ahora deriva del bridge famCatId.
     const catId = famCatId[id];
     if (catId) setSelectedCatId(catId);
-    setPriceViewId(null); setPriceFormId(null);
+    setPriceViewId(null);
     setShowQuickAdd(false); setShowSuppliers(false);
   }
+  // Tabla 100% click-to-open: la fila (simple o compuesta) togglea su detalle/
+  // cascada. Ya no hay alta de precio por fila ("+ Proveedor") — el primer precio
+  // se carga desde el footer "Agregar proveedor" del detalle (PriceListView).
   function toggleView(id: string) {
     setPriceViewId((p) => (p === id ? null : id));
-    setPriceFormId(null);
-  }
-  function toggleForm(id: string) {
-    setPriceFormId((p) => (p === id ? null : id));
-    setPriceViewId(null);
   }
 
   const selectedFam = selectedFamId ? famMap[selectedFamId] : null;
@@ -309,7 +306,7 @@ export default function PurchasesClient({
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
-                if (e.target.value) { setPriceViewId(null); setPriceFormId(null); }
+                if (e.target.value) { setPriceViewId(null); }
               }}
               aria-label="Buscar"
               className="min-w-0 flex-1 bg-transparent text-ui-base text-fg outline-none placeholder:text-faint"
@@ -458,9 +455,7 @@ export default function PurchasesClient({
               supMap={supMap}
               pricesByItem={pricesByItem}
               priceViewId={priceViewId}
-              priceFormId={priceFormId}
               toggleView={toggleView}
-              toggleForm={toggleForm}
               suppliers={suppliers}
               usdRateInfo={usdRateInfo}
               compositeInfoByItemId={compositeInfoByItemId}
@@ -474,9 +469,7 @@ export default function PurchasesClient({
               supMap={supMap}
               pricesByItem={pricesByItem}
               priceViewId={priceViewId}
-              priceFormId={priceFormId}
               toggleView={toggleView}
-              toggleForm={toggleForm}
               showQuickAdd={showQuickAdd}
               setShowQuickAdd={setShowQuickAdd}
               units={units}

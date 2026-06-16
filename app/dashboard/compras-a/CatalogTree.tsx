@@ -11,7 +11,7 @@ import type { Cat, Fam, Item, Price } from './types';
 // a utilidades Tailwind tokenizadas.
 //
 // Sólo SHELL/navegación: reusa el handler `selFam` del padre (que ya limpia
-// priceViewId/priceFormId) y el bridge `famCatId` para filtrar familias por
+// priceViewId) y el bridge `famCatId` para filtrar familias por
 // categoría. Cero queries nuevas: counts y cobertura se derivan de `items`
 // + `pricesByItem` ya disponibles en el padre.
 
@@ -34,7 +34,7 @@ export default function CatalogTree({
   famCatId: Record<string, string>;
   selectedCatId: string;
   selectedFamId: string;
-  /** Selecciona una familia (limpia priceViewId/priceFormId y fija su categoría). */
+  /** Selecciona una familia (limpia priceViewId y fija su categoría). */
   selFam: (id: string) => void;
   /** Colapsar el árbol (lo maneja el shell en PurchasesClient). */
   onCollapse: () => void;
