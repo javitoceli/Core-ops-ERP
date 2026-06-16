@@ -8,6 +8,7 @@ import { netPriceArs, perBasePriceArs } from '@/lib/money';
 import { normalizeIdentity } from '@/lib/textSearch';
 import { rollupRequestStatus } from '@/lib/priceRequests';
 import { findOrCreateSubcategory } from '@/lib/catalogHelpers';
+import { recordWeeklyMin, getWeeklyHistory } from '@/lib/priceHistory';
 
 const REVALIDATE = '/dashboard/compras-a';
 // Layout-level revalidate para invalidar cualquier ruta de OT.
@@ -507,6 +508,11 @@ export async function addSupplierPrice(formData: FormData) {
   // catalog_item), no hacemos nada extra — el caller ya cargó precio igual.
   void fromRequestItemId;
 
+  // Historial semanal (best-effort): congela el menor comparable de la semana en
+  // curso para este ítem. No lanza (try/catch interno) ni cambia el return; si la
+  // tabla 050 no está aplicada, no hace nada.
+  await recordWeeklyMin(supabase, orgId, catalog_item_id);
+
   revalidatePath(REVALIDATE);
   // Layout-level: la próxima visita a cualquier revisión OT trae datos frescos.
   revalidatePath(REVALIDATE_OT_LAYOUT, 'layout');
@@ -537,7 +543,7 @@ export async function updateSupplierPrice(priceId: string, formData: FormData) {
 
   const { data: existing, error: lookupErr } = await supabase
     .from('supplier_prices')
-    .select('id, unit_price, discount_pct, currency, usd_rate, price_date, brand, supplier_id, notes, pack_size_label, pack_quantity')
+    .select('id, catalog_item_id, unit_price, discount_pct, currency, usd_rate, price_date, brand, supplier_id, notes, pack_size_label, pack_quantity')
     .eq('id', priceId)
     .eq('organization_id', orgId)
     .maybeSingle();
@@ -645,6 +651,10 @@ export async function updateSupplierPrice(priceId: string, formData: FormData) {
     }
   }
 
+  // Historial semanal (best-effort): el menor comparable del ítem pudo cambiar
+  // con esta edición → re-congelar el punto de la semana en curso.
+  await recordWeeklyMin(supabase, orgId, existing.catalog_item_id as string);
+
   revalidatePath(REVALIDATE);
   revalidatePath(REVALIDATE_OT_LAYOUT, 'layout');
   return { success: true as const, price: updated as SupplierPriceRow };
@@ -655,6 +665,15 @@ export async function deactivatePrice(priceId: string) {
   if ('error' in ctx) return { error: 'No autenticado' };
   const { supabase, orgId } = ctx;
 
+  // Capturamos el catalog_item_id ANTES de desactivar para registrar el
+  // historial semanal (desactivar puede cambiar el "mejor" del ítem).
+  const { data: deactRow } = await supabase
+    .from('supplier_prices')
+    .select('catalog_item_id')
+    .eq('id', priceId)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+
   const { error } = await supabase
     .from('supplier_prices')
     .update({ active: false })
@@ -662,6 +681,12 @@ export async function deactivatePrice(priceId: string) {
     .eq('organization_id', orgId);
 
   if (error) return { error: error.message };
+
+  // Historial semanal (best-effort): re-congelar el menor comparable del ítem.
+  if (deactRow?.catalog_item_id) {
+    await recordWeeklyMin(supabase, orgId, deactRow.catalog_item_id as string);
+  }
+
   revalidatePath(REVALIDATE);
   return { success: true };
 }
@@ -694,6 +719,16 @@ export async function deletePrice(priceId: string, opts?: { force?: boolean }) {
   if ('error' in ctx) return { error: 'No autenticado' };
   const { supabase, orgId } = ctx;
 
+  // Capturamos el catalog_item_id ANTES del borrado (después ya no existe la
+  // fila) para registrar el historial semanal tras un borrado REAL.
+  const { data: delRow } = await supabase
+    .from('supplier_prices')
+    .select('catalog_item_id')
+    .eq('id', priceId)
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  const deletedItemId = (delRow?.catalog_item_id ?? null) as string | null;
+
   const { data: pinned } = await supabase
     .from('budget_items')
     .select('id, typology_id')
@@ -725,8 +760,30 @@ export async function deletePrice(priceId: string, opts?: { force?: boolean }) {
     .eq('id', priceId)
     .eq('organization_id', orgId);
   if (error) return { error: error.message };
+
+  // Historial semanal (best-effort): SÓLO tras un borrado real (no en la rama
+  // inUse). Re-congela el menor comparable del ítem que perdió este precio.
+  if (deletedItemId) {
+    await recordWeeklyMin(supabase, orgId, deletedItemId);
+  }
+
   revalidatePath(REVALIDATE);
   return { success: true as const, deleted: true as const };
+}
+
+// ── getItemPriceHistory (Tanda 5b-2) ────────────────────────────────────────
+// Serie de semanas PASADAS (congeladas) del menor precio comparable de un ítem,
+// para el chart de "Historial" del gadget de Compras A. La semana EN CURSO la
+// computa el cliente desde su estado local (latencia cero); acá sólo viajan las
+// semanas ya cerradas. DEFENSIVA: [] si no hay ctx; getWeeklyHistory ya es
+// try/catch (tabla 050 ausente → []).
+export async function getItemPriceHistory(
+  catalogItemId: string,
+): Promise<{ ars: number; provider: string; date: string }[]> {
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return [];
+  const { supabase, orgId } = ctx;
+  return getWeeklyHistory(supabase, orgId, catalogItemId);
 }
 
 // NOTA: la antigua action `acceptCatalogItem` fue eliminada (migración 022).

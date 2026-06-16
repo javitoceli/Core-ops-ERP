@@ -4,7 +4,10 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Search, Layers, Handshake, Focus, ChevronRight, ChevronLeft } from 'lucide-react';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import { matchesQuery, normalizeForSearch } from '@/lib/textSearch';
+import { bestComparableArs, weekStartOf } from '@/lib/priceCompare';
 import { PriceMutationContext, type PriceMutation } from './PriceMutationContext';
+import { getItemPriceHistory } from './actions';
+import { providerBests } from './helpers';
 import CatalogTree from './CatalogTree';
 import { EmptySection } from './EmptySection';
 import { SuppliersSection } from './SuppliersSection';
@@ -187,6 +190,39 @@ export default function PurchasesClient({
   const openItem = priceViewId
     ? items.find((i) => i.id === priceViewId) ?? null
     : null;
+
+  // ── Historial semanal del ítem abierto (gadget) ──────────────────────────────
+  // Semanas PASADAS (congeladas en DB): se traen del server al abrir un ítem. La
+  // semana EN CURSO se computa local (más abajo) para que el último punto se mueva
+  // al instante al cargar/editar/borrar un precio (sin esperar al server).
+  const [openItemHistory, setOpenItemHistory] = useState<
+    { ars: number; provider: string; date: string }[]
+  >([]);
+  useEffect(() => {
+    if (!priceViewId) { setOpenItemHistory([]); return; }
+    // Defensivo: si la tabla 050 no está aplicada, la action devuelve [] →
+    // el chart muestra su placeholder. Manejo de race: si priceViewId cambia
+    // antes de resolver, descartamos el resultado viejo.
+    let cancelled = false;
+    void getItemPriceHistory(priceViewId).then((rows) => {
+      if (!cancelled) setOpenItemHistory(rows);
+    });
+    return () => { cancelled = true; };
+  }, [priceViewId]);
+
+  // Serie completa que consume el chart: semanas pasadas (congeladas) + punto vivo
+  // de la semana en curso. El punto vivo se recomputa desde el estado LOCAL
+  // (pricesByItem ya actualizado por PriceMutationContext) → latencia percibida cero.
+  const historySeries = useMemo(() => {
+    if (!priceViewId) return openItemHistory;
+    const localPrices = pricesByItem[priceViewId] ?? [];
+    const unitId = items.find((i) => i.id === priceViewId)?.unit_id ?? null;
+    const curArs = bestComparableArs(localPrices, unitId);
+    if (curArs == null) return openItemHistory;
+    const winnerName = providerBests(localPrices, unitId, supMap)[0]?.name ?? 'Sin prov.';
+    const curPoint = { ars: curArs, provider: winnerName, date: weekStartOf(new Date()) };
+    return [...openItemHistory, curPoint];
+  }, [openItemHistory, pricesByItem, priceViewId, items, supMap]);
 
   // Grid del shell (24"): árbol · main · gadget. El foco oculta árbol Y gadget;
   // si no, cada columna lateral cae a 0 según su toggle. Sólo transiciona
@@ -479,7 +515,7 @@ export default function PurchasesClient({
                   setShowRequests(false);
                   setShowCompositeFilter(false);
                 }}
-                historySeries={[]}
+                historySeries={historySeries}
               />
             </div>
           </>

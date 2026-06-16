@@ -22,6 +22,20 @@ export type ComparablePrice = {
   pack_size_label?: string | null;
 };
 
+/**
+ * Lunes (ISO) de una fecha → 'YYYY-MM-DD' (UTC, estable cross-timezone).
+ *
+ * Vive acá (módulo puro, sin 'server-only') para que tanto el cliente de
+ * Compras A —que calcula el lunes de la semana en curso para el punto vivo del
+ * historial— como `lib/priceHistory` (server) consuman la MISMA definición.
+ */
+export function weekStartOf(d: Date): string {
+  const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const dow = (x.getUTCDay() + 6) % 7; // 0 = lunes
+  x.setUTCDate(x.getUTCDate() - dow);
+  return x.toISOString().slice(0, 10);
+}
+
 /** Precio comparable en ARS para ordenar/mostrar. USD sin cotización → null. */
 export function comparableArs(p: ComparablePrice): number | null {
   if (p.currency === 'ARS') return p.net_price;

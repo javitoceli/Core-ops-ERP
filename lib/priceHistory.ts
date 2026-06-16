@@ -10,7 +10,7 @@
 // action). El tipo es el mismo cliente server del proyecto.
 
 import 'server-only';
-import { comparableArs, isBaseUnitVariant, bestComparableArs } from '@/lib/priceCompare';
+import { comparableArs, isBaseUnitVariant, bestComparableArs, weekStartOf } from '@/lib/priceCompare';
 import type { createServerSupabaseClient } from '@/lib/supabase/server';
 
 /**
@@ -23,13 +23,10 @@ export type SupabaseLike = Awaited<ReturnType<typeof createServerSupabaseClient>
 /** Punto de la serie histórica (una semana). */
 export type WeeklyHistoryPoint = { ars: number; provider: string; date: string };
 
-/** Lunes (ISO) de una fecha → 'YYYY-MM-DD' (UTC, estable cross-timezone). */
-export function weekStartOf(d: Date): string {
-  const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-  const dow = (x.getUTCDay() + 6) % 7; // 0 = lunes
-  x.setUTCDate(x.getUTCDate() - dow);
-  return x.toISOString().slice(0, 10);
-}
+// `weekStartOf` se movió a `@/lib/priceCompare` (módulo puro, client-safe) para
+// que el cliente de Compras A pueda calcular el lunes de la semana en curso. Se
+// re-exporta acá para no romper imports server que lo consumían desde este módulo.
+export { weekStartOf };
 
 /**
  * Upsert best-effort del punto de la SEMANA EN CURSO para un ítem: lee los
