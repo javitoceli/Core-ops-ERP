@@ -213,6 +213,13 @@ reintroduce el bug). Nunca `transition-all` sobre superficies tokenizadas.
   estado activo o en lo que pide acción**.
 - **No usar SVG inline** para íconos de catálogo: usar el componente Lucide
   correspondiente. (SVG inline queda reservado a marcas/ilustraciones puntuales.)
+- **Colapsar / expandir columnas (unificado, normativo):** **chevron direccional**.
+  Columna izquierda → `ChevronLeft` colapsa (hacia el borde) / `ChevronRight` reabre.
+  Columna derecha → `ChevronRight` colapsa / `ChevronLeft` reabre. Tamaño 18, trazo 2.
+  **No usar** `PanelLeftClose/Open` ni `PanelRightClose/Open` (la "pestañita"): el
+  mismo gesto debe verse igual en OT y Compras (y futuras áreas). Unificado en el
+  rediseño de Compras A 2026-06; se aplicó también a OT (`StructureColumn`,
+  `InsightGadget`).
 
 **Mapeo de nombres (Lucide):** `LayoutGrid` (dashboard) · `Calculator`/`Table`
 (cómputo) · `Layers` · `ShoppingCart` · `Handshake` · `LineChart` · `FileText` ·
@@ -273,7 +280,30 @@ p. ej. Cómputo; no todas las vistas lo tienen.)
   Colapsable a íconos (no desaparece).
 - **Topbar** — alto 64px: breadcrumb + estado (chip "Borrador"/"Rev.") + acciones a
   la derecha (toggle de tema, foco, etc.).
-- **Modo foco** — oculta rail e insight y deja sólo la herramienta de trabajo.
+- **Modo foco** — colapsa las columnas laterales (árbol/insight) y deja sólo la
+  herramienta de trabajo; las **pestañitas de reabrir siguen disponibles** en foco
+  (se puede expandir una columna sin salir), y "Salir" restaura ambas.
+
+### Patrones de área heredables (rediseño Compras A 2026-06)
+
+Patrones unificados que **Catálogo / Compras B / Gerencia** heredan sin reinventar
+(criterio de unificación; nacen en OT y/o Compras A):
+
+- **Selección en árbol cascada** — familia seleccionada: **guioncito** vertical
+  `2.5px bg-accent` con `animate-navglow` + recuadro `bg-raise` + texto
+  `text-accent-ink`; categoría/padre activo en `text-accent-ink`; guía hairline
+  `border-line` a la izquierda de los hijos. (Espejo de `StructureColumn` de OT.)
+- **Contraste de buscador (oscuro/grey)** — `bg-inset` + `border-line-2` +
+  `focus-within:border-accent`; ícono `Search` en `text-faint`.
+- **Globos / burbujas** — contenedor `bg-surface` sobre fondo `bg-inset` + hairline
+  `border-line`; conteos en `text-fg`. Sin barras proporcionales.
+- **Resalte del "mejor" = verde sage** — fila ganadora `bg-win-soft`, contenedor
+  `border-win` + ★. Tokens `--win-soft`/`--win-border` (3 temas; en claro = el
+  `accent-soft`/`cta-border` previos). **Misma señal = mismo "mejor" en toda la app**
+  (Master Plan §5); aplicado en Compras A (globos) y heredable a OT.
+- **Botón "add" liviano** — tinte sutil de acento: `border-cta-border` +
+  `bg-accent-soft` + `text-accent-ink` + ícono `Plus` (ej. "+ Formato",
+  "Agregar proveedor").
 
 ---
 
@@ -293,6 +323,19 @@ mano. Los títulos son de ejemplo; cada dashboard se define aparte.
 Reglas: trazos finos, sin gradientes "Winamp"; track en `bg-bar-track`, el valor/% en
 acento sólo donde destaca. Mismos colores de estado (`accent`/`neg`/`warn`) entre
 gráficos.
+
+**Gráficos reutilizables** en `components/ui/charts/` (`PriceDispersion`,
+`PriceHistoryChart`, `MiniSparkline`, `SegmentedBar`, …): props genéricas, sin
+acoplarse a tipos de un módulo; `role="img"` + `aria-label`. Reglas duras:
+- **Tooltips de hover: SIEMPRE por encima de todo.** Renderizar la burbuja vía
+  **portal a `document.body`** (`position:fixed`, z-index alto, coords del punto por
+  `getBoundingClientRect`), nunca como hijo del riel: así no la recorta ningún
+  `overflow`/scrollbar/panel. (Regla app-wide, no sólo gráficos.)
+- **Fechas en formato argentino** (DD/MM/AA; `mmm aa` mensual; `AAAA` anual), locale
+  `es-AR`, ancladas a `T12:00:00` para evitar el off-by-one de timezone.
+- **Tendencia que crece en el tiempo**: ventana acotada por defecto (ej. 12 meses) +
+  selector de granularidad (semana/mes/año, agregando por mín del período) para que un
+  ítem con años de datos no sature la escala.
 
 ---
 

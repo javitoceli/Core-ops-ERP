@@ -182,7 +182,11 @@ Corolarios:
 de confiabilidad reducida) se señalizan de forma sutil y consistente en toda la
 aplicación. La definición visual fina corresponde a la etapa de UX/UI; la regla
 normativa es: **un mismo estado se representa con la misma señal visual en toda la
-aplicación**.
+aplicación**. Esto incluye realces y gestos, no sólo etiquetas: el **resalte del
+"mejor precio" = verde sage** (tokens `--win-soft`/`--win-border`) y el **gesto de
+colapsar columnas = chevron direccional** (no la "pestañita" `Panel*`) son señales
+unificadas entre OT y Compras (y heredables a las demás áreas). El catálogo visual
+fino vive en `docs/DESIGN_SYSTEM.md` (§6 iconografía, §7 patrones de área heredables).
 
 ---
 

@@ -1,4 +1,4 @@
-# IEC-ERP — Estado Actual (foto técnica · act. 2026-06-14: OT cerrada + navegación por área/rol)
+# IEC-ERP — Estado Actual (foto técnica · act. 2026-06-16: OT cerrada + navegación por área/rol + Compras A · Carga de precios rediseñada)
 
 > **Propósito de este documento.** Foto de referencia técnica de la aplicación
 > HOY, pensada para que un chat nuevo (sin el historial de esta sesión) pueda
@@ -97,6 +97,46 @@ lint + tsc; la **suite E2E no se re-corrió** contra el sidebar nuevo. La vista 
 conserva los enlaces de área existentes (mismas rutas), así que la navegación de los
 specs se espera intacta — confirmar en la próxima corrida completa.
 
+### ✅ Compras A · Carga de precios — rediseñada (2026-06-16)
+
+Primera área del **rediseño visual área por área** cerrada (specs/plan en
+`docs/superpowers/`). Pantalla `app/dashboard/compras-a/` llevada al idioma visual de
+OT, **sin tocar la lógica de precios/estados/Optimistic**. Lo integrado:
+
+- **Shell**: árbol **cascada única** categoría→familia (criterio OT: guioncito
+  navglow + cobertura barra fina) · topbar tokenizado (se eliminaron `bg-blue-600`/
+  `indigo-*`; buscador con contraste OT) · **gadget derecho "Ayuda rápida"** (~312px,
+  colapsable) · **modo foco** que colapsa árbol+gadget pero deja reabrirlos.
+- **Tabla compacta** (`table-fixed`, anchos controlados) + caret de fila + fila
+  clickeable que abre el detalle. CTA "Nuevo ítem" = `<Button variant="primary">`.
+- **Detalle del ítem**: resumen + **dispersión de ofertas** (`PriceDispersion`) +
+  **globos por proveedor** (reshape de `PriceListView`, contraste OT, sin barras
+  proporcionales, pack en `text-info-violet`) + footer "Agregar proveedor". **Resalte
+  del mejor = verde sage** (tokens `--win-soft`/`--win-border`, 3 temas) + ★.
+- **Gadget**: **Dólar oficial venta** (número grande + sparkline de tendencia + %30d;
+  fuente: `dolarapi` para el valor + `argentinadatos` para la serie — **ya NO BCRA**)
+  · **Historial de precio (menor) semanal** del ítem abierto (`PriceHistoryChart`:
+  tooltip por portal, fechas AR, selector semana/mes/año + ventana 12m) · **alta
+  rápida de proveedor**.
+- **Anti-error de carga** (`lib/priceGuards.ts`): modal in-app si el precio tipeado es
+  groseramente atípico vs el mejor actual (**≥35% menor** o **≥2,5× mayor**, tuneable).
+- **Funciones nuevas de datos** (Tanda 5): dólar BCRA→**oficial venta** con fallback ·
+  **historial semanal** (tabla aditiva `item_price_min_weekly`, **mig 050**; semana en
+  curso viva computada en cliente + semanas pasadas congeladas; helpers
+  `lib/priceCompare.ts` / `lib/priceHistory.ts` defensivos).
+- **Registro normativo**: patrones unificados en `DESIGN_SYSTEM.md` (§6 chevron de
+  colapso, §7 patrones de área heredables, §8 tooltips por portal) + nota en
+  `MASTER_PLAN.md §5`. La **iconografía de colapso de OT** se unificó al chevron de
+  Compras (`StructureColumn`/`InsightGadget`).
+
+**Diferido (declarado):** la restructuración de **nav** (Compras A = Catálogo + Carga
+de precios + **Solicitudes** como ítems del rail minimal "IEC"; rail icon-only dentro
+del área) es la **tanda de nav**, fuera de este rediseño — "Solicitudes" sigue por
+ahora tokenizado en el topbar. La **columna de acciones puente** de la tabla y la
+unificación de la interacción de las filas de **compuesto** (click-to-open) quedan
+para esa tanda. **Validación:** lint + tsc + build limpios; verificado visualmente en
+3 temas. Mig 050 aplicada a local; **pendiente aplicarla al remoto al deployar**.
+
 ### Tandas recientes (más nueva primero)
 
 | Commit | Tag | Qué trae |
@@ -117,9 +157,9 @@ specs se espera intacta — confirmar en la próxima corrida completa.
 
 ---
 
-## 2. Migraciones aplicadas (001 → 049)
+## 2. Migraciones aplicadas (001 → 050)
 
-Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructivos. Las **relevantes para compuestos** en negrita. **Migración vigente más alta: 049** (tanda egress — batch de precios por set de recetas, aditiva). El set vive en `supabase/migrations/` (001→049); abajo el detalle desde 032 (compuestos). El rediseño de OT y la navegación por área/rol **no agregaron migraciones** (cambios de UI/visualización).
+Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructivos. Las **relevantes para compuestos** en negrita. **Migración vigente más alta: 050** (rediseño Compras A — muestreo semanal del menor precio por ítem, aditiva/reversible). El set vive en `supabase/migrations/` (001→050); abajo el detalle desde 032 (compuestos). El rediseño de OT y la navegación por área/rol **no agregaron migraciones**; el rediseño de **Compras A agregó la 050** (historial de precio). **050 está aplicada a local; pendiente aplicarla al remoto al deployar.**
 
 | # | Qué hace |
 |---|----------|
@@ -141,6 +181,7 @@ Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructi
 | **047** | **`recipe_id_snapshot` en `price_request_items`** (FK `on delete set null` + índice parcial). Congela qué receta pidió OT por componente, para que el árbol que Compras muestra en el pedido se construya con esa receta — no con la viva del budget_item. Fallback legacy: snapshot null → `recipe_id` vivo. |
 | **048** | **RPC `compute_recipe_totals(org_id)`** (A1): total + `components_resolved` de la receta `is_default` de **cada** compuesto de la org en **1 round-trip**, para la LISTA de Compras A (antes ~31 RPC `compute_recipe_unit_price`, O(N)). Delega en `_compute_recipe_impl(r, 0)` → **parity exacto** con `compute_recipe_unit_price` y `compute_composite_cascade`. Aditiva (`CREATE FUNCTION`+`GRANT`), `SECURITY INVOKER`, reversible. NO es caché (lee la fuente viva en cada llamada). |
 | **049** | **RPC `compute_recipe_prices(recipe_ids[])`** (tanda egress): resultado completo de `_compute_recipe_impl` (total + `components_resolved` + `missing_count` + `is_ready`) para un **SET arbitrario** de recetas en **1 round-trip**. Cubre lo que 048 no: recetas no-default (pinneadas/publicadas) que la pantalla de revisión de OT (B6) y el editor de composiciones precomputan. Paridad verificada contra `compute_recipe_unit_price` (40/40 recetas, 0 diferencias). Aditiva, `SECURITY INVOKER` (el join RLS descarta ids no visibles), reversible. NO es caché. |
+| 050 | **`item_price_min_weekly`** (rediseño Compras A): muestreo **semanal** del menor precio comparable (unidad base, ARS) por ítem, para el gráfico de historial del gadget. Tabla aditiva/reversible, RLS `is_org_member(organization_id)`, `unique(org, item, week_start)`. La semana en curso se computa **viva** en cliente/server (no se persiste hasta cerrar); las pasadas se congelan acá. Escritura **best-effort** (`recordWeeklyMin`, defensiva: si la tabla falta no rompe). No toca lógica de precios. |
 
 > **Excepciones autorizadas a "no tocar `_compute_recipe_impl`":** mig 043 y 044 (CREATE OR REPLACE con comportamiento NULL-compatible). mig 045/046/047/048/049 NO tocan esa función — 046, 048 y 049 sólo la **reusan** (parity exacto).
 
@@ -386,7 +427,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY
 SUPABASE_SERVICE_ROLE_KEY   # solo server actions / scripts
 DATABASE_URL                # psycopg2, scripts/db + scripts/import (URL-encode @ → %40)
 ```
-USD rate: `https://dolarapi.com/v1/dolares/oficial` (pública, revalida 3600s).
+USD rate (gadget Compras A): **oficial venta** — valor de `https://dolarapi.com/v1/dolares/oficial` (campo `venta`) + serie histórica de `https://api.argentinadatos.com/v1/cotizaciones/dolares/oficial` (para el sparkline). Ambas públicas, revalidan 3600s. Es el dólar con el que se cotizan precios en USD. (Se descartó el BCRA, que daba la cotización de referencia, no la venta.)
 Login admin local + credenciales de test E2E: `.env.test.local` (`TEST_USER_EMAIL` / `TEST_USER_PASSWORD`); garantizadas por `npm run db:bootstrap-admin` (ver `docs/LOCAL_SUPABASE.md`).
 
 ---
