@@ -78,10 +78,12 @@ export default function PurchasesClient({
   // Estado de layout del shell (24": árbol · main · gadget):
   //  · treeOpen: colapso del árbol cascada (criterio OT RevisionWorkspace).
   //  · gadgetOpen: colapso de la columna derecha "Ayuda rápida" (Tanda 4).
-  //  · focusMode: oculta árbol Y gadget dejando topbar + tabla (foco completo).
+  // El "modo foco" NO es un flag separado: es el estado derivado de tener ambas
+  // columnas laterales colapsadas (tableMaximized). Así las pestañitas de reabrir
+  // siguen disponibles en foco → se puede expandir cualquiera sin salir del foco.
   const [treeOpen,   setTreeOpen]   = useState(true);
   const [gadgetOpen, setGadgetOpen] = useState(true);
-  const [focusMode,  setFocusMode]  = useState(false);
+  const tableMaximized = !treeOpen && !gadgetOpen;
 
   // La tab "Solicitudes" recibe DOS clases de pedidos:
   //  · revisión (request_type='revision'): cotizaciones de revisiones de OT,
@@ -224,13 +226,14 @@ export default function PurchasesClient({
     return [...openItemHistory, curPoint];
   }, [openItemHistory, pricesByItem, priceViewId, items, supMap]);
 
-  // Grid del shell (24"): árbol · main · gadget. El foco oculta árbol Y gadget;
-  // si no, cada columna lateral cae a 0 según su toggle. Sólo transiciona
-  // grid-template-columns; los backgrounds NO (anti-bug de theming §5).
-  // Las clases se escriben LITERALES (no interpoladas) para que el JIT de Tailwind
-  // las genere: una clase construida con template string no la detecta el scanner.
-  const treeShown   = !focusMode && treeOpen;
-  const gadgetShown = !focusMode && gadgetOpen;
+  // Grid del shell (24"): árbol · main · gadget. Cada columna lateral cae a 0 según
+  // su toggle; con ambas colapsadas (tableMaximized) la tabla queda a pantalla
+  // completa ("foco"). Sólo transiciona grid-template-columns; los backgrounds NO
+  // (anti-bug de theming §5). Las clases se escriben LITERALES (no interpoladas)
+  // para que el JIT de Tailwind las genere: una clase construida con template
+  // string no la detecta el scanner.
+  const treeShown   = treeOpen;
+  const gadgetShown = gadgetOpen;
   const gridCols =
     treeShown && gadgetShown   ? 'grid-cols-[270px_1fr_312px]'
     : treeShown && !gadgetShown ? 'grid-cols-[270px_1fr_0px]'
@@ -247,7 +250,7 @@ export default function PurchasesClient({
 
       {/* ── Árbol cascada categoría → familia ── */}
       <div className="min-w-0 overflow-hidden">
-        {!focusMode && treeOpen && (
+        {treeOpen && (
           <CatalogTree
             categories={categories}
             families={families}
@@ -266,8 +269,8 @@ export default function PurchasesClient({
       <div className="flex min-w-0 flex-col overflow-hidden">
         {/* Topbar tokenizado */}
         <div className="flex h-[54px] shrink-0 items-center gap-2.5 border-b border-line px-4">
-          {/* Reabrir árbol (cuando está colapsado y no en foco) */}
-          {!focusMode && !treeOpen && (
+          {/* Reabrir árbol (cuando está colapsado — disponible también en foco) */}
+          {!treeOpen && (
             <button
               type="button"
               onClick={() => setTreeOpen(true)}
@@ -290,7 +293,7 @@ export default function PurchasesClient({
               </p>
             ) : (
               <p className="truncate text-faint">
-                {focusMode
+                {tableMaximized
                   ? 'Modo foco'
                   : 'Seleccioná una familia para gestionar precios'}
               </p>
@@ -376,24 +379,29 @@ export default function PurchasesClient({
             Proveedores{suppliers.length > 0 ? ` (${suppliers.length})` : ''}
           </button>
 
-          {/* Foco (ghost) */}
+          {/* Foco (ghost) — colapsa ambas laterales (maximiza la tabla) o, si ya
+              están colapsadas, restaura ambas. Las pestañitas de reabrir siguen
+              vivas en foco, así se puede expandir una sola sin salir. */}
           <button
             type="button"
-            onClick={() => setFocusMode((p) => !p)}
-            title={focusMode ? 'Salir de modo foco' : 'Modo foco: sólo la tabla'}
+            onClick={() => {
+              if (tableMaximized) { setTreeOpen(true); setGadgetOpen(true); }
+              else { setTreeOpen(false); setGadgetOpen(false); }
+            }}
+            title={tableMaximized ? 'Salir de modo foco' : 'Modo foco: sólo la tabla'}
             className={`inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-btn border px-3 text-ui-base font-medium transition-theme ${
-              focusMode
+              tableMaximized
                 ? 'border-line-2 bg-raise text-fg'
                 : 'border-transparent text-muted hover:bg-raise hover:text-fg'
             }`}
           >
             <Focus size={15} strokeWidth={2} aria-hidden />
-            {focusMode ? 'Salir' : 'Foco'}
+            {tableMaximized ? 'Salir' : 'Foco'}
           </button>
 
-          {/* Reabrir gadget (cuando está colapsado y no en foco) — mismo afford
-              que el reabrir-árbol, en el extremo derecho del topbar. */}
-          {!focusMode && !gadgetOpen && (
+          {/* Reabrir gadget (cuando está colapsado — disponible también en foco) —
+              mismo afford que el reabrir-árbol, en el extremo derecho del topbar. */}
+          {!gadgetOpen && (
             <button
               type="button"
               onClick={() => setGadgetOpen(true)}
@@ -485,7 +493,7 @@ export default function PurchasesClient({
 
       {/* ── Gadget "Ayuda rápida" (columna derecha 24") ── */}
       <aside className="flex min-w-0 flex-col overflow-hidden border-l border-line bg-surface">
-        {!focusMode && gadgetOpen && (
+        {gadgetOpen && (
           <>
             {/* Header del gadget: label + colapsar (ChevronRight, simétrico al árbol) */}
             <div className="flex h-[54px] shrink-0 items-center gap-2 border-b border-line px-3">
