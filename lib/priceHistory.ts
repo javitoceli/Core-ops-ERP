@@ -126,13 +126,17 @@ export async function recordWeeklyMin(
  * Serie de semanas PASADAS (congeladas) de un ítem: `week_start` estrictamente
  * anterior al lunes de hoy, las últimas `weeks`, en orden cronológico ascendente.
  *
+ * `weeks` default ≈ 10 años: el chart hace la ventana (52 sem) y la agregación
+ * por mes/año internamente, así que la lectura trae la serie COMPLETA. Es un
+ * único `select` sobre una tabla chica por ítem — sin problema de performance.
+ *
  * DEFENSIVO: devuelve [] si la tabla no existe o cualquier query falla.
  */
 export async function getWeeklyHistory(
   supabase: SupabaseLike,
   orgId: string,
   catalogItemId: string,
-  weeks = 10,
+  weeks = 520,
 ): Promise<WeeklyHistoryPoint[]> {
   try {
     const thisWeek = weekStartOf(new Date());

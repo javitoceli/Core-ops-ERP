@@ -1,3 +1,7 @@
+'use client';
+
+import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Spline } from 'lucide-react';
 
 // ── PriceDispersion ─────────────────────────────────────────────────────────
@@ -8,8 +12,30 @@ import { Spline } from 'lucide-react';
 //
 // Los `left%` y el gradiente del eje son DATO (no color decorativo): se expresan
 // con `style` + `var(--…)`; el resto consume utilidades de token.
+//
+// Tooltip por PORTAL a `document.body` (position: fixed, z-index alto): la burbuja
+// de hover escapa de cualquier contenedor con `overflow`/scrollbar y SIEMPRE se
+// lee por encima de todo. Las coords salen del `getBoundingClientRect()` del dot
+// en `onMouseEnter` y se clampean al viewport.
 function fmtArs(n: number): string {
   return '$ ' + Math.round(n).toLocaleString('es-AR');
+}
+
+// Tooltip portaleado: fixed sobre el punto, centrado y clampeado al viewport.
+function HoverTip({ x, y, content }: { x: number; y: number; content: React.ReactNode }) {
+  if (typeof document === 'undefined') return null;
+  const PAD = 6;
+  const left = Math.min(Math.max(x, 80), window.innerWidth - 80);
+  const top = Math.max(y - 10, PAD);
+  return createPortal(
+    <div
+      className="pointer-events-none fixed z-[9999] -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-input border border-line-2 bg-card px-1.5 py-1 text-[10.5px] font-semibold text-fg shadow-md"
+      style={{ left, top }}
+    >
+      {content}
+    </div>,
+    document.body,
+  );
 }
 
 export function PriceDispersion({
@@ -17,6 +43,8 @@ export function PriceDispersion({
 }: {
   points: { name: string; brand: string | null; ars: number }[];
 }) {
+  const [hover, setHover] = useState<{ x: number; y: number; content: React.ReactNode } | null>(null);
+
   if (points.length < 2) return null;
 
   const vals = points.map((p) => p.ars);
@@ -52,8 +80,23 @@ export function PriceDispersion({
           return (
             <div
               key={`${p.name}-${i}`}
-              className="group absolute"
+              className="absolute"
               style={{ left: `${left}%`, top: isLo ? '6px' : '8px' }}
+              onMouseEnter={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setHover({
+                  x: r.left + r.width / 2,
+                  y: r.top,
+                  content: (
+                    <>
+                      {p.name}
+                      {p.brand && <span className="text-muted"> · {p.brand}</span>}
+                      <span className="tabular-nums"> · {fmtArs(p.ars)}</span>
+                    </>
+                  ),
+                });
+              }}
+              onMouseLeave={() => setHover(null)}
             >
               <div
                 className={`-translate-x-1/2 rounded-full border-2 border-surface-2 ${
@@ -69,12 +112,6 @@ export function PriceDispersion({
                       : { background: 'var(--bar-fill)' }
                 }
               />
-              {/* tooltip en hover: name · brand · $ars */}
-              <div className="pointer-events-none absolute bottom-5 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-input border border-line-2 bg-card px-1.5 py-1 text-[10.5px] font-semibold text-fg opacity-0 transition-[opacity,border-color,box-shadow,transform,color,filter] duration-150 group-hover:opacity-100">
-                {p.name}
-                {p.brand && <span className="text-muted"> · {p.brand}</span>}
-                <span className="tabular-nums"> · {fmtArs(p.ars)}</span>
-              </div>
             </div>
           );
         })}
@@ -92,6 +129,8 @@ export function PriceDispersion({
         amplitud <span className="tabular-nums text-fg">{fmtArs(hi - lo)}</span>{' '}
         · <span className="font-bold tabular-nums text-accent-ink">{pct}% dispersión</span>
       </div>
+
+      {hover && <HoverTip x={hover.x} y={hover.y} content={hover.content} />}
     </div>
   );
 }
