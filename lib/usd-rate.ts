@@ -1,14 +1,13 @@
-// Cotización oficial USD (referencia) — fetch server-side con cache.
+// Cotización del dólar OFICIAL VENTA (referencia para cotizar precios en USD) —
+// fetch server-side con cache. Devuelve el valor actual y la serie histórica
+// para el sparkline del gadget.
 //
-// Fuente primaria: BCRA API directa (api.bcra.gob.ar/estadisticascambiarias).
-// Devuelve el valor actual y permite pedir la serie histórica para el sparkline.
-// Verificado: el `fetch` de Node acepta la cadena TLS del BCRA (2026-06).
+// Valor actual (primaria): dolarapi.com endpoint "oficial" → se toma `venta`.
+// Valor actual (fallback): último punto de la serie de argentinadatos (`venta`).
+// Si ambas fallan → available:false.
 //
-// Fallback: si BCRA falla/timeout/parse inválido, se cae a dolarapi.com endpoint
-// "oficial" (estable, JSON, sin auth). En ese caso la serie histórica no está
-// disponible (dolarapi sólo expone el valor actual) → se devuelve [].
-//
-// No usar scraping HTML.
+// Serie histórica: argentinadatos (cotizaciones/dolares/oficial), misma fuente
+// del oficial venta → número grande y curva coinciden. Sin auth, sin scraping.
 
 export type UsdRateInfo = {
   rate: number | null;
@@ -18,8 +17,9 @@ export type UsdRateInfo = {
   error?: string;
 };
 
-const BCRA_USD =
-  'https://api.bcra.gob.ar/estadisticascambiarias/v1.0/Cotizaciones/USD';
+const DOLARAPI_OFICIAL = 'https://dolarapi.com/v1/dolares/oficial';
+const ARGDATOS_OFICIAL =
+  'https://api.argentinadatos.com/v1/cotizaciones/dolares/oficial';
 
 // fecha → 'YYYY-MM-DD' (UTC-agnóstico: usamos los componentes locales del Date).
 function ymd(d: Date): string {
@@ -29,42 +29,18 @@ function ymd(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-// Shape de la respuesta del BCRA (Cotizaciones USD).
-type BcraItem = {
+// Shape de cada punto de la serie de argentinadatos.
+type ArgDatosPoint = {
+  casa?: string;
+  compra?: number;
+  venta?: number;
   fecha?: string;
-  detalle?: Array<{ codigoMoneda?: string; tipoCotizacion?: number }>;
 };
-type BcraResults = { results?: BcraItem[] };
 
-function bcraValue(item: BcraItem): number | null {
-  const det = item?.detalle?.find((x) => x?.codigoMoneda === 'USD') ?? item?.detalle?.[0];
-  const v = det?.tipoCotizacion;
-  return typeof v === 'number' && Number.isFinite(v) ? v : null;
-}
-
-async function fetchFromBcra(): Promise<UsdRateInfo | null> {
+// dolarapi: valor actual del oficial → tomamos `venta`.
+async function fetchFromDolarapi(): Promise<UsdRateInfo | null> {
   try {
-    const res = await fetch(BCRA_USD, { next: { revalidate: 3600 } });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const d = (await res.json()) as BcraResults;
-    const item = d?.results?.[0];
-    const rate = item ? bcraValue(item) : null;
-    if (rate == null) return null;
-    return {
-      rate: Math.round(rate * 100) / 100,
-      date: typeof item?.fecha === 'string' ? item.fecha : null,
-      source: 'oficial · BCRA',
-      available: true,
-    };
-  } catch {
-    // TLS / red / parse → caemos al fallback.
-    return null;
-  }
-}
-
-async function fetchFromDolarapi(): Promise<UsdRateInfo> {
-  try {
-    const res = await fetch('https://dolarapi.com/v1/dolares/oficial', {
+    const res = await fetch(DOLARAPI_OFICIAL, {
       // Cache 1h: el dólar oficial cambia a lo sumo una vez al día.
       next: { revalidate: 3600 },
     });
@@ -72,20 +48,47 @@ async function fetchFromDolarapi(): Promise<UsdRateInfo> {
     const d = (await res.json()) as {
       venta?: number; compra?: number; fechaActualizacion?: string;
     };
-    const rate = typeof d?.venta === 'number' ? d.venta
-               : (typeof d?.compra === 'number' ? d.compra : null);
-    if (rate == null || !Number.isFinite(rate)) throw new Error('Sin valor');
+    const rate = typeof d?.venta === 'number' && Number.isFinite(d.venta) ? d.venta : null;
+    if (rate == null) return null;
     return {
       rate: Math.round(rate * 100) / 100,
       date: typeof d?.fechaActualizacion === 'string' ? d.fechaActualizacion : null,
-      source: 'oficial · dolarapi',
+      source: 'oficial · venta',
+      available: true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Fallback: último punto de la serie histórica de argentinadatos (`venta`).
+async function fetchFromArgDatos(): Promise<UsdRateInfo> {
+  try {
+    const res = await fetch(ARGDATOS_OFICIAL, { next: { revalidate: 3600 } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const arr = (await res.json()) as ArgDatosPoint[];
+    if (!Array.isArray(arr) || arr.length === 0) throw new Error('Serie vacía');
+    // Ascendente por fecha → el último es el más reciente.
+    const sorted = [...arr].sort((a, b) =>
+      String(a?.fecha ?? '').localeCompare(String(b?.fecha ?? '')),
+    );
+    const lastPoint = sorted[sorted.length - 1];
+    const rate =
+      typeof lastPoint?.venta === 'number' && Number.isFinite(lastPoint.venta)
+        ? lastPoint.venta
+        : null;
+    if (rate == null) throw new Error('Sin valor');
+    return {
+      rate: Math.round(rate * 100) / 100,
+      date: typeof lastPoint?.fecha === 'string' ? lastPoint.fecha : null,
+      source: 'oficial · venta',
       available: true,
     };
   } catch (e: unknown) {
     return {
       rate: null,
       date: null,
-      source: 'oficial',
+      source: 'oficial · venta',
       available: false,
       error: e instanceof Error ? e.message : 'Error desconocido',
     };
@@ -93,36 +96,40 @@ async function fetchFromDolarapi(): Promise<UsdRateInfo> {
 }
 
 export async function fetchOfficialUsdRate(): Promise<UsdRateInfo> {
-  // BCRA primero (verificado que Node acepta su TLS); si falla → dolarapi.
-  const bcra = await fetchFromBcra();
-  if (bcra) return bcra;
-  return fetchFromDolarapi();
+  // dolarapi primero (valor actual directo); si falla → último punto de argentinadatos.
+  const dolarapi = await fetchFromDolarapi();
+  if (dolarapi) return dolarapi;
+  return fetchFromArgDatos();
 }
 
-// Serie histórica del dólar oficial (BCRA) para el sparkline del gadget.
-// Pide el rango [hoy-days, hoy], ordena ASCENDENTE por fecha y devuelve los
-// valores. Si BCRA no está disponible o no hay datos → [] (el sparkline no
-// dibuja; no se inventan puntos). dolarapi no expone serie, así que sin BCRA
-// no hay histórico.
+// Serie histórica del dólar oficial VENTA (argentinadatos) para el sparkline.
+// Trae la serie completa, filtra los últimos `days` días, mapea `venta`, ordena
+// ASCENDENTE por fecha y devuelve los valores. Si falla o no hay datos → [].
+// El oficial venta es escalonado → la curva tendrá tramos planos (es correcto).
 export async function fetchUsdRateHistory(days = 30): Promise<number[]> {
   try {
+    const res = await fetch(ARGDATOS_OFICIAL, { next: { revalidate: 3600 } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const arr = (await res.json()) as ArgDatosPoint[];
+    if (!Array.isArray(arr) || arr.length === 0) return [];
+
     const today = new Date();
     const from = new Date(today);
     from.setDate(from.getDate() - days);
-    const url = `${BCRA_USD}?fechadesde=${ymd(from)}&fechahasta=${ymd(today)}`;
-    const res = await fetch(url, { next: { revalidate: 3600 } });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const d = (await res.json()) as BcraResults;
-    const results = d?.results ?? [];
-    if (results.length === 0) return [];
-    // BCRA devuelve descendente por fecha (más reciente primero) → ordenar ASC.
-    const sorted = [...results].sort((a, b) =>
+    const fromYmd = ymd(from);
+
+    const recent = arr.filter((p) => {
+      const f = typeof p?.fecha === 'string' ? p.fecha : '';
+      return f !== '' && f >= fromYmd;
+    });
+    if (recent.length === 0) return [];
+
+    const sorted = [...recent].sort((a, b) =>
       String(a?.fecha ?? '').localeCompare(String(b?.fecha ?? '')),
     );
     const values: number[] = [];
-    for (const item of sorted) {
-      const v = bcraValue(item);
-      if (v != null) values.push(v);
+    for (const p of sorted) {
+      if (typeof p?.venta === 'number' && Number.isFinite(p.venta)) values.push(p.venta);
     }
     return values;
   } catch {

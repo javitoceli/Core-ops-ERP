@@ -35,7 +35,7 @@ export function HelpGadget({
   historySeries = [],
 }: {
   usdRateInfo: UsdRateInfo;
-  // Serie histórica del dólar oficial (BCRA). Con < 2 puntos → sin curva ni badge.
+  // Serie histórica del dólar oficial venta. Con < 2 puntos → sin curva ni badge.
   usdHistory?: number[];
   openItem: Item | null;
   suppliers: Supplier[];
@@ -96,7 +96,7 @@ export function HelpGadget({
             )}
           </div>
 
-          {/* % de tendencia de la ventana (BCRA). Alza ▲ pos / baja ▼ neg. */}
+          {/* % de tendencia de la ventana (oficial venta) + período. Alza ▲ pos / baja ▼ neg. */}
           {usdTrend != null && (
             <span
               className={`inline-flex items-center gap-0.5 text-[11px] font-semibold tabular-nums ${
@@ -109,11 +109,12 @@ export function HelpGadget({
                 <TrendingDown size={13} strokeWidth={2} aria-hidden />
               )}
               {usdTrend >= 0 ? '+' : ''}{usdTrend.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
+              <span className="font-medium text-faint"> · 30d</span>
             </span>
           )}
         </div>
 
-        {/* sparkline: serie histórica del dólar (BCRA). [] o < 2 puntos → no dibuja. */}
+        {/* sparkline: serie histórica del dólar oficial venta. [] o < 2 puntos → no dibuja. */}
         <MiniSparkline points={usdHistory} />
 
         <div className="mt-2 flex justify-between text-[10.5px] text-faint">
