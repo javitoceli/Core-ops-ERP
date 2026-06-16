@@ -55,7 +55,7 @@ export default function PurchasesClient({
   // para mostrar las solicitudes de composición en la tab "Solicitudes".
   compositeRequestMeta: Record<string, { designation: string; recipeName: string }>;
   usdRateInfo: UsdRateInfo;
-  // Serie histórica del dólar oficial (BCRA) para el sparkline del gadget. [] = no dibuja.
+  // Serie histórica del dólar oficial (argentinadatos) para el sparkline del gadget. [] = no dibuja.
   usdHistory: number[];
 }) {
   const [selectedCatId, setSelectedCatId] = useState('');

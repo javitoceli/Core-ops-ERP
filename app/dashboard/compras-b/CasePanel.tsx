@@ -62,7 +62,7 @@ export default function CasePanel(props: Props) {
   const [equilibrioThreshold, setEquilibrioThreshold] = useState<number>(2);
 
   // ── USD rate global por caso ─────────────────────────────────────────────
-  // - Modo 'auto': usa el valor traído server-side (BCRA via dolarapi).
+  // - Modo 'auto': usa el valor traído server-side (oficial venta, dolarapi).
   // - Modo 'manual': el usuario fija un valor que aplica a todos los slots USD
   //   sin override puntual.
   // - Por defecto, si la fuente automática está disponible, arranca en 'auto'.

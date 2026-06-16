@@ -7,10 +7,10 @@
 // actual del ítem (típico "faltó un cero" o un valor varias veces mayor), para
 // que la UI pida confirmación antes de guardar.
 
-// Avisar si el nuevo es ≥70% MENOR que el mejor actual (típico: faltó un cero).
-export const PRICE_DROP_WARN_RATIO = 0.7;
-// Avisar si el nuevo es ≥4× el mejor actual.
-export const PRICE_RISE_WARN_FACTOR = 4;
+// Avisar si el nuevo es ≥35% MENOR que el mejor actual (típico: faltó un cero).
+export const PRICE_DROP_WARN_RATIO = 0.35;
+// Avisar si el nuevo es ≥2,5× el mejor actual.
+export const PRICE_RISE_WARN_FACTOR = 2.5;
 
 export type PriceLoadWarning = { kind: 'drop' | 'rise'; pct: number };
 

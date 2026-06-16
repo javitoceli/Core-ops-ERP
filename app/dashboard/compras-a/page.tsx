@@ -118,8 +118,8 @@ export default async function ComprasAPage() {
       .from('catalog_item_recipes')
       .select('id, name, composite_item_id, is_default, state')
       .eq('organization_id', orgId),
-    // Serie histórica del dólar (BCRA) para el sparkline del gadget. Si BCRA no
-    // está disponible devuelve [] (el sparkline no dibuja).
+    // Serie histórica del dólar oficial (argentinadatos) para el sparkline del
+    // gadget. Si no está disponible devuelve [] (el sparkline no dibuja).
     fetchUsdRateHistory(),
   ]);
   t.lap('skeleton(15q)');

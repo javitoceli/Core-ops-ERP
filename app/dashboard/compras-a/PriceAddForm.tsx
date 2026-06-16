@@ -61,7 +61,7 @@ export function PriceAddForm({
   const [discPct,   setDiscPct]   = useState('0');
   const [packQty,   setPackQty]   = useState('');
   const [currency,  setCurrency]  = useState('ARS');
-  // Pre-poblamos con cotización oficial vía dolarapi/BCRA cuando el form
+  // Pre-poblamos con cotización oficial vía dolarapi (venta) cuando el form
   // arranca en USD. El usuario puede sobrescribir manualmente. No hay
   // persistencia auto/manual a nivel fila (ver USD global en deudas).
   const [usdRate,   setUsdRate]   = useState(

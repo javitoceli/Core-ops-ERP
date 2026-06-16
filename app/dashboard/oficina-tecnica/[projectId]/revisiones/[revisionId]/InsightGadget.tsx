@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { TriangleAlert, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { TriangleAlert, ChevronRight, ChevronLeft } from 'lucide-react';
 import Donut from '@/components/ui/charts/Donut';
 import GaugeSemi from '@/components/ui/charts/GaugeSemi';
 import BarsRanking from '@/components/ui/charts/BarsRanking';
@@ -95,7 +95,7 @@ export default function InsightGadget({
           title="Mostrar panel de insight"
           aria-label="Mostrar panel de insight"
         >
-          <PanelRightOpen size={18} strokeWidth={2} aria-hidden />
+          <ChevronLeft size={18} strokeWidth={2} aria-hidden />
         </button>
       </aside>
     );
@@ -113,7 +113,7 @@ export default function InsightGadget({
           title="Ocultar panel de insight"
           aria-label="Ocultar panel de insight"
         >
-          <PanelRightClose size={18} strokeWidth={2} aria-hidden />
+          <ChevronRight size={18} strokeWidth={2} aria-hidden />
         </button>
       </div>
 

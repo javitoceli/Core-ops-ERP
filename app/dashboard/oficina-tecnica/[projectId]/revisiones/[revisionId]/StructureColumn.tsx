@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { ChevronRight, ChevronDown, ChevronsDownUp, ChevronsUpDown, Plus, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { ChevronRight, ChevronLeft, ChevronDown, ChevronsDownUp, ChevronsUpDown, Plus } from 'lucide-react';
 import EditLevelInline from './EditLevelInline';
 import EditTypologyInline from './EditTypologyInline';
 import NewLevelForm from './NewLevelForm';
@@ -102,7 +102,7 @@ export default function StructureColumn({
           title="Mostrar estructura"
           aria-label="Mostrar estructura"
         >
-          <PanelLeftOpen size={18} strokeWidth={2} aria-hidden />
+          <ChevronRight size={18} strokeWidth={2} aria-hidden />
         </button>
       </aside>
     );
@@ -131,7 +131,7 @@ export default function StructureColumn({
             title="Ocultar estructura"
             aria-label="Ocultar estructura"
           >
-            <PanelLeftClose size={18} strokeWidth={2} aria-hidden />
+            <ChevronLeft size={18} strokeWidth={2} aria-hidden />
           </button>
         </div>
       </div>
