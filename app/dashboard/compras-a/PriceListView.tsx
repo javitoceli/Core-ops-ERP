@@ -248,7 +248,22 @@ export function PriceListView({
                   </div>
                 )}
                 <div className="overflow-auto">
-                  <table className="w-full text-xs">
+                  <table className="w-full text-xs table-fixed">
+                    {/* Anchos compartidos entre TODOS los globos: colgroup idéntico
+                        + table-fixed → las columnas caen alineadas verticalmente de
+                        un globo al siguiente (Obs. absorbe el sobrante). */}
+                    <colgroup>
+                      <col className="w-[150px]" /> {/* Formato */}
+                      <col className="w-[112px]" /> {/* Marca */}
+                      <col className="w-[48px]" />  {/* Mon. */}
+                      <col className="w-[104px]" /> {/* P. informado */}
+                      <col className="w-[60px]" />  {/* Desc. */}
+                      <col className="w-[116px]" /> {/* P. neto */}
+                      <col className="w-[122px]" /> {/* ≈ /unidad base */}
+                      <col className="w-[78px]" />  {/* Fecha */}
+                      <col />                        {/* Obs. (flex) */}
+                      <col className="w-[64px]" />  {/* acciones */}
+                    </colgroup>
                     <thead>
                       <tr className="text-faint text-left border-b border-line">
                         <th className="px-3 py-1.5 font-semibold uppercase text-[9.5px] tracking-wide whitespace-nowrap">Formato</th>
@@ -282,7 +297,7 @@ export function PriceListView({
                                   ? 'bg-raise text-faint'
                                   : !isOficial ? 'bg-warn-soft' : ''
                             }>
-                              <td className="px-3 py-1.5 whitespace-nowrap">
+                              <td className="px-3 py-1.5 whitespace-nowrap overflow-hidden">
                                 {(() => {
                                   // V2.1 — fuente de verdad: pack_unit_id (FK catalog_units).
                                   // Fallback: pack_size_label (legacy). Sino: unidad base del ítem.
@@ -318,7 +333,7 @@ export function PriceListView({
                                   </span>
                                 )}
                               </td>
-                              <td className="px-3 py-1.5 text-muted">{p.brand || '—'}</td>
+                              <td className="px-3 py-1.5 text-muted truncate" title={p.brand || undefined}>{p.brand || '—'}</td>
                               <td className="px-3 py-1.5 text-muted">{p.currency}</td>
                               <td className="px-3 py-1.5 tabular-nums text-fg whitespace-nowrap">
                                 {p.unit_price.toLocaleString('es-AR', {
@@ -349,7 +364,7 @@ export function PriceListView({
                               <td className="px-3 py-1.5 text-faint tabular-nums whitespace-nowrap">
                                 {fmtDate(p.price_date)}
                               </td>
-                              <td className="px-3 py-1.5 text-faint max-w-[140px] truncate">
+                              <td className="px-3 py-1.5 text-faint truncate" title={p.notes || undefined}>
                                 {p.notes || '—'}
                               </td>
                               <td className="px-3 py-1.5 whitespace-nowrap">
