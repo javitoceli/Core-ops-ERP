@@ -303,6 +303,31 @@ p. ej. Cómputo; no todas las vistas lo tienen.)
   herramienta de trabajo; las **pestañitas de reabrir siguen disponibles** en foco
   (se puede expandir una columna sin salir), y "Salir" restaura ambas.
 
+### Navegación del dashboard — rail global + columna de área (normativo, heredable)
+
+Patrón único de navegación del dashboard (`components/layout/Sidebar.tsx`, derivado
+de la fuente única `lib/nav`). Todas las áreas (Compras A, Compras B, Gerencia,
+Catálogo cuando aplique, y módulos futuros) lo heredan sin reinventar:
+
+- **Rail global icon-only** (izq., ~52px, `bg-surface` + `border-line`): marca
+  **"IEC" chica arriba** (chip `bg-cta-bg`/`text-accent`, **no el logo grande**) y
+  **un ícono por área** (Lucide, 19px). El área **activa** lleva el ícono en
+  `text-accent-ink` con la **regla de acento de 3px a la izquierda con respiración**
+  (`animate-navglow`); el resto en `text-faint` con hover `bg-raise`. Áreas en
+  construcción (`enabled:false`) atenuadas (`text-faint/40`) con tooltip "· Pronto".
+  Mismo lenguaje que el icon-rail de Oficina Técnica. **No se expande** ocupando
+  lugar: la navegación global vive colapsada a íconos.
+- **Columna de nav del área** (der., expandida, ~196px): las **pestañas del área
+  activa** (su **"Inicio" = landing** primero, luego sus secciones), con overline
+  del nombre del área. El item activo usa la regla de acento + `bg-nav-on`; íconos
+  `text-faint`→`text-accent-ink` al activarse. **Pestañas deshabilitadas** (en
+  diseño/otra etapa, `disabled:true` en `lib/nav`) se ven **atenuadas con "Pronto"
+  y no navegan** (no se inventa pantalla).
+- **Primer item siempre "Inicio"** (landing del área). Una pestaña puede ser un
+  landing placeholder mientras su pantalla se diseña.
+- El selector dev **"Ver como…"** restringe el rail a la única área previsualizada;
+  en producción la vista es siempre admin (todas las áreas en el rail).
+
 ### Patrones de área heredables (rediseño Compras A 2026-06)
 
 Patrones unificados que **Catálogo / Compras B / Gerencia** heredan sin reinventar

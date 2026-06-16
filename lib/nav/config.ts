@@ -19,6 +19,8 @@ import {
   Warehouse,
   HardHat,
   Home,
+  Tags,
+  FileText,
 } from 'lucide-react';
 import type { NavArea } from './types';
 
@@ -45,7 +47,15 @@ export const NAV_AREAS: NavArea[] = [
     label: 'Compras A — Cotización',
     icon: ShoppingCart,
     enabled: true,
-    items: [{ label: 'Inicio', href: '/dashboard/compras-a', icon: Home }],
+    items: [
+      { label: 'Inicio', href: '/dashboard/compras-a', icon: Home },
+      { label: 'Precios', href: '/dashboard/compras-a/precios', icon: Tags },
+      // Catálogo es pestaña de Compras A (la ruta /dashboard/catalogo sigue
+      // existiendo; se accede sólo desde acá — ya no es área del rail).
+      { label: 'Catálogo', href: '/dashboard/catalogo', icon: Layers },
+      // Solicitudes: se diseña en otra etapa. Atenuada/no-clickeable por ahora.
+      { label: 'Solicitudes', href: '#', icon: FileText, disabled: true },
+    ],
   },
   {
     id: 'compras-b',
@@ -60,13 +70,6 @@ export const NAV_AREAS: NavArea[] = [
     icon: Handshake,
     enabled: true,
     items: [{ label: 'Inicio', href: '/dashboard/gerencia', icon: Home }],
-  },
-  {
-    id: 'catalogo',
-    label: 'Catálogo',
-    icon: Layers,
-    enabled: true,
-    items: [{ label: 'Inicio', href: '/dashboard/catalogo', icon: Home }],
   },
   {
     id: 'panol',

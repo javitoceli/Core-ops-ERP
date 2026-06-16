@@ -567,7 +567,7 @@ export async function publishCompositionForPricing(recipeId: string, note?: stri
   // 4. Todo oficial → publicada, sin solicitud.
   if (isReady) {
     revalidatePath(`${REVALIDATE_ROOT}/${rec.composite_item_id}`);
-    revalidatePath('/dashboard/compras-a');
+    revalidatePath('/dashboard/compras-a/precios');
     return {
       success: true as const,
       published: true as const,
@@ -700,7 +700,7 @@ export async function publishCompositionForPricing(recipeId: string, note?: stri
   }
 
   revalidatePath(`${REVALIDATE_ROOT}/${rec.composite_item_id}`);
-  revalidatePath('/dashboard/compras-a');
+  revalidatePath('/dashboard/compras-a/precios');
   return {
     success: true as const,
     published: true as const,
@@ -1057,7 +1057,7 @@ export async function notifyCompositionUpdate(recipeId: string, motivo?: string)
   await supabase.rpc('recompute_recipe_state', { p_recipe_id: recipeId });
 
   revalidatePath(`${REVALIDATE_ROOT}/${rec.composite_item_id}`);
-  revalidatePath('/dashboard/compras-a');
+  revalidatePath('/dashboard/compras-a/precios');
   return { success: true as const, message: 'Cambios avisados a Compras.' };
 }
 
@@ -1246,7 +1246,7 @@ export async function selectComponentPrice(componentId: string, supplierPriceId:
     .eq('id', comp.recipe_id)
     .maybeSingle();
   if (rec) revalidatePath(`${REVALIDATE_ROOT}/${rec.composite_item_id}`);
-  revalidatePath('/dashboard/compras-a');
+  revalidatePath('/dashboard/compras-a/precios');
   return { success: true };
 }
 
@@ -1303,7 +1303,7 @@ export async function selectComponentRecipe(componentId: string, recipeId: strin
     .eq('id', comp.recipe_id)
     .maybeSingle();
   if (rec) revalidatePath(`${REVALIDATE_ROOT}/${rec.composite_item_id}`);
-  revalidatePath('/dashboard/compras-a');
+  revalidatePath('/dashboard/compras-a/precios');
   return { success: true };
 }
 

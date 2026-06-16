@@ -14,16 +14,19 @@ export type AreaId =
   | 'compras-a'
   | 'compras-b'
   | 'gerencia'
-  | 'catalogo'
   | 'panol'
   | 'tecnicos';
 
-/** Item de navegación interno de un área. `href` apunta SIEMPRE a una ruta real
- *  ya existente en `app/`. */
+/** Item de navegación interno de un área. `href` apunta a una ruta real ya
+ *  existente en `app/`. Los items `disabled` (en diseño/otra etapa) pueden llevar
+ *  un href placeholder (`#`): el sidebar los rinde atenuados y no-clickeables. */
 export type NavItem = {
   label: string;
   href: string;
   icon: LucideIcon;
+  /** `true` → pestaña en construcción: se muestra atenuada, con "Pronto", y no
+   *  navega. No inventa pantalla. */
+  disabled?: boolean;
 };
 
 /** Un área del ERP con su navegación interna. */

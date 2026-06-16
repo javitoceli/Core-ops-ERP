@@ -237,7 +237,7 @@ export const DASHBOARD_AREAS: DashboardArea[] = [
     id: 'compras_a',
     title: 'Compras A — Precios para Cotizar',
     description: 'Búsqueda rápida y carga de precios para armar presupuestos.',
-    href: '/dashboard/compras-a',
+    href: '/dashboard/compras-a/precios',
     available: true,
   },
   {

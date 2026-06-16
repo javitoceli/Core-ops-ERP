@@ -10,7 +10,10 @@ import { rollupRequestStatus } from '@/lib/priceRequests';
 import { findOrCreateSubcategory } from '@/lib/catalogHelpers';
 import { recordWeeklyMin, getWeeklyHistory } from '@/lib/priceHistory';
 
-const REVALIDATE = '/dashboard/compras-a';
+// La pantalla de carga/visualización de precios vive en /dashboard/compras-a/precios
+// (Inicio del área es un placeholder sin datos). El revalidate apunta a la ruta
+// que efectivamente renderiza los precios.
+const REVALIDATE = '/dashboard/compras-a/precios';
 // Layout-level revalidate para invalidar cualquier ruta de OT.
 // Sirve para que cuando Compras carga oficial desde una solicitud, la próxima
 // visita de OT a la revisión solicitante traiga datos frescos (precio nuevo,

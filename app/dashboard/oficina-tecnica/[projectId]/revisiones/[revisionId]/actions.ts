@@ -1384,7 +1384,7 @@ export async function createPriceReviewRequest(args: {
   }
 
   revalidatePath(`/dashboard/oficina-tecnica/${args.projectId}/revisiones/${args.revisionId}`);
-  revalidatePath('/dashboard/compras-a');
+  revalidatePath('/dashboard/compras-a/precios');
   return { success: true, requestId, inserted, skipped };
 }
 
