@@ -24,9 +24,10 @@
   :root {
     /* ── Tokens estructurales (independientes del tema) ── */
 
-    /* tipografía — las families las inyecta next/font (layout.tsx) */
+    /* tipografía — la family la inyecta next/font (layout.tsx). Familia ÚNICA:
+       Inter. No hay fuente mono en el producto (Design System §4): números y
+       montos van en Inter con tabular-nums, no en monoespaciada. */
     --font-ui: var(--font-inter, ui-sans-serif, system-ui, sans-serif);
-    --font-mono: var(--font-jetbrains, ui-monospace, monospace);
 
     /* radios (graduados, poco redondeados) */
     --r-xs: 5px;   /* chip */
@@ -196,17 +197,24 @@
   body {
     /* Cuerpo / UI general: tracking ajustado para lectura nítida. */
     letter-spacing: -0.011em;
+    /* Features OpenType de Inter estilo SF Pro (Design System §4). Centralizadas
+       a nivel body para que TODO el texto nazca con ellas (antes se aplicaban por
+       panel vía FONT_FEATURES). Se heredan a los elementos numéricos sin pisar el
+       tabular-nums (ver regla abajo). */
+    font-feature-settings: "cv05", "cv08", "ss03";
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
 
-  /* Números siempre tabulares para columnar perfecto (Design System §tipografía).
+  /* Números siempre tabulares para columnar perfecto (Design System §4).
      Regla: los dígitos no deben tocarse; si el tracking los junta, aflojar el
-     letter-spacing puntualmente en el call-site. */
+     letter-spacing puntualmente en el call-site.
+     Se usa font-variant-numeric (NO font-feature-settings:"tnum"): así el tnum
+     se UNE a las features SF heredadas del body (cv05/cv08/ss03) en vez de
+     reemplazarlas — un font-feature-settings local pisaría la herencia. */
   .tabular,
   [class*="tabular-nums"] {
     font-variant-numeric: tabular-nums;
-    font-feature-settings: "tnum";
   }
 
   ::selection {

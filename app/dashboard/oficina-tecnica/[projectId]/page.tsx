@@ -177,7 +177,7 @@ export default async function ProjectDetailPage({
                   className="flex items-center justify-between gap-4 rounded-lg border border-line bg-surface-2 px-5 py-3.5"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <span className="text-sm font-mono font-semibold text-fg shrink-0">
+                    <span className="text-sm tabular-nums font-semibold text-fg shrink-0">
                       {fmtRev(rev.revision_number)}
                     </span>
                     {rev.name && (

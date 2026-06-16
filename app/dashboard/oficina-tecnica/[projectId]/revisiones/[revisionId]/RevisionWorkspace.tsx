@@ -995,17 +995,17 @@ export default function RevisionWorkspace({
           <div className="flex min-w-0 items-center gap-2 text-ui-base">
             <span className="truncate font-semibold text-fg">{project.name}</span>
             <span className="shrink-0 text-faint">·</span>
-            <span className="shrink-0 font-mono font-semibold text-fg">{fmtRev(revision.revision_number)}</span>
+            <span className="shrink-0 tabular-nums font-semibold text-fg">{fmtRev(revision.revision_number)}</span>
             {displayLevel && (
               <span className="hidden shrink-0 items-center gap-1 rounded-chip border border-cta-border bg-surface-2 px-2 py-0.5 text-ui-sm text-accent-ink md:inline-flex">
                 <span className="text-faint">NIVEL</span> {displayLevel.name}
-                <span className="font-mono text-faint">{fmtMult(displayLevel.multiplier)}</span>
+                <span className="tabular-nums text-faint">{fmtMult(displayLevel.multiplier)}</span>
               </span>
             )}
             {displayTypology && (
               <span className="hidden shrink-0 items-center gap-1 rounded-chip border border-cta-border bg-surface-2 px-2 py-0.5 text-ui-sm text-accent-ink lg:inline-flex">
                 <span className="text-faint">TIP</span> {displayTypology.name}
-                <span className="font-mono text-faint">{fmtMult(displayTypology.multiplier)}</span>
+                <span className="tabular-nums text-faint">{fmtMult(displayTypology.multiplier)}</span>
               </span>
             )}
           </div>
@@ -1081,7 +1081,7 @@ export default function RevisionWorkspace({
                 <div className="rounded-md border border-warn bg-warn-soft px-3 py-2 text-xs text-warn">
                   Esta es una <strong>revisión de reemplazo</strong>
                   {revision.replaces_revision_number != null && (
-                    <> de <span className="font-mono">{fmtRev(revision.replaces_revision_number)}</span></>
+                    <> de <span className="tabular-nums">{fmtRev(revision.replaces_revision_number)}</span></>
                   )}
                   {revision.replacement_reason && <> — {revision.replacement_reason}</>}
                 </div>

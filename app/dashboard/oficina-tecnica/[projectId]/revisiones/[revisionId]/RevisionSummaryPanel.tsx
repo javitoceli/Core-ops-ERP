@@ -292,7 +292,7 @@ export default function RevisionSummaryPanel({
               <h2 className="text-[17px] font-bold leading-tight tracking-ui-tight text-fg">
                 Resumen del cómputo
               </h2>
-              <span className="shrink-0 rounded-input border border-line bg-inset px-2 py-0.5 font-mono text-ui-sm font-semibold text-muted">
+              <span className="shrink-0 rounded-input border border-line bg-inset px-2 py-0.5 tabular-nums text-ui-sm font-semibold text-muted">
                 {revisionLabel}
               </span>
             </div>
@@ -476,7 +476,7 @@ export default function RevisionSummaryPanel({
                         label: (
                           <>
                             {lvl.name}{' '}
-                            <span className="ml-1 rounded-chip bg-accent-soft px-1.5 py-px font-mono text-[10px] font-bold tabular-nums text-accent-ink">
+                            <span className="ml-1 rounded-chip bg-accent-soft px-1.5 py-px text-[10px] font-bold tabular-nums text-accent-ink">
                               {fmtMult(lvl.multiplier)}
                             </span>
                           </>
@@ -564,7 +564,7 @@ export default function RevisionSummaryPanel({
                     >
                       <span className="min-w-0 truncate text-ui-body font-bold text-fg" title={lvl.name}>{lvl.name}</span>
                       <span>
-                        <span className="rounded-chip bg-accent-soft px-2 py-0.5 font-mono text-ui-sm font-bold tabular-nums text-accent-ink">
+                        <span className="rounded-chip bg-accent-soft px-2 py-0.5 text-ui-sm font-bold tabular-nums text-accent-ink">
                           {fmtMult(lvl.multiplier)}
                         </span>
                       </span>
@@ -599,7 +599,7 @@ export default function RevisionSummaryPanel({
                           <span className="truncate" title={t.name}>{t.name}</span>
                         </span>
                         <span>
-                          <span className="rounded-chip bg-accent-soft px-2 py-0.5 font-mono text-ui-sm font-bold tabular-nums text-accent-ink">
+                          <span className="rounded-chip bg-accent-soft px-2 py-0.5 text-ui-sm font-bold tabular-nums text-accent-ink">
                             {fmtMult(t.multiplier)}
                           </span>
                         </span>

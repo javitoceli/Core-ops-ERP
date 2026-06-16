@@ -423,7 +423,7 @@ function UnitSelectorInline({
               }}
               className="w-full text-left px-3 py-1.5 text-xs hover:bg-accent-soft border-b border-line last:border-0"
             >
-              <span className="font-mono text-fg">{f.unitSymbol}</span>
+              <span className="text-fg">{f.unitSymbol}</span>
               {f.isBase && (
                 <span className="ml-1 text-[9px] text-accent-ink">(base)</span>
               )}
@@ -585,7 +585,7 @@ export function BrandSelectorInline({
                     <span className="text-info-violet"> · {formatLabel}</span>
                   )}
                 </div>
-                <div className="font-mono text-[11px] text-fg mt-0.5">
+                <div className="tabular-nums text-[11px] text-fg mt-0.5">
                   $ {fmtArs(o.net_price_ars)}
                   {o.currency === 'USD' && (
                     <span className="text-[10px] text-faint"> (USD {fmtArs(o.net_price)})</span>

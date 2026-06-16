@@ -1038,7 +1038,7 @@ export default function PriceRequestPanel({
                 <h2 className="text-[19px] font-bold leading-tight tracking-ui-tight text-fg">
                   Solicitud de precio
                 </h2>
-                <span className="shrink-0 rounded-input border border-line bg-inset px-2 py-0.5 font-mono text-ui-sm font-semibold text-muted">
+                <span className="shrink-0 rounded-input border border-line bg-inset px-2 py-0.5 tabular-nums text-ui-sm font-semibold text-muted">
                   {revisionLabel}
                 </span>
               </div>
@@ -1113,7 +1113,7 @@ export default function PriceRequestPanel({
             {/* A) Cobertura por cantidad — barra segmentada 100% + leyenda */}
             <div className="texture-diag rounded-card border border-line bg-surface-2 p-4">
               <p className="mb-3 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-label text-muted">
-                <span className="font-mono text-faint">A</span>
+                <span className="text-faint">A</span>
                 Cobertura por cantidad de ítems
                 <span className="h-px flex-1 bg-line" aria-hidden />
               </p>
@@ -1153,7 +1153,7 @@ export default function PriceRequestPanel({
             {/* B) Confiabilidad sobre monto conocido — donut + leyenda */}
             <div className="texture-diag rounded-card border border-line bg-surface-2 p-4">
               <p className="mb-3 flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-label text-muted">
-                <span className="font-mono text-faint">B</span>
+                <span className="text-faint">B</span>
                 Confiabilidad sobre monto conocido
                 <span className="h-px flex-1 bg-line" aria-hidden />
               </p>

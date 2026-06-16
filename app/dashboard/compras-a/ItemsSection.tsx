@@ -137,7 +137,7 @@ export function ItemsSection({
                         <RowCaret open={isOpen} />
                         {item.designation}
                       </td>
-                      <td className="px-3 py-2 font-mono text-muted truncate">
+                      <td className="px-3 py-2 text-muted truncate">
                         {item.unit_id ? (unitMap[item.unit_id] ?? '—') : '—'}
                       </td>
                       <td className="px-3 py-2 text-muted truncate">

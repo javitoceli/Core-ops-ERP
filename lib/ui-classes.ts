@@ -14,9 +14,10 @@ export const SEL = 'w-full rounded-input border border-line-2 bg-inset px-2 py-1
 /** Botón de acción primaria (combo CTA: fondo verde oscuro + texto blanco). */
 export const BTN = 'inline-flex items-center justify-center gap-2 rounded-btn border border-cta-border bg-cta-bg px-3 py-1.5 text-ui-base font-semibold text-white transition-theme duration-200 hover:brightness-110 disabled:opacity-50';
 
-/** Features OpenType de Inter estilo SF Pro (estándar tipográfico del producto,
- *  handoff Análisis/Resumen). Hoy se aplica por panel; pendiente de reconciliar
- *  a nivel body global como cambio acotado aparte (con validación visual). */
+/** Features OpenType de Inter estilo SF Pro (estándar tipográfico del producto).
+ *  Ya se aplican a nivel `body` GLOBAL en `app/globals.css` (todo el texto nace
+ *  con ellas). Esta constante queda para call-sites que necesiten fijarlas en un
+ *  contenedor puntual; aplicarla es redundante con el body (mismos valores). */
 export const FONT_FEATURES: import('react').CSSProperties = {
   fontFeatureSettings: '"cv05", "cv08", "ss03"',
 };

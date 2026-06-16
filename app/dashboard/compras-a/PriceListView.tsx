@@ -172,7 +172,7 @@ export function PriceListView({
         </div>
         {itemUnitSymbol && (
           <p className="text-[10px] text-faint">
-            unidad base: <span className="font-mono font-medium text-muted">{itemUnitSymbol}</span>
+            unidad base: <span className="font-medium text-muted">{itemUnitSymbol}</span>
             <span> · sólo compiten ofertas en la misma unidad base</span>
           </p>
         )}
@@ -292,7 +292,7 @@ export function PriceListView({
                                       <span className="text-info-violet font-semibold">
                                         {packSym}
                                         {p.pack_quantity && p.pack_quantity > 1 && (
-                                          <span className="text-muted font-mono"> × {p.pack_quantity}</span>
+                                          <span className="text-muted tabular-nums"> × {p.pack_quantity}</span>
                                         )}
                                       </span>
                                     );
@@ -301,7 +301,7 @@ export function PriceListView({
                                     return <span className="text-info-violet font-semibold">{p.pack_size_label}</span>;
                                   }
                                   if (itemUnitSymbol) {
-                                    return <span className="text-muted font-mono">{itemUnitSymbol}</span>;
+                                    return <span className="text-muted">{itemUnitSymbol}</span>;
                                   }
                                   return <span className="text-faint italic">simple</span>;
                                 })()}

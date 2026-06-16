@@ -187,10 +187,10 @@ export default function StructureColumn({
                   {/* Slot derecho: ×N en reposo, "editar" al hover (swap) */}
                   <div className="shrink-0 w-[38px] text-right">
                     {locked ? (
-                      <span className="font-mono text-ui-label text-faint">{fmtMult(level.multiplier)}</span>
+                      <span className="tabular-nums text-ui-label text-faint">{fmtMult(level.multiplier)}</span>
                     ) : (
                       <>
-                        <span className="font-mono text-ui-label text-faint transition-theme group-hover:hidden">{fmtMult(level.multiplier)}</span>
+                        <span className="tabular-nums text-ui-label text-faint transition-theme group-hover:hidden">{fmtMult(level.multiplier)}</span>
                         <button type="button" onClick={() => setEditingLevelId(level.id)}
                           className="hidden text-ui-label text-faint transition-theme hover:text-fg group-hover:inline">
                           editar
@@ -243,10 +243,10 @@ export default function StructureColumn({
                             {/* Slot derecho: ×N en reposo, "editar" al hover (swap) */}
                             <div className="shrink-0 w-[38px] text-right">
                               {locked ? (
-                                <span className={`font-mono text-ui-label ${on ? 'text-muted' : 'text-faint'}`}>{fmtMult(typ.multiplier)}</span>
+                                <span className={`tabular-nums text-ui-label ${on ? 'text-muted' : 'text-faint'}`}>{fmtMult(typ.multiplier)}</span>
                               ) : (
                                 <>
-                                  <span className={`font-mono text-ui-label ${on ? 'text-muted' : 'text-faint'} transition-theme group-hover:hidden`}>{fmtMult(typ.multiplier)}</span>
+                                  <span className={`tabular-nums text-ui-label ${on ? 'text-muted' : 'text-faint'} transition-theme group-hover:hidden`}>{fmtMult(typ.multiplier)}</span>
                                   <button type="button" onClick={() => setEditingTypId(typ.id)}
                                     className="hidden text-ui-label text-faint transition-theme hover:text-fg group-hover:inline">
                                     editar

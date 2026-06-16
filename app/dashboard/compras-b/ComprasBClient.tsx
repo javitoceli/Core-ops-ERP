@@ -446,7 +446,7 @@ export default function ComprasBClient(props: Props) {
                             <div className="text-[12px] font-medium text-fg truncate">{p?.name ?? '—'}</div>
                             {p?.client && <div className="text-[10px] text-faint truncate mt-0.5">{p.client}</div>}
                             <div className="flex items-center gap-2 mt-1.5 text-[10px]">
-                              <span className="font-mono text-muted">{fmtRev(rev.revision_number)}</span>
+                              <span className="tabular-nums text-muted">{fmtRev(rev.revision_number)}</span>
                               <span className="text-faint">·</span>
                               <span className={[
                                 'rounded px-1 py-0.5 border text-[9px]',

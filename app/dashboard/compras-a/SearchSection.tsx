@@ -108,7 +108,7 @@ export function SearchSection({
                         <span className="text-faint"> · {famMap[item.family_id].name}</span>
                       )}
                     </td>
-                    <td className="px-3 py-2 font-mono text-muted truncate">
+                    <td className="px-3 py-2 text-muted truncate">
                       {item.unit_id ? (unitMap[item.unit_id] ?? '—') : '—'}
                     </td>
                     <td className="px-3 py-2">

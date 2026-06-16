@@ -1,21 +1,15 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import { Inter } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
 
-// Inter: familia única de interfaz (Design System §tipografía). Pesos 400/500/600/700.
+// Inter: familia ÚNICA de interfaz (Design System §4). Pesos 400/500/600/700.
+// No hay fuente monoespaciada en el producto: números/montos van en Inter con
+// tabular-nums. Las features SF (cv05/cv08/ss03) se aplican a nivel body global.
 const inter = Inter({
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],
   variable: "--font-inter",
-  display: "swap",
-});
-
-// JetBrains Mono: opcional para datos/código tabular.
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-jetbrains",
   display: "swap",
 });
 
@@ -38,7 +32,7 @@ export default function RootLayout({
     <html
       lang="es"
       suppressHydrationWarning
-      className={`${inter.variable} ${jetbrainsMono.variable}`}
+      className={inter.variable}
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />

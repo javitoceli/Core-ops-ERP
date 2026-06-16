@@ -122,7 +122,7 @@ export default function NewRevisionForm({
               <p className="rounded border border-warn bg-warn-soft px-3 py-2 text-xs text-warn">
                 No hay plantillas activas en la organización. Pedile a un administrador
                 que cree una plantilla en Catálogo, o ejecutá{' '}
-                <code className="font-mono">create_default_iec_template(org_id)</code>{' '}
+                <code className="font-sans">create_default_iec_template(org_id)</code>{' '}
                 en Supabase.
               </p>
             ) : (

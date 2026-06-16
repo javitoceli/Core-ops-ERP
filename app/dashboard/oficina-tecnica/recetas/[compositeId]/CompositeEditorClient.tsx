@@ -1665,11 +1665,11 @@ function ComponentRow({
               : component.quantity;
             return (
               <div className="leading-tight">
-                <span className="text-fg font-mono text-xs">
+                <span className="text-fg tabular-nums text-xs">
                   {fmtArs(resolvedUnitPrice * liveQty)}
                 </span>
                 <div
-                  className="text-[10px] text-faint font-mono"
+                  className="text-[10px] text-faint tabular-nums"
                   data-testid="component-unit-price"
                 >
                   {liveQty.toLocaleString('es-AR', { maximumFractionDigits: 2 })} × {fmtArs(resolvedUnitPrice)}

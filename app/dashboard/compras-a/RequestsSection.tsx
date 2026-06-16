@@ -334,7 +334,7 @@ export function RequestsSection({
                           <span className="text-muted">{cancelledItems} sin precio</span>
                         )}
                         {totalImpact > 0 && (
-                          <span className="ml-auto font-mono text-fg">
+                          <span className="ml-auto tabular-nums text-fg">
                             Impacto ≈ {fmtPrice(totalImpact)}
                           </span>
                         )}
@@ -946,7 +946,7 @@ function RequestDetail({
                       )}
                     </td>
                     <td
-                      className={`px-3 py-2 font-mono whitespace-nowrap ${diff.unit ? modCls : 'text-muted'}`}
+                      className={`px-3 py-2 whitespace-nowrap ${diff.unit ? modCls : 'text-muted'}`}
                       title={diff.unit ? modTip : undefined}
                     >
                       {rep.unit_symbol_snapshot || '—'}
@@ -971,7 +971,7 @@ function RequestDetail({
                       )}
                     </td>
                     <td
-                      className={`px-3 py-2 font-mono whitespace-nowrap ${diff.price ? modCls : 'text-fg'}`}
+                      className={`px-3 py-2 tabular-nums whitespace-nowrap ${diff.price ? modCls : 'text-fg'}`}
                       title={diff.price ? modTip : 'Snapshot del precio al crear la solicitud.'}
                     >
                       {rep.current_price_ars != null ? fmtPrice(Number(rep.current_price_ars)) : '—'}
@@ -992,7 +992,7 @@ function RequestDetail({
                         );
                       })()}
                     </td>
-                    <td className="px-3 py-2 font-mono text-muted whitespace-nowrap">
+                    <td className="px-3 py-2 tabular-nums text-muted whitespace-nowrap">
                       {g.impactSum > 0 ? fmtPrice(g.impactSum) : '—'}
                     </td>
                     <td className={`px-3 py-2 max-w-[220px] ${groupNote ? 'text-violet-800 bg-violet-50/50' : 'text-muted'}`}>

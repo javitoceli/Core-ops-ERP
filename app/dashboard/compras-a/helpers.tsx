@@ -127,7 +127,7 @@ export function fmtUsdAmount(net: number): string {
   return 'USD ' + net.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 export function MoneyDual({ p, inline = false }: { p: Price | undefined; inline?: boolean }) {
-  if (!p) return <span className="font-mono text-faint">—</span>;
+  if (!p) return <span className="text-faint">—</span>;
   const net = p.net_price ?? p.unit_price ?? null;
   if (p.currency === 'USD') {
     const ars = comparableArs(p);
@@ -135,20 +135,20 @@ export function MoneyDual({ p, inline = false }: { p: Price | undefined; inline?
     const usdStr = net !== null ? fmtUsdAmount(net) : null;
     if (inline) {
       return (
-        <span className="font-mono text-fg" data-currency="usd">
+        <span className="tabular-nums text-fg" data-currency="usd">
           {arsStr}{usdStr && <span className="ml-1 text-[9px] text-faint">({usdStr})</span>}
         </span>
       );
     }
     return (
       <span className="inline-flex flex-col items-end leading-tight" data-currency="usd">
-        <span className="font-mono text-fg">{arsStr}</span>
+        <span className="tabular-nums text-fg">{arsStr}</span>
         {usdStr && <span className="text-[9px] text-faint">{usdStr}</span>}
       </span>
     );
   }
   return (
-    <span className="font-mono text-fg">
+    <span className="tabular-nums text-fg">
       {net !== null ? '$ ' + Math.round(net).toLocaleString('es-AR') : '—'}
     </span>
   );

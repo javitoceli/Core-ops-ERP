@@ -180,7 +180,7 @@ export default function RevisionRequestsTab({
                 {cancelledItems > 0 && <span className="text-muted">{cancelledItems} de baja</span>}
                 {orphanItems > 0 && <span className="text-neg">{orphanItems} fuera de cotización</span>}
                 {totalImpact > 0 && (
-                  <span className="ml-auto font-mono text-fg">Impacto ≈ {fmtCurrency(totalImpact)}</span>
+                  <span className="ml-auto tabular-nums text-fg">Impacto ≈ {fmtCurrency(totalImpact)}</span>
                 )}
               </div>
               {req.status === 'resolved' && req.resolved_at && (
@@ -321,7 +321,7 @@ function ItemRow({
         {REQUEST_ITEM_STATUS_LABEL[it.status]}
       </span>
       {it.estimated_impact_ars != null && Number(it.estimated_impact_ars) > 0 && (
-        <span className="shrink-0 text-[10px] font-mono text-muted w-24 text-right">
+        <span className="shrink-0 text-[10px] tabular-nums text-muted w-24 text-right">
           {fmtCurrency(Number(it.estimated_impact_ars))}
         </span>
       )}

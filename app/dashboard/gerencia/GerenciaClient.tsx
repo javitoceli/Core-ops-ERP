@@ -347,7 +347,7 @@ export default function GerenciaClient(props: {
                             )}
                             <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                               {lr ? (
-                                <span className="text-[10px] font-mono text-muted">{fmtRev(lr.revision_number)}</span>
+                                <span className="text-[10px] tabular-nums text-muted">{fmtRev(lr.revision_number)}</span>
                               ) : (
                                 <span className="text-[10px] text-faint italic">sin revisiones</span>
                               )}
@@ -389,7 +389,7 @@ export default function GerenciaClient(props: {
                   <span className="mx-1.5 text-faint">/</span>
                   <span className="text-fg font-medium">{selectedProject.name}</span>
                   <span className="mx-1.5 text-faint">/</span>
-                  <span className="text-fg font-mono">{fmtRev(selectedRevision.revision_number)}</span>
+                  <span className="text-fg tabular-nums">{fmtRev(selectedRevision.revision_number)}</span>
                 </div>
                 <button
                   onClick={() => setFocus(true)}
@@ -453,7 +453,7 @@ function FocusHeader({
         <span className="mx-1.5 text-faint">/</span>
         <span className="text-fg font-medium">{projectName}</span>
         <span className="mx-1.5 text-faint">/</span>
-        <span className="text-fg font-mono">{revisionLabel}</span>
+        <span className="text-fg tabular-nums">{revisionLabel}</span>
       </div>
       <button
         onClick={onExit}

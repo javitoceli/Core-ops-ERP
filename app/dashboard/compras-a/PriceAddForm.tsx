@@ -157,7 +157,7 @@ export function PriceAddForm({
           : 'Agregar proveedor (con su primer formato/precio)'}
         {itemUnitSymbol && (
           <span className="ml-2 text-muted normal-case tracking-normal font-normal">
-            · unidad base del ítem: <span className="font-mono font-medium text-fg">{itemUnitSymbol}</span>
+            · unidad base del ítem: <span className="font-medium text-fg">{itemUnitSymbol}</span>
           </span>
         )}
       </p>
@@ -274,7 +274,7 @@ export function PriceAddForm({
           </div>
           <div>
             <label className="block text-[10px] text-muted mb-1">Precio neto</label>
-            <div className="w-full rounded border border-line bg-inset px-2 py-1.5 text-xs font-mono text-fg">
+            <div className="w-full rounded border border-line bg-inset px-2 py-1.5 text-xs tabular-nums text-fg">
               {unitPrice ? fmtPrice(netPrice, currency) : '—'}
             </div>
           </div>
@@ -310,7 +310,7 @@ export function PriceAddForm({
             </div>
             <div className="flex-1">
               <p className="text-[10px] text-muted mb-1">Equivalente ARS (precio neto)</p>
-              <div className="w-full rounded border border-warn bg-surface-2 px-2 py-1.5 text-xs font-mono font-medium text-warn">
+              <div className="w-full rounded border border-warn bg-surface-2 px-2 py-1.5 text-xs tabular-nums font-medium text-warn">
                 {arsEquiv !== null && unitPrice ? fmtPrice(arsEquiv, 'ARS') : '—'}
               </div>
               {usdRateInfo.available && (
@@ -366,7 +366,7 @@ export function PriceAddForm({
           </div>
           <div className="col-span-2">
             <label className="block text-[10px] text-muted mb-1">
-              ¿Cuántos <span className="font-mono text-fg">{itemUnitSymbol ?? 'u base'}</span> trae cada pack?
+              ¿Cuántos <span className="text-fg">{itemUnitSymbol ?? 'u base'}</span> trae cada pack?
             </label>
             <input
               name="pack_quantity" type="number" step="0.01" min="0.01"

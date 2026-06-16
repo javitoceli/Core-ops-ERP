@@ -289,7 +289,7 @@ export default function ComprasBApprovalDashboard(props: Props) {
           <p className="text-[11px] text-muted">
             Rev. {String(revision.revision_number).padStart(2, '0')}
             {revision.name ? ` · ${revision.name}` : ''}
-            {' · '}<span className="font-mono">{itemAgg.itemIds.length} ítems · {new Set(detailRows.map((d) => d.catName)).size} categorías</span>
+            {' · '}<span className="tabular-nums">{itemAgg.itemIds.length} ítems · {new Set(detailRows.map((d) => d.catName)).size} categorías</span>
           </p>
         </div>
         <div className="flex items-center gap-2">

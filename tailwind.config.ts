@@ -70,8 +70,9 @@ const config: Config = {
       },
 
       fontFamily: {
+        // Familia ÚNICA del producto: Inter (Design System §4). Sin mono: los
+        // números/montos van en Inter con tabular-nums, no en monoespaciada.
         sans: ["var(--font-ui)"],
-        mono: ["var(--font-mono)"],
       },
 
       // Tracking semántico del sistema (Design System §tipografía).

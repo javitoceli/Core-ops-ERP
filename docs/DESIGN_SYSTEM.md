@@ -12,7 +12,7 @@
 > más temas) es re-apuntar valores de tokens en `app/globals.css`, **sin tocar
 > componentes**.
 >
-> **Versión:** v1 · **Última edición:** 2026-06-06
+> **Versión:** v1 · **Última edición:** 2026-06-16
 
 ---
 
@@ -103,7 +103,7 @@ temas): `--lima → --accent` · `--green-ink → --accent-ink` · `--pino → -
 Radios: `rounded-chip` (5px) · `rounded-input` (6px) · `rounded-btn` (8px) ·
 `rounded-card` (10px) · `rounded-modal` (13px).
 Sombras: `shadow-card` · `shadow-pop` · `shadow-modal`.
-Tipografía: `font-sans` (Inter) · `font-mono` (JetBrains Mono).
+Tipografía: `font-sans` (Inter) — **familia única, sin mono** (ver §4).
 Tracking: `tracking-ui` (-0.011em) · `tracking-ui-tight` (-0.02em) · `tracking-label`
 (0.12em). Animación: `animate-navglow` · `animate-breathe`.
 
@@ -148,8 +148,27 @@ Tres temas oficiales. El `data-theme` se aplica en `<html>`:
 
 ## 4. Tipografía
 
-- **Familia única de interfaz: Inter** (`font-sans`, vía `next/font`), pesos
-  400/500/600/700. Datos/código tabular opcional: **JetBrains Mono** (`font-mono`).
+- **Familia ÚNICA de interfaz: Inter** (`font-sans`, vía `next/font`), pesos
+  400/500/600/700. **No hay fuente monoespaciada en el producto** (regla
+  normativa, aplica a TODA la app): números, montos, unidades (m, u, rollo…),
+  multiplicadores `×N`, fechas y revisiones van en **Inter con `tabular-nums`**,
+  **nunca** en mono (`font-mono`/JetBrains se eliminaron del proyecto:
+  `tailwind.config.ts` ya no mapea `mono`, `app/layout.tsx` no carga la fuente).
+  Si un dato necesita columnar parejo, es `tabular-nums` (ancho fijo de dígitos),
+  no un cambio de familia. Esto **supersede** cualquier "convención de números"
+  previa que permitiera mono para unidades o `×N`.
+- **Features OpenType estilo Apple SF Pro** (`cv05`/`cv08`/`ss03`): aplicadas a
+  nivel **`body` global** en `app/globals.css` (`font-feature-settings`), de modo
+  que **todo el texto nace con ellas**. Se heredan a los elementos numéricos sin
+  pisar `tabular-nums` (este se aplica vía `font-variant-numeric`, que se une a las
+  features del body en vez de reemplazarlas; por eso la regla `.tabular-nums` ya no
+  fija `font-feature-settings:"tnum"`). La constante `FONT_FEATURES` de
+  `lib/ui-classes.ts` queda para fijarlas en un contenedor puntual (redundante con
+  el body).
+- **Las maquetas/HTML/imágenes de guía (Claude Design) NO son fuente de
+  tipografía**: son guía de layout e interacción. Ante conflicto, **gana Inter-SF**
+  del sistema. Única excepción: que el pedido indique explícitamente respetar una
+  fuente puntual.
 - **Tracking:** cuerpo/UI `tracking-ui` (-0.011em, aplicado por defecto en `body`);
   títulos y números grandes `tracking-ui-tight` (-0.018 a -0.02em); labels/overline
   `tracking-label` (+0.10 a 0.14em) con `uppercase`.

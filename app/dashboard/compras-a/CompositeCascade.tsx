@@ -241,7 +241,7 @@ function CascadeNode({
               );
             })()}
           </span>
-          <span className="w-28 shrink-0 text-right font-mono text-muted">
+          <span className="w-28 shrink-0 text-right tabular-nums text-muted">
             {disp.ars != null ? fmtArsInt(disp.ars) : <span className="text-faint">—</span>}
           </span>
           <span className="w-24 shrink-0" />
@@ -298,7 +298,7 @@ function CascadeNode({
         <span className="w-28 shrink-0 text-right">
           {/* Fase 2.J (A) — USD DEBAJO del ARS (apilado), no al lado: el ARS
               queda alineado en la columna y el (USD x) en chico abajo. */}
-          {shown ? <MoneyDual p={shown} /> : <span className="font-mono text-faint">—</span>}
+          {shown ? <MoneyDual p={shown} /> : <span className="text-faint">—</span>}
         </span>
         <span className="w-24 shrink-0 text-right">
           <button onClick={() => setOpen((o) => !o)} className={BTN_S} data-testid="cascade-choose-price">
@@ -507,7 +507,7 @@ export function CompositeCascade({
 
       <p className="text-[10px] text-muted">
         Composición <span className="font-medium text-fg">{view.recipeName ?? '—'}</span>
-        {' · total '}<span className="font-mono">{fmtArsInt(view.total)}</span>
+        {' · total '}<span className="tabular-nums">{fmtArsInt(view.total)}</span>
         {' · '}estructura definida por Oficina Técnica (readonly). Cargás precios/marcas de los componentes.
       </p>
       <div className="rounded border border-line bg-surface-2 px-2">

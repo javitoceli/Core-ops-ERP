@@ -401,7 +401,7 @@ function UnidadesTab({
               <tbody className="divide-y divide-line bg-surface-2">
                 {units.map((u) => (
                   <tr key={u.id}>
-                    <td className="px-3 py-2 font-mono text-fg">{u.symbol}</td>
+                    <td className="px-3 py-2 text-fg">{u.symbol}</td>
                     <td className="px-3 py-2 text-fg">{u.name}</td>
                   </tr>
                 ))}
@@ -606,7 +606,7 @@ function PresetsTab({
                       <tbody className="divide-y divide-line bg-surface-2">
                         {sectionsOfSelected.map((s, idx) => (
                           <tr key={s.id} className="hover:bg-row-hover">
-                            <td className="px-3 py-2 font-mono text-faint">{idx + 1}</td>
+                            <td className="px-3 py-2 tabular-nums text-faint">{idx + 1}</td>
                             <td className="px-3 py-2 text-fg">{catMap[s.category_id] ?? '—'}</td>
                             <td className="px-3 py-2 text-muted">
                               {COST_TYPE_GROUP_LABEL[s.cost_type] ?? s.cost_type}

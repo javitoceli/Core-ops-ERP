@@ -290,7 +290,7 @@ export default function CasePanel(props: Props) {
           <span className="mx-1.5 text-faint">/</span>
           <span className="text-fg font-medium">{project.name}</span>
           <span className="mx-1.5 text-faint">/</span>
-          <span className="text-fg font-mono">{fmtRev(revision.revision_number)}</span>
+          <span className="text-fg tabular-nums">{fmtRev(revision.revision_number)}</span>
         </div>
         <button
           type="button"

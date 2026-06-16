@@ -49,7 +49,7 @@ export function CompositeListRow({
             <span className="text-faint"> · {famMap[item.family_id].name}</span>
           )}
         </td>
-        <td className="px-3 py-2 font-mono text-muted whitespace-nowrap">
+        <td className="px-3 py-2 text-muted whitespace-nowrap">
           {item.unit_id ? (unitMap[item.unit_id] ?? '—') : '—'}
         </td>
         <td className="px-3 py-2">
@@ -58,7 +58,7 @@ export function CompositeListRow({
           </span>
         </td>
         <td className="px-3 py-2 text-muted whitespace-nowrap">{info.recipeName ?? '—'}</td>
-        <td className="px-3 py-2 font-mono font-medium text-fg whitespace-nowrap">{fmtArsInt(localTotal)}</td>
+        <td className="px-3 py-2 tabular-nums font-medium text-fg whitespace-nowrap">{fmtArsInt(localTotal)}</td>
         <td className="px-3 py-2 text-faint whitespace-nowrap">Compuesto</td>
         <td className="px-3 py-2 whitespace-nowrap text-right">
           <button onClick={onToggle} className={BTN_S} data-testid="ver-editar-composiciones">
@@ -108,7 +108,7 @@ export function CompositeItemRow({
             {item.designation}
           </span>
         </td>
-        <td className="px-3 py-2 font-mono text-muted whitespace-nowrap">
+        <td className="px-3 py-2 text-muted whitespace-nowrap">
           {item.unit_id ? (unitMap[item.unit_id] ?? '—') : '—'}
         </td>
         <td className="px-3 py-2 text-muted whitespace-nowrap">{COST_LABEL[item.cost_type]}</td>
@@ -118,7 +118,7 @@ export function CompositeItemRow({
           </span>
         </td>
         <td className="px-3 py-2 text-muted whitespace-nowrap">{info.recipeName ?? '—'}</td>
-        <td className="px-3 py-2 font-mono font-medium text-fg whitespace-nowrap">{fmtArsInt(localTotal)}</td>
+        <td className="px-3 py-2 tabular-nums font-medium text-fg whitespace-nowrap">{fmtArsInt(localTotal)}</td>
         <td className="px-3 py-2 text-faint whitespace-nowrap">Compuesto</td>
         <td className="px-3 py-2 text-faint">—</td>
         <td className="px-3 py-2 whitespace-nowrap text-right">

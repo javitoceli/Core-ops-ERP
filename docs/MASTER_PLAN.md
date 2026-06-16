@@ -291,6 +291,14 @@ establecido a mantener.
 - **Estructura por módulo:** patrón uniforme (componente de servidor que obtiene
   datos + componente cliente interactivo + acciones de servidor co-localizadas).
   La lógica genuinamente compartida reside en las carpetas comunes.
+- **Tipografía única Inter-SF, sin mono (normativo, app-wide):** la app usa una
+  **única familia, Inter**, con features OpenType estilo Apple SF Pro
+  (`cv05`/`cv08`/`ss03`) aplicadas a nivel `body` global. **No existe fuente
+  monoespaciada en el producto:** números, montos, unidades y multiplicadores `×N`
+  van en Inter con `tabular-nums` (ancho de dígitos parejo), nunca en `font-mono`.
+  Las maquetas/HTML de guía no son fuente de tipografía: ante conflicto gana
+  Inter-SF, salvo pedido explícito de respetar una fuente puntual. Criterio fino y
+  motivos en `docs/DESIGN_SYSTEM.md` §4.
 - **Capa de tokens de identidad (white-label):** la identidad visual de la app
   vive en una capa de tokens por **rol**, no en colores concretos dispersos por los
   componentes (cambio consciente respecto del estadio previo de "Tailwind nativo sin
