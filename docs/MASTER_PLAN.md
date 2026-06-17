@@ -286,10 +286,15 @@ establecido a mantener.
 - **Migraciones:** aditivas y reversibles, numeradas secuencialmente y con nombre
   descriptivo, con documentación interna del problema que resuelven y de su
   procedimiento de reversión. Sin operaciones bloqueantes. **Paridad local ↔
-  remoto:** toda migración de esquema se aplica a local **y** remoto en el mismo
-  cierre (el esquema de ambos entornos no diverge), con **gate de confirmación de
-  conexión** antes de tocar el remoto (host hosted enmascarado, `*.supabase.co` ≠
-  `127.0.0.1`). Detalle operativo en `CLAUDE.md` §11.1.
+  remoto = ESQUEMA + TRACKING:** toda migración se aplica a local **y** remoto en el
+  mismo cierre, y **ambos** el esquema **y** el registro
+  (`supabase_migrations.schema_migrations`) quedan alineados — no basta con que el
+  objeto exista en el remoto si la fila de tracking falta (las herramientas oficiales
+  de Supabase la re-intentarían). Antes de tocar el remoto rige el **gate de
+  confirmación de conexión** (host hosted enmascarado, `*.supabase.co` ≠ `127.0.0.1`).
+  Si se aplica con el script Python (que no escribe tracking), registrar la fila de
+  `schema_migrations` en el mismo cierre, con el formato `0NN`/nombre-de-archivo.
+  Detalle operativo en `CLAUDE.md` §11.1.
 - **Componentes y acciones:** nomenclatura consistente por tipo; acciones de
   servidor con patrón verbo + sustantivo; utilidades con nombre descriptivo.
 - **Estructura por módulo:** patrón uniforme (componente de servidor que obtiene
