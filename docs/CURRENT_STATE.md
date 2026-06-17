@@ -1,4 +1,4 @@
-# IEC-ERP — Estado Actual (foto técnica · act. 2026-06-16: OT cerrada + navegación por área/rol + Compras A · Carga de precios rediseñada)
+# IEC-ERP — Estado Actual (foto técnica · act. 2026-06-16: OT cerrada + navegación por área/rol + Compras A rediseñada · rail de área minimal + tabla click-to-open + tipografía Inter-SF sin mono + mig 050 en remoto)
 
 > **Propósito de este documento.** Foto de referencia técnica de la aplicación
 > HOY, pensada para que un chat nuevo (sin el historial de esta sesión) pueda
@@ -129,18 +129,51 @@ OT, **sin tocar la lógica de precios/estados/Optimistic**. Lo integrado:
   `MASTER_PLAN.md §5`. La **iconografía de colapso de OT** se unificó al chevron de
   Compras (`StructureColumn`/`InsightGadget`).
 
-**Diferido (declarado):** la restructuración de **nav** (Compras A = Catálogo + Carga
-de precios + **Solicitudes** como ítems del rail minimal "IEC"; rail icon-only dentro
-del área) es la **tanda de nav**, fuera de este rediseño — "Solicitudes" sigue por
-ahora tokenizado en el topbar. La **columna de acciones puente** de la tabla y la
-unificación de la interacción de las filas de **compuesto** (click-to-open) quedan
-para esa tanda. **Validación:** lint + tsc + build limpios; verificado visualmente en
-3 temas. Mig 050 aplicada a local; **pendiente aplicarla al remoto al deployar**.
+### ✅ Compras A · Navegación + interacción + tipografía + paridad (2026-06-16)
+
+Cierra los diferidos de la tanda de nav del rediseño anterior:
+
+- **Navegación del área (rail minimal):** el sidebar pasó al patrón **rail global
+  icon-only** ("IEC" arriba + un ícono por área) **+ columna de nav del área
+  expandida** (`components/layout/Sidebar.tsx`, derivado de `lib/nav`). Compras A
+  tiene pestañas **Inicio / Precios / Catálogo / Solicitudes (deshabilitada)**.
+  `NavItem` soporta `disabled`. Patrón normado en `DESIGN_SYSTEM §7` (heredable a
+  Compras B, Gerencia y futuras áreas).
+- **Rutas movidas:** la pantalla de carga/visualización de precios vive ahora en
+  **`/dashboard/compras-a/precios`** (mismo `PurchasesClient`, sólo cambió la ruta);
+  **`/dashboard/compras-a` = Inicio placeholder** del área. El `revalidatePath` de
+  las actions de Compras A y de OT, y el tile del Panel General, apuntan a `/precios`.
+- **Catálogo = pestaña de Compras A:** se quitó `catalogo` como área del rail
+  (`NAV_AREAS`); la **ruta `/dashboard/catalogo` se conserva** (se accede como
+  pestaña).
+- **Tabla de ítems 100% click-to-open:** se eliminó la **columna de acciones puente**;
+  filas simples **y compuestas** abren su detalle/cascada al clickear la fila (caret
+  + a11y por teclado, helper único `rowToggleProps`). El alta del primer precio sigue
+  por el footer "Agregar proveedor" del detalle. Patrón en `DESIGN_SYSTEM §7`. **Los
+  dos diferidos ("columna puente" + "click-to-open de compuestos") quedan RESUELTOS.**
+- **Detalle del ítem:** columnas **alineadas entre globos** de proveedor (`table-fixed`
+  + `colgroup` compartido en `PriceListView`) — sólo fix visual.
+- **Tipografía Inter-SF sin mono (app-wide):** familia única Inter con features SF
+  (cv05/cv08/ss03) a nivel `body` global; **no hay fuente monoespaciada** — números,
+  montos, unidades y `×N` van en Inter con `tabular-nums`. JetBrains Mono eliminada
+  (`layout.tsx`/`tailwind.config.ts`/`--font-mono`). Normado en `DESIGN_SYSTEM §4` +
+  `MASTER_PLAN §9`.
+- **Mig 050 aplicada también al REMOTO** (`item_price_min_weekly`, sólo estructura,
+  sin seed) con **gate de confirmación de conexión**; entorno devuelto a `env:local`.
+  **Paridad de esquema local↔remoto normada** (`CLAUDE.md §11.1` / `MASTER_PLAN §9`).
+- **Backlog diferido (NO ejecutado):** reset de datos de demo/prueba (quitar ítems de
+  testeo que no son del Excel original + seed demo del historial, dejando sólo datos
+  reales). Se conservan los datos demo para una presentación (ver el plan
+  `docs/superpowers/plans/2026-06-15-…`).
+
+**Validación:** lint ✓ · tsc ✓ · build ✓. **E2E no corrida** (estos cambios tocan
+selectores de nav/tabla — se reconcilian en la próxima pasada completa).
 
 ### Tandas recientes (más nueva primero)
 
 | Commit | Tag | Qué trae |
 |--------|-----|----------|
+| `0abe387`→`2688811` | **Nav del área + click-to-open + tipografía Inter-SF + mig 050 remoto** | Rail global icon-only ("IEC") + columna de nav del área (pestañas Inicio/Precios/Catálogo/Solicitudes-disabled); precios movidos a `/dashboard/compras-a/precios`, Inicio = placeholder; Catálogo fuera del rail (pestaña). Tabla de ítems 100% click-to-open (sin columna de acciones; simples y compuestos abren al clickear la fila, a11y por teclado). Columnas alineadas entre globos del detalle. Tipografía única Inter-SF (cv05/cv08/ss03 a body global), `font-mono`→Inter+`tabular-nums` app-wide, JetBrains eliminada. Mig 050 aplicada al **remoto** (gate de conexión) + paridad de esquema normada. Lint/tsc/build ✓; E2E diferida. |
 | `8e53348` | **Navegación por área/rol + selector dev "Ver como…"** | Fuente única `lib/nav` (áreas→items, sólo rutas existentes); sidebar derivado (vista admin en cascada / vista de área plana); selector de previsualización **solo-dev** gateado por `NODE_ENV`. Listo-para-permisos, sin tocar auth/RLS. Validado lint + tsc. |
 | `e515e64` (merge) · `ff18031` | **Cierre de OT/Cómputo + consolidación** | Integración del rediseño hi-fi de OT y limpieza de ramas de feature. `ff18031` ignora logs locales de dev/test. Suite E2E actualizada al rediseño: **55 pass / 0 fail / 6 skips**. |
 | `fb979a9` · `3999cc8` · `8a7aa65` | **Rediseño del panel de cómputo (OT)** | Panel **Solicitud de precio** + rail + etiqueta de estado de precio (`PriceRequestPanel`). Suite E2E al día con el panel, el cómputo y el flujo de estados (transiciones post-envío conducidas a nivel de datos — `RevisionFlowControls` diferido a Gerencia). |
@@ -159,7 +192,7 @@ para esa tanda. **Validación:** lint + tsc + build limpios; verificado visualme
 
 ## 2. Migraciones aplicadas (001 → 050)
 
-Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructivos. Las **relevantes para compuestos** en negrita. **Migración vigente más alta: 050** (rediseño Compras A — muestreo semanal del menor precio por ítem, aditiva/reversible). El set vive en `supabase/migrations/` (001→050); abajo el detalle desde 032 (compuestos). El rediseño de OT y la navegación por área/rol **no agregaron migraciones**; el rediseño de **Compras A agregó la 050** (historial de precio). **050 está aplicada a local; pendiente aplicarla al remoto al deployar.**
+Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructivos. Las **relevantes para compuestos** en negrita. **Migración vigente más alta: 050** (rediseño Compras A — muestreo semanal del menor precio por ítem, aditiva/reversible). El set vive en `supabase/migrations/` (001→050); abajo el detalle desde 032 (compuestos). El rediseño de OT y la navegación por área/rol **no agregaron migraciones**; el rediseño de **Compras A agregó la 050** (historial de precio). **050 aplicada a local Y remoto** (paridad de esquema; se aplicó al remoto con el gate de confirmación de conexión — ver `CLAUDE.md §11.1`). Nota: las migs 044–050 se aplicaron al remoto vía el script Python (no quedan en el tracking de `supabase_migrations`, que muestra hasta 043); la paridad se valida por presencia del objeto, no por el tracking.
 
 | # | Qué hace |
 |---|----------|

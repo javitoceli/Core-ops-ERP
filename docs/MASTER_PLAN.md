@@ -285,7 +285,11 @@ establecido a mantener.
   `derived_from_*` (trazabilidad de variantes derivadas).
 - **Migraciones:** aditivas y reversibles, numeradas secuencialmente y con nombre
   descriptivo, con documentación interna del problema que resuelven y de su
-  procedimiento de reversión. Sin operaciones bloqueantes.
+  procedimiento de reversión. Sin operaciones bloqueantes. **Paridad local ↔
+  remoto:** toda migración de esquema se aplica a local **y** remoto en el mismo
+  cierre (el esquema de ambos entornos no diverge), con **gate de confirmación de
+  conexión** antes de tocar el remoto (host hosted enmascarado, `*.supabase.co` ≠
+  `127.0.0.1`). Detalle operativo en `CLAUDE.md` §11.1.
 - **Componentes y acciones:** nomenclatura consistente por tipo; acciones de
   servidor con patrón verbo + sustantivo; utilidades con nombre descriptivo.
 - **Estructura por módulo:** patrón uniforme (componente de servidor que obtiene
