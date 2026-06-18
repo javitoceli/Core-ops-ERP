@@ -188,6 +188,19 @@ colapsar columnas = chevron direccional** (no la "pestañita" `Panel*`) son señ
 unificadas entre OT y Compras (y heredables a las demás áreas). El catálogo visual
 fino vive en `docs/DESIGN_SYSTEM.md` (§6 iconografía, §7 patrones de área heredables).
 
+**Capa derivada de presentación sobre la máquina canónica (Compras A · Solicitudes).**
+Las etapas del **tablero de carriles** (`solicitud → proceso → prov → listo`, + cancelado)
+y el **estado de obra** (activa/historial) son una **capa de presentación DERIVADA**, no
+una máquina de estados nueva: se calculan con helpers PUROS en `lib/priceRequests`
+(`deriveCarrilStage`, `deriveCancelledStageAt`, `deriveObraEstado`) desde los ítems vivos
++ datos aditivos (mig 051: `asked_at`, `compras_opened_at`). La **verdad** para OT y el
+rollup sigue siendo `price_review_requests.status` (`open/in_progress/resolved/cancelled`)
+— no se toca (§trabajo sensible). El estado de obra **no se almacena** (se deriva;
+reactivación automática al llegar un pedido `open`). Además, `REQUEST_STATUS_STYLE` (fuente
+única de estilos de estado de solicitud) quedó **tokenizado** (sale el
+`indigo/amber/emerald/gray` crudo → tonos por token, alineado a `TONE_BADGE_CLASS`),
+propagando a OT que consume la constante.
+
 ---
 
 ## 6. Optimistic UI

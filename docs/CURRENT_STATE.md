@@ -1,4 +1,4 @@
-# IEC-ERP — Estado Actual (foto técnica · act. 2026-06-16: OT cerrada + navegación por área/rol + Compras A rediseñada · rail de área minimal + tabla click-to-open + tipografía Inter-SF sin mono + mig 050 en remoto)
+# IEC-ERP — Estado Actual (foto técnica · act. 2026-06-17: OT cerrada + navegación por área/rol + Compras A rediseñada + Compras A · Solicitudes (tablero de carriles, Activas — sub-tanda 1) · tabla click-to-open + tipografía Inter-SF sin mono + mig 051 local+remoto)
 
 > **Propósito de este documento.** Foto de referencia técnica de la aplicación
 > HOY, pensada para que un chat nuevo (sin el historial de esta sesión) pueda
@@ -169,6 +169,35 @@ Cierra los diferidos de la tanda de nav del rediseño anterior:
 **Validación:** lint ✓ · tsc ✓ · build ✓. **E2E no corrida** (estos cambios tocan
 selectores de nav/tabla — se reconcilian en la próxima pasada completa).
 
+### 🟡 Compras A · Solicitudes — tablero de carriles (sub-tanda 1: Activas) (2026-06-17)
+
+Lado-Compras del flujo de solicitudes de precio (el lado-OT ya existía en
+`RevisionRequestsTab`). Pantalla `app/dashboard/compras-a/solicitudes/`
+(`page.tsx` server + `SolicitudesClient` + `ObrasPanel`/`CarrilesBoard`/`PedidoDrawer`),
+pestaña habilitada en `lib/nav/config.ts`.
+
+- **Capa derivada sobre la máquina canónica** (NO se toca `open/in_progress/resolved/cancelled`):
+  helpers PUROS en `lib/priceRequests` — `deriveCarrilStage` (4 etapas
+  solicitud→proceso→prov→listo; cancelado **detenido en su etapa real** vía
+  `deriveCancelledStageAt`) y `deriveObraEstado` (activa/historial, para la sub-tanda 2).
+- **Precio VIVO** del ítem resuelto leído del `supplier_price` que lo cerró
+  (`comparableArs`), sin almacén paralelo (MASTER_PLAN §2/§8).
+- **Optimistic UI** en toda mutación (marcar pedido, abrir pedido, urgencia, cargar
+  precio, cancelar) con revert + aviso inline; **sin `router.refresh` global**.
+- **Costura «Cargar precio»** reusa `PriceAddForm` (+ trigger 029) por ítem; `onSaved`
+  refleja los `resolvedItemIds` exactos y el carril avanza solo.
+- **Señal de novedad** (recién llegado, derivada de `compras_opened_at`) **≠ urgencia**
+  (banda `animate-breathe`): dos señales visuales distintas.
+- `REQUEST_STATUS_STYLE` **tokenizado** (sale el `indigo/amber/emerald/gray` crudo →
+  tonos por token; propaga a OT que consume la constante).
+- **mig 051** (`asked_*` + `is_urgent` + `compras_opened_at`) aplicada **local + remoto**
+  con esquema + tracking y gate de conexión; entorno devuelto a `env:local`.
+
+**Pendiente de la sub-tanda:** **smoke visual en los 3 temas** (lo corre el usuario en
+su dev server; el boceto Claude Design no está en el repo). Historial (sub-tanda 2) y
+hilo de consulta Compras/OT (sub-tandas 3–4) quedan fuera de esta entrega.
+**Validación:** lint ✓ · tsc ✓ · build ✓.
+
 ### Tandas recientes (más nueva primero)
 
 | Commit | Tag | Qué trae |
@@ -190,9 +219,9 @@ selectores de nav/tabla — se reconcilian en la próxima pasada completa).
 
 ---
 
-## 2. Migraciones aplicadas (001 → 050)
+## 2. Migraciones aplicadas (001 → 051)
 
-Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructivos. Las **relevantes para compuestos** en negrita. **Migración vigente más alta: 050** (rediseño Compras A — muestreo semanal del menor precio por ítem, aditiva/reversible). El set vive en `supabase/migrations/` (001→050); abajo el detalle desde 032 (compuestos). El rediseño de OT y la navegación por área/rol **no agregaron migraciones**; el rediseño de **Compras A agregó la 050** (historial de precio). **050 aplicada a local Y remoto, con ESQUEMA + TRACKING alineados** (se aplicó al remoto con el gate de confirmación de conexión — ver `CLAUDE.md §11.1`). Las migs **044–050** se habían aplicado al remoto vía el script Python **sin escribir el tracking** (`supabase_migrations.schema_migrations` figuraba hasta 043 aunque el esquema ya tenía 044–050); el **2026-06-17 se reconcilió** insertando esas 7 filas con el formato `0NN`/nombre-de-archivo, **sin re-ejecutar SQL**. Remoto ahora **001→050 continuo**, tracking = esquema = local. De acá en más, aplicar al remoto de una forma que **también** escriba el tracking (norma `CLAUDE.md §11.1` / `MASTER_PLAN §9`).
+Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructivos. Las **relevantes para compuestos** en negrita. **Migración vigente más alta: 051** (Compras A · Solicitudes — `asked_*` + `is_urgent` + `compras_opened_at`, aditiva/reversible). El set vive en `supabase/migrations/` (001→050); abajo el detalle desde 032 (compuestos). El rediseño de OT y la navegación por área/rol **no agregaron migraciones**; el rediseño de **Compras A agregó la 050** (historial de precio). **050 aplicada a local Y remoto, con ESQUEMA + TRACKING alineados** (se aplicó al remoto con el gate de confirmación de conexión — ver `CLAUDE.md §11.1`). Las migs **044–050** se habían aplicado al remoto vía el script Python **sin escribir el tracking** (`supabase_migrations.schema_migrations` figuraba hasta 043 aunque el esquema ya tenía 044–050); el **2026-06-17 se reconcilió** insertando esas 7 filas con el formato `0NN`/nombre-de-archivo, **sin re-ejecutar SQL**. Remoto ahora **001→050 continuo**, tracking = esquema = local. De acá en más, aplicar al remoto de una forma que **también** escriba el tracking (norma `CLAUDE.md §11.1` / `MASTER_PLAN §9`). La **mig 051** (2026-06-17, Compras A · Solicitudes) se aplicó a **local + remoto en el mismo cierre**, con esquema + tracking alineados (gate de conexión; fila de tracking en formato `051`); remoto **001→051 continuo**.
 
 | # | Qué hace |
 |---|----------|
@@ -215,6 +244,7 @@ Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructi
 | **048** | **RPC `compute_recipe_totals(org_id)`** (A1): total + `components_resolved` de la receta `is_default` de **cada** compuesto de la org en **1 round-trip**, para la LISTA de Compras A (antes ~31 RPC `compute_recipe_unit_price`, O(N)). Delega en `_compute_recipe_impl(r, 0)` → **parity exacto** con `compute_recipe_unit_price` y `compute_composite_cascade`. Aditiva (`CREATE FUNCTION`+`GRANT`), `SECURITY INVOKER`, reversible. NO es caché (lee la fuente viva en cada llamada). |
 | **049** | **RPC `compute_recipe_prices(recipe_ids[])`** (tanda egress): resultado completo de `_compute_recipe_impl` (total + `components_resolved` + `missing_count` + `is_ready`) para un **SET arbitrario** de recetas en **1 round-trip**. Cubre lo que 048 no: recetas no-default (pinneadas/publicadas) que la pantalla de revisión de OT (B6) y el editor de composiciones precomputan. Paridad verificada contra `compute_recipe_unit_price` (40/40 recetas, 0 diferencias). Aditiva, `SECURITY INVOKER` (el join RLS descarta ids no visibles), reversible. NO es caché. |
 | 050 | **`item_price_min_weekly`** (rediseño Compras A): muestreo **semanal** del menor precio comparable (unidad base, ARS) por ítem, para el gráfico de historial del gadget. Tabla aditiva/reversible, RLS `is_org_member(organization_id)`, `unique(org, item, week_start)`. La semana en curso se computa **viva** en cliente/server (no se persiste hasta cerrar); las pasadas se congelan acá. Escritura **best-effort** (`recordWeeklyMin`, defensiva: si la tabla falta no rompe). No toca lógica de precios. |
+| **051** | **Carriles de Compras A · Solicitudes**: `price_request_items.asked_at`/`asked_supplier_id`/`asked_supplier_text` ("pedí al proveedor") + `price_review_requests.is_urgent`/`compras_opened_at` (urgencia manual + "Compras tomó/abrió el pedido"). Alimentan la **capa derivada** de etapas del carril + la señal de novedad. ADITIVA (NULL/false = comportamiento previo), reversible. NO toca la máquina de estados, el trigger 029 ni RLS. Aplicada **local + remoto** con esquema + tracking. |
 
 > **Excepciones autorizadas a "no tocar `_compute_recipe_impl`":** mig 043 y 044 (CREATE OR REPLACE con comportamiento NULL-compatible). mig 045/046/047/048/049 NO tocan esa función — 046, 048 y 049 sólo la **reusan** (parity exacto).
 

@@ -27,14 +27,17 @@ export const REQUEST_STATUS_LABEL: Record<PriceRequestStatus, string> = {
   cancelled:   'Cancelada',
 };
 
-/** Badge: texto + fondo claro + borde. Mismo criterio visual que el resto de la
- *  app (indigo = pendiente/activo, ámbar = en proceso, esmeralda = realizado,
- *  gris = cancelado). */
+/** Badge: texto + fondo claro + borde. Tokenizado por rol (Design System §2 /
+ *  CLAUDE.md §3.1): mismos tonos semánticos que el resto de la app, alineado a la
+ *  convención de TONE_BADGE_CLASS (lib/priceMaturity). Sin colores crudos.
+ *  open = info (pendiente/activo) · in_progress = warn (en proceso) ·
+ *  resolved = accent (realizado) · cancelled = gris neutro. Propaga a OT (que
+ *  consume esta constante) sin tocar su markup. */
 export const REQUEST_STATUS_STYLE: Record<PriceRequestStatus, string> = {
-  open:        'text-indigo-700 bg-indigo-50 border-indigo-200',
-  in_progress: 'text-amber-700 bg-amber-50 border-amber-200',
-  resolved:    'text-emerald-700 bg-emerald-50 border-emerald-200',
-  cancelled:   'text-gray-500 bg-gray-100 border-gray-200',
+  open:        'text-info bg-info-soft border-transparent',
+  in_progress: 'text-warn bg-warn-soft border-transparent',
+  resolved:    'text-accent-ink bg-accent-soft border-transparent',
+  cancelled:   'text-muted bg-surface-2 border-line-2',
 };
 
 /** Etiqueta visible canónica de un estado de solicitud. */
@@ -116,4 +119,69 @@ export async function rollupRequestStatus(args: {
     .eq('id', requestId)
     .eq('organization_id', orgId);
   return status;
+}
+
+// ── Capa DERIVADA de presentación: etapa del carril + estado de obra ─────────
+// (Compras A · Solicitudes — tablero de carriles). La máquina de estados canónica
+// (open/in_progress/resolved/cancelled) NO se toca: estas funciones SÓLO derivan
+// una capa de presentación a partir de los ítems vivos + los datos aditivos de la
+// mig 051 (asked_at, compras_opened_at). La verdad para OT y el rollup sigue
+// siendo price_review_requests.status. Helpers PUROS (sin server) → seguros en
+// componentes cliente. Master Plan §5/§7 (fuente única, no duplicar OT↔Compras).
+
+/** Las 4 etapas del carril + el estado terminal cancelado. */
+export type CarrilStage = 'solicitud' | 'proceso' | 'prov' | 'listo' | 'cancelado';
+
+/** Subconjunto de campos de price_request_items para derivar la etapa. Estructural
+ *  (acepta filas de Supabase y fixtures por igual). */
+export type StageItem = {
+  status: string;
+  superseded_at: string | null;
+  cancelled_at: string | null;
+  asked_at: string | null;
+};
+
+/** Etapa del carril derivada de los ítems vivos + datos aditivos. */
+export function deriveCarrilStage(
+  request: { status: string; compras_opened_at: string | null },
+  items: ReadonlyArray<StageItem>,
+): CarrilStage {
+  // Cancelada: la cabecera manda; el carril se dibuja DETENIDO en su etapa real
+  // (ver deriveCancelledStageAt), no en un hardcode.
+  if (request.status === 'cancelled') return 'cancelado';
+  const live = items.filter((i) => !i.superseded_at && !i.cancelled_at);
+  // Listo: hay ítems vivos y TODOS resueltos.
+  if (live.length > 0 && live.every((i) => i.status === 'resolved')) return 'listo';
+  // Esperando proveedor: ≥1 ítem vivo pedido (asked) y todavía abierto.
+  if (live.some((i) => i.status === 'open' && i.asked_at)) return 'prov';
+  // En proceso: Compras lo abrió (o ya hay algún resuelto), sin pedidos pendientes.
+  if (request.compras_opened_at || live.some((i) => i.status === 'resolved')) return 'proceso';
+  // Solicitud: nada hecho (sin abrir, 0 asked, 0 resueltos).
+  return 'solicitud';
+}
+
+/** Etapa "que habría sido" si el pedido NO estuviera cancelado — para dibujar el
+ *  carril cancelado detenido en su etapa real (corrige el hardcode a 'proceso'
+ *  del boceto). */
+export function deriveCancelledStageAt(
+  request: { compras_opened_at: string | null },
+  items: ReadonlyArray<StageItem>,
+): Exclude<CarrilStage, 'cancelado'> {
+  const s = deriveCarrilStage(
+    { status: 'open', compras_opened_at: request.compras_opened_at },
+    items,
+  );
+  return s === 'cancelado' ? 'solicitud' : s;
+}
+
+/** Estado de obra DERIVADO de los estados de sus pedidos (sin almacenar). Activa
+ *  = ≥1 pedido con trabajo pendiente (open/in_progress); Historial = todos
+ *  resueltos/cancelados. Reactivación AUTOMÁTICA: llega un pedido open → vuelve a
+ *  'activa' (pura derivación; no hay "resurgir"). */
+export function deriveObraEstado(
+  requests: ReadonlyArray<{ status: string }>,
+): 'activa' | 'historial' {
+  return requests.some((r) => r.status === 'open' || r.status === 'in_progress')
+    ? 'activa'
+    : 'historial';
 }

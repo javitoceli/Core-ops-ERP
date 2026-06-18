@@ -1,0 +1,360 @@
+'use client';
+
+// ── PedidoDrawer — detalle de un pedido (carril) ────────────────────────────
+// Overlay lateral (excepción declarada al click-to-open inline, DS §7: un board
+// no expande inline; su detalle es un drawer). Cabecera (etapa, urgencia, mensaje
+// de OT) + tabla de ítems (marcar pedido al proveedor, precio vivo, consultar,
+// cargar precio reusando PriceAddForm) + footer (faltan N por pedir, cancelar).
+// Optimistic en toda mutación (lo orquesta SolicitudesClient).
+
+import { useEffect, useState } from 'react';
+import { X, MessageSquare, Check, Ban, TriangleAlert } from 'lucide-react';
+import { REQUEST_ITEM_STATUS_LABEL } from '@/lib/priceRequests';
+import { Button } from '@/components/ui/Button';
+import { IN, SEL } from '@/lib/ui-classes';
+import { fmtArsInt } from '../helpers';
+import { PriceAddForm } from '../PriceAddForm';
+import type { UsdRateInfo } from '@/lib/usd-rate';
+import type { Supplier, Unit } from '../types';
+import type { ObraVM, CarrilVM, ItemVM } from './types';
+import { STAGE_LABEL } from './types';
+
+type AskSupplier = { id: string | null; text: string | null };
+
+export function PedidoDrawer({
+  obra, carril, suppliers, units, usdRateInfo,
+  onClose, onToggleAsked, onSetUrgent, onPriceSaved, onCancelItem, onCancelPedido,
+}: {
+  obra: ObraVM;
+  carril: CarrilVM;
+  suppliers: Supplier[];
+  units: Unit[];
+  usdRateInfo: UsdRateInfo;
+  onClose: () => void;
+  onToggleAsked: (itemId: string, asked: boolean, supplier: AskSupplier) => void;
+  onSetUrgent: (isUrgent: boolean, targetDate: string | null) => void;
+  onPriceSaved: (resolvedItemIds: string[]) => void;
+  onCancelItem: (itemId: string) => void;
+  onCancelPedido: () => void;
+}) {
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) { if (e.key === 'Escape') onClose(); }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const live = carril.items.filter((i) => i.status !== 'cancelled');
+  const faltanPorPedir = live.filter((i) => i.status === 'open' && !i.askedAt).length;
+  const isActive = carril.headerStatus === 'open' || carril.headerStatus === 'in_progress';
+  const targetDateValue = carril.targetDate ? carril.targetDate.slice(0, 10) : '';
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-sm motion-safe:animate-fade-in"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Pedido de ${obra.name}`}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div className="flex h-full w-full max-w-2xl flex-col bg-surface shadow-modal transition-theme">
+        {/* Cabecera */}
+        <header className="shrink-0 border-b border-line px-5 py-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h2 className="truncate text-ui-heading font-semibold tracking-ui-tight text-fg">
+                  {carril.revisionLabel ?? (carril.requestType === 'composition' ? 'Compuesto' : 'Solicitud')}
+                </h2>
+                <span className="shrink-0 rounded-chip border border-line-2 bg-surface-2 px-1.5 py-0.5 text-ui-label font-medium text-muted">
+                  {STAGE_LABEL[carril.stage]}
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-ui-base text-muted">{obra.name}</p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Cerrar"
+              className="shrink-0 rounded-btn p-1 text-muted transition-theme hover:bg-row-hover hover:text-fg"
+            >
+              <X className="h-5 w-5" strokeWidth={2} />
+            </button>
+          </div>
+
+          {/* Urgencia + fecha */}
+          {isActive && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onSetUrgent(!carril.isUrgent, targetDateValue || null)}
+                className={`inline-flex items-center gap-1.5 rounded-btn border px-2.5 py-1 text-ui-base font-medium transition-theme duration-200 ${
+                  carril.isUrgent
+                    ? 'border-warn bg-warn-soft text-warn'
+                    : 'border-line-2 bg-surface-2 text-muted hover:text-fg'
+                }`}
+              >
+                <TriangleAlert className="h-3.5 w-3.5" strokeWidth={2} />
+                {carril.isUrgent ? 'Urgente' : 'Marcar urgente'}
+              </button>
+              <label className="flex items-center gap-1.5 text-ui-base text-muted">
+                Necesaria para
+                <input
+                  type="date"
+                  value={targetDateValue}
+                  onChange={(e) => onSetUrgent(carril.isUrgent, e.target.value || null)}
+                  className={`${IN} w-auto`}
+                />
+              </label>
+            </div>
+          )}
+
+          {/* Mensaje de OT */}
+          {carril.note && (
+            <p className="mt-2.5 rounded-input border border-line bg-inset px-2.5 py-1.5 text-ui-base italic text-muted">
+              &ldquo;{carril.note}&rdquo;
+            </p>
+          )}
+        </header>
+
+        {/* Tabla de ítems */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
+          {live.length === 0 ? (
+            <p className="py-8 text-center text-ui-base text-faint">Este pedido no tiene ítems vivos.</p>
+          ) : (
+            <ul className="divide-y divide-line rounded-card border border-line">
+              {live.map((it) => (
+                <ItemRow
+                  key={it.id}
+                  item={it}
+                  suppliers={suppliers}
+                  units={units}
+                  usdRateInfo={usdRateInfo}
+                  canAct={isActive}
+                  onToggleAsked={(asked, supplier) => onToggleAsked(it.id, asked, supplier)}
+                  onPriceSaved={onPriceSaved}
+                  onCancel={() => onCancelItem(it.id)}
+                />
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {/* Footer */}
+        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-line px-5 py-3">
+          <span className="text-ui-base text-muted tabular-nums">
+            {faltanPorPedir > 0 ? `Faltan ${faltanPorPedir} por pedir` : 'Todo pedido'}
+          </span>
+          {isActive && (
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={onCancelPedido}
+            >
+              Cancelar pedido
+            </Button>
+          )}
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+// ── Fila de ítem ────────────────────────────────────────────────────────────
+function ItemRow({
+  item, suppliers, units, usdRateInfo, canAct, onToggleAsked, onPriceSaved, onCancel,
+}: {
+  item: ItemVM;
+  suppliers: Supplier[];
+  units: Unit[];
+  usdRateInfo: UsdRateInfo;
+  canAct: boolean;
+  onToggleAsked: (asked: boolean, supplier: AskSupplier) => void;
+  onPriceSaved: (resolvedItemIds: string[]) => void;
+  onCancel: () => void;
+}) {
+  const [loadingPrice, setLoadingPrice] = useState(false);
+  const supplierName = item.askedSupplierId
+    ? suppliers.find((s) => s.id === item.askedSupplierId)?.name ?? 'proveedor'
+    : item.askedSupplierText;
+
+  return (
+    <li className="px-3 py-2.5">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-ui-body text-fg">{item.designation}</p>
+          {item.otNote && <p className="mt-0.5 text-ui-sm italic text-faint">{item.otNote}</p>}
+          {item.unitSymbol && <span className="mt-0.5 inline-block text-ui-sm text-muted">un: {item.unitSymbol}</span>}
+        </div>
+
+        {/* Precio vivo / estado */}
+        <div className="shrink-0 text-right">
+          {item.status === 'resolved' ? (
+            <span className="text-ui-body font-medium text-accent-ink tabular-nums">
+              {item.resolvedPriceArs != null ? `$ ${fmtArsInt(item.resolvedPriceArs)}` : 'Resuelto'}
+            </span>
+          ) : item.askedAt ? (
+            <span className="text-ui-sm text-warn">esperando…</span>
+          ) : (
+            <span className="text-ui-sm text-faint">— por pedir</span>
+          )}
+          <p className="mt-0.5 text-ui-label text-faint">{REQUEST_ITEM_STATUS_LABEL[item.status]}</p>
+        </div>
+      </div>
+
+      {/* Acciones (sólo si el pedido está activo y el ítem abierto) */}
+      {canAct && item.status === 'open' && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {/* Consultar (hilo) — placeholder hasta la sub-tanda 3 */}
+          <button
+            type="button"
+            disabled
+            title="Hilo de consulta — próxima tanda"
+            className="inline-flex items-center gap-1 rounded-btn border border-line-2 bg-surface-2 px-2 py-1 text-ui-sm text-faint disabled:opacity-60"
+          >
+            <MessageSquare className="h-3.5 w-3.5" strokeWidth={2} />
+            Consultar{item.messageCount > 0 ? ` (${item.messageCount})` : ''}
+          </button>
+
+          {/* Marcar pedido al proveedor */}
+          <AskControl
+            asked={!!item.askedAt}
+            supplierName={supplierName}
+            suppliers={suppliers}
+            onToggle={onToggleAsked}
+          />
+
+          {/* Cargar precio (reusa el sistema existente) */}
+          {item.catalogItemId && (
+            <button
+              type="button"
+              onClick={() => setLoadingPrice((p) => !p)}
+              className="inline-flex items-center gap-1 rounded-btn border border-cta-border bg-cta-bg px-2.5 py-1 text-ui-sm font-semibold text-white transition-theme hover:brightness-110"
+            >
+              {loadingPrice ? 'Cerrar' : 'Cargar precio'}
+            </button>
+          )}
+
+          {/* Cancelar ítem */}
+          <button
+            type="button"
+            onClick={onCancel}
+            title="Dar de baja este ítem"
+            className="ml-auto rounded-btn px-1.5 py-1 text-ui-sm text-neg transition-theme hover:brightness-110"
+          >
+            <X className="h-4 w-4" strokeWidth={2} />
+          </button>
+        </div>
+      )}
+
+      {/* Form de carga de precio (inline, reuso) */}
+      {loadingPrice && item.catalogItemId && (
+        <div className="mt-2 rounded-card border border-cta-border bg-accent-soft p-3">
+          <PriceAddForm
+            itemId={item.catalogItemId}
+            requestItemId={item.id}
+            suppliers={suppliers}
+            usdRateInfo={usdRateInfo}
+            itemUnitSymbol={item.unitSymbol}
+            units={units}
+            // Componente de receta (recipeIdSnapshot) → marca fija, sin variante.
+            // Ítem simple → variante habilitada si OT fijó una marca.
+            lockedBrand={item.brandLocked ? (item.brandSnapshot ?? undefined) : undefined}
+            allowVariant={!item.recipeIdSnapshot}
+            onDone={() => setLoadingPrice(false)}
+            onSaved={(ids) => { onPriceSaved(ids); setLoadingPrice(false); }}
+          />
+        </div>
+      )}
+    </li>
+  );
+}
+
+// ── Control "marcar pedido al proveedor" ────────────────────────────────────
+function AskControl({
+  asked, supplierName, suppliers, onToggle,
+}: {
+  asked: boolean;
+  supplierName: string | null;
+  suppliers: Supplier[];
+  onToggle: (asked: boolean, supplier: AskSupplier) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [supplierId, setSupplierId] = useState<string>('');
+  const [otherText, setOtherText] = useState('');
+
+  if (asked) {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-btn border border-warn bg-warn-soft px-2 py-1 text-ui-sm text-warn">
+        <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+        Pedido{supplierName ? ` a ${supplierName}` : ''}
+        <button
+          type="button"
+          onClick={() => onToggle(false, { id: null, text: null })}
+          title="Deshacer pedido"
+          className="ml-0.5 text-warn hover:brightness-110"
+        >
+          <Ban className="h-3.5 w-3.5" strokeWidth={2} />
+        </button>
+      </span>
+    );
+  }
+
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        onClick={() => setEditing(true)}
+        className="inline-flex items-center gap-1 rounded-btn border border-line-2 bg-surface-2 px-2 py-1 text-ui-sm text-muted transition-theme hover:text-fg"
+      >
+        Marcar pedido
+      </button>
+    );
+  }
+
+  function confirm() {
+    if (supplierId === '__other__') {
+      const text = otherText.trim();
+      if (!text) return;
+      onToggle(true, { id: null, text });
+    } else if (supplierId) {
+      onToggle(true, { id: supplierId, text: null });
+    } else {
+      return;
+    }
+    setEditing(false);
+  }
+
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className={`${SEL} w-auto`}>
+        <option value="">Proveedor…</option>
+        {suppliers.map((s) => (
+          <option key={s.id} value={s.id}>{s.name}</option>
+        ))}
+        <option value="__other__">Otro (texto)…</option>
+      </select>
+      {supplierId === '__other__' && (
+        <input
+          value={otherText}
+          onChange={(e) => setOtherText(e.target.value)}
+          placeholder="Proveedor"
+          className={`${IN} w-32`}
+        />
+      )}
+      <button
+        type="button"
+        onClick={confirm}
+        className="rounded-btn border border-cta-border bg-cta-bg px-2 py-1 text-ui-sm font-semibold text-white hover:brightness-110"
+      >
+        OK
+      </button>
+      <button
+        type="button"
+        onClick={() => setEditing(false)}
+        className="rounded-btn px-1.5 py-1 text-ui-sm text-muted hover:text-fg"
+      >
+        <X className="h-3.5 w-3.5" strokeWidth={2} />
+      </button>
+    </span>
+  );
+}

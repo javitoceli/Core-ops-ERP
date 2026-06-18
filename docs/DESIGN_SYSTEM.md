@@ -357,6 +357,18 @@ Patrones unificados que **Catálogo / Compras B / Gerencia** heredan sin reinven
   `e.stopPropagation()`. El alta del primer precio se hace desde el footer
   "Agregar proveedor" del detalle, no desde la fila. (Heredable a toda lista de
   ítems del producto.)
+- **Tablero de carriles (swimlanes) + drawer de pedido** — patrón de **cola / triage**
+  (nace en Compras A · Solicitudes; heredable a Compras B / Gerencia). Una entidad-padre
+  = un globo; cada sub-proceso = un **carril horizontal** que avanza por etapas con
+  **nodo ✓ sobre riel sólido** (recorrido) / **nodo hueco sobre riel punteado**
+  (pendiente); el detalle del carril se abre en un **drawer overlay**. La etapa es una
+  **capa derivada** de los datos, nunca se hardcodea (un carril cancelado se dibuja
+  **detenido en su etapa real**). **Excepción declarada al click-to-open inline**: un
+  board NO expande inline su fila; su detalle vive en un drawer overlay (un board no es
+  una tabla de ítems). Conectores del riel por token (`bg-accent` sólido /
+  `border-dotted border-line-2` punteado), 3 temas, sin color crudo. **Novedad ≠
+  urgencia**: la novedad (recién llegado) usa señal propia (punto `bg-info`), distinta de
+  la banda `animate-breathe` de urgencia.
 
 ---
 

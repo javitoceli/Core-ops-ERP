@@ -1,0 +1,90 @@
+// ── app/dashboard/compras-a/solicitudes/types.ts ────────────────────────────
+// View-models de la pantalla de Solicitudes (tablero de carriles). Son la forma
+// en que el server component (page.tsx) entrega los datos ya derivados al client
+// component (SolicitudesClient). La etapa del carril y el estado de obra se
+// derivan con los helpers PUROS de lib/priceRequests (fuente única, no duplicar).
+
+import type { CarrilStage } from '@/lib/priceRequests';
+import type { PriceRequestStatus } from '@/types';
+
+export type { CarrilStage } from '@/lib/priceRequests';
+export type ObraEstado = 'activa' | 'historial';
+
+// ── Presentación de etapas ──────────────────────────────────────────────────
+/** Orden visual de las 4 columnas del carril (cancelado se dibuja aparte). */
+export const STAGE_ORDER: Exclude<CarrilStage, 'cancelado'>[] = [
+  'solicitud', 'proceso', 'prov', 'listo',
+];
+
+export const STAGE_LABEL: Record<CarrilStage, string> = {
+  solicitud: 'Solicitud',
+  proceso:   'En proceso',
+  prov:      'Esperando proveedor',
+  listo:     'Listo',
+  cancelado: 'Cancelado',
+};
+
+// ── Ítem de un pedido (campos vivos + aditivos) ─────────────────────────────
+export interface ItemVM {
+  id: string;
+  designation: string;            // designation_snapshot
+  categoryName: string | null;    // category_name_snapshot
+  unitSymbol: string | null;      // unit_symbol_snapshot
+  otNote: string | null;          // ot_note (comentario de OT)
+  status: 'open' | 'resolved' | 'cancelled';
+  superseded: boolean;
+  /** Precio VIVO: si resolved, el supplier_price que lo cerró (ARS por unidad). */
+  resolvedPriceArs: number | null;
+  // Workflow "pedí al proveedor".
+  askedAt: string | null;
+  askedSupplierId: string | null;
+  askedSupplierText: string | null;
+  // Para reabrir el sistema de carga existente (PriceAddForm).
+  catalogItemId: string | null;
+  budgetItemId: string | null;
+  recipeIdSnapshot: string | null;
+  brandSnapshot: string | null;
+  brandLocked: boolean;
+  /** Contador del hilo de consulta (sub-tanda 3; 0 hasta entonces). */
+  messageCount: number;
+}
+
+// ── Carril = un pedido (price_review_request) ───────────────────────────────
+export interface CarrilVM {
+  requestId: string;
+  requestType: 'revision' | 'composition';
+  revisionId: string | null;
+  revisionLabel: string | null;       // "Rev N — nombre"
+  headerStatus: PriceRequestStatus;   // estado canónico (source of truth)
+  note: string | null;                // mensaje de OT en el pedido
+  stage: CarrilStage;                 // derivado
+  /** Si está cancelado, la etapa real en la que quedó detenido. */
+  cancelledAtStage: Exclude<CarrilStage, 'cancelado'> | null;
+  isUrgent: boolean;
+  targetDate: string | null;
+  comprasOpenedAt: string | null;
+  /** Recién llegado a Compras: sin abrir y todavía pendiente. */
+  isNew: boolean;
+  createdAt: string;
+  items: ItemVM[];
+}
+
+// ── Globo de obra = un project con sus carriles ─────────────────────────────
+export interface ObraVM {
+  projectId: string;
+  name: string;
+  client: string | null;
+  operatingArea: string;          // operating_area
+  cotizante: string | null;
+  createdAt: string;
+  estado: ObraEstado;             // derivado
+  /** ≥1 pedido recién llegado sin abrir. Señal de NOVEDAD (≠ urgencia). */
+  hasNovelty: boolean;
+  /** ≥1 pedido marcado urgente. */
+  hasUrgent: boolean;
+  /** Carriles con detalle. Vacío en globos de Historial header-only (sub-tanda 2). */
+  carriles: CarrilVM[];
+  // Resumen (para el header-only de Historial y el badge del globo).
+  pedidoCount: number;
+  lastActivityAt: string;
+}

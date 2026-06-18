@@ -53,8 +53,7 @@ export const NAV_AREAS: NavArea[] = [
       // Catálogo es pestaña de Compras A (la ruta /dashboard/catalogo sigue
       // existiendo; se accede sólo desde acá — ya no es área del rail).
       { label: 'Catálogo', href: '/dashboard/catalogo', icon: Layers },
-      // Solicitudes: se diseña en otra etapa. Atenuada/no-clickeable por ahora.
-      { label: 'Solicitudes', href: '#', icon: FileText, disabled: true },
+      { label: 'Solicitudes', href: '/dashboard/compras-a/solicitudes', icon: FileText },
     ],
   },
   {

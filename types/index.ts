@@ -225,6 +225,12 @@ export interface PriceReviewRequest {
   created_at: string;
   updated_at: string;
   resolved_at: string | null;
+  // mig 025: fecha "necesaria para" del pedido.
+  target_date: string | null;
+  // mig 051 (carriles de Compras A): urgencia manual + "Compras tomó/abrió" el
+  // pedido (solicitud→proceso). NULL/false = comportamiento previo.
+  is_urgent: boolean;
+  compras_opened_at: string | null;
 }
 
 export interface PriceRequestItem {
@@ -249,6 +255,17 @@ export interface PriceRequestItem {
   // manual puro de oficial modificado en la UI.
   derived_from_catalog_item_id: string | null;
   derived_from_supplier_price_id: string | null;
+  // Snapshots adicionales (mig 028/038/047) usados por la pantalla de carriles.
+  brand_snapshot: string | null;
+  brand_locked_snapshot: boolean | null;
+  recipe_id_snapshot: string | null;
+  superseded_at: string | null;
+  cancelled_at: string | null;
+  // mig 051 (carriles): "pedí al proveedor" (workflow / ayuda-memoria; NO es un
+  // precio). NULL = comportamiento previo.
+  asked_at: string | null;
+  asked_supplier_id: string | null;
+  asked_supplier_text: string | null;
   created_at: string;
   updated_at: string;
 }
