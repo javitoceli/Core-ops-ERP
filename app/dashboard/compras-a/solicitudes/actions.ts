@@ -12,6 +12,12 @@
 import { revalidatePath } from 'next/cache';
 import { getActionCtx } from '@/lib/auth/getActionCtx';
 import type { ActionResult } from '@/lib/types/actions';
+import type { CarrilVM } from './types';
+import {
+  REQUEST_SELECT, ITEM_SELECT, resolvedPriceIdsOf, buildPriceArsMap, toCarrilVM,
+  groupItemsByRequest,
+  type RequestRow, type ItemRow, type RevisionRow, type PriceRow,
+} from './buildVM';
 
 const REVALIDATE = '/dashboard/compras-a/solicitudes';
 
@@ -89,4 +95,55 @@ export async function setRequestUrgent(
   if (error) return { error: error.message };
   revalidatePath(REVALIDATE);
   return { success: true };
+}
+
+/** CARGA PEREZOSA del Historial: detalle (carriles + ítems + precio vivo) de UNA
+ *  obra cerrada, calculado server-side con los mismos builders que la vista Activas.
+ *  La lista de Historial trae sólo cabeceras; esto se llama al abrir una obra. */
+export async function fetchObraHistorialDetail(projectId: string): Promise<
+  { error: string } | { success: true; carriles: CarrilVM[] }
+> {
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: ctx.error };
+  const { supabase, orgId } = ctx;
+
+  const [{ data: reqsRaw }, { data: revsRaw }] = await Promise.all([
+    supabase
+      .from('price_review_requests')
+      .select(REQUEST_SELECT)
+      .eq('organization_id', orgId)
+      .eq('project_id', projectId),
+    supabase
+      .from('budget_revisions')
+      .select('id, revision_number, name')
+      .eq('organization_id', orgId),
+  ]);
+  const requests = (reqsRaw ?? []) as RequestRow[];
+  if (requests.length === 0) return { success: true, carriles: [] };
+
+  const { data: itemsRaw } = await supabase
+    .from('price_request_items')
+    .select(ITEM_SELECT)
+    .eq('organization_id', orgId)
+    .in('request_id', requests.map((r) => r.id));
+  const items = (itemsRaw ?? []) as ItemRow[];
+
+  const itemsByRequest = groupItemsByRequest(items);
+  const revisionById = new Map(((revsRaw ?? []) as RevisionRow[]).map((r) => [r.id, r]));
+
+  const priceArsById = new Map<string, number>();
+  const resolvedIds = resolvedPriceIdsOf(items);
+  if (resolvedIds.length > 0) {
+    const { data: spRows } = await supabase
+      .from('supplier_prices')
+      .select('id, net_price, currency, usd_rate')
+      .in('id', resolvedIds)
+      .eq('organization_id', orgId);
+    for (const [k, v] of buildPriceArsMap((spRows ?? []) as PriceRow[])) priceArsById.set(k, v);
+  }
+
+  const carriles = requests
+    .map((r) => toCarrilVM(r, itemsByRequest, revisionById, priceArsById))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return { success: true, carriles };
 }

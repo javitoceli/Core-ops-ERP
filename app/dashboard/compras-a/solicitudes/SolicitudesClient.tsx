@@ -1,10 +1,15 @@
 'use client';
 
 // ── SolicitudesClient — shell del tablero de carriles ───────────────────────
-// Panel de Obras (izq.) + tablero de carriles de la obra seleccionada (main) +
-// drawer del pedido (overlay). Estado local ESPEJO de las props (resync por
-// useEffect) + Optimistic UI en toda mutación (espejo inmediato + revert si el
-// server falla), SIN router.refresh global (CLAUDE.md §3.1 / Master Plan §6/§11).
+// Panel de Obras (Activas / Historial) + tablero de carriles de la obra
+// seleccionada (main) + drawer del pedido (overlay). Estado local ESPEJO de las
+// props (resync por useEffect) + Optimistic UI en toda mutación (espejo inmediato
+// + revert si el server falla), SIN router.refresh global (CLAUDE.md §3.1).
+//
+// Historial = CARGA PEREZOSA: la lista trae sólo cabeceras; el detalle (carriles)
+// de una obra cerrada se lee al abrirla (fetchObraHistorialDetail) y se cachea.
+// Reactivación automática: es pura derivación en el server (deriveObraEstado) —
+// al llegar un pedido open la obra reaparece en Activas en el próximo resync.
 
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import {
@@ -14,16 +19,17 @@ import type { UsdRateInfo } from '@/lib/usd-rate';
 import type { Supplier, Unit } from '../types';
 import {
   markRequestItemAsked, unmarkRequestItemAsked,
-  markRequestOpenedByCompras, setRequestUrgent,
+  markRequestOpenedByCompras, setRequestUrgent, fetchObraHistorialDetail,
 } from './actions';
 import { cancelPriceRequest, cancelPriceRequestItem } from '../actions';
 import { ObrasPanel } from './ObrasPanel';
 import { CarrilesBoard } from './CarrilesBoard';
 import { PedidoDrawer } from './PedidoDrawer';
-import type { ObraVM, CarrilVM, ItemVM } from './types';
+import type { ObraVM, CarrilVM, ItemVM, TabKey } from './types';
 
 type Props = {
   obrasActivas: ObraVM[];
+  obrasHistorial: ObraVM[];
   areas: string[];
   suppliers: Supplier[];
   units: Unit[];
@@ -55,7 +61,6 @@ function rederiveCarril(carril: CarrilVM): CarrilVM {
   };
 }
 
-// Re-deriva los flags de novedad/urgencia de una obra tras tocar sus carriles.
 function rederiveObra(obra: ObraVM): ObraVM {
   return {
     ...obra,
@@ -65,9 +70,13 @@ function rederiveObra(obra: ObraVM): ObraVM {
 }
 
 export default function SolicitudesClient({
-  obrasActivas, areas, suppliers, units, usdRateInfo,
+  obrasActivas, obrasHistorial, areas, suppliers, units, usdRateInfo,
 }: Props) {
-  const [obras, setObras] = useState<ObraVM[]>(obrasActivas);
+  const [activas, setActivas] = useState<ObraVM[]>(obrasActivas);
+  const [historial, setHistorial] = useState<ObraVM[]>(obrasHistorial);
+  const [detail, setDetail] = useState<Record<string, CarrilVM[]>>({}); // cache perezoso
+  const [loadingId, setLoadingId] = useState<string | null>(null);
+  const [tab, setTab] = useState<TabKey>('activas');
   const [selectedObraId, setSelectedObraId] = useState<string | null>(
     obrasActivas[0]?.projectId ?? null,
   );
@@ -75,20 +84,51 @@ export default function SolicitudesClient({
   const [error, setError] = useState<string | null>(null);
 
   // Resync con el server (revalidatePath) sin pisar selección.
-  useEffect(() => { setObras(obrasActivas); }, [obrasActivas]);
+  useEffect(() => { setActivas(obrasActivas); }, [obrasActivas]);
+  useEffect(() => { setHistorial(obrasHistorial); }, [obrasHistorial]);
 
-  const selectedObra = useMemo(
-    () => obras.find((o) => o.projectId === selectedObraId) ?? null,
-    [obras, selectedObraId],
-  );
+  // Obra mostrada en el main: Activas trae carriles inline; Historial los toma del
+  // cache perezoso (vacío hasta que se carga al abrir).
+  const selectedObra = useMemo<ObraVM | null>(() => {
+    if (tab === 'activas') return activas.find((o) => o.projectId === selectedObraId) ?? null;
+    const base = historial.find((o) => o.projectId === selectedObraId);
+    if (!base) return null;
+    return { ...base, carriles: detail[base.projectId] ?? [] };
+  }, [tab, activas, historial, detail, selectedObraId]);
+
   const openCarril = useMemo(
     () => selectedObra?.carriles.find((c) => c.requestId === openRequestId) ?? null,
     [selectedObra, openRequestId],
   );
 
-  // ── Helper de mutación optimista con revert ───────────────────────────────
-  // Aplica `mutate` al estado local al instante; corre la action; si falla,
-  // revierte al snapshot y muestra el error inline.
+  const lazyLoadHistorial = useCallback((projectId: string) => {
+    setDetail((cur) => {
+      if (cur[projectId]) return cur; // ya en cache
+      setLoadingId(projectId);
+      void fetchObraHistorialDetail(projectId).then((res) => {
+        setLoadingId((c) => (c === projectId ? null : c));
+        if ('error' in res) setError(res.error);
+        else setDetail((prev) => ({ ...prev, [projectId]: res.carriles }));
+      });
+      return cur;
+    });
+  }, []);
+
+  const onSelectObra = useCallback((id: string) => {
+    setSelectedObraId(id);
+    setOpenRequestId(null);
+    if (tab === 'historial') lazyLoadHistorial(id);
+  }, [tab, lazyLoadHistorial]);
+
+  const onTabChange = useCallback((t: TabKey) => {
+    setTab(t);
+    setOpenRequestId(null);
+    const first = (t === 'activas' ? obrasActivas : obrasHistorial)[0]?.projectId ?? null;
+    setSelectedObraId(first);
+    if (t === 'historial' && first) lazyLoadHistorial(first);
+  }, [obrasActivas, obrasHistorial, lazyLoadHistorial]);
+
+  // ── Optimistic con revert (sólo sobre Activas; Historial es de lectura) ─────
   const optimistic = useCallback(
     async (
       mutate: (obras: ObraVM[]) => ObraVM[],
@@ -96,19 +136,18 @@ export default function SolicitudesClient({
     ) => {
       setError(null);
       let snapshot: ObraVM[] = [];
-      setObras((prev) => { snapshot = prev; return mutate(prev); });
+      setActivas((prev) => { snapshot = prev; return mutate(prev); });
       try {
         const res = await run();
-        if ('error' in res) { setObras(snapshot); setError(res.error); }
+        if ('error' in res) { setActivas(snapshot); setError(res.error); }
       } catch (e) {
-        setObras(snapshot);
+        setActivas(snapshot);
         setError(e instanceof Error ? e.message : 'Error de red');
       }
     },
     [],
   );
 
-  // Map de transformación sobre un carril concreto de una obra concreta.
   function mapCarril(
     obras: ObraVM[], projectId: string, requestId: string,
     fn: (c: CarrilVM) => CarrilVM,
@@ -122,20 +161,19 @@ export default function SolicitudesClient({
     });
   }
 
-  // ── Handlers ──────────────────────────────────────────────────────────────
-  const onOpenPedido = useCallback((projectId: string, requestId: string) => {
+  const onOpenPedido = useCallback((requestId: string) => {
     setOpenRequestId(requestId);
-    // Sellar compras_opened_at (solicitud→proceso) si estaba sin abrir.
-    const carril = obras.find((o) => o.projectId === projectId)
-      ?.carriles.find((c) => c.requestId === requestId);
-    if (carril && !carril.comprasOpenedAt) {
+    if (tab !== 'activas' || !selectedObra) return;
+    const carril = selectedObra.carriles.find((c) => c.requestId === requestId);
+    const isActive = carril?.headerStatus === 'open' || carril?.headerStatus === 'in_progress';
+    if (carril && isActive && !carril.comprasOpenedAt) {
       const nowIso = new Date().toISOString();
       void optimistic(
-        (prev) => mapCarril(prev, projectId, requestId, (c) => ({ ...c, comprasOpenedAt: nowIso })),
+        (prev) => mapCarril(prev, selectedObra.projectId, requestId, (c) => ({ ...c, comprasOpenedAt: nowIso })),
         () => markRequestOpenedByCompras(requestId),
       );
     }
-  }, [obras, optimistic]);
+  }, [tab, selectedObra, optimistic]);
 
   const onToggleAsked = useCallback((
     projectId: string, requestId: string, itemId: string,
@@ -170,10 +208,9 @@ export default function SolicitudesClient({
     projectId: string, requestId: string, resolvedItemIds: string[],
   ) => {
     const ids = new Set(resolvedItemIds);
-    setObras((prev) => mapCarril(prev, projectId, requestId, (c) => ({
+    setActivas((prev) => mapCarril(prev, projectId, requestId, (c) => ({
       ...c,
-      items: c.items.map((it) =>
-        ids.has(it.id) ? { ...it, status: 'resolved' as const } : it),
+      items: c.items.map((it) => (ids.has(it.id) ? { ...it, status: 'resolved' as const } : it)),
     })));
   }, []);
 
@@ -200,13 +237,18 @@ export default function SolicitudesClient({
     setOpenRequestId(null);
   }, [optimistic]);
 
+  const boardLoading = tab === 'historial' && !!selectedObraId && loadingId === selectedObraId;
+
   return (
     <div className="flex h-full min-h-0 flex-1 bg-bg text-fg transition-theme">
       <ObrasPanel
-        obras={obras}
+        obrasActivas={activas}
+        obrasHistorial={historial}
+        tab={tab}
+        onTabChange={onTabChange}
         areas={areas}
         selectedObraId={selectedObraId}
-        onSelectObra={setSelectedObraId}
+        onSelectObra={onSelectObra}
       />
 
       <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -215,18 +257,22 @@ export default function SolicitudesClient({
             {error}
           </div>
         )}
-        {selectedObra ? (
-          <CarrilesBoard
-            obra={selectedObra}
-            onOpenPedido={(requestId) => onOpenPedido(selectedObra.projectId, requestId)}
-          />
+        {boardLoading ? (
+          <div className="flex flex-1 items-center justify-center text-ui-base text-faint">
+            Cargando el detalle de la obra…
+          </div>
+        ) : selectedObra ? (
+          <CarrilesBoard obra={selectedObra} onOpenPedido={onOpenPedido} />
         ) : (
           <div className="flex flex-1 items-center justify-center px-8">
             <div className="max-w-md rounded-card border border-dashed border-line bg-surface px-8 py-12 text-center transition-theme">
-              <p className="text-ui-body font-medium text-fg">Sin solicitudes activas</p>
+              <p className="text-ui-body font-medium text-fg">
+                {tab === 'activas' ? 'Sin solicitudes activas' : 'Sin obras en el historial'}
+              </p>
               <p className="mt-1.5 text-ui-base text-faint">
-                Cuando Oficina Técnica envíe ítems a pedir precio, las obras con trabajo
-                pendiente aparecerán acá como carriles.
+                {tab === 'activas'
+                  ? 'Cuando Oficina Técnica envíe ítems a pedir precio, las obras con trabajo pendiente aparecerán acá como carriles.'
+                  : 'Las obras con todas sus solicitudes resueltas o canceladas se archivan acá automáticamente.'}
               </p>
             </div>
           </div>

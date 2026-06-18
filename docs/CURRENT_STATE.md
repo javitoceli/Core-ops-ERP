@@ -1,4 +1,4 @@
-# IEC-ERP — Estado Actual (foto técnica · act. 2026-06-17: OT cerrada + navegación por área/rol + Compras A rediseñada + Compras A · Solicitudes (tablero de carriles, Activas — sub-tanda 1) · tabla click-to-open + tipografía Inter-SF sin mono + mig 051 local+remoto)
+# IEC-ERP — Estado Actual (foto técnica · act. 2026-06-17: OT cerrada + navegación por área/rol + Compras A rediseñada + Compras A · Solicitudes (tablero de carriles, Activas + Historial — sub-tandas 1–2) · tabla click-to-open + tipografía Inter-SF sin mono + mig 051 local+remoto)
 
 > **Propósito de este documento.** Foto de referencia técnica de la aplicación
 > HOY, pensada para que un chat nuevo (sin el historial de esta sesión) pueda
@@ -169,7 +169,7 @@ Cierra los diferidos de la tanda de nav del rediseño anterior:
 **Validación:** lint ✓ · tsc ✓ · build ✓. **E2E no corrida** (estos cambios tocan
 selectores de nav/tabla — se reconcilian en la próxima pasada completa).
 
-### 🟡 Compras A · Solicitudes — tablero de carriles (sub-tanda 1: Activas) (2026-06-17)
+### 🟡 Compras A · Solicitudes — tablero de carriles (sub-tandas 1–2: Activas + Historial) (2026-06-17)
 
 Lado-Compras del flujo de solicitudes de precio (el lado-OT ya existía en
 `RevisionRequestsTab`). Pantalla `app/dashboard/compras-a/solicitudes/`
@@ -192,11 +192,17 @@ pestaña habilitada en `lib/nav/config.ts`.
   tonos por token; propaga a OT que consume la constante).
 - **mig 051** (`asked_*` + `is_urgent` + `compras_opened_at`) aplicada **local + remoto**
   con esquema + tracking y gate de conexión; entorno devuelto a `env:local`.
+- **Activas / Historial DERIVADO (sub-tanda 2):** segmento del panel con ambos habilitados;
+  Historial = obras con todas sus solicitudes resueltas/canceladas (`deriveObraEstado`), con
+  **carga perezosa** (lista = sólo cabeceras; el detalle se trae al abrir vía la action
+  `fetchObraHistorialDetail`). **Reactivación automática** = pura derivación en el server (al
+  llegar un pedido `open` la obra reaparece en Activas en el próximo resync). Sin migración.
+  Builders de VM compartidos en `buildVM.ts` (DRY page ↔ action).
 
-**Pendiente de la sub-tanda:** **smoke visual en los 3 temas** (lo corre el usuario en
-su dev server; el boceto Claude Design no está en el repo). Historial (sub-tanda 2) y
-hilo de consulta Compras/OT (sub-tandas 3–4) quedan fuera de esta entrega.
-**Validación:** lint ✓ · tsc ✓ · build ✓.
+**Pendiente:** **smoke visual en los 3 temas** (lo corre el usuario en su dev server; el
+boceto Claude Design no está en el repo). El **hilo de consulta** por ítem Compras↔OT
+(sub-tandas 3–4) queda fuera de estas entregas. **Validación (sub-tandas 1–2):** lint ✓ ·
+tsc ✓ · build ✓.
 
 ### Tandas recientes (más nueva primero)
 

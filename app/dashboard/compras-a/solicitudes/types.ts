@@ -9,6 +9,9 @@ import type { PriceRequestStatus } from '@/types';
 
 export type { CarrilStage } from '@/lib/priceRequests';
 export type ObraEstado = 'activa' | 'historial';
+/** Vista del panel de Obras (segmento). Distinto de ObraEstado: el tab es la
+ *  pestaña elegida; ObraEstado es el estado derivado de cada obra. */
+export type TabKey = 'activas' | 'historial';
 
 // ── Presentación de etapas ──────────────────────────────────────────────────
 /** Orden visual de las 4 columnas del carril (cancelado se dibuja aparte). */

@@ -1,0 +1,154 @@
+// ── app/dashboard/compras-a/solicitudes/buildVM.ts ──────────────────────────
+// Constructores PUROS de view-models del tablero de carriles (fuente única; los
+// consumen page.tsx —Activas— y la action fetchObraHistorialDetail —Historial
+// perezoso—). Sin acceso a Supabase: reciben filas crudas y devuelven VMs.
+
+import {
+  deriveCarrilStage, deriveCancelledStageAt, type StageItem,
+} from '@/lib/priceRequests';
+import { comparableArs } from '@/lib/priceCompare';
+import type { CarrilVM, ItemVM } from './types';
+
+// ── Filas crudas de Supabase (selects de la pantalla) ───────────────────────
+export type RequestRow = {
+  id: string;
+  project_id: string;
+  revision_id: string | null;
+  request_type: 'revision' | 'composition';
+  requested_by: string | null;
+  status: 'open' | 'in_progress' | 'resolved' | 'cancelled';
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+  resolved_at: string | null;
+  target_date: string | null;
+  is_urgent: boolean;
+  compras_opened_at: string | null;
+};
+export type ItemRow = {
+  id: string;
+  request_id: string;
+  catalog_item_id: string | null;
+  budget_item_id: string | null;
+  designation_snapshot: string;
+  category_name_snapshot: string | null;
+  unit_symbol_snapshot: string | null;
+  ot_note: string | null;
+  status: 'open' | 'resolved' | 'cancelled';
+  resolved_supplier_price_id: string | null;
+  superseded_at: string | null;
+  cancelled_at: string | null;
+  asked_at: string | null;
+  asked_supplier_id: string | null;
+  asked_supplier_text: string | null;
+  brand_snapshot: string | null;
+  brand_locked_snapshot: boolean | null;
+  recipe_id_snapshot: string | null;
+};
+export type ProjectRow = {
+  id: string; name: string; client: string | null;
+  operating_area: string; cotizante: string | null; created_at: string;
+};
+export type RevisionRow = { id: string; revision_number: number; name: string | null };
+export type PriceRow = { id: string; net_price: number | null; currency: string; usd_rate: number | null };
+
+// Columnas comunes a todos los selects de price_request_items de la pantalla.
+export const ITEM_SELECT =
+  'id, request_id, catalog_item_id, budget_item_id, designation_snapshot, category_name_snapshot, unit_symbol_snapshot, ot_note, status, resolved_supplier_price_id, superseded_at, cancelled_at, asked_at, asked_supplier_id, asked_supplier_text, brand_snapshot, brand_locked_snapshot, recipe_id_snapshot';
+export const REQUEST_SELECT =
+  'id, project_id, revision_id, request_type, requested_by, status, note, created_at, updated_at, resolved_at, target_date, is_urgent, compras_opened_at';
+
+/** Ids de los supplier_prices que cerraron ítems resueltos (para resolver el precio vivo). */
+export function resolvedPriceIdsOf(items: ReadonlyArray<ItemRow>): string[] {
+  return Array.from(new Set(
+    items
+      .filter((i) => i.status === 'resolved' && i.resolved_supplier_price_id)
+      .map((i) => i.resolved_supplier_price_id as string),
+  ));
+}
+
+/** Mapa supplier_price_id → ARS comparable (fuente única lib/priceCompare). */
+export function buildPriceArsMap(spRows: ReadonlyArray<PriceRow>): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const sp of spRows) {
+    const a = comparableArs(sp);
+    if (a != null) m.set(sp.id, a);
+  }
+  return m;
+}
+
+export function revisionLabelOf(
+  revId: string | null, revisionById: Map<string, RevisionRow>,
+): string | null {
+  if (!revId) return null;
+  const r = revisionById.get(revId);
+  if (!r) return null;
+  return r.name ? `Rev ${r.revision_number} — ${r.name}` : `Rev ${r.revision_number}`;
+}
+
+export function toItemVM(it: ItemRow, priceArsById: Map<string, number>): ItemVM {
+  return {
+    id: it.id,
+    designation: it.designation_snapshot,
+    categoryName: it.category_name_snapshot,
+    unitSymbol: it.unit_symbol_snapshot,
+    otNote: it.ot_note,
+    status: it.status,
+    superseded: !!it.superseded_at,
+    resolvedPriceArs:
+      it.status === 'resolved' && it.resolved_supplier_price_id
+        ? priceArsById.get(it.resolved_supplier_price_id) ?? null
+        : null,
+    askedAt: it.asked_at,
+    askedSupplierId: it.asked_supplier_id,
+    askedSupplierText: it.asked_supplier_text,
+    catalogItemId: it.catalog_item_id,
+    budgetItemId: it.budget_item_id,
+    recipeIdSnapshot: it.recipe_id_snapshot,
+    brandSnapshot: it.brand_snapshot,
+    brandLocked: !!it.brand_locked_snapshot,
+    messageCount: 0, // sub-tanda 3
+  };
+}
+
+export function toCarrilVM(
+  req: RequestRow,
+  itemsByRequest: Map<string, ItemRow[]>,
+  revisionById: Map<string, RevisionRow>,
+  priceArsById: Map<string, number>,
+): CarrilVM {
+  const its = itemsByRequest.get(req.id) ?? [];
+  const stageItems: StageItem[] = its.map((i) => ({
+    status: i.status,
+    superseded_at: i.superseded_at,
+    cancelled_at: i.cancelled_at,
+    asked_at: i.asked_at,
+  }));
+  const stage = deriveCarrilStage(req, stageItems);
+  return {
+    requestId: req.id,
+    requestType: req.request_type,
+    revisionId: req.revision_id,
+    revisionLabel: revisionLabelOf(req.revision_id, revisionById),
+    headerStatus: req.status,
+    note: req.note,
+    stage,
+    cancelledAtStage: req.status === 'cancelled' ? deriveCancelledStageAt(req, stageItems) : null,
+    isUrgent: req.is_urgent,
+    targetDate: req.target_date,
+    comprasOpenedAt: req.compras_opened_at,
+    isNew: req.status === 'open' && !req.compras_opened_at,
+    createdAt: req.created_at,
+    items: its.filter((i) => !i.superseded_at).map((i) => toItemVM(i, priceArsById)),
+  };
+}
+
+/** Agrupa filas de ítems por request_id. */
+export function groupItemsByRequest(items: ReadonlyArray<ItemRow>): Map<string, ItemRow[]> {
+  const m = new Map<string, ItemRow[]>();
+  for (const it of items) {
+    const arr = m.get(it.request_id);
+    if (arr) arr.push(it); else m.set(it.request_id, [it]);
+  }
+  return m;
+}
