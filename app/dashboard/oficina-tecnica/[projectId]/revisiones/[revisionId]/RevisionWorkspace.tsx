@@ -13,7 +13,7 @@ import { REVISION_LOCKED_STATUSES, REV_STATUS_LABEL, type ComputeSection } from 
 import StructureColumn from './StructureColumn';
 import InsightGadget from './InsightGadget';
 import TypologyComputeBlock from './TypologyComputeBlock';
-import PriceRequestPanel, { type OtRequestRow, type OtRequestItemRow } from './PriceRequestPanel';
+import PriceRequestPanel, { type OtRequestRow, type OtRequestItemRow, type OtRequestMessageRow } from './PriceRequestPanel';
 import RevisionSummaryPanel, { type SummaryLevel } from './RevisionSummaryPanel';
 import type {
   ManualItemRow,
@@ -62,6 +62,7 @@ type Props = {
   sectionsOrigin: 'owned' | 'legacy_fallback' | 'empty';
   existingRequests: OtRequestRow[];
   existingRequestItems: OtRequestItemRow[];
+  existingRequestMessages: OtRequestMessageRow[];
   /** Fase 2.B — IDs relevantes para suscripción Realtime acotada. */
   realtimeCatalogItemIds?: string[];
   realtimeRecipeIds?: string[];
@@ -91,6 +92,7 @@ export default function RevisionWorkspace({
   sectionsOrigin,
   existingRequests,
   existingRequestItems,
+  existingRequestMessages,
   realtimeCatalogItemIds = [],
   realtimeRecipeIds = [],
 }: Props) {
@@ -1164,6 +1166,7 @@ export default function RevisionWorkspace({
         catalogData={effectiveCatalogData}
         existingRequests={existingRequests}
         existingRequestItems={existingRequestItems}
+        existingRequestMessages={existingRequestMessages}
       />
 
       {/* ── Resumen del cómputo (panel hi-fi, 3 capas) ───────────────────────── */}

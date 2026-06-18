@@ -1,4 +1,4 @@
-# IEC-ERP — Estado Actual (foto técnica · act. 2026-06-17: OT cerrada + navegación por área/rol + Compras A rediseñada + Compras A · Solicitudes (tablero de carriles, Activas + Historial + hilo Compras — sub-tandas 1–3) · tabla click-to-open + tipografía Inter-SF sin mono + mig 052 local+remoto)
+# IEC-ERP — Estado Actual (foto técnica · act. 2026-06-17: OT cerrada + navegación por área/rol + Compras A rediseñada + Compras A · Solicitudes (tablero de carriles, Activas + Historial + hilo Compras+OT — sub-tandas 1–4) · tabla click-to-open + tipografía Inter-SF sin mono + mig 052 local+remoto)
 
 > **Propósito de este documento.** Foto de referencia técnica de la aplicación
 > HOY, pensada para que un chat nuevo (sin el historial de esta sesión) pueda
@@ -169,7 +169,7 @@ Cierra los diferidos de la tanda de nav del rediseño anterior:
 **Validación:** lint ✓ · tsc ✓ · build ✓. **E2E no corrida** (estos cambios tocan
 selectores de nav/tabla — se reconcilian en la próxima pasada completa).
 
-### 🟡 Compras A · Solicitudes — tablero de carriles (sub-tandas 1–3: Activas + Historial + hilo Compras) (2026-06-17)
+### 🟡 Compras A · Solicitudes — tablero de carriles (sub-tandas 1–4: Activas + Historial + hilo Compras+OT) (2026-06-17)
 
 Lado-Compras del flujo de solicitudes de precio (el lado-OT ya existía en
 `RevisionRequestsTab`). Pantalla `app/dashboard/compras-a/solicitudes/`
@@ -205,11 +205,19 @@ pestaña habilitada en `lib/nav/config.ts`.
   escribe/lee; contador en «Consultar»; envío **optimista** con revert). `postRequestItemMessage`
   (author_role `compras`). Mensajes traídos por `page.tsx` y por `fetchObraHistorialDetail`.
   mig 052 aplicada **local + remoto** con esquema + tracking (gate).
+- **Hilo de consulta · lado OT (sub-tanda 4, sin migración — reusa 052):** brainstorm
+  cerrado con OK (Enfoque A). OT lee/responde el hilo **inline en cada ítem** de la pestaña
+  «Solicitudes» (`RevisionRequestsTab`, dentro de `PriceRequestPanel`), reusando el
+  **`ConsultaThread` compartido** (movido a `components/ui/`). Acción `postRevisionItemMessage`
+  (author_role `ot`). **Señal "necesita OT" DERIVADA, sin migración** (último mensaje del hilo
+  = de Compras): contador/realce en el ítem, en el globo del pedido y en la pestaña
+  «Solicitudes» (in-app, no push). Único cruce a OT, declarado; no-regresión verificada
+  (lint/tsc/build). Datos: el server de la revisión suma el fetch de
+  `price_request_item_messages` y lo pasa por props.
 
 **Pendiente:** **smoke visual en los 3 temas** (lo corre el usuario en su dev server; el
-boceto Claude Design no está en el repo). El **lado OT del hilo** (sub-tanda 4) tiene
-**checkpoint de brainstorm + OK del usuario antes de codificar** (cómo/dónde le llega el
-mensaje a OT puntualmente en el ítem). **Validación (sub-tandas 1–3):** lint ✓ · tsc ✓ · build ✓.
+boceto Claude Design no está en el repo) — pantalla de Solicitudes (Compras) **y** la pestaña
+Solicitudes de OT con el hilo. **Validación (sub-tandas 1–4):** lint ✓ · tsc ✓ · build ✓.
 
 ### Tandas recientes (más nueva primero)
 

@@ -18,6 +18,7 @@
 // Compras vía el rollup server-side; acá se LEE (la única fuente de verdad es la DB).
 
 import { useMemo, useState } from 'react';
+import { MessageSquare } from 'lucide-react';
 import {
   maturityLabel, maturityTone, TONE_BADGE_CLASS,
   type PriceMaturity,
@@ -26,6 +27,7 @@ import {
   REQUEST_STATUS_LABEL, REQUEST_STATUS_STYLE, REQUEST_ITEM_STATUS_LABEL,
   isRequestActive,
 } from '@/lib/priceRequests';
+import { ConsultaThread, type ThreadMessage } from '@/components/ui/ConsultaThread';
 import type { OtRequestRow, OtRequestItemRow } from './PriceRequestPanel';
 
 type Props = {
@@ -36,7 +38,17 @@ type Props = {
   onCancelRequest: (requestId: string) => void;
   onCancelItem: (requestId: string, itemId: string) => void;
   busy: boolean;
+  // Sub-tanda 4 — hilo de consulta por ítem (lado OT).
+  messagesByItem: Map<string, ThreadMessage[]>;
+  onPostMessage: (itemId: string, body: string) => void;
+  msgError: string | null;
 };
+
+/** Un hilo "necesita OT" si su último mensaje es de Compras (señal derivada,
+ *  sin migración; in-app, no push). */
+export function threadNeedsOt(msgs: ThreadMessage[] | undefined): boolean {
+  return !!msgs && msgs.length > 0 && msgs[msgs.length - 1].authorRole === 'compras';
+}
 
 // ── Helpers de formato ────────────────────────────────────────────────────────
 
@@ -74,6 +86,7 @@ const STATUS_ORDER: Record<OtRequestRow['status'], number> = {
 export default function RevisionRequestsTab({
   requests, requestItems, liveDesignationByBudgetItem,
   onCancelRequest, onCancelItem, busy,
+  messagesByItem, onPostMessage, msgError,
 }: Props) {
   const [showCancelled, setShowCancelled] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -84,6 +97,13 @@ export default function RevisionRequestsTab({
     for (const it of requestItems) (map[it.request_id] ??= []).push(it);
     return map;
   }, [requestItems]);
+
+  // Sub-tanda 4 — ítems con consulta pendiente de OT (último mensaje de Compras).
+  const itemsNeedingOt = useMemo(() => {
+    let n = 0;
+    for (const it of requestItems) if (threadNeedsOt(messagesByItem.get(it.id))) n++;
+    return n;
+  }, [requestItems, messagesByItem]);
 
   const visibleRequests = useMemo(() => {
     const list = requests.filter((r) => showCancelled ? true : r.status !== 'cancelled');
@@ -115,8 +135,14 @@ export default function RevisionRequestsTab({
     <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3 text-xs">
       {/* Resumen + toggle de canceladas */}
       <div className="flex items-center justify-between">
-        <p className="text-[11px] text-muted">
-          {activeCount} activa{activeCount !== 1 ? 's' : ''} · {requests.length} en total
+        <p className="flex items-center gap-2 text-[11px] text-muted">
+          <span>{activeCount} activa{activeCount !== 1 ? 's' : ''} · {requests.length} en total</span>
+          {itemsNeedingOt > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-chip border border-info bg-info-soft px-1.5 py-0.5 text-[10px] font-medium text-info">
+              <MessageSquare className="h-3 w-3" strokeWidth={2} />
+              {itemsNeedingOt} consulta{itemsNeedingOt !== 1 ? 's' : ''} para responder
+            </span>
+          )}
         </p>
         {cancelledCount > 0 && (
           <button
@@ -132,6 +158,7 @@ export default function RevisionRequestsTab({
       {visibleRequests.map((req) => {
         const items = itemsByRequest[req.id] ?? [];
         const liveItems = items.filter((i) => !i.superseded_at);
+        const globeNeedsOt = items.some((i) => threadNeedsOt(messagesByItem.get(i.id)));
         const openItems      = liveItems.filter((i) => i.status === 'open').length;
         const resolvedItems  = liveItems.filter((i) => i.status === 'resolved').length;
         const cancelledItems = liveItems.filter((i) => i.status === 'cancelled').length;
@@ -179,6 +206,12 @@ export default function RevisionRequestsTab({
                 {resolvedItems > 0 && <span className="text-accent-ink">{resolvedItems} resuelto{resolvedItems !== 1 ? 's' : ''}</span>}
                 {cancelledItems > 0 && <span className="text-muted">{cancelledItems} de baja</span>}
                 {orphanItems > 0 && <span className="text-neg">{orphanItems} fuera de cotización</span>}
+                {globeNeedsOt && (
+                  <span className="inline-flex items-center gap-1 rounded-chip border border-info bg-info-soft px-1.5 py-0.5 text-[10px] font-medium text-info">
+                    <MessageSquare className="h-3 w-3" strokeWidth={2} />
+                    consulta
+                  </span>
+                )}
                 {totalImpact > 0 && (
                   <span className="ml-auto tabular-nums text-fg">Impacto ≈ {fmtCurrency(totalImpact)}</span>
                 )}
@@ -206,6 +239,9 @@ export default function RevisionRequestsTab({
                   liveDesignationByBudgetItem={liveDesignationByBudgetItem}
                   canCancel={isActive && !busy}
                   onCancelItem={(itemId) => onCancelItem(req.id, itemId)}
+                  messagesByItem={messagesByItem}
+                  onPostMessage={onPostMessage}
+                  msgError={msgError}
                 />
                 {isActive && (
                   <div className="flex justify-end pt-1">
@@ -233,11 +269,15 @@ export default function RevisionRequestsTab({
 
 function RequestItemList({
   items, liveDesignationByBudgetItem, canCancel, onCancelItem,
+  messagesByItem, onPostMessage, msgError,
 }: {
   items: OtRequestItemRow[];
   liveDesignationByBudgetItem: Record<string, string>;
   canCancel: boolean;
   onCancelItem: (itemId: string) => void;
+  messagesByItem: Map<string, ThreadMessage[]>;
+  onPostMessage: (itemId: string, body: string) => void;
+  msgError: string | null;
 }) {
   // Compuestos: ítems-componente con recipe_id_snapshot + budget_item_id → se
   // agrupan bajo el compuesto. Simples / huérfanos → fila plana.
@@ -273,7 +313,13 @@ function RequestItemList({
           </div>
           <div className="divide-y divide-line">
             {g.leaves.map((it) => (
-              <ItemRow key={it.id} it={it} indented canCancel={canCancel} onCancel={() => onCancelItem(it.id)} />
+              <ItemRow
+                key={it.id} it={it} indented canCancel={canCancel}
+                onCancel={() => onCancelItem(it.id)}
+                messages={messagesByItem.get(it.id) ?? []}
+                onPost={(body) => onPostMessage(it.id, body)}
+                msgError={msgError}
+              />
             ))}
           </div>
         </div>
@@ -282,7 +328,13 @@ function RequestItemList({
       {simples.length > 0 && (
         <div className="rounded border border-line bg-surface divide-y divide-line overflow-hidden">
           {simples.map((it) => (
-            <ItemRow key={it.id} it={it} canCancel={canCancel} onCancel={() => onCancelItem(it.id)} />
+            <ItemRow
+              key={it.id} it={it} canCancel={canCancel}
+              onCancel={() => onCancelItem(it.id)}
+              messages={messagesByItem.get(it.id) ?? []}
+              onPost={(body) => onPostMessage(it.id, body)}
+              msgError={msgError}
+            />
           ))}
         </div>
       )}
@@ -291,50 +343,85 @@ function RequestItemList({
 }
 
 function ItemRow({
-  it, indented = false, canCancel, onCancel,
+  it, indented = false, canCancel, onCancel, messages, onPost, msgError,
 }: {
   it: OtRequestItemRow;
   indented?: boolean;
   canCancel: boolean;
   onCancel: () => void;
+  messages: ThreadMessage[];
+  onPost: (body: string) => void;
+  msgError: string | null;
 }) {
+  const [threadOpen, setThreadOpen] = useState(false);
   const source: PriceMaturity = it.current_source;
   const orphan = it.budget_item_id === null;
+  const needsOt = threadNeedsOt(messages);
   return (
-    <div data-testid="ot-request-item" className={`flex items-center gap-2 px-2.5 py-1.5 ${indented ? 'pl-4' : ''}`}>
-      <div className="min-w-0 flex-1">
-        <span className={`text-[11px] ${orphan ? 'text-faint line-through' : 'text-fg'}`}>
-          {it.designation_snapshot}
+    <div className={indented ? 'pl-4' : ''}>
+      <div data-testid="ot-request-item" className="flex items-center gap-2 px-2.5 py-1.5">
+        <div className="min-w-0 flex-1">
+          <span className={`text-[11px] ${orphan ? 'text-faint line-through' : 'text-fg'}`}>
+            {it.designation_snapshot}
+          </span>
+          {orphan && (
+            <span className="ml-1.5 text-[9px] text-neg italic">ya no está en la cotización</span>
+          )}
+        </div>
+        <span className={`shrink-0 text-[9px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[maturityTone(source)]}`}>
+          {maturityLabel(source)}
         </span>
-        {orphan && (
-          <span className="ml-1.5 text-[9px] text-neg italic">ya no está en la cotización</span>
+        <span className={`shrink-0 text-[10px] w-16 text-right ${
+          it.status === 'resolved' ? 'text-accent-ink'
+            : it.status === 'cancelled' ? 'text-faint'
+            : 'text-warn'
+        }`}>
+          {REQUEST_ITEM_STATUS_LABEL[it.status]}
+        </span>
+        {it.estimated_impact_ars != null && Number(it.estimated_impact_ars) > 0 && (
+          <span className="shrink-0 text-[10px] tabular-nums text-muted w-24 text-right">
+            {fmtCurrency(Number(it.estimated_impact_ars))}
+          </span>
+        )}
+        {messages.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setThreadOpen((p) => !p)}
+            title="Hilo de consulta de Compras"
+            className={`shrink-0 inline-flex items-center gap-1 rounded-chip border px-1.5 py-0.5 text-[10px] font-medium transition-theme ${
+              needsOt
+                ? 'border-info bg-info-soft text-info'
+                : threadOpen
+                  ? 'border-accent bg-accent-soft text-accent-ink'
+                  : 'border-line-2 bg-surface-2 text-muted hover:text-fg'
+            }`}
+          >
+            <MessageSquare className="h-3 w-3" strokeWidth={2} />
+            {messages.length}
+          </button>
+        )}
+        {canCancel && it.status === 'open' && (
+          <button
+            type="button"
+            data-testid="ot-item-cancel"
+            onClick={onCancel}
+            title="Dar de baja este ítem de la solicitud"
+            className="shrink-0 text-[10px] text-neg hover:brightness-110 px-1"
+          >
+            ✕
+          </button>
         )}
       </div>
-      <span className={`shrink-0 text-[9px] border rounded px-1.5 py-0.5 font-medium ${TONE_BADGE_CLASS[maturityTone(source)]}`}>
-        {maturityLabel(source)}
-      </span>
-      <span className={`shrink-0 text-[10px] w-16 text-right ${
-        it.status === 'resolved' ? 'text-accent-ink'
-          : it.status === 'cancelled' ? 'text-faint'
-          : 'text-warn'
-      }`}>
-        {REQUEST_ITEM_STATUS_LABEL[it.status]}
-      </span>
-      {it.estimated_impact_ars != null && Number(it.estimated_impact_ars) > 0 && (
-        <span className="shrink-0 text-[10px] tabular-nums text-muted w-24 text-right">
-          {fmtCurrency(Number(it.estimated_impact_ars))}
-        </span>
-      )}
-      {canCancel && it.status === 'open' && (
-        <button
-          type="button"
-          data-testid="ot-item-cancel"
-          onClick={onCancel}
-          title="Dar de baja este ítem de la solicitud"
-          className="shrink-0 text-[10px] text-neg hover:brightness-110 px-1"
-        >
-          ✕
-        </button>
+      {threadOpen && (
+        <div className="px-2.5 pb-2">
+          <ConsultaThread
+            messages={messages}
+            canPost
+            onSend={onPost}
+            error={msgError}
+            placeholder="Respuesta de OT para Compras…"
+          />
+        </div>
       )}
     </div>
   );

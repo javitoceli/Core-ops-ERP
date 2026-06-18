@@ -31,7 +31,8 @@ import {
 import type {
   PriceRequestStatus, PriceRequestItemStatus, PriceRequestItemSource,
 } from '@/types';
-import { createPriceReviewRequest, cancelRevisionRequest, cancelRevisionRequestItem } from './actions';
+import { createPriceReviewRequest, cancelRevisionRequest, cancelRevisionRequestItem, postRevisionItemMessage } from './actions';
+import type { ThreadMessage } from '@/components/ui/ConsultaThread';
 import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
 import { CompositeIconTooltip } from './CompositeTooltip';
 import RevisionRequestsTab from './RevisionRequestsTab';
@@ -80,6 +81,14 @@ export type OtRequestItemRow = {
   resolved_at: string | null;
   superseded_at: string | null;
   cancelled_at: string | null;
+};
+// Sub-tanda 4 (hilo de consulta por ítem, mig 052) — mensaje del hilo, lado OT.
+export type OtRequestMessageRow = {
+  id: string;
+  request_item_id: string;
+  author_role: 'compras' | 'ot';
+  body: string;
+  created_at: string;
 };
 
 // Estado de solicitud previa por budget_item_id:
@@ -134,6 +143,7 @@ type Props = {
   catalogData: CatalogData | null;
   existingRequests: OtRequestRow[];
   existingRequestItems: OtRequestItemRow[];
+  existingRequestMessages: OtRequestMessageRow[];
 };
 
 // ── UI helpers ─────────────────────────────────────────────────────────────────
@@ -334,10 +344,22 @@ function groupByCategory(rows: ConsolidatedRow[]): CategoryConsolGroup[] {
 
 // ── Componente principal ────────────────────────────────────────────────────────
 
+// Sub-tanda 4 — agrupa los mensajes del hilo por request_item_id (orden asc).
+function buildMsgMap(rows: OtRequestMessageRow[]): Map<string, ThreadMessage[]> {
+  const m = new Map<string, ThreadMessage[]>();
+  const sorted = [...rows].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  for (const r of sorted) {
+    const vm: ThreadMessage = { id: r.id, authorRole: r.author_role, body: r.body, createdAt: r.created_at };
+    const arr = m.get(r.request_item_id);
+    if (arr) arr.push(vm); else m.set(r.request_item_id, [vm]);
+  }
+  return m;
+}
+
 export default function PriceRequestPanel({
   open, onClose, projectId, revisionId, revisionLabel,
   items, levels, catalogData,
-  existingRequests, existingRequestItems,
+  existingRequests, existingRequestItems, existingRequestMessages,
 }: Props) {
   const router = useRouter();
   const [selected, setSelected]             = useState<Set<string>>(new Set());
@@ -361,6 +383,41 @@ export default function PriceRequestPanel({
   const [requestItemsState, setRequestItemsState] = useState<OtRequestItemRow[]>(existingRequestItems);
   useEffect(() => { setRequestsState(existingRequests); }, [existingRequests]);
   useEffect(() => { setRequestItemsState(existingRequestItems); }, [existingRequestItems]);
+
+  // Sub-tanda 4 — hilo de consulta por ítem (lado OT). Estado vivo (no por-ItemRow)
+  // para que el indicador "necesita OT" del ítem/globo/pestaña se actualice al
+  // responder. Optimista: append inmediato + revert si el server falla.
+  const [messagesByItem, setMessagesByItem] = useState<Map<string, ThreadMessage[]>>(
+    () => buildMsgMap(existingRequestMessages),
+  );
+  useEffect(() => { setMessagesByItem(buildMsgMap(existingRequestMessages)); }, [existingRequestMessages]);
+  const [msgError, setMsgError] = useState<string | null>(null);
+
+  async function handlePostItemMessage(itemId: string, body: string) {
+    const text = body.trim();
+    if (!text) return;
+    const tmpId = `tmp-${Date.now()}`;
+    const temp: ThreadMessage = { id: tmpId, authorRole: 'ot', body: text, createdAt: new Date().toISOString() };
+    setMessagesByItem((prev) => {
+      const next = new Map(prev);
+      next.set(itemId, [...(next.get(itemId) ?? []), temp]);
+      return next;
+    });
+    setMsgError(null);
+    const res = await postRevisionItemMessage(itemId, text);
+    setMessagesByItem((prev) => {
+      const next = new Map(prev);
+      const list = next.get(itemId) ?? [];
+      next.set(
+        itemId,
+        'error' in res
+          ? list.filter((m) => m.id !== tmpId)
+          : list.map((m) => (m.id === tmpId ? res.message : m)),
+      );
+      return next;
+    });
+    if ('error' in res) setMsgError(res.error);
+  }
 
   // ── Lookups ──────────────────────────────────────────────────────────────────
 
@@ -1495,6 +1552,9 @@ export default function PriceRequestPanel({
           onCancelRequest={handleCancelRequest}
           onCancelItem={handleCancelRequestItem}
           busy={pending}
+          messagesByItem={messagesByItem}
+          onPostMessage={handlePostItemMessage}
+          msgError={msgError}
         />
       )}
       </div>

@@ -6,7 +6,7 @@ import { fetchAllRows } from '@/lib/supabaseHelpers';
 import { perfStart } from '@/lib/perf';
 import RevisionWorkspace from './RevisionWorkspace';
 import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
-import type { OtRequestRow, OtRequestItemRow } from './PriceRequestPanel';
+import type { OtRequestRow, OtRequestItemRow, OtRequestMessageRow } from './PriceRequestPanel';
 
 // ── Tipos locales (shape esperada de Supabase) ────────────────────────────────
 
@@ -189,6 +189,9 @@ export default async function RevisionComputePage({
   // estado + impacto, para render de los globos. budget_item_id null = el ítem
   // ya no está en la cotización (on delete set null).
   let existingRequestItems: OtRequestItemRow[] = [];
+  // Sub-tanda 4 — hilo de consulta por ítem (mig 052): mensajes de los ítems de
+  // los pedidos de esta revisión, para que OT lea/responda inline en cada ítem.
+  let existingRequestMessages: OtRequestMessageRow[] = [];
   if (typologyIds.length > 0) {
     const [{ data: itemsRaw }, { data: reqRaw }] = await Promise.all([
       supabase
@@ -213,6 +216,15 @@ export default async function RevisionComputePage({
         .select('id, request_id, budget_item_id, status, recipe_id_snapshot, designation_snapshot, category_name_snapshot, estimated_impact_ars, current_source, current_price_ars, resolved_at, superseded_at, cancelled_at')
         .in('request_id', existingRequests.map((r) => r.id));
       existingRequestItems = (riRaw ?? []) as typeof existingRequestItems;
+      if (existingRequestItems.length > 0) {
+        const { data: msgRaw } = await supabase
+          .from('price_request_item_messages')
+          .select('id, request_item_id, author_role, body, created_at')
+          .eq('organization_id', orgId)
+          .in('request_item_id', existingRequestItems.map((ri) => ri.id))
+          .order('created_at', { ascending: true });
+        existingRequestMessages = (msgRaw ?? []) as OtRequestMessageRow[];
+      }
     }
   }
   t.lap(`budget_items(${items.length})`);
@@ -595,6 +607,7 @@ export default async function RevisionComputePage({
       sectionsOrigin={sectionsOrigin}
       existingRequests={existingRequests}
       existingRequestItems={existingRequestItems}
+      existingRequestMessages={existingRequestMessages}
       realtimeCatalogItemIds={realtimeCatalogItemIds}
       realtimeRecipeIds={realtimeRecipeIds}
     />

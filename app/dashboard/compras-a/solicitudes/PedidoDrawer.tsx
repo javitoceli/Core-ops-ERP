@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/Button';
 import { IN, SEL } from '@/lib/ui-classes';
 import { fmtArsInt } from '../helpers';
 import { PriceAddForm } from '../PriceAddForm';
-import { ConsultaThread } from './ConsultaThread';
+import { ConsultaThread } from '@/components/ui/ConsultaThread';
 import { postRequestItemMessage } from './actions';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import type { Supplier, Unit } from '../types';
@@ -278,6 +278,7 @@ function ItemRow({
               canPost={canAct}
               onSend={sendMessage}
               error={msgError}
+              placeholder="Consulta para OT (ej. esta UPS, ¿online o interactiva?)…"
             />
           )}
         </div>

@@ -231,6 +231,40 @@ export async function updateSectionVariosPct(
   return { success: true };
 }
 
+// ── postRevisionItemMessage (hilo de consulta por ítem, lado OT) ─────────────
+// OT responde una consulta de Compras sobre un ítem de la solicitud. author_role
+// = 'ot' (esta superficie). Misma tabla/RLS que el lado Compras (mig 052). Sin push;
+// la UI refleja el envío de forma optimista (no requiere revalidate de ruta).
+export async function postRevisionItemMessage(
+  requestItemId: string,
+  body: string,
+): Promise<
+  | { error: string }
+  | { success: true; message: { id: string; authorRole: 'ot'; body: string; createdAt: string } }
+> {
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: ctx.error };
+  const { supabase, user, orgId } = ctx;
+  const text = body.trim();
+  if (!text) return { error: 'El mensaje está vacío' };
+  const { data, error } = await supabase
+    .from('price_request_item_messages')
+    .insert({
+      organization_id: orgId,
+      request_item_id: requestItemId,
+      author_role: 'ot',
+      author_id: user.id,
+      body: text,
+    })
+    .select('id, created_at')
+    .single();
+  if (error) return { error: error.message };
+  return {
+    success: true,
+    message: { id: data.id, authorRole: 'ot', body: text, createdAt: data.created_at },
+  };
+}
+
 // ── updateBudgetItemRecipe (Fase 2.B) ────────────────────────────────────────
 // Cambia el pin de receta de un budget_item compuesto. Validaciones:
 //   · el budget_item debe pertenecer a la org y a la revisión.

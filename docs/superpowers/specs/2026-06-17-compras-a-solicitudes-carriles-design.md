@@ -213,6 +213,16 @@ botón «consultar». Sin notificación push (diferido a beta). Optimistic en el
   la misma pantalla donde OT originó la solicitud de precio (las consultas por ítem viven ahí).
   Se proponen enfoque + alternativas y se surfacea para OK del usuario **antes** de tocar OT.
   **Único cruce de alcance a OT, declarado §6**; invariante: verificar que OT **no regrese**.
+  - **Decisión aprobada (brainstorm 2026-06-17) — Enfoque A:** el hilo vive **inline en la
+    pestaña «Solicitudes» de OT** (`RevisionRequestsTab`, dentro de `PriceRequestPanel`), por
+    ítem, **reusando `ConsultaThread`** (se mueve a `components/ui/` como componente
+    compartido Compras↔OT, CLAUDE.md §4). OT lee y responde ahí; el envío usa
+    `author_role: 'ot'` (acción nueva `postRevisionItemMessage` en el `actions.ts` de OT;
+    misma RLS `is_org_member`). **Señal "necesita OT" DERIVADA, sin migración:** un hilo
+    necesita respuesta de OT si su **último mensaje es de `compras`**; con eso se pinta un
+    contador/realce en el ítem, en el globo del pedido y en la pestaña «Solicitudes» (in-app,
+    **no push**). Datos: el server de la revisión suma un fetch de `price_request_item_messages`
+    y lo pasa por props (`page → RevisionWorkspace → PriceRequestPanel → RevisionRequestsTab`).
 
 ### 3.8 Urgencia manual
 La marca una persona: toggle `is_urgent` + fecha límite (`target_date`) + advertencia visual

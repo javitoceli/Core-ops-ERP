@@ -1,13 +1,20 @@
 'use client';
 
-// ── ConsultaThread — hilo de consulta por ítem (presentacional) ─────────────
-// Lista de mensajes (Compras vs OT diferenciados por token) + compose. El estado
-// (lista local + optimista) lo maneja el padre (ItemRow del drawer); este
-// componente sólo pinta y dispara onSend. Sin push (el hilo se ve in-app).
+// ── components/ui/ConsultaThread — hilo de consulta por ítem (compartido) ────
+// Componente presentacional reutilizado por Compras (drawer de Solicitudes) y por
+// OT (pestaña Solicitudes de la revisión). Lista de mensajes (Compras vs OT
+// diferenciados por token) + compose. El estado (lista local + optimista) lo
+// maneja el padre; este componente sólo pinta y dispara onSend. Sin push.
 
 import { useState } from 'react';
 import { Send } from 'lucide-react';
-import type { MessageVM } from './types';
+
+export type ThreadMessage = {
+  id: string;
+  authorRole: 'compras' | 'ot';
+  body: string;
+  createdAt: string;
+};
 
 function fmtWhen(iso: string): string {
   const d = new Date(iso);
@@ -17,12 +24,14 @@ function fmtWhen(iso: string): string {
 }
 
 export function ConsultaThread({
-  messages, canPost, onSend, error,
+  messages, canPost, onSend, error, placeholder,
 }: {
-  messages: MessageVM[];
+  messages: ThreadMessage[];
   canPost: boolean;
   onSend: (body: string) => void;
   error: string | null;
+  /** Texto del textarea (varía según el lado: Compras pregunta, OT responde). */
+  placeholder?: string;
 }) {
   const [draft, setDraft] = useState('');
 
@@ -37,7 +46,7 @@ export function ConsultaThread({
     <div className="mt-2 rounded-card border border-line bg-inset p-2.5">
       {messages.length === 0 ? (
         <p className="px-1 py-2 text-center text-ui-sm text-faint">
-          Sin consultas todavía. Escribí una pregunta técnica para Oficina Técnica sobre este ítem.
+          Sin consultas todavía sobre este ítem.
         </p>
       ) : (
         <ul className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
@@ -47,9 +56,7 @@ export function ConsultaThread({
               <li key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
                 <div
                   className={`max-w-[80%] rounded-card px-2.5 py-1.5 text-ui-sm ${
-                    mine
-                      ? 'bg-accent-soft text-fg'
-                      : 'bg-info-soft text-fg'
+                    mine ? 'bg-accent-soft text-fg' : 'bg-info-soft text-fg'
                   }`}
                 >
                   <p className="text-ui-label font-medium text-muted">
@@ -72,7 +79,7 @@ export function ConsultaThread({
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }}
             rows={2}
-            placeholder="Consulta para OT (ej. esta UPS, ¿online o interactiva?)…"
+            placeholder={placeholder ?? 'Escribí un mensaje…'}
             className="min-h-0 flex-1 resize-none rounded-input border border-line-2 bg-surface px-2 py-1.5 text-ui-sm text-fg placeholder:text-faint transition-theme focus:border-accent focus:outline-none"
           />
           <button
