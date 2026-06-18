@@ -14,9 +14,11 @@ import { Button } from '@/components/ui/Button';
 import { IN, SEL } from '@/lib/ui-classes';
 import { fmtArsInt } from '../helpers';
 import { PriceAddForm } from '../PriceAddForm';
+import { ConsultaThread } from './ConsultaThread';
+import { postRequestItemMessage } from './actions';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import type { Supplier, Unit } from '../types';
-import type { ObraVM, CarrilVM, ItemVM } from './types';
+import type { ObraVM, CarrilVM, ItemVM, MessageVM } from './types';
 import { STAGE_LABEL } from './types';
 
 type AskSupplier = { id: string | null; text: string | null };
@@ -173,9 +175,29 @@ function ItemRow({
   onCancel: () => void;
 }) {
   const [loadingPrice, setLoadingPrice] = useState(false);
+  const [messages, setMessages] = useState<MessageVM[]>(item.messages);
+  const [threadOpen, setThreadOpen] = useState(false);
+  const [msgError, setMsgError] = useState<string | null>(null);
   const supplierName = item.askedSupplierId
     ? suppliers.find((s) => s.id === item.askedSupplierId)?.name ?? 'proveedor'
     : item.askedSupplierText;
+
+  // Hilo de consulta: append optimista; revert + aviso inline si el server falla.
+  async function sendMessage(body: string) {
+    const tmpId = `tmp-${Date.now()}`;
+    const temp: MessageVM = { id: tmpId, authorRole: 'compras', body, createdAt: new Date().toISOString() };
+    setMessages((prev) => [...prev, temp]);
+    setMsgError(null);
+    const res = await postRequestItemMessage(item.id, body);
+    if ('error' in res) {
+      setMessages((prev) => prev.filter((m) => m.id !== tmpId));
+      setMsgError(res.error);
+    } else {
+      setMessages((prev) => prev.map((m) => (m.id === tmpId ? res.message : m)));
+    }
+  }
+
+  const showThreadToggle = canAct || messages.length > 0;
 
   return (
     <li className="px-3 py-2.5">
@@ -204,17 +226,6 @@ function ItemRow({
       {/* Acciones (sólo si el pedido está activo y el ítem abierto) */}
       {canAct && item.status === 'open' && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          {/* Consultar (hilo) — placeholder hasta la sub-tanda 3 */}
-          <button
-            type="button"
-            disabled
-            title="Hilo de consulta — próxima tanda"
-            className="inline-flex items-center gap-1 rounded-btn border border-line-2 bg-surface-2 px-2 py-1 text-ui-sm text-faint disabled:opacity-60"
-          >
-            <MessageSquare className="h-3.5 w-3.5" strokeWidth={2} />
-            Consultar{item.messageCount > 0 ? ` (${item.messageCount})` : ''}
-          </button>
-
           {/* Marcar pedido al proveedor */}
           <AskControl
             asked={!!item.askedAt}
@@ -243,6 +254,32 @@ function ItemRow({
           >
             <X className="h-4 w-4" strokeWidth={2} />
           </button>
+        </div>
+      )}
+
+      {/* Hilo de consulta por ítem (Compras↔OT) */}
+      {showThreadToggle && (
+        <div className="mt-2">
+          <button
+            type="button"
+            onClick={() => setThreadOpen((p) => !p)}
+            className={`inline-flex items-center gap-1 rounded-btn border px-2 py-1 text-ui-sm transition-theme ${
+              threadOpen
+                ? 'border-accent bg-accent-soft text-accent-ink'
+                : 'border-line-2 bg-surface-2 text-muted hover:text-fg'
+            }`}
+          >
+            <MessageSquare className="h-3.5 w-3.5" strokeWidth={2} />
+            Consultar{messages.length > 0 ? ` (${messages.length})` : ''}
+          </button>
+          {threadOpen && (
+            <ConsultaThread
+              messages={messages}
+              canPost={canAct}
+              onSend={sendMessage}
+              error={msgError}
+            />
+          )}
         </div>
       )}
 

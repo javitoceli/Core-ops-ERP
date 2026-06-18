@@ -7,7 +7,7 @@ import {
   deriveCarrilStage, deriveCancelledStageAt, type StageItem,
 } from '@/lib/priceRequests';
 import { comparableArs } from '@/lib/priceCompare';
-import type { CarrilVM, ItemVM } from './types';
+import type { CarrilVM, ItemVM, MessageVM } from './types';
 
 // ── Filas crudas de Supabase (selects de la pantalla) ───────────────────────
 export type RequestRow = {
@@ -51,12 +51,29 @@ export type ProjectRow = {
 };
 export type RevisionRow = { id: string; revision_number: number; name: string | null };
 export type PriceRow = { id: string; net_price: number | null; currency: string; usd_rate: number | null };
+export type MessageRow = {
+  id: string; request_item_id: string;
+  author_role: 'compras' | 'ot'; body: string; created_at: string;
+};
 
 // Columnas comunes a todos los selects de price_request_items de la pantalla.
 export const ITEM_SELECT =
   'id, request_id, catalog_item_id, budget_item_id, designation_snapshot, category_name_snapshot, unit_symbol_snapshot, ot_note, status, resolved_supplier_price_id, superseded_at, cancelled_at, asked_at, asked_supplier_id, asked_supplier_text, brand_snapshot, brand_locked_snapshot, recipe_id_snapshot';
 export const REQUEST_SELECT =
   'id, project_id, revision_id, request_type, requested_by, status, note, created_at, updated_at, resolved_at, target_date, is_urgent, compras_opened_at';
+export const MESSAGE_SELECT = 'id, request_item_id, author_role, body, created_at';
+
+/** Mapa request_item_id → mensajes del hilo (ordenados por fecha asc). */
+export function buildMessagesByItem(rows: ReadonlyArray<MessageRow>): Map<string, MessageVM[]> {
+  const m = new Map<string, MessageVM[]>();
+  const sorted = [...rows].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  for (const r of sorted) {
+    const vm: MessageVM = { id: r.id, authorRole: r.author_role, body: r.body, createdAt: r.created_at };
+    const arr = m.get(r.request_item_id);
+    if (arr) arr.push(vm); else m.set(r.request_item_id, [vm]);
+  }
+  return m;
+}
 
 /** Ids de los supplier_prices que cerraron ítems resueltos (para resolver el precio vivo). */
 export function resolvedPriceIdsOf(items: ReadonlyArray<ItemRow>): string[] {
@@ -86,7 +103,11 @@ export function revisionLabelOf(
   return r.name ? `Rev ${r.revision_number} — ${r.name}` : `Rev ${r.revision_number}`;
 }
 
-export function toItemVM(it: ItemRow, priceArsById: Map<string, number>): ItemVM {
+export function toItemVM(
+  it: ItemRow,
+  priceArsById: Map<string, number>,
+  messagesByItem: Map<string, MessageVM[]>,
+): ItemVM {
   return {
     id: it.id,
     designation: it.designation_snapshot,
@@ -107,7 +128,7 @@ export function toItemVM(it: ItemRow, priceArsById: Map<string, number>): ItemVM
     recipeIdSnapshot: it.recipe_id_snapshot,
     brandSnapshot: it.brand_snapshot,
     brandLocked: !!it.brand_locked_snapshot,
-    messageCount: 0, // sub-tanda 3
+    messages: messagesByItem.get(it.id) ?? [],
   };
 }
 
@@ -116,6 +137,7 @@ export function toCarrilVM(
   itemsByRequest: Map<string, ItemRow[]>,
   revisionById: Map<string, RevisionRow>,
   priceArsById: Map<string, number>,
+  messagesByItem: Map<string, MessageVM[]>,
 ): CarrilVM {
   const its = itemsByRequest.get(req.id) ?? [];
   const stageItems: StageItem[] = its.map((i) => ({
@@ -139,7 +161,7 @@ export function toCarrilVM(
     comprasOpenedAt: req.compras_opened_at,
     isNew: req.status === 'open' && !req.compras_opened_at,
     createdAt: req.created_at,
-    items: its.filter((i) => !i.superseded_at).map((i) => toItemVM(i, priceArsById)),
+    items: its.filter((i) => !i.superseded_at).map((i) => toItemVM(i, priceArsById, messagesByItem)),
   };
 }
 

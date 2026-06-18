@@ -12,11 +12,11 @@
 import { revalidatePath } from 'next/cache';
 import { getActionCtx } from '@/lib/auth/getActionCtx';
 import type { ActionResult } from '@/lib/types/actions';
-import type { CarrilVM } from './types';
+import type { CarrilVM, MessageVM } from './types';
 import {
-  REQUEST_SELECT, ITEM_SELECT, resolvedPriceIdsOf, buildPriceArsMap, toCarrilVM,
-  groupItemsByRequest,
-  type RequestRow, type ItemRow, type RevisionRow, type PriceRow,
+  REQUEST_SELECT, ITEM_SELECT, MESSAGE_SELECT, resolvedPriceIdsOf, buildPriceArsMap,
+  buildMessagesByItem, toCarrilVM, groupItemsByRequest,
+  type RequestRow, type ItemRow, type RevisionRow, type PriceRow, type MessageRow,
 } from './buildVM';
 
 const REVALIDATE = '/dashboard/compras-a/solicitudes';
@@ -133,6 +133,17 @@ export async function fetchObraHistorialDetail(projectId: string): Promise<
 
   const priceArsById = new Map<string, number>();
   const resolvedIds = resolvedPriceIdsOf(items);
+  const messagesByItem = items.length > 0
+    ? buildMessagesByItem(
+        (
+          (await supabase
+            .from('price_request_item_messages')
+            .select(MESSAGE_SELECT)
+            .eq('organization_id', orgId)
+            .in('request_item_id', items.map((i) => i.id))).data ?? []
+        ) as MessageRow[],
+      )
+    : new Map();
   if (resolvedIds.length > 0) {
     const { data: spRows } = await supabase
       .from('supplier_prices')
@@ -143,7 +154,36 @@ export async function fetchObraHistorialDetail(projectId: string): Promise<
   }
 
   const carriles = requests
-    .map((r) => toCarrilVM(r, itemsByRequest, revisionById, priceArsById))
+    .map((r) => toCarrilVM(r, itemsByRequest, revisionById, priceArsById, messagesByItem))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return { success: true, carriles };
+}
+
+/** Compras escribe una consulta en el hilo de un ítem. author_role = 'compras'
+ *  (esta pantalla). El lado OT (responder) se diseña en la sub-tanda 4. */
+export async function postRequestItemMessage(
+  requestItemId: string, body: string,
+): Promise<{ error: string } | { success: true; message: MessageVM }> {
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: ctx.error };
+  const { supabase, user, orgId } = ctx;
+  const text = body.trim();
+  if (!text) return { error: 'El mensaje está vacío' };
+  const { data, error } = await supabase
+    .from('price_request_item_messages')
+    .insert({
+      organization_id: orgId,
+      request_item_id: requestItemId,
+      author_role: 'compras',
+      author_id: user.id,
+      body: text,
+    })
+    .select('id, created_at')
+    .single();
+  if (error) return { error: error.message };
+  revalidatePath(REVALIDATE);
+  return {
+    success: true,
+    message: { id: data.id, authorRole: 'compras', body: text, createdAt: data.created_at },
+  };
 }

@@ -27,6 +27,14 @@ export const STAGE_LABEL: Record<CarrilStage, string> = {
   cancelado: 'Cancelado',
 };
 
+// ── Mensaje del hilo de consulta por ítem (sub-tanda 3) ─────────────────────
+export interface MessageVM {
+  id: string;
+  authorRole: 'compras' | 'ot';
+  body: string;
+  createdAt: string;
+}
+
 // ── Ítem de un pedido (campos vivos + aditivos) ─────────────────────────────
 export interface ItemVM {
   id: string;
@@ -48,8 +56,8 @@ export interface ItemVM {
   recipeIdSnapshot: string | null;
   brandSnapshot: string | null;
   brandLocked: boolean;
-  /** Contador del hilo de consulta (sub-tanda 3; 0 hasta entonces). */
-  messageCount: number;
+  /** Hilo de consulta por ítem (Compras↔OT). Seed del server; el envío es optimista. */
+  messages: MessageVM[];
 }
 
 // ── Carril = un pedido (price_review_request) ───────────────────────────────

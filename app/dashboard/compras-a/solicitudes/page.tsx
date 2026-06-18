@@ -6,9 +6,10 @@ import { deriveObraEstado } from '@/lib/priceRequests';
 import SolicitudesClient from './SolicitudesClient';
 import type { ObraVM } from './types';
 import {
-  REQUEST_SELECT, ITEM_SELECT, resolvedPriceIdsOf, buildPriceArsMap, toCarrilVM,
-  groupItemsByRequest,
+  REQUEST_SELECT, ITEM_SELECT, MESSAGE_SELECT, resolvedPriceIdsOf, buildPriceArsMap,
+  buildMessagesByItem, toCarrilVM, groupItemsByRequest,
   type RequestRow, type ItemRow, type ProjectRow, type RevisionRow, type PriceRow,
+  type MessageRow,
 } from './buildVM';
 
 // ── Compras A · Solicitudes (tablero de carriles) — server component ─────────
@@ -36,6 +37,7 @@ export default async function SolicitudesPage() {
     { data: revisionsRaw },
     { data: suppliersRaw },
     { data: unitsRaw },
+    { data: messagesRaw },
     usdRateInfo,
   ] = await Promise.all([
     supabase
@@ -64,6 +66,9 @@ export default async function SolicitudesPage() {
       .select('id, symbol')
       .eq('organization_id', orgId)
       .order('symbol'),
+    fetchAllRows(() =>
+      supabase.from('price_request_item_messages').select(MESSAGE_SELECT).eq('organization_id', orgId),
+    ),
     fetchOfficialUsdRate(),
   ]);
 
@@ -73,6 +78,7 @@ export default async function SolicitudesPage() {
   const revisions = (revisionsRaw ?? []) as RevisionRow[];
   const suppliers = (suppliersRaw ?? []) as SupplierRow[];
   const units = (unitsRaw ?? []) as UnitRow[];
+  const messagesByItem = buildMessagesByItem((messagesRaw ?? []) as MessageRow[]);
 
   // Precio VIVO de los ítems cerrados (sólo de obras Activas — Historial se trae al abrir).
   const projectById = new Map(projects.map((p) => [p.id, p]));
@@ -118,7 +124,7 @@ export default async function SolicitudesPage() {
   const obrasActivas: ObraVM[] = activeProjectIds.map((projectId) => {
     const project = projectById.get(projectId)!;
     const reqs = requestsByProject.get(projectId)!;
-    const carriles = reqs.map((r) => toCarrilVM(r, itemsByRequest, revisionById, priceArsById));
+    const carriles = reqs.map((r) => toCarrilVM(r, itemsByRequest, revisionById, priceArsById, messagesByItem));
     return {
       projectId,
       name: project.name,

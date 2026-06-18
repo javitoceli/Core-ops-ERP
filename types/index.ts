@@ -270,6 +270,17 @@ export interface PriceRequestItem {
   updated_at: string;
 }
 
+// ── Hilo de consulta por ítem Compras↔OT (migración 052) ─────────────────
+export interface PriceRequestItemMessage {
+  id: string;
+  organization_id: string;
+  request_item_id: string;
+  author_role: 'compras' | 'ot';
+  author_id: string | null;
+  body: string;
+  created_at: string;
+}
+
 export interface Supplier {
   id: string;
   organization_id: string;
