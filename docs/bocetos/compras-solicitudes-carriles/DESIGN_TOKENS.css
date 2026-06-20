@@ -1,0 +1,68 @@
+/* ============================================================
+   IEC · Core ERP — Design Tokens
+   Tema oscuro por defecto · tema claro por [data-theme="light"]
+   Tipografía: Inter (UI) + JetBrains Mono (datos opcional)
+   ============================================================ */
+:root {
+  /* tipografía */
+  --font-ui: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  /* tracking de referencia: cuerpo -0.011em · títulos/números -0.018..-0.02em · labels +0.10..0.14em uppercase */
+
+  /* radios (graduados, poco redondeados) */
+  --r-xs: 5px;   /* chip */
+  --r-sm: 6px;   /* input */
+  --r:    8px;   /* botón */
+  --r-lg: 10px;  /* card / panel */
+  --r-xl: 13px;  /* modal */
+
+  /* espaciado · grilla 8 */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 16px; --sp-4: 24px; --sp-5: 32px; --sp-6: 48px; --sp-7: 64px;
+
+  /* sombras (muy suaves) */
+  --sh-sm: 0 1px 2px rgba(0,0,0,.05);
+  --sh-md: 0 4px 10px rgba(0,0,0,.08);
+  --sh-lg: 0 10px 30px rgba(0,0,0,.10);
+
+  /* motion */
+  --dur-fast: 120ms; --dur: 200ms; --dur-med: 250ms; --dur-slow: 350ms;
+  --ease: cubic-bezier(.4,0,.2,1);
+
+  /* ===== TEMA OSCURO (default) ===== */
+  --bg:#0d0f0e; --surface:#15181a; --surface-2:#181c1e; --card:#1b1f21; --raise:#23282b; --inset:#101314;
+  --line:rgba(255,255,255,.07); --line-2:rgba(255,255,255,.12);
+  --text:#f1f3f0; --muted:#969d97; --faint:#5e655f;
+  --row-hover:rgba(255,255,255,.025);
+  --lima:#a8e83a; --green-ink:#a8e83a; --pino:#1f7a3a; --pino-deep:#15592b;
+  --cta-bg:#243018; --cta-border:rgba(168,232,58,.16);
+  --pos:#8fe23f; --neg:#e8685a; --warn:#e3b13a; --warn-soft:rgba(227,177,58,.13); --neg-soft:rgba(232,104,90,.13);
+  --bar-track:rgba(255,255,255,.07); --bar-fill:rgba(255,255,255,.22);
+}
+
+[data-theme="light"] {
+  /* ===== TEMA CLARO (universal cálido) ===== */
+  --bg:#edeeea; --surface:#fbfbf9; --surface-2:#fdfdfb; --card:#fdfdfb; --raise:#f1f1ec; --inset:#f3f3ee;
+  --line:rgba(30,38,28,.10); --line-2:rgba(30,38,28,.16);
+  --text:#1c221b; --muted:#5f665c; --faint:#9aa098;
+  --row-hover:rgba(30,38,28,.028);
+  --lima:#84bb24; --green-ink:#3f7a16; --pino:#1f7a3a; --pino-deep:#13602b;
+  --cta-bg:#234b27; --cta-border:rgba(30,38,28,.16);
+  --pos:#4f9a2c; --neg:#c1483c; --warn:#b07d1e; --warn-soft:rgba(176,125,30,.13); --neg-soft:rgba(193,72,60,.11);
+  --bar-track:rgba(30,38,28,.09); --bar-fill:rgba(30,38,28,.32);
+}
+
+[data-theme="grey"] {
+  /* ===== TEMA GREY (intermedio · grafito, contraste suave para jornadas largas) ===== */
+  --bg:#272d2c; --surface:#2d3433; --surface-2:#313938; --card:#353e3c; --raise:#3d4644; --inset:#252c2b;
+  --line:rgba(255,255,255,.065); --line-2:rgba(255,255,255,.11);
+  --text:#e3e7e0; --muted:#9aa39a; --faint:#6b736b;
+  --row-hover:rgba(255,255,255,.028);
+  --lima:#a3df3c; --green-ink:#aee64a; --pino:#2a8a44; --pino-deep:#1c6e33;
+  --cta-bg:#2c3d22; --cta-border:rgba(168,232,58,.18);
+  --pos:#86d847; --neg:#e07365; --warn:#dfb049; --warn-soft:rgba(223,176,73,.14); --neg-soft:rgba(224,115,101,.14);
+  --bar-track:rgba(255,255,255,.08); --bar-fill:rgba(255,255,255,.24);
+}
+
+/* ⚠️ Anti-bug de theming: al cambiar de tema NO transicionar `background`/`background-color`
+   pintado desde var() (Chromium congela el color). Limitar a: */
+/* transition-property: border-color, box-shadow, transform, color, filter; */

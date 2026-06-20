@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>IEC · Compras — Solicitudes · Carriles (pulido)</title>
+<link rel="stylesheet" href="assets/boceto-c.css" />
+<link rel="stylesheet" href="assets/carriles.css" />
+</head>
+<body data-screen-label="Compras · Solicitudes · Carriles">
+
+<div class="app">
+
+  <!-- ===== Rail mini (área) ===== -->
+  <aside class="railm">
+    <div class="top"><span class="logo">IEC</span></div>
+    <nav class="nav">
+      <div class="rm" title="Panel general"><span class="ic" data-ic="dashboard"></span></div>
+      <div class="rm" title="Oficina Técnica"><span class="ic" data-ic="compute"></span></div>
+      <div class="rm on" title="Compras"><span class="ic" data-ic="cart"></span></div>
+      <div class="rm" title="Proveedores"><span class="ic" data-ic="handshake"></span></div>
+      <div class="rm" title="Obras"><span class="ic" data-ic="buildings"></span></div>
+      <div class="rm" title="Gerencia"><span class="ic" data-ic="chart"></span></div>
+    </nav>
+    <div class="foot">
+      <div class="rm" title="Ajustes"><span class="ic" data-ic="gear"></span></div>
+    </div>
+  </aside>
+
+  <!-- ===== Panel de obras (cola / triage) ===== -->
+  <aside class="qpanel">
+    <div class="qhead">
+      <h2>Obras</h2>
+      <div class="sub">Cada obra es un globo con su tablero de carriles</div>
+      <div class="sx-tabs">
+        <button class="sx-tab on" data-tab="oficial"><span class="ic" data-ic="columns"></span> Tablero oficial</button>
+        <button class="sx-tab" data-tab="historial"><span class="ic" data-ic="clock"></span> Historial</button>
+      </div>
+      <div class="sx-search"><span class="ic" data-ic="search"></span><input id="search" placeholder="Buscar obra…" /></div>
+      <div class="sx-filters">
+        <span class="flabel"><span class="ic" data-ic="funnel"></span> Filtrar</span>
+        <span class="fchip" data-area="Oficina Técnica"><span class="ic" data-ic="compute"></span> Of. Técnica</span>
+        <span class="fchip" data-area="Gerencia"><span class="ic" data-ic="chart"></span> Gerencia</span>
+        <span class="fchip urg" id="fUrg"><span class="ic" data-ic="warning"></span> Con urgencia</span>
+      </div>
+    </div>
+    <div class="qlist" id="qlist"><!-- obras render acá --></div>
+  </aside>
+
+  <!-- ===== Main: globo + carriles ===== -->
+  <main class="main">
+    <div class="topbar">
+      <div class="crumb">IEC <span class="sep">·</span> <b>Compras</b> <span class="sep">·</span> Solicitudes <span class="sep">·</span> <span id="crumbObra">—</span></div>
+      <span class="spacer"></span>
+      <button class="btn sm ghost icon" id="themeBtn" title="Cambiar tema (oscuro · grey · claro)"></button>
+    </div>
+    <div class="scroll" id="scroll"><!-- board render acá --></div>
+  </main>
+
+</div>
+
+<!-- host del drawer (pedido abierto) -->
+<div id="drawerHost"></div>
+
+<script src="assets/iec-icons.js"></script>
+<script src="assets/carriles.js"></script>
+</body>
+</html>
