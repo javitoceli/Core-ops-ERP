@@ -12,22 +12,11 @@ import { Check, Ban, Clock, TriangleAlert } from 'lucide-react';
 import { REQUEST_STATUS_LABEL, REQUEST_STATUS_STYLE } from '@/lib/priceRequests';
 import type { ObraVM, CarrilVM, CarrilStage } from './types';
 import { STAGE_ORDER, STAGE_LABEL } from './types';
+import { bucketCarril, type Bucket } from './carrilSummary';
 
 function fmtDateAr(iso: string): string {
   const d = new Date(iso.length === 10 ? iso + 'T00:00:00' : iso);
   return d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: '2-digit' });
-}
-
-type Bucket = { conPrecio: number; esperando: number; porPedir: number; total: number };
-function bucketCarril(c: CarrilVM): Bucket {
-  const live = c.items.filter((i) => !i.superseded && i.status !== 'cancelled');
-  let conPrecio = 0, esperando = 0, porPedir = 0;
-  for (const i of live) {
-    if (i.status === 'resolved') conPrecio++;
-    else if (i.askedAt) esperando++;
-    else porPedir++;
-  }
-  return { conPrecio, esperando, porPedir, total: live.length };
 }
 
 export function CarrilesBoard({

@@ -208,8 +208,10 @@ Escala UI semántica ya en Tailwind (migración gradual de `text-[Npx]` arbitrar
   fade-in 200ms (tablas/cards/forms) · slide-up 12px→0 250ms (paneles) · scale
   95%→100% (modales/menús) · micro-hover 100%→102% (botones/cards) · skeleton
   shimmer en vez de spinner · barra de progreso superior (estilo Linear) en vez de
-  bloquear pantalla · respiración (halo difuso ~4s, `animate-breathe`) sólo en
-  alertas/pendientes.
+  bloquear pantalla · respiración (halo difuso ~4s, `animate-breathe`, ámbar/warn) sólo
+  en alertas/pendientes · **`animate-breathe-urgent`** (halo ~4,2s, naranja-rojizo SUAVE
+  — `rgba(231,111,81)`) para **urgencia** (avisar sin alarmar; señal distinta del breathe
+  ámbar de "pendiente/atención").
 
 ### ⚠️ Anti-bug de theming (obligatorio)
 
@@ -376,8 +378,14 @@ Patrones unificados que **Catálogo / Compras B / Gerencia** heredan sin reinven
   board NO expande inline su fila; su detalle vive en un drawer overlay (un board no es
   una tabla de ítems). Conectores del riel por token (`bg-accent` sólido /
   `border-dotted border-line-2` punteado), 3 temas, sin color crudo. **Novedad ≠
-  urgencia**: la novedad (recién llegado) usa señal propia (punto `bg-info`), distinta de
-  la banda `animate-breathe` de urgencia.
+  urgencia**: la novedad (recién llegado) usa señal propia (punto `bg-info` + barrita
+  celeste con `animate-pulse` en el resumen), distinta del resplandor de urgencia
+  **`animate-breathe-urgent`** (naranja-rojizo suave; ver §5).
+- **Barritas de resumen de la card de obra = 3 estados** (panel de cola, una barrita por
+  pedido; el detalle fino de etapa vive en el tablero, no en la card): **no visto**
+  (`bg-info` + `animate-pulse` → "abrime") · **en curso** (proceso o esperando proveedor →
+  `bg-info` sólido) · **listo** (`bg-pos`). Estado derivado puro (`carrilCardState` en
+  `carrilSummary.ts`, fuente única con el tablero). Cancelado no se dibuja en el resumen.
 
 ---
 

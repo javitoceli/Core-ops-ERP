@@ -246,6 +246,16 @@ commit por sub-trabajo.
     del render — LEY DE PERFORMANCE). `RequestsSection.tsx` queda **huérfano** (sin importadores;
     no se borró, a decisión del usuario).
   - **Validación A:** lint ✓ · tsc ✓ · build ✓. Sin migración.
+- **Sub-tanda B — Panel de obras (card rica):** `ObrasPanel.tsx` recupera la riqueza del
+  boceto: card con título + badge de estado canónico + chip de área + quién pidió + fecha +
+  **barritas de 3 estados** (una por pedido: no-visto = celeste `bg-info` + `animate-pulse`;
+  en-curso = celeste sólido; listo = `bg-pos`) + "N pedidos · M/T con precio · X/Y listos" +
+  aviso de urgencia con fecha. **Filtros = CHIPS** (área multi-toggle + "Con urgencia"),
+  reemplaza el dropdown. **Urgencia = resplandor `animate-breathe-urgent`** (naranja-rojizo,
+  nueva animación en `tailwind.config`) ≠ novedad (punto/barrita celeste). Helper PURO
+  `carrilSummary.ts` (`bucketCarril`/`carrilCardState`/`obraSummary`/`urgentSummary`), fuente
+  única consumida también por `CarrilesBoard` (se quitó el `bucketCarril` duplicado).
+  Normado en `DESIGN_SYSTEM §5/§7`. **Validación B:** lint ✓ · tsc ✓ · build ✓. Sin migración.
 
 ### Tandas recientes (más nueva primero)
 

@@ -1,20 +1,22 @@
 'use client';
 
 // ── ObrasPanel — panel izquierdo de Obras ───────────────────────────────────
-// Segmento Activas / Historial (ambos habilitados) · buscador tokenizado (motor
-// único matchesQuery) · filtros (área + Con urgencia) · lista de globos de obra.
-// Activas: badge de estado, conteo, progreso, SEÑAL DE NOVEDAD (≠ urgencia) y
-// aviso de urgencia (banda que respira). Historial: cabecera atenuada (conteo +
-// última actividad; el detalle se carga al abrir).
+// Segmento Activas / Historial · buscador tokenizado (motor único matchesQuery) ·
+// FILTROS como CHIPS (área multi-toggle + "Con urgencia") · lista de cards de obra
+// recuperando la riqueza del boceto: título + badge de estado + área + quién pidió
+// + fecha + barritas de 3 estados (una por pedido) + "N pedidos · M con precio ·
+// X/Y listos". NOVEDAD (≠ urgencia): la novedad usa punto celeste + barrita con
+// pulse; la urgencia, resplandor naranja-rojizo que respira (animate-breathe-urgent).
 
 import { useMemo, useState } from 'react';
-import { Search, TriangleAlert } from 'lucide-react';
+import { Search, TriangleAlert, Filter } from 'lucide-react';
 import { matchesQuery } from '@/lib/textSearch';
 import { REQUEST_STATUS_LABEL, REQUEST_STATUS_STYLE } from '@/lib/priceRequests';
 import { Tab } from '@/components/ui/Tabs';
-import { IN, SEL } from '@/lib/ui-classes';
+import { IN } from '@/lib/ui-classes';
 import type { PriceRequestStatus } from '@/types';
 import type { ObraVM, CarrilVM, TabKey } from './types';
+import { carrilCardState, obraSummary, urgentSummary } from './carrilSummary';
 
 function fmtDateAr(iso: string): string {
   const d = new Date(iso.length === 10 ? iso + 'T00:00:00' : iso);
@@ -43,18 +45,26 @@ export function ObrasPanel({
   onSelectObra: (id: string) => void;
 }) {
   const [query, setQuery] = useState('');
-  const [area, setArea] = useState<string>('');
+  const [areaSet, setAreaSet] = useState<Set<string>>(new Set());
   const [urgentOnly, setUrgentOnly] = useState(false);
 
   const source = tab === 'activas' ? obrasActivas : obrasHistorial;
   const filtered = useMemo(() => {
     return source.filter((o) => {
-      if (area && o.operatingArea !== area) return false;
+      if (areaSet.size > 0 && !areaSet.has(o.operatingArea)) return false;
       if (urgentOnly && !o.hasUrgent) return false;
       if (query && !matchesQuery(`${o.name} ${o.client ?? ''}`, query)) return false;
       return true;
     });
-  }, [source, area, urgentOnly, query]);
+  }, [source, areaSet, urgentOnly, query]);
+
+  function toggleArea(a: string) {
+    setAreaSet((prev) => {
+      const next = new Set(prev);
+      if (next.has(a)) next.delete(a); else next.add(a);
+      return next;
+    });
+  }
 
   return (
     <aside className="flex w-[300px] shrink-0 flex-col border-r border-line bg-surface transition-theme">
@@ -68,8 +78,8 @@ export function ObrasPanel({
         </Tab>
       </div>
 
-      {/* Buscador + filtros */}
-      <div className="space-y-2 border-b border-line px-3 py-2.5">
+      {/* Buscador + filtros (chips) */}
+      <div className="space-y-2.5 border-b border-line px-3 py-2.5">
         <div className="relative">
           <Search className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" strokeWidth={2} />
           <input
@@ -79,32 +89,50 @@ export function ObrasPanel({
             className={`${IN} pl-8`}
           />
         </div>
-        <div className="flex items-center gap-2">
-          <select value={area} onChange={(e) => setArea(e.target.value)} className={SEL}>
-            <option value="">Todas las áreas</option>
-            {areas.map((a) => (
-              <option key={a} value={a}>{a}</option>
-            ))}
-          </select>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 pr-0.5 text-ui-label uppercase tracking-label text-faint">
+            <Filter className="h-3 w-3" strokeWidth={2} aria-hidden />
+            Filtrar
+          </span>
+          {areas.map((a) => {
+            const on = areaSet.has(a);
+            return (
+              <button
+                key={a}
+                type="button"
+                onClick={() => toggleArea(a)}
+                aria-pressed={on}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-ui-sm font-medium transition-theme duration-200 ${
+                  on
+                    ? 'border-line-2 bg-raise text-fg'
+                    : 'border-line-2 bg-surface-2 text-muted hover:text-fg'
+                }`}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                {a}
+              </button>
+            );
+          })}
           {tab === 'activas' && (
             <button
               type="button"
               onClick={() => setUrgentOnly((p) => !p)}
+              aria-pressed={urgentOnly}
               title="Mostrar sólo obras con urgencia"
-              className={`inline-flex shrink-0 items-center gap-1 rounded-btn border px-2 py-1.5 text-ui-base font-medium transition-theme duration-200 ${
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-ui-sm font-medium transition-theme duration-200 ${
                 urgentOnly
                   ? 'border-warn bg-warn-soft text-warn'
                   : 'border-line-2 bg-surface-2 text-muted hover:text-fg'
               }`}
             >
-              <TriangleAlert className="h-3.5 w-3.5" strokeWidth={2} />
-              Urgencia
+              <TriangleAlert className="h-3 w-3" strokeWidth={2} aria-hidden />
+              Con urgencia
             </button>
           )}
         </div>
       </div>
 
-      {/* Lista de globos */}
+      {/* Lista de cards */}
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {filtered.length === 0 ? (
           <p className="px-2 py-6 text-center text-ui-base text-faint">
@@ -115,7 +143,7 @@ export function ObrasPanel({
         ) : (
           <ul className="space-y-1.5">
             {filtered.map((o) => (
-              <ObraGlobe
+              <ObraCard
                 key={o.projectId}
                 obra={o}
                 selected={o.projectId === selectedObraId}
@@ -129,7 +157,7 @@ export function ObrasPanel({
   );
 }
 
-function ObraGlobe({
+function ObraCard({
   obra, selected, onSelect,
 }: {
   obra: ObraVM;
@@ -138,21 +166,25 @@ function ObraGlobe({
 }) {
   const isHistorial = obra.estado === 'historial';
   const status = worstStatus(obra.carriles);
-  const listos = obra.carriles.filter((c) => c.stage === 'listo').length;
+  const summary = obraSummary(obra.carriles);
+  const urgent = urgentSummary(obra.carriles);
+  // Carriles vivos (no cancelados) para las barritas; uno por pedido.
+  const bars = obra.carriles.filter((c) => c.stage !== 'cancelado');
 
   return (
     <li>
       <button
         type="button"
         onClick={onSelect}
-        className={`w-full rounded-card border px-2.5 py-2 text-left transition-theme duration-200 ${
+        className={`w-full rounded-card border px-2.5 py-2.5 text-left transition-theme duration-200 ${
           selected
             ? 'border-accent bg-row-hover'
             : isHistorial
               ? 'border-line bg-inset opacity-80 hover:opacity-100 hover:bg-row-hover'
               : 'border-line bg-card hover:bg-row-hover'
-        } ${obra.hasUrgent ? 'animate-breathe' : ''}`}
+        } ${obra.hasUrgent && !isHistorial ? 'animate-breathe-urgent' : ''}`}
       >
+        {/* Título + badge de estado */}
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
             {obra.hasNovelty && (
@@ -175,26 +207,59 @@ function ObraGlobe({
           <p className="mt-0.5 truncate text-ui-sm text-faint">{obra.client}</p>
         )}
 
-        <div className="mt-1.5 flex items-center gap-2 text-ui-sm text-muted">
+        {/* Meta: área · quién pidió · fecha */}
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-ui-sm text-muted">
           <span className="rounded-chip bg-surface-2 px-1.5 py-0.5 text-ui-label text-muted">
             {obra.operatingArea}
           </span>
-          <span className="tabular-nums">
-            {obra.pedidoCount} pedido{obra.pedidoCount !== 1 ? 's' : ''}
-          </span>
-          {isHistorial ? (
-            <span className="ml-auto tabular-nums text-faint">{fmtDateAr(obra.lastActivityAt)}</span>
-          ) : (
-            <>
-              {listos > 0 && (
-                <span className="tabular-nums text-accent-ink">{listos} listo{listos !== 1 ? 's' : ''}</span>
-              )}
-              {obra.hasUrgent && (
-                <TriangleAlert className="ml-auto h-3.5 w-3.5 text-warn" strokeWidth={2} aria-label="Con urgencia" />
-              )}
-            </>
-          )}
+          {obra.cotizante && <span className="truncate">{obra.cotizante}</span>}
+          <span className="tabular-nums text-faint">{fmtDateAr(obra.createdAt)}</span>
         </div>
+
+        {/* Barritas de 3 estados (una por pedido) — sólo Activas (con detalle) */}
+        {!isHistorial && bars.length > 0 && (
+          <div className="mt-2 flex gap-0.5">
+            {bars.map((c) => {
+              const st = carrilCardState(c);
+              const cls =
+                st === 'listo'
+                  ? 'bg-pos'
+                  : st === 'noVisto'
+                    ? 'bg-info animate-pulse'
+                    : 'bg-info';
+              return <span key={c.requestId} className={`h-1.5 flex-1 rounded-full ${cls}`} />;
+            })}
+          </div>
+        )}
+
+        {/* Conteo / actividad */}
+        {isHistorial ? (
+          <p className="mt-1.5 flex items-center justify-between text-ui-sm text-faint">
+            <span className="tabular-nums">
+              {obra.pedidoCount} pedido{obra.pedidoCount !== 1 ? 's' : ''}
+            </span>
+            <span className="tabular-nums">{fmtDateAr(obra.lastActivityAt)}</span>
+          </p>
+        ) : (
+          <>
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-2 text-ui-sm text-muted">
+              <span className="tabular-nums">
+                {summary.pedidos} pedido{summary.pedidos !== 1 ? 's' : ''}
+              </span>
+              <span className="tabular-nums">· {summary.itemsConPrecio}/{summary.itemsTotal} con precio</span>
+              {summary.listos > 0 && (
+                <span className="tabular-nums text-accent-ink">· {summary.listos}/{summary.pedidos} listos</span>
+              )}
+            </p>
+            {urgent.count > 0 && (
+              <p className="mt-1 flex items-center gap-1.5 text-ui-sm font-medium text-warn">
+                <TriangleAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden />
+                {urgent.count} pedido{urgent.count !== 1 ? 's' : ''} urgente{urgent.count !== 1 ? 's' : ''}
+                {urgent.nextDue && <span className="tabular-nums">· vence {fmtDateAr(urgent.nextDue)}</span>}
+              </p>
+            )}
+          </>
+        )}
       </button>
     </li>
   );

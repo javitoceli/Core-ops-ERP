@@ -98,10 +98,16 @@ const config: Config = {
           "0%, 100%": { boxShadow: "0 0 7px rgba(168, 232, 58, .45)", opacity: "0.78" },
           "50%": { boxShadow: "0 0 13px rgba(168, 232, 58, .85)", opacity: "1" },
         },
-        // Halo difuso de alertas/pendientes.
+        // Halo difuso de alertas/pendientes (ámbar/warn).
         breathe: {
           "0%, 100%": { boxShadow: "0 0 0 0 rgba(227, 177, 58, 0)" },
           "50%": { boxShadow: "0 0 0 4px rgba(227, 177, 58, .05), 0 0 18px rgba(227, 177, 58, .1)" },
+        },
+        // Halo de URGENCIA: naranja-rojizo SUAVE (avisar sin alarmar). Distinto del
+        // breathe ámbar de "pendiente/atención". Sólo box-shadow (anti-bug theming).
+        "breathe-urgent": {
+          "0%, 100%": { boxShadow: "0 0 0 0 rgba(231, 111, 81, 0)" },
+          "50%": { boxShadow: "0 0 0 4px rgba(231, 111, 81, .08), 0 0 20px rgba(231, 111, 81, .16)" },
         },
         // Entrada de paneles/overlays: slide-up 12px→0 + fade (Design System §5).
         "panel-in": {
@@ -124,6 +130,7 @@ const config: Config = {
       animation: {
         navglow: "navglow 3.4s ease-in-out infinite",
         breathe: "breathe 4s ease infinite",
+        "breathe-urgent": "breathe-urgent 4.2s ease infinite",
         "panel-in": "panel-in 250ms cubic-bezier(.4, 0, .2, 1)",
         "modal-in": "modal-in 200ms cubic-bezier(.4, 0, .2, 1)",
         "fade-in": "fade-in 150ms ease-out",
