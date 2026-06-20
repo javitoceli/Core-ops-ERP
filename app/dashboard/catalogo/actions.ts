@@ -1,13 +1,60 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
 import { getActionCtx } from '@/lib/auth/getActionCtx';
 import type { CostType } from '@/types';
 import { COST_TYPES } from '@/lib/constants';
 import { findOrCreateSubcategory } from '@/lib/catalogHelpers';
+import type { CatalogData } from './catalogData';
 
 const REVALIDATE = '/dashboard/catalogo';
+
+// ── Carga perezosa del ABM de catálogo (gadget modal de Compras A · Precios) ──
+// El ABM de catálogo se abre como overlay desde la pestaña Precios; sus datos se
+// traen al abrir (no se sobre-piden en cada render de Precios). Mismas queries
+// que el server component `catalogo/page.tsx` — fuente única de la forma de datos
+// que consume `CatalogClient`. (El tipo CatalogData vive en ./catalogData: un
+// 'use server' sólo puede exportar funciones async.)
+export async function fetchCatalogData(): Promise<{ error: string } | { success: true; data: CatalogData }> {
+  const { user, orgId, role } = await getCurrentUserOrg();
+  if (!user) return { error: 'No autenticado' };
+  if (!orgId) return { error: 'Sin organización' };
+
+  const supabase = await createServerSupabaseClient();
+
+  const [
+    { data: categories },
+    { data: subcategories },
+    { data: families },
+    { data: subfamilies },
+    { data: units },
+    { data: presets },
+    { data: presetSections },
+  ] = await Promise.all([
+    supabase.from('catalog_categories').select('id, name, active').eq('organization_id', orgId).order('display_order'),
+    supabase.from('catalog_subcategories').select('id, category_id, name, active').eq('organization_id', orgId).order('display_order'),
+    supabase.from('catalog_families').select('id, name, active').eq('organization_id', orgId).order('name'),
+    supabase.from('catalog_subcategory_families').select('id, subcategory_id, family_id').eq('organization_id', orgId),
+    supabase.from('catalog_units').select('id, symbol, name, active').eq('organization_id', orgId).order('symbol'),
+    supabase.from('load_templates').select('id, name, active, created_at').eq('organization_id', orgId).order('name'),
+    supabase.from('load_template_subcategories').select('id, template_id, category_id, cost_type, display_order').not('category_id', 'is', null).order('display_order'),
+  ]);
+
+  return {
+    success: true,
+    data: {
+      categories: (categories ?? []) as CatalogData['categories'],
+      subcategories: (subcategories ?? []) as CatalogData['subcategories'],
+      families: (families ?? []) as CatalogData['families'],
+      subfamilies: (subfamilies ?? []) as CatalogData['subfamilies'],
+      units: (units ?? []) as CatalogData['units'],
+      presets: (presets ?? []) as CatalogData['presets'],
+      presetSections: (presetSections ?? []) as CatalogData['presetSections'],
+      isAdmin: role === 'admin',
+    },
+  };
+}
 
 export async function createCategory(formData: FormData) {
   const ctx = await getActionCtx();

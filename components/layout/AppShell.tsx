@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { usePathname } from 'next/navigation';
 import Sidebar from './Sidebar';
 import Header from './Header';
+import NavViewSwitcher from './NavViewSwitcher';
 import { NavViewProvider } from './NavViewContext';
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
@@ -30,6 +31,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </main>
         </div>
       </div>
+
+      {/* Andamiaje de admin: "Ver como…" como chip FLOTANTE (sólo-dev), separado
+          de los controles reales de usuario de la barra superior. */}
+      <NavViewSwitcher />
     </NavViewProvider>
   );
 }

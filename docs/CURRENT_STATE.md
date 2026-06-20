@@ -219,6 +219,34 @@ pestaña habilitada en `lib/nav/config.ts`.
 boceto Claude Design no está en el repo) — pantalla de Solicitudes (Compras) **y** la pestaña
 Solicitudes de OT con el hilo. **Validación (sub-tandas 1–4):** lint ✓ · tsc ✓ · build ✓.
 
+### 🟡 Pulido nº1 · Solicitudes Carriles + nav de dos estados (en curso, 2026-06-20)
+
+Pulido del área Compras A · Solicitudes (recupera riqueza visual del boceto Claude Design) +
+features acotadas. Plan en `docs/bocetos/HANDOFF_pulido_solicitudes_carriles.md` (referencia
+visual en `docs/bocetos/compras-solicitudes-carriles/`). Se ejecuta por sub-tandas (A→F),
+commit por sub-trabajo.
+
+- **Sub-tanda A — Navegación de DOS ESTADOS + "Ver como" flotante + Precios topbar:**
+  - **Nav del área de dos estados** (`Sidebar.tsx`, deriva de `lib/nav`): se reemplazó el
+    rail-global-icon-only + columna de área (tres columnas) por **una sola columna de la nav
+    del área** que **expande en la landing** (IEC grande + pestañas con ícono+nombre) y
+    **colapsa a rail de íconos dentro de una pantalla** (IEC chico + íconos con tooltip;
+    **dos columnas, no tres**). El logo IEC vuelve al **Panel General** (hub entre áreas).
+    Normado en `DESIGN_SYSTEM §7`.
+  - **"Ver como" (dev) FLOTANTE:** salió de la barra superior a un **chip flotante**
+    abajo-izquierda (`NavViewSwitcher` montado en `AppShell`); el `Header` queda sólo con
+    tema + cerrar sesión (sin renglón de andamiaje).
+  - **Precios topbar:** se quitó el toggle **"Solicitudes" VIEJO** (globos, `RequestsSection`)
+    —su función vive ahora en la pestaña Solicitudes (carriles)— y se agregó **"Catálogo"**,
+    que abre el ABM (`CatalogClient`) como **gadget modal con blur** (reusa `CenteredOverlay`),
+    con datos **perezosos** (`fetchCatalogData`, action nueva; no se sobre-piden en cada
+    render). Topbar resultante: **Compuestos / Catálogo / Proveedores / Foco**. Como efecto,
+    `precios/page.tsx` dejó de traer requests/request_items/proyectos/revisiones y de armar los
+    árboles de cascada del viejo sistema (se eliminó el **loop de RPC `compute_composite_cascade`**
+    del render — LEY DE PERFORMANCE). `RequestsSection.tsx` queda **huérfano** (sin importadores;
+    no se borró, a decisión del usuario).
+  - **Validación A:** lint ✓ · tsc ✓ · build ✓. Sin migración.
+
 ### Tandas recientes (más nueva primero)
 
 | Commit | Tag | Qué trae |

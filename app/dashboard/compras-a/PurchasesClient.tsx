@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { Search, Layers, Handshake, Focus, ChevronRight, ChevronLeft } from 'lucide-react';
+import { Search, Layers, Handshake, Focus, ChevronRight, ChevronLeft, Library } from 'lucide-react';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import { matchesQuery, normalizeForSearch } from '@/lib/textSearch';
 import { bestComparableArs, weekStartOf } from '@/lib/priceCompare';
@@ -14,12 +14,14 @@ import { SuppliersSection } from './SuppliersSection';
 import { SearchSection } from './SearchSection';
 import { ItemsSection } from './ItemsSection';
 import { CompositesFilterSection } from './CompositeRows';
-import { RequestsSection } from './RequestsSection';
 import { HelpGadget } from './HelpGadget';
+import { CenteredOverlay } from '@/components/ui/CenteredOverlay';
+import CatalogClient from '../catalogo/CatalogClient';
+import { fetchCatalogData } from '../catalogo/actions';
+import type { CatalogData } from '../catalogo/catalogData';
 import type {
   Cat, Sub, SubFam, Fam, Unit, Item, Supplier, Price,
-  ProjectRow, RevisionRow, RequestRow, RequestItemRow,
-  CompositeTree, CompositeInfo,
+  CompositeInfo,
 } from './types';
 
 // Los tipos del árbol de compuestos se re-exportan para que page.tsx los siga
@@ -30,8 +32,7 @@ export type { CompositeTree, CompositeTreeNode, CompositeInfo } from './types';
 export default function PurchasesClient({
   categories, subcategories, subfamilies, families,
   units, items: itemsProp, suppliers, prices: pricesProp,
-  requests, requestItems, projects, revisions,
-  compositeTrees, compositeInfoByItemId, compositeRequestMeta,
+  compositeInfoByItemId,
   usdRateInfo, usdHistory,
 }: {
   categories: Cat[];
@@ -42,18 +43,8 @@ export default function PurchasesClient({
   items: Item[];
   suppliers: Supplier[];
   prices: Price[];
-  requests: RequestRow[];
-  requestItems: RequestItemRow[];
-  projects: ProjectRow[];
-  revisions: RevisionRow[];
-  // Fase 2.D.3 — árboles recursivos de los compuestos referenciados por
-  // request_items de componentes (render jerárquico en el globo de revisión).
-  compositeTrees: CompositeTree[];
   // Fase 2.E (B7) — info readonly de cada compuesto del catálogo (por catalog_item_id).
   compositeInfoByItemId: Record<string, CompositeInfo>;
-  // Fase 2.G (B1) — recipe_id → designación del compuesto + nombre de receta,
-  // para mostrar las solicitudes de composición en la tab "Solicitudes".
-  compositeRequestMeta: Record<string, { designation: string; recipeName: string }>;
   usdRateInfo: UsdRateInfo;
   // Serie histórica del dólar oficial (argentinadatos) para el sparkline del gadget. [] = no dibuja.
   usdHistory: number[];
@@ -62,7 +53,25 @@ export default function PurchasesClient({
   const [selectedFamId, setSelectedFamId] = useState('');
   const [searchQuery,   setSearchQuery]   = useState('');
   const [showSuppliers, setShowSuppliers] = useState(false);
-  const [showRequests,  setShowRequests]  = useState(false);
+
+  // Catálogo (ABM) como gadget modal con blur — se abre encima de Precios, se
+  // trabaja y se cierra sin perder el lugar. Datos perezosos (fetch al abrir; no
+  // se sobre-piden en cada render de Precios).
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [catalogData, setCatalogData] = useState<CatalogData | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+
+  const openCatalog = useCallback(() => {
+    setCatalogOpen(true);
+    setCatalogError(null);
+    setCatalogLoading(true);
+    void fetchCatalogData().then((res) => {
+      setCatalogLoading(false);
+      if ('error' in res) setCatalogError(res.error);
+      else setCatalogData(res.data);
+    });
+  }, []);
 
   // Fase 2.J (T1) — se eliminó el poll de 45s (B7): cada `router.refresh()`
   // re-corría toda la página de Compras (RPC por compuesto), saturando PostgREST
@@ -83,25 +92,6 @@ export default function PurchasesClient({
   const [treeOpen,   setTreeOpen]   = useState(true);
   const [gadgetOpen, setGadgetOpen] = useState(true);
   const tableMaximized = !treeOpen && !gadgetOpen;
-
-  // La tab "Solicitudes" recibe DOS clases de pedidos:
-  //  · revisión (request_type='revision'): cotizaciones de revisiones de OT,
-  //    agrupadas por proyecto/revisión.
-  //  · composición (request_type='composition'): avisos de actualización de
-  //    compuestos que OT editó. Fase 2.G (B1) — antes aterrizaban en el
-  //    dashboard "Composiciones" (eliminado en 2.F); ahora se muestran acá
-  //    diferenciados visualmente.
-  const revisionRequests = requests.filter(
-    (r) => (r.request_type ?? 'revision') === 'revision',
-  );
-  const compositionRequests = requests.filter(
-    (r) => r.request_type === 'composition',
-  );
-
-  // Abiertas / en progreso (de ambos tipos) = atención de Compras.
-  const openRequestCount = requests.filter(
-    (r) => r.status === 'open' || r.status === 'in_progress',
-  ).length;
 
   // Lookups (memoizados — R3: estables mientras no cambien las props fuente, no
   // se reconstruyen en cada render).
@@ -319,7 +309,6 @@ export default function PurchasesClient({
             type="button"
             onClick={() => {
               setShowCompositeFilter((p) => !p);
-              setShowRequests(false);
               setShowSuppliers(false);
             }}
             className={`inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-btn border px-3 text-ui-base font-medium transition-theme ${
@@ -333,29 +322,16 @@ export default function PurchasesClient({
             Compuestos
           </button>
 
-          {/* Solicitudes (toggle) — su nueva casa es una tanda futura; acá sólo
-              se tokeniza (sin orfanar la función). */}
+          {/* Catálogo (ABM) — abre el catálogo como gadget modal con blur encima
+              de Precios; reemplaza al viejo toggle "Solicitudes" (cuya función vive
+              ahora en la pestaña Solicitudes — tablero de carriles). */}
           <button
             type="button"
-            onClick={() => {
-              setShowRequests((p) => !p);
-              setShowSuppliers(false);
-              setShowCompositeFilter(false);
-            }}
-            className={`inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-btn border px-3 text-ui-base font-medium transition-theme ${
-              showRequests
-                ? 'border-cta-border bg-nav-on text-accent-ink'
-                : openRequestCount > 0
-                  ? 'border-accent bg-accent-soft text-accent-ink'
-                  : 'border-line-2 bg-surface-2 text-muted hover:bg-raise'
-            }`}
+            onClick={openCatalog}
+            className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-btn border border-line-2 bg-surface-2 px-3 text-ui-base font-medium text-muted transition-theme hover:bg-raise"
           >
-            Solicitudes
-            {openRequestCount > 0 && (
-              <span className="rounded-chip bg-accent-soft px-1.5 text-[11px] font-semibold text-accent-ink">
-                {openRequestCount}
-              </span>
-            )}
+            <Library size={15} strokeWidth={2} aria-hidden />
+            Catálogo
           </button>
 
           {/* Proveedores (secundario/toggle) */}
@@ -363,7 +339,6 @@ export default function PurchasesClient({
             type="button"
             onClick={() => {
               setShowSuppliers((p) => !p);
-              setShowRequests(false);
               setShowCompositeFilter(false);
             }}
             className={`inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-btn border px-3 text-ui-base font-medium transition-theme ${
@@ -427,21 +402,6 @@ export default function PurchasesClient({
               priceViewId={priceViewId}
               toggleView={toggleView}
               q={q}
-            />
-          ) : showRequests ? (
-            <RequestsSection
-              requests={revisionRequests}
-              compositionRequests={compositionRequests}
-              compositeRequestMeta={compositeRequestMeta}
-              requestItems={requestItems}
-              projects={projects}
-              revisions={revisions}
-              suppliers={suppliers}
-              usdRateInfo={usdRateInfo}
-              units={units}
-              items={items}
-              prices={prices}
-              compositeTrees={compositeTrees}
             />
           ) : showSuppliers ? (
             <SuppliersSection suppliers={suppliers} />
@@ -513,7 +473,6 @@ export default function PurchasesClient({
                 suppliers={suppliers}
                 onSeeAllSuppliers={() => {
                   setShowSuppliers(true);
-                  setShowRequests(false);
                   setShowCompositeFilter(false);
                 }}
                 historySeries={historySeries}
@@ -522,6 +481,36 @@ export default function PurchasesClient({
           </>
         )}
       </aside>
+
+      {/* ── Catálogo (ABM) como gadget modal con blur ── */}
+      {catalogOpen && (
+        <CenteredOverlay onClose={() => setCatalogOpen(false)} ariaLabel="Catálogo">
+          <div className="flex max-h-[88vh] w-[min(960px,94vw)] flex-col overflow-hidden rounded-modal border border-line-2 bg-card shadow-modal">
+            <div className="flex shrink-0 items-center gap-2 border-b border-line px-5 py-3">
+              <Library size={18} strokeWidth={2} className="text-accent-ink" aria-hidden />
+              <h2 className="text-ui-heading font-semibold tracking-ui-tight text-fg">Catálogo</h2>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto bg-bg">
+              {catalogLoading ? (
+                <p className="px-6 py-16 text-center text-ui-base text-faint">Cargando el catálogo…</p>
+              ) : catalogError ? (
+                <p className="px-6 py-16 text-center text-ui-base text-neg">{catalogError}</p>
+              ) : catalogData ? (
+                <CatalogClient
+                  categories={catalogData.categories}
+                  subcategories={catalogData.subcategories}
+                  families={catalogData.families}
+                  subfamilies={catalogData.subfamilies}
+                  units={catalogData.units}
+                  presets={catalogData.presets}
+                  presetSections={catalogData.presetSections}
+                  isAdmin={catalogData.isAdmin}
+                />
+              ) : null}
+            </div>
+          </div>
+        </CenteredOverlay>
+      )}
     </div>
     </PriceMutationContext.Provider>
   );

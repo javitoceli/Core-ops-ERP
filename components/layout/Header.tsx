@@ -1,12 +1,15 @@
 import { Menu } from 'lucide-react';
 import LogoutButton from '@/components/LogoutButton';
 import { ThemeToggle } from '@/components/theme/ThemeToggle';
-import NavViewSwitcher from './NavViewSwitcher';
 
 interface HeaderProps {
   onMenuToggle: () => void;
 }
 
+// Barra superior: SÓLO controles reales de usuario (tema + cerrar sesión), fijos
+// a la derecha; hamburguesa de menú en mobile. El andamiaje de admin "Ver como…"
+// salió de acá a un chip FLOTANTE (ver AppShell): al quitarlo no queda renglón
+// vacío ni se mezcla lo temporal de dev con lo de producción.
 export default function Header({ onMenuToggle }: HeaderProps) {
   return (
     <header className="flex h-14 shrink-0 items-center justify-between border-b border-line bg-surface px-4">
@@ -19,9 +22,6 @@ export default function Header({ onMenuToggle }: HeaderProps) {
         >
           <Menu size={20} strokeWidth={2} aria-hidden />
         </button>
-
-        {/* Selector de previsualización de navegación (sólo desarrollo) */}
-        <NavViewSwitcher />
       </div>
 
       <div className="flex items-center gap-2">

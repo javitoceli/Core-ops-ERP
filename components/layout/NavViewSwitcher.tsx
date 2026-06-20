@@ -5,6 +5,10 @@
 // área como lo vería su usuario final, y vuelve a la vista de administrador.
 // No enforcea acceso (no toca auth/RLS): sólo cambia qué muestra el sidebar y a
 // qué landing salta. En producción no se renderiza.
+//
+// Es un chip FLOTANTE (abajo-izquierda), separado de los controles reales de
+// usuario de la barra superior (tema / cerrar sesión). Al quitar el andamiaje de
+// admin no queda renglón vacío ni se mezcla lo temporal de dev con producción.
 
 import { useRouter } from 'next/navigation';
 import { Eye } from 'lucide-react';
@@ -39,10 +43,10 @@ export default function NavViewSwitcher() {
 
   return (
     <label
-      className="hidden items-center gap-2 sm:flex"
+      className="fixed bottom-4 left-4 z-40 hidden items-center gap-2 rounded-btn border border-line-2 bg-surface-2/95 px-2 py-1.5 shadow-pop backdrop-blur-sm transition-theme sm:flex"
       title="Previsualización de navegación · sólo desarrollo"
     >
-      <span className="inline-flex items-center gap-1 rounded-chip border border-line-2 bg-surface-2 px-1.5 py-0.5 text-ui-label uppercase tracking-label text-faint">
+      <span className="inline-flex items-center gap-1 text-ui-label uppercase tracking-label text-faint">
         <Eye size={13} strokeWidth={2} aria-hidden />
         Dev · Ver como
       </span>
