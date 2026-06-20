@@ -59,6 +59,27 @@ export function isRequestActive(s: PriceRequestStatus): boolean {
   return s === 'open' || s === 'in_progress';
 }
 
+// ── Señal "OT solicita cancelar un pedido" (intención, no cancelación directa) ─
+// Sin migración: la intención viaja como un MENSAJE estructurado del hilo de
+// consulta (mig 052), autoría 'ot', con un marcador reconocible al inicio del
+// body. OT la emite; Compras la VE (banner/flag) y DECIDE (cancela de verdad con
+// su acción existente, o sigue trabajando). El marcador NO se muestra en el hilo
+// de consulta (se filtra del display en ambos lados); sólo dispara la señal.
+export const CANCEL_REQUEST_MARKER = '[[OT_CANCEL_REQUEST]]';
+
+export function formatCancelRequestMessage(reason?: string | null): string {
+  const r = reason?.trim();
+  return r ? `${CANCEL_REQUEST_MARKER} ${r}` : CANCEL_REQUEST_MARKER;
+}
+export function isCancelRequestMessage(body: string): boolean {
+  return body.startsWith(CANCEL_REQUEST_MARKER);
+}
+export function cancelRequestReason(body: string): string | null {
+  if (!isCancelRequestMessage(body)) return null;
+  const rest = body.slice(CANCEL_REQUEST_MARKER.length).trim();
+  return rest || null;
+}
+
 // ── Rollup de estado de la cabecera (fuente única, Master Plan §7) ──────────
 // Antes existían TRES implementaciones divergentes del rollup: `rollupPriceRequest`
 // (Compras A, filtraba superseded/cancelled), `refreshPriceRequestStatus` (Compras A,

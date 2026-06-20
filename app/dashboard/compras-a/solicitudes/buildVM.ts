@@ -4,7 +4,8 @@
 // perezoso—). Sin acceso a Supabase: reciben filas crudas y devuelven VMs.
 
 import {
-  deriveCarrilStage, deriveCancelledStageAt, type StageItem,
+  deriveCarrilStage, deriveCancelledStageAt, isCancelRequestMessage, cancelRequestReason,
+  type StageItem,
 } from '@/lib/priceRequests';
 import { comparableArs } from '@/lib/priceCompare';
 import type { CarrilVM, ItemVM, MessageVM } from './types';
@@ -129,7 +130,9 @@ export function toItemVM(
     recipeIdSnapshot: it.recipe_id_snapshot,
     brandSnapshot: it.brand_snapshot,
     brandLocked: !!it.brand_locked_snapshot,
-    messages: messagesByItem.get(it.id) ?? [],
+    // Los mensajes-marcador de "solicitud de cancelación" (sub-tanda D) son señal,
+    // no charla: se filtran del hilo de consulta visible.
+    messages: (messagesByItem.get(it.id) ?? []).filter((m) => !isCancelRequestMessage(m.body)),
   };
 }
 
@@ -149,6 +152,16 @@ export function toCarrilVM(
   }));
   const stage = deriveCarrilStage(req, stageItems);
   const cancelled = req.status === 'cancelled';
+  const active = req.status === 'open' || req.status === 'in_progress';
+  // Sub-tanda D — señal "OT solicitó cancelar" derivada de los mensajes-marcador.
+  let cancelRequested = false;
+  let cancelReqReason: string | null = null;
+  if (active) {
+    for (const i of its) {
+      const marker = (messagesByItem.get(i.id) ?? []).find((m) => isCancelRequestMessage(m.body));
+      if (marker) { cancelRequested = true; cancelReqReason = cancelRequestReason(marker.body); break; }
+    }
+  }
   return {
     requestId: req.id,
     requestType: req.request_type,
@@ -162,6 +175,8 @@ export function toCarrilVM(
     cancelReason: cancelled
       ? (its.find((i) => i.cancelled_at && i.change_reason)?.change_reason ?? null)
       : null,
+    cancelRequested,
+    cancelRequestReason: cancelReqReason,
     isUrgent: req.is_urgent,
     targetDate: req.target_date,
     comprasOpenedAt: req.compras_opened_at,

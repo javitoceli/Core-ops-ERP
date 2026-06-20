@@ -25,7 +25,7 @@ import {
 } from '@/lib/priceMaturity';
 import {
   REQUEST_STATUS_LABEL, REQUEST_STATUS_STYLE, REQUEST_ITEM_STATUS_LABEL,
-  isRequestActive,
+  isRequestActive, isCancelRequestMessage,
 } from '@/lib/priceRequests';
 import { ConsultaThread, type ThreadMessage } from '@/components/ui/ConsultaThread';
 import type { OtRequestRow, OtRequestItemRow } from './PriceRequestPanel';
@@ -35,7 +35,10 @@ type Props = {
   requestItems: OtRequestItemRow[];
   /** budget_item_id → designación viva del compuesto (para agrupar componentes). */
   liveDesignationByBudgetItem: Record<string, string>;
-  onCancelRequest: (requestId: string) => void;
+  // Sub-tanda D — OT solicita la cancelación a Compras (señal, no cancela directo).
+  onRequestCancellation: (requestId: string) => void;
+  /** Pedidos con cancelación solicitada de forma optimista (feedback inmediato). */
+  pendingCancelRequestIds: Set<string>;
   onCancelItem: (requestId: string, itemId: string) => void;
   busy: boolean;
   // Sub-tanda 4 — hilo de consulta por ítem (lado OT).
@@ -85,7 +88,7 @@ const STATUS_ORDER: Record<OtRequestRow['status'], number> = {
 
 export default function RevisionRequestsTab({
   requests, requestItems, liveDesignationByBudgetItem,
-  onCancelRequest, onCancelItem, busy,
+  onRequestCancellation, pendingCancelRequestIds, onCancelItem, busy,
   messagesByItem, onPostMessage, msgError,
 }: Props) {
   const [showCancelled, setShowCancelled] = useState(false);
@@ -98,12 +101,21 @@ export default function RevisionRequestsTab({
     return map;
   }, [requestItems]);
 
+  // Sub-tanda D — los mensajes-marcador de "solicitud de cancelación" NO se
+  // muestran en el hilo de consulta (son señal, no charla): se filtran del display.
+  // La detección de la señal usa el mapa CRUDO (messagesByItem).
+  const visibleMessagesByItem = useMemo(() => {
+    const m = new Map<string, ThreadMessage[]>();
+    for (const [k, v] of messagesByItem) m.set(k, v.filter((msg) => !isCancelRequestMessage(msg.body)));
+    return m;
+  }, [messagesByItem]);
+
   // Sub-tanda 4 — ítems con consulta pendiente de OT (último mensaje de Compras).
   const itemsNeedingOt = useMemo(() => {
     let n = 0;
-    for (const it of requestItems) if (threadNeedsOt(messagesByItem.get(it.id))) n++;
+    for (const it of requestItems) if (threadNeedsOt(visibleMessagesByItem.get(it.id))) n++;
     return n;
-  }, [requestItems, messagesByItem]);
+  }, [requestItems, visibleMessagesByItem]);
 
   const visibleRequests = useMemo(() => {
     const list = requests.filter((r) => showCancelled ? true : r.status !== 'cancelled');
@@ -158,7 +170,11 @@ export default function RevisionRequestsTab({
       {visibleRequests.map((req) => {
         const items = itemsByRequest[req.id] ?? [];
         const liveItems = items.filter((i) => !i.superseded_at);
-        const globeNeedsOt = items.some((i) => threadNeedsOt(messagesByItem.get(i.id)));
+        const globeNeedsOt = items.some((i) => threadNeedsOt(visibleMessagesByItem.get(i.id)));
+        // Sub-tanda D — ¿este pedido tiene cancelación solicitada a Compras?
+        // (marcador persistido en algún ítem, o pedido optimista en curso).
+        const cancelRequested = pendingCancelRequestIds.has(req.id)
+          || items.some((i) => (messagesByItem.get(i.id) ?? []).some((m) => isCancelRequestMessage(m.body)));
         const openItems      = liveItems.filter((i) => i.status === 'open').length;
         const resolvedItems  = liveItems.filter((i) => i.status === 'resolved').length;
         const cancelledItems = liveItems.filter((i) => i.status === 'cancelled').length;
@@ -239,21 +255,31 @@ export default function RevisionRequestsTab({
                   liveDesignationByBudgetItem={liveDesignationByBudgetItem}
                   canCancel={isActive && !busy}
                   onCancelItem={(itemId) => onCancelItem(req.id, itemId)}
-                  messagesByItem={messagesByItem}
+                  messagesByItem={visibleMessagesByItem}
                   onPostMessage={onPostMessage}
                   msgError={msgError}
                 />
                 {isActive && (
                   <div className="flex justify-end pt-1">
-                    <button
-                      type="button"
-                      data-testid="ot-request-cancel"
-                      disabled={busy}
-                      onClick={() => onCancelRequest(req.id)}
-                      className="text-[10px] rounded border border-neg bg-neg-soft px-2 py-1 text-neg hover:brightness-110 disabled:opacity-50"
-                    >
-                      Cancelar solicitud
-                    </button>
+                    {cancelRequested ? (
+                      <span
+                        data-testid="ot-cancel-requested"
+                        className="text-[10px] rounded border border-warn bg-warn-soft px-2 py-1 font-medium text-warn"
+                      >
+                        Cancelación solicitada a Compras
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="ot-request-cancel"
+                        disabled={busy}
+                        onClick={() => onRequestCancellation(req.id)}
+                        title="Pedirle a Compras que cancele este pedido (Compras decide)"
+                        className="text-[10px] rounded border border-neg bg-neg-soft px-2 py-1 text-neg hover:brightness-110 disabled:opacity-50"
+                      >
+                        Solicitar cancelación a Compras
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

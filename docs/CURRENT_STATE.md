@@ -279,6 +279,20 @@ commit por sub-trabajo.
     `CarrilVM`; `change_reason` sumado a `ITEM_SELECT`. Helpers `ReasonPromptModal` +
     `carrilSummary.obraSummary` (extendido con esperando/porPedir/pct). Normado en
     `DESIGN_SYSTEM §5/§7`. **Validación C:** lint ✓ · tsc ✓ · build ✓. Sin migración.
+- **Sub-tanda D — Cancelar desde OT = SEÑAL (no cancelación directa):** OT ya no cancela el
+  pedido directo; emite una **solicitud de cancelación a Compras** que Compras ve y decide
+  (puede que ya haya cargado precios y quiera cerrar igual). **Sin migración:** la intención
+  viaja como **mensaje-marcador** del hilo de consulta (mig 052, autoría `ot`, marcador
+  `CANCEL_REQUEST_MARKER` anclado al primer ítem) — helpers puros en `lib/priceRequests`
+  (`formatCancelRequestMessage`/`isCancelRequestMessage`/`cancelRequestReason`). El marcador
+  **NO se muestra** en el hilo (se filtra del display en ambos lados); sólo dispara la señal.
+  - **OT** (`RevisionRequestsTab` + `PriceRequestPanel`): el botón "Cancelar solicitud" pasó a
+    **"Solicitar cancelación a Compras"** (acción `requestRevisionCancellation`, optimista con
+    set local → "Cancelación solicitada"). El cancelar **ítem** suelto de OT sigue directo.
+  - **Compras** (`buildVM`→`CarrilVM.cancelRequested/cancelRequestReason`): **flag "OT pidió
+    cancelar"** en el carril + **banner** en el drawer; Compras resuelve con su "Cancelar
+    pedido" existente (que frena en la etapa real). `cancelRevisionRequest` (OT) queda huérfana.
+  - **Validación D:** lint ✓ · tsc ✓ · build ✓. Sin migración.
 
 ### Tandas recientes (más nueva primero)
 

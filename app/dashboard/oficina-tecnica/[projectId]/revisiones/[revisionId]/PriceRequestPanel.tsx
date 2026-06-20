@@ -31,7 +31,7 @@ import {
 import type {
   PriceRequestStatus, PriceRequestItemStatus, PriceRequestItemSource,
 } from '@/types';
-import { createPriceReviewRequest, cancelRevisionRequest, cancelRevisionRequestItem, postRevisionItemMessage } from './actions';
+import { createPriceReviewRequest, requestRevisionCancellation, cancelRevisionRequestItem, postRevisionItemMessage } from './actions';
 import type { ThreadMessage } from '@/components/ui/ConsultaThread';
 import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
 import { CompositeIconTooltip } from './CompositeTooltip';
@@ -392,6 +392,9 @@ export default function PriceRequestPanel({
   );
   useEffect(() => { setMessagesByItem(buildMsgMap(existingRequestMessages)); }, [existingRequestMessages]);
   const [msgError, setMsgError] = useState<string | null>(null);
+  // Sub-tanda D — pedidos con cancelación SOLICITADA a Compras de forma optimista
+  // (feedback inmediato; la señal persistida la trae messagesByItem tras refresh).
+  const [pendingCancelReqIds, setPendingCancelReqIds] = useState<Set<string>>(new Set());
 
   async function handlePostItemMessage(itemId: string, body: string) {
     const text = body.trim();
@@ -825,29 +828,23 @@ export default function PriceRequestPanel({
   }
 
   // ── Cancelar desde Solicitudes (Tanda 4) ──────────────────────────────────────
-  // Optimistic: marcamos cancelado en el estado local (el ítem cancelado vuelve
-  // al dashboard, porque computeDupStates trata 'cancelled' como fila libre) y
-  // disparamos la action; si falla, revertimos al snapshot. router.refresh()
-  // reconcilia el estado de cabecera (rollup server-side).
-  function handleCancelRequest(requestId: string) {
-    const reqSnap = requestsState;
-    const itemsSnap = requestItemsState;
-    const cancelledAt = new Date().toISOString();
-    setRequestsState((prev) => prev.map((r) =>
-      r.id === requestId ? { ...r, status: 'cancelled', resolved_at: cancelledAt } : r,
-    ));
-    setRequestItemsState((prev) => prev.map((ri) =>
-      ri.request_id === requestId && ri.status === 'open'
-        ? { ...ri, status: 'cancelled', cancelled_at: cancelledAt }
-        : ri,
-    ));
+  // Sub-tanda D — OT NO cancela el pedido directamente: SOLICITA la cancelación a
+  // Compras (señal). Optimista: marca el pedido como "cancelación solicitada" en un
+  // set local (feedback inmediato); la señal se persiste como mensaje-marcador (la
+  // ve Compras y decide). Si falla, revierte el set + aviso inline.
+  function handleRequestCancellation(requestId: string) {
+    setPendingCancelReqIds((prev) => new Set(prev).add(requestId));
     start(async () => {
-      const res = await cancelRevisionRequest(projectId, revisionId, requestId);
+      const res = await requestRevisionCancellation(projectId, revisionId, requestId);
       if ('error' in res && res.error) {
-        setRequestsState(reqSnap);
-        setRequestItemsState(itemsSnap);
+        setPendingCancelReqIds((prev) => {
+          const next = new Set(prev);
+          next.delete(requestId);
+          return next;
+        });
         setFeedback({ kind: 'err', msg: res.error });
       } else {
+        setFeedback({ kind: 'ok', msg: 'Cancelación solicitada a Compras' });
         router.refresh();
       }
     });
@@ -1549,7 +1546,8 @@ export default function PriceRequestPanel({
           requests={requestsState}
           requestItems={requestItemsState}
           liveDesignationByBudgetItem={liveDesignationByBudgetItem}
-          onCancelRequest={handleCancelRequest}
+          onRequestCancellation={handleRequestCancellation}
+          pendingCancelRequestIds={pendingCancelReqIds}
           onCancelItem={handleCancelRequestItem}
           busy={pending}
           messagesByItem={messagesByItem}

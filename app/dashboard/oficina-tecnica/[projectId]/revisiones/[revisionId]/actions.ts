@@ -15,6 +15,7 @@ import {
   cancelPriceRequestItem,
   refreshPriceRequestStatus,
 } from '@/app/dashboard/compras-a/actions';
+import { formatCancelRequestMessage } from '@/lib/priceRequests';
 
 // ── Helpers privados para promoción a Varios family ──────────────────────────
 
@@ -1438,6 +1439,48 @@ export async function cancelRevisionRequest(
   if ('error' in res) return res;
   revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
   return res;
+}
+
+// ── requestRevisionCancellation (Pulido nº1 · sub-tanda D) ───────────────────
+// OT NO cancela el pedido directamente: emite una SEÑAL de "solicito cancelar" que
+// Compras ve y decide (puede que ya haya cargado precios y quiera cerrar igual).
+// Sin migración: la intención viaja como un mensaje estructurado del hilo de
+// consulta (mig 052), autoría 'ot', con el marcador CANCEL_REQUEST_MARKER, anclado
+// al primer ítem de la solicitud. Compras deriva el flag y resuelve con su propia
+// cancelación (que sí frena en la etapa real). Idempotente a efectos prácticos:
+// reemitir sólo agrega otro mensaje-marcador (Compras igual ve la señal).
+export async function requestRevisionCancellation(
+  projectId: string,
+  revisionId: string,
+  requestId: string,
+  reason?: string | null,
+) {
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: ctx.error };
+  const { supabase, user, orgId } = ctx;
+
+  const { data: items, error: readErr } = await supabase
+    .from('price_request_items')
+    .select('id')
+    .eq('request_id', requestId)
+    .eq('organization_id', orgId)
+    .limit(1);
+  if (readErr) return { error: readErr.message };
+  const anchor = items?.[0]?.id;
+  if (!anchor) return { error: 'La solicitud no tiene ítems' };
+
+  const { error } = await supabase
+    .from('price_request_item_messages')
+    .insert({
+      organization_id: orgId,
+      request_item_id: anchor,
+      author_role: 'ot',
+      author_id: user.id,
+      body: formatCancelRequestMessage(reason),
+    });
+  if (error) return { error: error.message };
+  revalidatePath(`/dashboard/oficina-tecnica/${projectId}/revisiones/${revisionId}`);
+  return { success: true };
 }
 
 export async function cancelRevisionRequestItem(

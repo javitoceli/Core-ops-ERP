@@ -226,6 +226,11 @@ function CarrilLane({ carril, ticket, onOpen }: { carril: CarrilVM; ticket: numb
             vence <span className="tabular-nums">{fmtDateAr(carril.targetDate)}</span>
           </div>
         )}
+        {carril.cancelRequested && !cancelled && (
+          <div className="mt-0.5 inline-flex w-fit items-center gap-1 rounded-chip border border-neg bg-neg-soft px-1.5 py-0.5 text-ui-label font-medium text-neg">
+            <Ban className="h-3 w-3" strokeWidth={2} aria-hidden /> OT pidió cancelar
+          </div>
+        )}
       </button>
 
       {/* 4 celdas de etapa */}

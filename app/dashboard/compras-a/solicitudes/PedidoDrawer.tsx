@@ -117,6 +117,18 @@ export function PedidoDrawer({
               &ldquo;{carril.note}&rdquo;
             </p>
           )}
+
+          {/* Sub-tanda D — OT solicitó cancelar este pedido (señal; Compras decide). */}
+          {carril.cancelRequested && isActive && (
+            <div className="mt-2.5 flex items-start gap-2 rounded-input border border-neg bg-neg-soft px-3 py-2 text-ui-base text-neg">
+              <Ban className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
+              <div className="min-w-0">
+                <p className="font-medium">Oficina Técnica solicitó cancelar este pedido.</p>
+                {carril.cancelRequestReason && <p className="mt-0.5 text-muted">&ldquo;{carril.cancelRequestReason}&rdquo;</p>}
+                <p className="mt-0.5 text-muted">Revisá y decidí: cancelalo abajo o seguí trabajándolo.</p>
+              </div>
+            </div>
+          )}
         </header>
 
         {/* Tabla de ítems */}

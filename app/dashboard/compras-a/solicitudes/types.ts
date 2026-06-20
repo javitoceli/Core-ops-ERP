@@ -75,6 +75,10 @@ export interface CarrilVM {
   cancelledAt: string | null;
   /** Motivo de cancelación (change_reason de los ítems cancelados), o null. */
   cancelReason: string | null;
+  /** Sub-tanda D — OT SOLICITÓ cancelar este pedido (señal; Compras decide). */
+  cancelRequested: boolean;
+  /** Motivo opcional de la solicitud de cancelación de OT. */
+  cancelRequestReason: string | null;
   isUrgent: boolean;
   targetDate: string | null;
   comprasOpenedAt: string | null;
