@@ -293,6 +293,19 @@ commit por sub-trabajo.
     cancelar"** en el carril + **banner** en el drawer; Compras resuelve con su "Cancelar
     pedido" existente (que frena en la etapa real). `cancelRevisionRequest` (OT) queda huérfana.
   - **Validación D:** lint ✓ · tsc ✓ · build ✓. Sin migración.
+- **Sub-tanda E — Nota de OT (ámbar) + dato cambiado por OT (Opción C, generalizada):** en el
+  drawer de Compras, cada ítem lleva un **ícono de nota** (`StickyNote`): **ámbar** + **tooltip
+  por portal** (`HoverTooltip` nuevo, por encima de todo) si hay `ot_note`; gris si no. Cuando
+  OT modificó un dato de un ítem que **ya era oficial** (marca/unidad/designación — **cualquier
+  slot**), se muestra **`anterior → nuevo`** por slot (borde-izquierdo **frío** `border-l-info`,
+  NO violeta) + **leyenda** (checkpoint 7b = Opción C, generalizada). El "anterior" se deriva del
+  oficial del que deriva el ítem (`derived_from_catalog_item_id`/`derived_from_supplier_price_id`),
+  **sin columna nueva** — `computeSlotChanges`/`buildOfficialLookups` en `buildVM.ts`
+  (comparación por `normalizeIdentity`). `page.tsx` + `fetchObraHistorialDetail` traen marca del
+  `supplier_price` y designación/unidad del `catalog_item` origen. A Compras **NO** se le muestra
+  el estado técnico interno (se quitó el label de status del ítem en el drawer; punto 7c). El
+  ítem modificado llega **sin precio** (open) — comportamiento ya vigente. `ItemVM.slotChanges`
+  nuevo. Normado en `DESIGN_SYSTEM §7/§8`. **Validación E:** lint ✓ · tsc ✓ · build ✓. Sin migración.
 
 ### Tandas recientes (más nueva primero)
 

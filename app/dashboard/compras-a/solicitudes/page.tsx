@@ -7,7 +7,7 @@ import SolicitudesClient from './SolicitudesClient';
 import type { ObraVM } from './types';
 import {
   REQUEST_SELECT, ITEM_SELECT, MESSAGE_SELECT, resolvedPriceIdsOf, buildPriceArsMap,
-  buildMessagesByItem, toCarrilVM, groupItemsByRequest,
+  buildMessagesByItem, buildOfficialLookups, toCarrilVM, groupItemsByRequest,
   type RequestRow, type ItemRow, type ProjectRow, type RevisionRow, type PriceRow,
   type MessageRow,
 } from './buildVM';
@@ -106,16 +106,39 @@ export default async function SolicitudesPage() {
     }
   }
 
+  // Precios vivos (resueltos) + marca del oficial del que deriva un ítem modificado
+  // por OT (sub-tanda E: para mostrar `anterior → nuevo`). Una sola query a
+  // supplier_prices con la unión de ids (resueltos ∪ derivados).
   const priceArsById = new Map<string, number>();
   const resolvedIds = resolvedPriceIdsOf(activeItemRows);
-  if (resolvedIds.length > 0) {
-    const { data: spRows } = await supabase
+  const derivedSpIds = Array.from(new Set(
+    activeItemRows.map((i) => i.derived_from_supplier_price_id).filter((x): x is string => !!x),
+  ));
+  const derivedCatIds = Array.from(new Set(
+    activeItemRows.map((i) => i.derived_from_catalog_item_id).filter((x): x is string => !!x),
+  ));
+  const spIds = Array.from(new Set([...resolvedIds, ...derivedSpIds]));
+  let spRows: Array<PriceRow & { brand: string | null }> = [];
+  if (spIds.length > 0) {
+    const { data } = await supabase
       .from('supplier_prices')
-      .select('id, net_price, currency, usd_rate')
-      .in('id', resolvedIds)
+      .select('id, net_price, currency, usd_rate, brand')
+      .in('id', spIds)
       .eq('organization_id', orgId);
-    for (const [k, v] of buildPriceArsMap((spRows ?? []) as PriceRow[])) priceArsById.set(k, v);
+    spRows = (data ?? []) as Array<PriceRow & { brand: string | null }>;
+    for (const [k, v] of buildPriceArsMap(spRows)) priceArsById.set(k, v);
   }
+  let officialCatRows: Array<{ id: string; designation: string; unit_id: string | null }> = [];
+  if (derivedCatIds.length > 0) {
+    const { data } = await supabase
+      .from('catalog_items')
+      .select('id, designation, unit_id')
+      .in('id', derivedCatIds)
+      .eq('organization_id', orgId);
+    officialCatRows = (data ?? []) as Array<{ id: string; designation: string; unit_id: string | null }>;
+  }
+  const unitSymbolById = new Map(units.map((u) => [u.id, u.symbol]));
+  const lookups = buildOfficialLookups(spRows, officialCatRows, unitSymbolById);
 
   function lastActivity(reqs: RequestRow[]): string {
     return reqs.reduce((m, r) => (r.updated_at > m ? r.updated_at : m), reqs[0].updated_at);
@@ -124,7 +147,7 @@ export default async function SolicitudesPage() {
   const obrasActivas: ObraVM[] = activeProjectIds.map((projectId) => {
     const project = projectById.get(projectId)!;
     const reqs = requestsByProject.get(projectId)!;
-    const carriles = reqs.map((r) => toCarrilVM(r, itemsByRequest, revisionById, priceArsById, messagesByItem));
+    const carriles = reqs.map((r) => toCarrilVM(r, itemsByRequest, revisionById, priceArsById, messagesByItem, lookups));
     return {
       projectId,
       name: project.name,

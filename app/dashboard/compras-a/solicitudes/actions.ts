@@ -15,7 +15,7 @@ import type { ActionResult } from '@/lib/types/actions';
 import type { CarrilVM, MessageVM } from './types';
 import {
   REQUEST_SELECT, ITEM_SELECT, MESSAGE_SELECT, resolvedPriceIdsOf, buildPriceArsMap,
-  buildMessagesByItem, toCarrilVM, groupItemsByRequest,
+  buildMessagesByItem, buildOfficialLookups, toCarrilVM, groupItemsByRequest,
   type RequestRow, type ItemRow, type RevisionRow, type PriceRow, type MessageRow,
 } from './buildVM';
 
@@ -191,17 +191,39 @@ export async function fetchObraHistorialDetail(projectId: string): Promise<
         ) as MessageRow[],
       )
     : new Map();
-  if (resolvedIds.length > 0) {
-    const { data: spRows } = await supabase
+  // Precios vivos + marca/designación/unidad del oficial del que deriva un ítem
+  // modificado por OT (sub-tanda E: `anterior → nuevo`).
+  const derivedSpIds = Array.from(new Set(
+    items.map((i) => i.derived_from_supplier_price_id).filter((x): x is string => !!x),
+  ));
+  const derivedCatIds = Array.from(new Set(
+    items.map((i) => i.derived_from_catalog_item_id).filter((x): x is string => !!x),
+  ));
+  const spIds = Array.from(new Set([...resolvedIds, ...derivedSpIds]));
+  let spRows: Array<PriceRow & { brand: string | null }> = [];
+  if (spIds.length > 0) {
+    const { data } = await supabase
       .from('supplier_prices')
-      .select('id, net_price, currency, usd_rate')
-      .in('id', resolvedIds)
+      .select('id, net_price, currency, usd_rate, brand')
+      .in('id', spIds)
       .eq('organization_id', orgId);
-    for (const [k, v] of buildPriceArsMap((spRows ?? []) as PriceRow[])) priceArsById.set(k, v);
+    spRows = (data ?? []) as Array<PriceRow & { brand: string | null }>;
+    for (const [k, v] of buildPriceArsMap(spRows)) priceArsById.set(k, v);
   }
+  let officialCatRows: Array<{ id: string; designation: string; unit_id: string | null }> = [];
+  const unitSymbolById = new Map<string, string>();
+  if (derivedCatIds.length > 0) {
+    const [{ data: catData }, { data: unitData }] = await Promise.all([
+      supabase.from('catalog_items').select('id, designation, unit_id').in('id', derivedCatIds).eq('organization_id', orgId),
+      supabase.from('catalog_units').select('id, symbol').eq('organization_id', orgId),
+    ]);
+    officialCatRows = (catData ?? []) as Array<{ id: string; designation: string; unit_id: string | null }>;
+    for (const u of (unitData ?? []) as Array<{ id: string; symbol: string }>) unitSymbolById.set(u.id, u.symbol);
+  }
+  const lookups = buildOfficialLookups(spRows, officialCatRows, unitSymbolById);
 
   const carriles = requests
-    .map((r) => toCarrilVM(r, itemsByRequest, revisionById, priceArsById, messagesByItem))
+    .map((r) => toCarrilVM(r, itemsByRequest, revisionById, priceArsById, messagesByItem, lookups))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return { success: true, carriles };
 }

@@ -8,7 +8,8 @@ import {
   type StageItem,
 } from '@/lib/priceRequests';
 import { comparableArs } from '@/lib/priceCompare';
-import type { CarrilVM, ItemVM, MessageVM } from './types';
+import { normalizeIdentity } from '@/lib/textSearch';
+import type { CarrilVM, ItemVM, MessageVM, SlotChange } from './types';
 
 // ── Filas crudas de Supabase (selects de la pantalla) ───────────────────────
 export type RequestRow = {
@@ -46,6 +47,8 @@ export type ItemRow = {
   brand_locked_snapshot: boolean | null;
   recipe_id_snapshot: string | null;
   change_reason: string | null;
+  derived_from_catalog_item_id: string | null;
+  derived_from_supplier_price_id: string | null;
 };
 export type ProjectRow = {
   id: string; name: string; client: string | null;
@@ -58,9 +61,69 @@ export type MessageRow = {
   author_role: 'compras' | 'ot'; body: string; created_at: string;
 };
 
+// ── Oficial del que deriva un ítem modificado por OT (sub-tanda E / 7b) ───────
+// Para renderizar `anterior → nuevo` por slot necesitamos el valor PREVIO del
+// oficial (sin columna nueva — §6): se deriva del oficial referenciado por
+// derived_from_supplier_price_id (marca) y derived_from_catalog_item_id
+// (designación + unidad). El "nuevo" son los snapshots del pedido.
+export type OfficialBefore = { designation: string | null; unitSymbol: string | null };
+export type OfficialLookups = {
+  brandBySpId: Map<string, string | null>;
+  officialByCatId: Map<string, OfficialBefore>;
+};
+export const EMPTY_OFFICIAL_LOOKUPS: OfficialLookups = {
+  brandBySpId: new Map(), officialByCatId: new Map(),
+};
+
+export function buildOfficialLookups(
+  spRows: ReadonlyArray<{ id: string; brand: string | null }>,
+  catRows: ReadonlyArray<{ id: string; designation: string; unit_id: string | null }>,
+  unitSymbolById: Map<string, string>,
+): OfficialLookups {
+  const brandBySpId = new Map<string, string | null>();
+  for (const sp of spRows) brandBySpId.set(sp.id, sp.brand);
+  const officialByCatId = new Map<string, OfficialBefore>();
+  for (const c of catRows) {
+    officialByCatId.set(c.id, {
+      designation: c.designation,
+      unitSymbol: c.unit_id ? (unitSymbolById.get(c.unit_id) ?? null) : null,
+    });
+  }
+  return { brandBySpId, officialByCatId };
+}
+
+function normEq(a: string | null, b: string | null): boolean {
+  return normalizeIdentity(a ?? '') === normalizeIdentity(b ?? '');
+}
+
+/** Slots que OT cambió respecto del oficial del que deriva el ítem (Opción C).
+ *  Sólo aplica a ítems derivados (derived_from_*): si no derivan de nada, no hay
+ *  "anterior" que comparar y no se resalta. Comparación por identidad normalizada
+ *  (ignora cambios cosméticos). */
+export function computeSlotChanges(it: ItemRow, lookups: OfficialLookups): SlotChange[] {
+  if (!it.derived_from_catalog_item_id && !it.derived_from_supplier_price_id) return [];
+  const official = it.derived_from_catalog_item_id
+    ? lookups.officialByCatId.get(it.derived_from_catalog_item_id)
+    : undefined;
+  const changes: SlotChange[] = [];
+  const brandBefore = it.derived_from_supplier_price_id
+    ? (lookups.brandBySpId.get(it.derived_from_supplier_price_id) ?? null)
+    : null;
+  if (it.brand_snapshot && !normEq(brandBefore, it.brand_snapshot)) {
+    changes.push({ label: 'Marca', before: brandBefore, after: it.brand_snapshot });
+  }
+  if (it.unit_symbol_snapshot && official && !normEq(official.unitSymbol, it.unit_symbol_snapshot)) {
+    changes.push({ label: 'Unidad', before: official.unitSymbol, after: it.unit_symbol_snapshot });
+  }
+  if (it.designation_snapshot && official && !normEq(official.designation, it.designation_snapshot)) {
+    changes.push({ label: 'Designación', before: official.designation, after: it.designation_snapshot });
+  }
+  return changes;
+}
+
 // Columnas comunes a todos los selects de price_request_items de la pantalla.
 export const ITEM_SELECT =
-  'id, request_id, catalog_item_id, budget_item_id, designation_snapshot, category_name_snapshot, unit_symbol_snapshot, ot_note, status, resolved_supplier_price_id, superseded_at, cancelled_at, asked_at, asked_supplier_id, asked_supplier_text, brand_snapshot, brand_locked_snapshot, recipe_id_snapshot, change_reason';
+  'id, request_id, catalog_item_id, budget_item_id, designation_snapshot, category_name_snapshot, unit_symbol_snapshot, ot_note, status, resolved_supplier_price_id, superseded_at, cancelled_at, asked_at, asked_supplier_id, asked_supplier_text, brand_snapshot, brand_locked_snapshot, recipe_id_snapshot, change_reason, derived_from_catalog_item_id, derived_from_supplier_price_id';
 export const REQUEST_SELECT =
   'id, project_id, revision_id, request_type, requested_by, status, note, created_at, updated_at, resolved_at, target_date, is_urgent, compras_opened_at';
 export const MESSAGE_SELECT = 'id, request_item_id, author_role, body, created_at';
@@ -109,6 +172,7 @@ export function toItemVM(
   it: ItemRow,
   priceArsById: Map<string, number>,
   messagesByItem: Map<string, MessageVM[]>,
+  lookups: OfficialLookups = EMPTY_OFFICIAL_LOOKUPS,
 ): ItemVM {
   return {
     id: it.id,
@@ -116,6 +180,7 @@ export function toItemVM(
     categoryName: it.category_name_snapshot,
     unitSymbol: it.unit_symbol_snapshot,
     otNote: it.ot_note,
+    slotChanges: computeSlotChanges(it, lookups),
     status: it.status,
     superseded: !!it.superseded_at,
     resolvedPriceArs:
@@ -142,6 +207,7 @@ export function toCarrilVM(
   revisionById: Map<string, RevisionRow>,
   priceArsById: Map<string, number>,
   messagesByItem: Map<string, MessageVM[]>,
+  lookups: OfficialLookups = EMPTY_OFFICIAL_LOOKUPS,
 ): CarrilVM {
   const its = itemsByRequest.get(req.id) ?? [];
   const stageItems: StageItem[] = its.map((i) => ({
@@ -182,7 +248,7 @@ export function toCarrilVM(
     comprasOpenedAt: req.compras_opened_at,
     isNew: req.status === 'open' && !req.compras_opened_at,
     createdAt: req.created_at,
-    items: its.filter((i) => !i.superseded_at).map((i) => toItemVM(i, priceArsById, messagesByItem)),
+    items: its.filter((i) => !i.superseded_at).map((i) => toItemVM(i, priceArsById, messagesByItem, lookups)),
   };
 }
 

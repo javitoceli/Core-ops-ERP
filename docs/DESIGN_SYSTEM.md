@@ -392,6 +392,16 @@ Patrones unificados que **Catálogo / Compras B / Gerencia** heredan sin reinven
   (`bg-info` + `animate-pulse` → "abrime") · **en curso** (proceso o esperando proveedor →
   `bg-info` sólido) · **listo** (`bg-pos`). Estado derivado puro (`carrilCardState` en
   `carrilSummary.ts`, fuente única con el tablero). Cancelado no se dibuja en el resumen.
+- **Drawer de pedido — nota de OT (ámbar) + dato cambiado por OT (Opción C):** cada ítem del
+  drawer lleva un **ícono de nota** (`StickyNote`): **ámbar** (`text-warn`) + **tooltip por
+  portal** (`HoverTooltip`, por encima de todo) si OT dejó un comentario (`ot_note`); gris
+  atenuado (`text-faint/30`) si no. Cuando OT modificó un dato de un ítem que **ya era oficial**
+  (marca/unidad/designación/cualquier slot), ese slot se muestra **`anterior → nuevo`**
+  (anterior tachado `faint`, nuevo `fg` bold) dentro de un contenedor con **borde-izquierdo de
+  acento FRÍO** (`border-l-info`, **NO violeta**) + **leyenda**. El "anterior" se deriva del
+  oficial del que deriva el ítem (`derived_from_*`), **sin columna nueva**. A Compras **NO** se
+  le muestra el estado técnico interno (madurez) del ítem: sólo qué conseguir + qué cambió
+  (`computeSlotChanges` en `buildVM.ts`).
 
 ---
 
@@ -418,7 +428,8 @@ acoplarse a tipos de un módulo; `role="img"` + `aria-label`. Reglas duras:
 - **Tooltips de hover: SIEMPRE por encima de todo.** Renderizar la burbuja vía
   **portal a `document.body`** (`position:fixed`, z-index alto, coords del punto por
   `getBoundingClientRect`), nunca como hijo del riel: así no la recorta ningún
-  `overflow`/scrollbar/panel. (Regla app-wide, no sólo gráficos.)
+  `overflow`/scrollbar/panel. (Regla app-wide, no sólo gráficos.) Componente reusable
+  para texto corto: **`components/ui/HoverTooltip`** (portal a body, fixed, z-100).
 - **Fechas en formato argentino** (DD/MM/AA; `mmm aa` mensual; `AAAA` anual), locale
   `es-AR`, ancladas a `T12:00:00` para evitar el off-by-one de timezone.
 - **Tendencia que crece en el tiempo**: ventana acotada por defecto (ej. 12 meses) +

@@ -35,6 +35,16 @@ export interface MessageVM {
   createdAt: string;
 }
 
+// ── Slot que OT modificó respecto del oficial previo (sub-tanda E / 7b) ──────
+/** Un dato del ítem que OT cambió respecto del oficial del que deriva. Opción C:
+ *  se muestra `anterior → nuevo` por slot. `before` puede ser null si no se pudo
+ *  resolver el valor previo (se muestra sólo el nuevo). */
+export interface SlotChange {
+  label: string;            // "Marca" | "Unidad" | "Designación"
+  before: string | null;    // valor del oficial previo
+  after: string;            // valor pedido por OT (snapshot)
+}
+
 // ── Ítem de un pedido (campos vivos + aditivos) ─────────────────────────────
 export interface ItemVM {
   id: string;
@@ -42,6 +52,8 @@ export interface ItemVM {
   categoryName: string | null;    // category_name_snapshot
   unitSymbol: string | null;      // unit_symbol_snapshot
   otNote: string | null;          // ot_note (comentario de OT)
+  /** Slots que OT modificó vs el oficial previo (Opción C; vacío si nada cambió). */
+  slotChanges: SlotChange[];
   status: 'open' | 'resolved' | 'cancelled';
   superseded: boolean;
   /** Precio VIVO: si resolved, el supplier_price que lo cerró (ARS por unidad). */

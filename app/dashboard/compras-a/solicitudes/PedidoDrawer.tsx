@@ -8,13 +8,13 @@
 // Optimistic en toda mutación (lo orquesta SolicitudesClient).
 
 import { useEffect, useState } from 'react';
-import { X, MessageSquare, Check, Ban, Clock } from 'lucide-react';
-import { REQUEST_ITEM_STATUS_LABEL } from '@/lib/priceRequests';
+import { X, MessageSquare, Check, Ban, Clock, StickyNote, ArrowRight } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { IN, SEL } from '@/lib/ui-classes';
 import { fmtArsInt } from '../helpers';
 import { PriceAddForm } from '../PriceAddForm';
 import { ConsultaThread } from '@/components/ui/ConsultaThread';
+import { HoverTooltip } from '@/components/ui/HoverTooltip';
 import { postRequestItemMessage } from './actions';
 import { ReasonPromptModal } from './ReasonPromptModal';
 import type { UsdRateInfo } from '@/lib/usd-rate';
@@ -133,6 +133,15 @@ export function PedidoDrawer({
 
         {/* Tabla de ítems */}
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
+          {/* Leyenda del resalte de "dato cambiado por OT" (Opción C). */}
+          {live.some((i) => i.slotChanges.length > 0) && (
+            <p className="mb-2 flex flex-wrap items-center gap-1.5 rounded-input border-l-2 border-l-info bg-info-soft/40 px-2.5 py-1.5 text-ui-sm text-muted">
+              <span className="text-faint line-through">anterior</span>
+              <ArrowRight className="h-3.5 w-3.5 text-info" strokeWidth={2} aria-hidden />
+              <span className="font-medium text-fg">nuevo</span>
+              <span>= dato cambiado por Oficina Técnica · conseguí el valor nuevo.</span>
+            </p>
+          )}
           {live.length === 0 ? (
             <p className="py-8 text-center text-ui-base text-faint">Este pedido no tiene ítems vivos.</p>
           ) : (
@@ -241,14 +250,36 @@ function ItemRow({
 
   return (
     <li className="px-3 py-2.5">
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-2.5">
+        {/* Columna de NOTA de OT (E1): ámbar + tooltip si hay comentario; gris si no. */}
+        <NoteIcon otNote={item.otNote} />
+
         <div className="min-w-0 flex-1">
           <p className="text-ui-body text-fg">{item.designation}</p>
-          {item.otNote && <p className="mt-0.5 text-ui-sm italic text-faint">{item.otNote}</p>}
-          {item.unitSymbol && <span className="mt-0.5 inline-block text-ui-sm text-muted">un: {item.unitSymbol}</span>}
+
+          {/* Slots que OT modificó vs el oficial previo (Opción C, borde frío). */}
+          {item.slotChanges.length > 0 && (
+            <div className="mt-1 space-y-0.5">
+              {item.slotChanges.map((ch) => (
+                <div
+                  key={ch.label}
+                  className="flex flex-wrap items-center gap-1.5 rounded-r border-l-2 border-l-info bg-info-soft/40 py-0.5 pl-2 pr-1.5 text-ui-sm"
+                >
+                  <span className="text-ui-label uppercase tracking-label text-faint">{ch.label}</span>
+                  {ch.before && <span className="text-faint line-through">{ch.before}</span>}
+                  <ArrowRight className="h-3 w-3 shrink-0 text-info" strokeWidth={2} aria-hidden />
+                  <span className="font-medium text-fg">{ch.after}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {item.unitSymbol && item.slotChanges.every((c) => c.label !== 'Unidad') && (
+            <span className="mt-0.5 inline-block text-ui-sm text-muted">un: {item.unitSymbol}</span>
+          )}
         </div>
 
-        {/* Precio vivo / estado */}
+        {/* Precio vivo (sin estado técnico interno — punto 7c). */}
         <div className="shrink-0 text-right">
           {item.status === 'resolved' ? (
             <span className="text-ui-body font-medium text-accent-ink tabular-nums">
@@ -259,7 +290,6 @@ function ItemRow({
           ) : (
             <span className="text-ui-sm text-faint">— por pedir</span>
           )}
-          <p className="mt-0.5 text-ui-label text-faint">{REQUEST_ITEM_STATUS_LABEL[item.status]}</p>
         </div>
       </div>
 
@@ -345,6 +375,25 @@ function ItemRow({
         </div>
       )}
     </li>
+  );
+}
+
+// ── Columna de NOTA de OT (E1) ──────────────────────────────────────────────
+// Ícono de nota: ÁMBAR + tooltip (por encima de todo) cuando OT dejó un comentario
+// ("OT te quiere decir algo"); gris/atenuado cuando no hay nota. Distinto del
+// resalte de slot modificado (Opción C, borde frío).
+function NoteIcon({ otNote }: { otNote: string | null }) {
+  if (!otNote) {
+    return <StickyNote className="mt-0.5 h-4 w-4 shrink-0 text-faint/30" strokeWidth={2} aria-hidden />;
+  }
+  return (
+    <HoverTooltip label={otNote} className="mt-0.5">
+      <StickyNote
+        className="h-4 w-4 shrink-0 cursor-help text-warn"
+        strokeWidth={2}
+        aria-label={`Nota de Oficina Técnica: ${otNote}`}
+      />
+    </HoverTooltip>
   );
 }
 
