@@ -77,8 +77,55 @@ export async function markRequestOpenedByCompras(requestId: string): Promise<Act
   return { success: true };
 }
 
+/** Cerrar y archivar una obra: cancela TODOS sus pedidos sin terminar
+ *  (open/in_progress) con un motivo opcional, lo que la manda al Historial
+ *  (deriveObraEstado) y le llega el aviso a OT (la cancelación se ve en su pestaña
+ *  Solicitudes). Sin restringir: si quedan pedidos sin finalizar, igual archiva
+ *  (la confirmación + el motivo los pide la UI). Sin migración: reusa la máquina de
+ *  estados canónica (cancelled) + change_reason de los ítems. */
+export async function archiveObra(
+  projectId: string,
+  reason: string | null,
+): Promise<ActionResult> {
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: ctx.error };
+  const { supabase, orgId } = ctx;
+  const reasonText = reason?.trim() ? reason.trim() : null;
+  const now = new Date().toISOString();
+
+  const { data: reqs, error: readErr } = await supabase
+    .from('price_review_requests')
+    .select('id')
+    .eq('organization_id', orgId)
+    .eq('project_id', projectId)
+    .in('status', ['open', 'in_progress']);
+  if (readErr) return { error: readErr.message };
+
+  const ids = (reqs ?? []).map((r) => r.id);
+  if (ids.length === 0) return { success: true }; // ya estaba todo terminado
+
+  const { error: reqErr } = await supabase
+    .from('price_review_requests')
+    .update({ status: 'cancelled', resolved_at: now })
+    .in('id', ids)
+    .eq('organization_id', orgId);
+  if (reqErr) return { error: reqErr.message };
+
+  const { error: itemErr } = await supabase
+    .from('price_request_items')
+    .update({ status: 'cancelled', cancelled_at: now, change_reason: reasonText })
+    .in('request_id', ids)
+    .eq('organization_id', orgId)
+    .eq('status', 'open');
+  if (itemErr) return { error: itemErr.message };
+
+  revalidatePath(REVALIDATE);
+  return { success: true };
+}
+
 /** Urgencia manual + fecha límite (target_date). El sistema NO reordena ni
- *  prioriza solo; el filtro "Con urgencia" sólo filtra. */
+ *  prioriza solo; el filtro "Con urgencia" sólo filtra. RESERVADA para el lado OT
+ *  (Compras ya no marca urgencia desde su drawer — la urgencia la fija OT). */
 export async function setRequestUrgent(
   requestId: string,
   isUrgent: boolean,

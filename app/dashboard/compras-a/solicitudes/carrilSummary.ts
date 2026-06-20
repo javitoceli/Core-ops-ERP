@@ -35,25 +35,33 @@ export function carrilCardState(c: CarrilVM): CardBarState {
   return 'enCurso';
 }
 
-/** Resumen de obra para la card: suma de carriles NO cancelados. */
+/** Resumen de obra para la card y el gadget "Cotización de la obra": suma de
+ *  carriles NO cancelados. */
 export type ObraSummary = {
   /** Pedidos no cancelados. */
   pedidos: number;
   /** Pedidos en etapa "listo". */
   listos: number;
   itemsConPrecio: number;
+  itemsEsperando: number;
+  itemsPorPedir: number;
   itemsTotal: number;
+  /** % de cobertura (ítems con precio / total). */
+  pct: number;
 };
 export function obraSummary(carriles: ReadonlyArray<CarrilVM>): ObraSummary {
   const activos = carriles.filter((c) => c.stage !== 'cancelado');
-  let itemsConPrecio = 0, itemsTotal = 0, listos = 0;
+  let itemsConPrecio = 0, itemsEsperando = 0, itemsPorPedir = 0, itemsTotal = 0, listos = 0;
   for (const c of activos) {
     const b = bucketCarril(c);
     itemsConPrecio += b.conPrecio;
+    itemsEsperando += b.esperando;
+    itemsPorPedir += b.porPedir;
     itemsTotal += b.total;
     if (c.stage === 'listo') listos++;
   }
-  return { pedidos: activos.length, listos, itemsConPrecio, itemsTotal };
+  const pct = itemsTotal > 0 ? Math.round((itemsConPrecio / itemsTotal) * 100) : 0;
+  return { pedidos: activos.length, listos, itemsConPrecio, itemsEsperando, itemsPorPedir, itemsTotal, pct };
 }
 
 /** Próxima fecha de vencimiento entre los pedidos urgentes (la más cercana), o

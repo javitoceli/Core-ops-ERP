@@ -44,6 +44,7 @@ export type ItemRow = {
   brand_snapshot: string | null;
   brand_locked_snapshot: boolean | null;
   recipe_id_snapshot: string | null;
+  change_reason: string | null;
 };
 export type ProjectRow = {
   id: string; name: string; client: string | null;
@@ -58,7 +59,7 @@ export type MessageRow = {
 
 // Columnas comunes a todos los selects de price_request_items de la pantalla.
 export const ITEM_SELECT =
-  'id, request_id, catalog_item_id, budget_item_id, designation_snapshot, category_name_snapshot, unit_symbol_snapshot, ot_note, status, resolved_supplier_price_id, superseded_at, cancelled_at, asked_at, asked_supplier_id, asked_supplier_text, brand_snapshot, brand_locked_snapshot, recipe_id_snapshot';
+  'id, request_id, catalog_item_id, budget_item_id, designation_snapshot, category_name_snapshot, unit_symbol_snapshot, ot_note, status, resolved_supplier_price_id, superseded_at, cancelled_at, asked_at, asked_supplier_id, asked_supplier_text, brand_snapshot, brand_locked_snapshot, recipe_id_snapshot, change_reason';
 export const REQUEST_SELECT =
   'id, project_id, revision_id, request_type, requested_by, status, note, created_at, updated_at, resolved_at, target_date, is_urgent, compras_opened_at';
 export const MESSAGE_SELECT = 'id, request_item_id, author_role, body, created_at';
@@ -147,6 +148,7 @@ export function toCarrilVM(
     asked_at: i.asked_at,
   }));
   const stage = deriveCarrilStage(req, stageItems);
+  const cancelled = req.status === 'cancelled';
   return {
     requestId: req.id,
     requestType: req.request_type,
@@ -155,7 +157,11 @@ export function toCarrilVM(
     headerStatus: req.status,
     note: req.note,
     stage,
-    cancelledAtStage: req.status === 'cancelled' ? deriveCancelledStageAt(req, stageItems) : null,
+    cancelledAtStage: cancelled ? deriveCancelledStageAt(req, stageItems) : null,
+    cancelledAt: cancelled ? req.resolved_at : null,
+    cancelReason: cancelled
+      ? (its.find((i) => i.cancelled_at && i.change_reason)?.change_reason ?? null)
+      : null,
     isUrgent: req.is_urgent,
     targetDate: req.target_date,
     comprasOpenedAt: req.compras_opened_at,

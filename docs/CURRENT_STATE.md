@@ -256,6 +256,29 @@ commit por sub-trabajo.
   `carrilSummary.ts` (`bucketCarril`/`carrilCardState`/`obraSummary`/`urgentSummary`), fuente
   única consumida también por `CarrilesBoard` (se quitó el `bucketCarril` duplicado).
   Normado en `DESIGN_SYSTEM §5/§7`. **Validación B:** lint ✓ · tsc ✓ · build ✓. Sin migración.
+- **Sub-tanda C — Tablero de obra (swimlanes del boceto) + drawer rico:** `CarrilesBoard.tsx`
+  reescrito al patrón **swimlane**: globo de obra (título + **cliente** + área + quién pidió +
+  fecha) + gadget **"Cotización de la obra"** (avance bicolor verde/naranja + %) + **"Cerrar y
+  archivar"** (sacó "Pedir actualización"). Cada carril = etiqueta (**Ticket NNN** · Rev · área ·
+  técnico · fecha/hora · urgencia) + 4 celdas de etapa con **riel** (recorrido `bg-accent` sólido /
+  pendiente en **guiones** que llegan al círculo) y, en la etapa actual, tarjeta con **globitos**
+  (un punto por ítem). **Paleta de etapas:** solicitud gris · proceso **celeste** (token `--info`,
+  reusado) · prov **naranja** · listo **verde** (verde exclusivo de "listo"). Cancelado se dibuja
+  detenido en su etapa real + atenuado, con "Cancelado · fecha · motivo".
+  - **Cerrar y archivar:** `archiveObra` (action nueva) cancela los pedidos sin terminar (con
+    motivo opcional vía `ReasonPromptModal`) → la obra cae a Historial (deriveObraEstado) y la
+    cancelación se ve en OT. Confirmación in-app (no `confirm` nativo).
+  - **Drawer:** pill de etapa coloreado por etapa; **fecha y hora del pedido** en cada fila
+    (junto a "Pedido a X", para reclamar al proveedor); "Pedido" en **naranja**; footer con
+    barra de avance + **Cancelar pedido** (pide motivo, `ReasonPromptModal`). El "Cancelado acá"
+    pasó a "Cancelado · fecha · motivo". Se **quitaron del lado Compras los controles de
+    urgencia** (Marcar urgente / Necesaria para) — la urgencia la fija OT; Compras la ve
+    sólo-lectura. `setRequestUrgent` queda reservada para OT.
+  - `cancelPriceRequest(requestId, reason?)` sella `resolved_at` + guarda el motivo en
+    `change_reason` de los ítems (sin columna nueva — §6). VM: `cancelledAt`/`cancelReason` en
+    `CarrilVM`; `change_reason` sumado a `ITEM_SELECT`. Helpers `ReasonPromptModal` +
+    `carrilSummary.obraSummary` (extendido con esperando/porPedir/pct). Normado en
+    `DESIGN_SYSTEM §5/§7`. **Validación C:** lint ✓ · tsc ✓ · build ✓. Sin migración.
 
 ### Tandas recientes (más nueva primero)
 

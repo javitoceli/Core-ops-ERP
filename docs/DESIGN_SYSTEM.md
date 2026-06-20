@@ -376,8 +376,14 @@ Patrones unificados que **Catálogo / Compras B / Gerencia** heredan sin reinven
   **capa derivada** de los datos, nunca se hardcodea (un carril cancelado se dibuja
   **detenido en su etapa real**). **Excepción declarada al click-to-open inline**: un
   board NO expande inline su fila; su detalle vive en un drawer overlay (un board no es
-  una tabla de ítems). Conectores del riel por token (`bg-accent` sólido /
-  `border-dotted border-line-2` punteado), 3 temas, sin color crudo. **Novedad ≠
+  una tabla de ítems). **Paleta de etapas (los 4):** solicitud = **gris/neutro**
+  (`faint`/`muted`) · en proceso = **CELESTE** (token `--info`, reusado; no se agregó token
+  nuevo) · esperando proveedor = **NARANJA** (`warn`) · precio listo = **VERDE** (`pos`).
+  **El verde queda EXCLUSIVO de "listo"**: el riel recorrido usa `accent` (lima), no verde.
+  Riel: recorrido = `bg-accent` sólido; pendiente = **guiones** (`repeating-linear-gradient(90deg,
+  var(--line-2) 0 5px, transparent 5px 11px)`) que **llegan al círculo**; etapa actual = mitad
+  recorrida. Globitos del carril = un punto por ítem (gris `bar-track` → naranja `warn` →
+  verde `pos`). **Novedad ≠
   urgencia**: la novedad (recién llegado) usa señal propia (punto `bg-info` + barrita
   celeste con `animate-pulse` en el resumen), distinta del resplandor de urgencia
   **`animate-breathe-urgent`** (naranja-rojizo suave; ver §5).

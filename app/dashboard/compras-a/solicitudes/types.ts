@@ -71,6 +71,10 @@ export interface CarrilVM {
   stage: CarrilStage;                 // derivado
   /** Si está cancelado, la etapa real en la que quedó detenido. */
   cancelledAtStage: Exclude<CarrilStage, 'cancelado'> | null;
+  /** Fecha de cancelación (resolved_at del request cancelado), o null. */
+  cancelledAt: string | null;
+  /** Motivo de cancelación (change_reason de los ítems cancelados), o null. */
+  cancelReason: string | null;
   isUrgent: boolean;
   targetDate: string | null;
   comprasOpenedAt: string | null;

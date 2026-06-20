@@ -814,23 +814,28 @@ export async function cancelPriceRequestItem(itemId: string) {
   return { success: true };
 }
 
-export async function cancelPriceRequest(requestId: string) {
+export async function cancelPriceRequest(requestId: string, reason?: string | null) {
   const ctx = await getActionCtx();
   if ('error' in ctx) return { error: 'No autenticado' };
   const { supabase, orgId } = ctx;
 
+  const now = new Date().toISOString();
+  const reasonText = reason?.trim() ? reason.trim() : null;
+
+  // Sella resolved_at (fecha de cierre, para mostrar "Cancelado · fecha").
   const { error } = await supabase
     .from('price_review_requests')
-    .update({ status: 'cancelled' })
+    .update({ status: 'cancelled', resolved_at: now })
     .eq('id', requestId)
     .eq('organization_id', orgId)
     .in('status', ['open', 'in_progress']);
   if (error) return { error: error.message };
 
-  // Cancelar items abiertos en cascada (idempotente).
+  // Cancelar items abiertos en cascada (idempotente). El motivo se guarda en
+  // change_reason de los ítems (no hay columna de motivo en la cabecera — §6).
   await supabase
     .from('price_request_items')
-    .update({ status: 'cancelled' })
+    .update({ status: 'cancelled', cancelled_at: now, change_reason: reasonText })
     .eq('request_id', requestId)
     .eq('organization_id', orgId)
     .eq('status', 'open');

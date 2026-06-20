@@ -8,7 +8,7 @@
 // Optimistic en toda mutación (lo orquesta SolicitudesClient).
 
 import { useEffect, useState } from 'react';
-import { X, MessageSquare, Check, Ban, TriangleAlert } from 'lucide-react';
+import { X, MessageSquare, Check, Ban, Clock } from 'lucide-react';
 import { REQUEST_ITEM_STATUS_LABEL } from '@/lib/priceRequests';
 import { Button } from '@/components/ui/Button';
 import { IN, SEL } from '@/lib/ui-classes';
@@ -16,16 +16,37 @@ import { fmtArsInt } from '../helpers';
 import { PriceAddForm } from '../PriceAddForm';
 import { ConsultaThread } from '@/components/ui/ConsultaThread';
 import { postRequestItemMessage } from './actions';
+import { ReasonPromptModal } from './ReasonPromptModal';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import type { Supplier, Unit } from '../types';
-import type { ObraVM, CarrilVM, ItemVM, MessageVM } from './types';
+import type { ObraVM, CarrilVM, ItemVM, MessageVM, CarrilStage } from './types';
 import { STAGE_LABEL } from './types';
 
 type AskSupplier = { id: string | null; text: string | null };
 
+// Tono del pill de etapa en la cabecera (mismos colores que el tablero).
+const STAGE_PILL: Record<CarrilStage, string> = {
+  solicitud: 'border-line-2 bg-surface-2 text-muted',
+  proceso:   'border-transparent bg-info-soft text-info',
+  prov:      'border-transparent bg-warn-soft text-warn',
+  listo:     'border-transparent bg-accent-soft text-accent-ink',
+  cancelado: 'border-transparent bg-neg-soft text-neg',
+};
+
+function fmtAskedAr(iso: string): string {
+  const d = new Date(iso);
+  return d.toLocaleString('es-AR', {
+    day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit',
+  });
+}
+function fmtDateAr(iso: string): string {
+  const d = new Date(iso.length === 10 ? iso + 'T12:00:00' : iso);
+  return d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: '2-digit' });
+}
+
 export function PedidoDrawer({
   obra, carril, suppliers, units, usdRateInfo,
-  onClose, onToggleAsked, onSetUrgent, onPriceSaved, onCancelItem, onCancelPedido,
+  onClose, onToggleAsked, onPriceSaved, onCancelItem, onCancelPedido,
 }: {
   obra: ObraVM;
   carril: CarrilVM;
@@ -34,11 +55,11 @@ export function PedidoDrawer({
   usdRateInfo: UsdRateInfo;
   onClose: () => void;
   onToggleAsked: (itemId: string, asked: boolean, supplier: AskSupplier) => void;
-  onSetUrgent: (isUrgent: boolean, targetDate: string | null) => void;
   onPriceSaved: (resolvedItemIds: string[]) => void;
   onCancelItem: (itemId: string) => void;
-  onCancelPedido: () => void;
+  onCancelPedido: (reason: string) => void;
 }) {
+  const [cancelOpen, setCancelOpen] = useState(false);
   useEffect(() => {
     function onKey(e: KeyboardEvent) { if (e.key === 'Escape') onClose(); }
     window.addEventListener('keydown', onKey);
@@ -48,7 +69,6 @@ export function PedidoDrawer({
   const live = carril.items.filter((i) => i.status !== 'cancelled');
   const faltanPorPedir = live.filter((i) => i.status === 'open' && !i.askedAt).length;
   const isActive = carril.headerStatus === 'open' || carril.headerStatus === 'in_progress';
-  const targetDateValue = carril.targetDate ? carril.targetDate.slice(0, 10) : '';
 
   return (
     <div
@@ -67,7 +87,7 @@ export function PedidoDrawer({
                 <h2 className="truncate text-ui-heading font-semibold tracking-ui-tight text-fg">
                   {carril.revisionLabel ?? (carril.requestType === 'composition' ? 'Compuesto' : 'Solicitud')}
                 </h2>
-                <span className="shrink-0 rounded-chip border border-line-2 bg-surface-2 px-1.5 py-0.5 text-ui-label font-medium text-muted">
+                <span className={`shrink-0 rounded-chip border px-1.5 py-0.5 text-ui-label font-medium ${STAGE_PILL[carril.stage]}`}>
                   {STAGE_LABEL[carril.stage]}
                 </span>
               </div>
@@ -83,30 +103,11 @@ export function PedidoDrawer({
             </button>
           </div>
 
-          {/* Urgencia + fecha */}
-          {isActive && (
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onSetUrgent(!carril.isUrgent, targetDateValue || null)}
-                className={`inline-flex items-center gap-1.5 rounded-btn border px-2.5 py-1 text-ui-base font-medium transition-theme duration-200 ${
-                  carril.isUrgent
-                    ? 'border-warn bg-warn-soft text-warn'
-                    : 'border-line-2 bg-surface-2 text-muted hover:text-fg'
-                }`}
-              >
-                <TriangleAlert className="h-3.5 w-3.5" strokeWidth={2} />
-                {carril.isUrgent ? 'Urgente' : 'Marcar urgente'}
-              </button>
-              <label className="flex items-center gap-1.5 text-ui-base text-muted">
-                Necesaria para
-                <input
-                  type="date"
-                  value={targetDateValue}
-                  onChange={(e) => onSetUrgent(carril.isUrgent, e.target.value || null)}
-                  className={`${IN} w-auto`}
-                />
-              </label>
+          {/* Urgencia — SÓLO LECTURA del lado Compras (la fija OT, no Compras). */}
+          {carril.isUrgent && (
+            <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-btn border border-warn bg-warn-soft px-2.5 py-1 text-ui-base font-medium text-warn">
+              <Clock className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+              Urgente{carril.targetDate ? ` · vence ${fmtDateAr(carril.targetDate)}` : ''}
             </div>
           )}
 
@@ -141,22 +142,49 @@ export function PedidoDrawer({
           )}
         </div>
 
-        {/* Footer */}
-        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-line px-5 py-3">
-          <span className="text-ui-base text-muted tabular-nums">
+        {/* Footer — avance de la cotización + cancelar */}
+        <footer className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-5 py-3">
+          {(() => {
+            const total = live.length;
+            const conPrecio = live.filter((i) => i.status === 'resolved').length;
+            const esperando = live.filter((i) => i.status === 'open' && i.askedAt).length;
+            return (
+              <div className="min-w-[200px] flex-1">
+                <div className="flex items-center justify-between text-ui-sm text-muted">
+                  <span>Avance</span>
+                  <span className="tabular-nums">
+                    <b className="font-medium text-fg">{conPrecio}/{total}</b> con precio
+                  </span>
+                </div>
+                <div className="mt-1 flex h-2 gap-0.5 overflow-hidden rounded-full bg-bar-track">
+                  <div className="h-full bg-pos" style={{ width: `${total ? (conPrecio / total) * 100 : 0}%` }} />
+                  <div className="h-full bg-warn" style={{ width: `${total ? (esperando / total) * 100 : 0}%` }} />
+                </div>
+              </div>
+            );
+          })()}
+          <span className={`text-ui-base font-medium tabular-nums ${faltanPorPedir > 0 ? 'text-warn' : 'text-accent-ink'}`}>
             {faltanPorPedir > 0 ? `Faltan ${faltanPorPedir} por pedir` : 'Todo pedido'}
           </span>
           {isActive && (
-            <Button
-              variant="danger"
-              size="sm"
-              onClick={onCancelPedido}
-            >
+            <Button variant="danger" size="sm" onClick={() => setCancelOpen(true)}>
               Cancelar pedido
             </Button>
           )}
         </footer>
       </div>
+
+      {cancelOpen && (
+        <ReasonPromptModal
+          title="Cancelar pedido"
+          message="Se cancela el pedido y sus ítems sin precio. Podés dejar un motivo (opcional)."
+          confirmLabel="Cancelar pedido"
+          danger
+          placeholder="Motivo de la cancelación (opcional)…"
+          onConfirm={(reason) => { onCancelPedido(reason); setCancelOpen(false); }}
+          onClose={() => setCancelOpen(false)}
+        />
+      )}
     </div>
   );
 }
@@ -229,6 +257,7 @@ function ItemRow({
           {/* Marcar pedido al proveedor */}
           <AskControl
             asked={!!item.askedAt}
+            askedAt={item.askedAt}
             supplierName={supplierName}
             suppliers={suppliers}
             onToggle={onToggleAsked}
@@ -309,9 +338,10 @@ function ItemRow({
 
 // ── Control "marcar pedido al proveedor" ────────────────────────────────────
 function AskControl({
-  asked, supplierName, suppliers, onToggle,
+  asked, askedAt, supplierName, suppliers, onToggle,
 }: {
   asked: boolean;
+  askedAt: string | null;
   supplierName: string | null;
   suppliers: Supplier[];
   onToggle: (asked: boolean, supplier: AskSupplier) => void;
@@ -321,18 +351,24 @@ function AskControl({
   const [otherText, setOtherText] = useState('');
 
   if (asked) {
+    // Estado "Pedido" en NARANJA (warn) + fecha/hora del pedido (para reclamar al proveedor).
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-btn border border-warn bg-warn-soft px-2 py-1 text-ui-sm text-warn">
-        <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
-        Pedido{supplierName ? ` a ${supplierName}` : ''}
-        <button
-          type="button"
-          onClick={() => onToggle(false, { id: null, text: null })}
-          title="Deshacer pedido"
-          className="ml-0.5 text-warn hover:brightness-110"
-        >
-          <Ban className="h-3.5 w-3.5" strokeWidth={2} />
-        </button>
+      <span className="inline-flex flex-col gap-0.5">
+        <span className="inline-flex items-center gap-1.5 rounded-btn border border-warn bg-warn-soft px-2 py-1 text-ui-sm font-medium text-warn">
+          <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+          Pedido{supplierName ? ` a ${supplierName}` : ''}
+          <button
+            type="button"
+            onClick={() => onToggle(false, { id: null, text: null })}
+            title="Deshacer pedido"
+            className="ml-0.5 text-warn hover:brightness-110"
+          >
+            <Ban className="h-3.5 w-3.5" strokeWidth={2} />
+          </button>
+        </span>
+        {askedAt && (
+          <span className="pl-1 text-ui-label text-faint tabular-nums">{fmtAskedAr(askedAt)}</span>
+        )}
       </span>
     );
   }

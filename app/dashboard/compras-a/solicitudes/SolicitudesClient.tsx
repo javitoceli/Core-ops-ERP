@@ -19,7 +19,7 @@ import type { UsdRateInfo } from '@/lib/usd-rate';
 import type { Supplier, Unit } from '../types';
 import {
   markRequestItemAsked, unmarkRequestItemAsked,
-  markRequestOpenedByCompras, setRequestUrgent, fetchObraHistorialDetail,
+  markRequestOpenedByCompras, fetchObraHistorialDetail, archiveObra,
 } from './actions';
 import { cancelPriceRequest, cancelPriceRequestItem } from '../actions';
 import { ObrasPanel } from './ObrasPanel';
@@ -194,15 +194,6 @@ export default function SolicitudesClient({
     );
   }, [optimistic]);
 
-  const onSetUrgent = useCallback((
-    projectId: string, requestId: string, isUrgent: boolean, targetDate: string | null,
-  ) => {
-    void optimistic(
-      (prev) => mapCarril(prev, projectId, requestId, (c) => ({ ...c, isUrgent, targetDate })),
-      () => setRequestUrgent(requestId, isUrgent, targetDate),
-    );
-  }, [optimistic]);
-
   // El precio ya lo persistió addSupplierPrice (+ trigger 029); sólo reflejamos.
   const onPriceSaved = useCallback((
     projectId: string, requestId: string, resolvedItemIds: string[],
@@ -224,15 +215,47 @@ export default function SolicitudesClient({
     );
   }, [optimistic]);
 
-  const onCancelPedido = useCallback((projectId: string, requestId: string) => {
+  const onCancelPedido = useCallback((projectId: string, requestId: string, reason: string) => {
+    const nowIso = new Date().toISOString();
+    const reasonText = reason.trim() ? reason.trim() : null;
     void optimistic(
       (prev) => mapCarril(prev, projectId, requestId, (c) => ({
         ...c,
         headerStatus: 'cancelled',
+        cancelledAt: nowIso,
+        cancelReason: reasonText,
         items: c.items.map((it) =>
           it.status === 'open' ? { ...it, status: 'cancelled' as const } : it),
       })),
-      () => cancelPriceRequest(requestId),
+      () => cancelPriceRequest(requestId, reasonText),
+    );
+    setOpenRequestId(null);
+  }, [optimistic]);
+
+  // Cerrar y archivar la obra: cancela todos los pedidos sin terminar (optimista) →
+  // en el resync la obra cae a Historial (deriveObraEstado). Avisa a OT (cancelación).
+  const onArchiveObra = useCallback((projectId: string, reason: string) => {
+    const nowIso = new Date().toISOString();
+    const reasonText = reason.trim() ? reason.trim() : null;
+    void optimistic(
+      (prev) => prev.map((o) => {
+        if (o.projectId !== projectId) return o;
+        return rederiveObra({
+          ...o,
+          carriles: o.carriles.map((c) => {
+            if (c.headerStatus !== 'open' && c.headerStatus !== 'in_progress') return c;
+            return rederiveCarril({
+              ...c,
+              headerStatus: 'cancelled',
+              cancelledAt: nowIso,
+              cancelReason: reasonText,
+              items: c.items.map((it) =>
+                it.status === 'open' ? { ...it, status: 'cancelled' as const } : it),
+            });
+          }),
+        });
+      }),
+      () => archiveObra(projectId, reasonText),
     );
     setOpenRequestId(null);
   }, [optimistic]);
@@ -262,7 +285,11 @@ export default function SolicitudesClient({
             Cargando el detalle de la obra…
           </div>
         ) : selectedObra ? (
-          <CarrilesBoard obra={selectedObra} onOpenPedido={onOpenPedido} />
+          <CarrilesBoard
+            obra={selectedObra}
+            onOpenPedido={onOpenPedido}
+            onArchive={(reason) => onArchiveObra(selectedObra.projectId, reason)}
+          />
         ) : (
           <div className="flex flex-1 items-center justify-center px-8">
             <div className="max-w-md rounded-card border border-dashed border-line bg-surface px-8 py-12 text-center transition-theme">
@@ -289,13 +316,11 @@ export default function SolicitudesClient({
           onClose={() => setOpenRequestId(null)}
           onToggleAsked={(itemId, asked, supplier) =>
             onToggleAsked(selectedObra.projectId, openCarril.requestId, itemId, asked, supplier)}
-          onSetUrgent={(isUrgent, targetDate) =>
-            onSetUrgent(selectedObra.projectId, openCarril.requestId, isUrgent, targetDate)}
           onPriceSaved={(resolvedItemIds) =>
             onPriceSaved(selectedObra.projectId, openCarril.requestId, resolvedItemIds)}
           onCancelItem={(itemId) =>
             onCancelItem(selectedObra.projectId, openCarril.requestId, itemId)}
-          onCancelPedido={() => onCancelPedido(selectedObra.projectId, openCarril.requestId)}
+          onCancelPedido={(reason) => onCancelPedido(selectedObra.projectId, openCarril.requestId, reason)}
         />
       )}
     </div>
