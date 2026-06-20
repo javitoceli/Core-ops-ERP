@@ -201,6 +201,17 @@ reactivación automática al llegar un pedido `open`). Además, `REQUEST_STATUS_
 `indigo/amber/emerald/gray` crudo → tonos por token, alineado a `TONE_BADGE_CLASS`),
 propagando a OT que consume la constante.
 
+**Precio BORRADOR (Compras A · Solicitudes — categoría aparte, no es precio oficial).**
+Un **precio borrador** (mig 053: `price_request_items.draft_*`) es un precio **informal**
+que Compras carga cuando no consigue un oficial a tiempo (urgencia). Es una categoría
+**distinta del precio vivo/oficial y del snapshot** (§8): **NO** escribe `supplier_prices`,
+**NO** crea/actualiza precio oficial, **NO** cuenta en la cobertura de precios del catálogo y
+**NO se propaga** — vive SÓLO en la cotización/ticket que lo pidió y "muere" ahí (otra
+cotización que necesite ese ítem lo ve sin precio y vuelve a pedirlo). El aislamiento es
+**intencional**: empuja a cargar el oficial eventualmente. Se muestra con chip **"Borrador"**
+(`text-warn`/`bg-warn-soft`, DS §7), claramente distinto del oficial, en Compras y en el
+análisis de la revisión de OT que lo solicitó.
+
 ---
 
 ## 6. Optimistic UI

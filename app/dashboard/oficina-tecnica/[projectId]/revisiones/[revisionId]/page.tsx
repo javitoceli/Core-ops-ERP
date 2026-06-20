@@ -213,7 +213,7 @@ export default async function RevisionComputePage({
     if (existingRequests.length > 0) {
       const { data: riRaw } = await supabase
         .from('price_request_items')
-        .select('id, request_id, budget_item_id, status, recipe_id_snapshot, designation_snapshot, category_name_snapshot, estimated_impact_ars, current_source, current_price_ars, resolved_at, superseded_at, cancelled_at')
+        .select('id, request_id, budget_item_id, status, recipe_id_snapshot, designation_snapshot, category_name_snapshot, estimated_impact_ars, current_source, current_price_ars, resolved_at, superseded_at, cancelled_at, draft_price, draft_currency, draft_at, draft_note')
         .in('request_id', existingRequests.map((r) => r.id));
       existingRequestItems = (riRaw ?? []) as typeof existingRequestItems;
       if (existingRequestItems.length > 0) {

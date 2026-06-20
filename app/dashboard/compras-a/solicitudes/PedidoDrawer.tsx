@@ -47,6 +47,7 @@ function fmtDateAr(iso: string): string {
 export function PedidoDrawer({
   obra, carril, suppliers, units, usdRateInfo,
   onClose, onToggleAsked, onPriceSaved, onCancelItem, onCancelPedido,
+  onSaveDraft, onClearDraft,
 }: {
   obra: ObraVM;
   carril: CarrilVM;
@@ -58,6 +59,8 @@ export function PedidoDrawer({
   onPriceSaved: (resolvedItemIds: string[]) => void;
   onCancelItem: (itemId: string) => void;
   onCancelPedido: (reason: string) => void;
+  onSaveDraft: (itemId: string, currency: 'ARS' | 'USD', price: number, note: string | null) => void;
+  onClearDraft: (itemId: string) => void;
 }) {
   const [cancelOpen, setCancelOpen] = useState(false);
   useEffect(() => {
@@ -157,6 +160,8 @@ export function PedidoDrawer({
                   onToggleAsked={(asked, supplier) => onToggleAsked(it.id, asked, supplier)}
                   onPriceSaved={onPriceSaved}
                   onCancel={() => onCancelItem(it.id)}
+                  onSaveDraft={(currency, price, note) => onSaveDraft(it.id, currency, price, note)}
+                  onClearDraft={() => onClearDraft(it.id)}
                 />
               ))}
             </ul>
@@ -211,8 +216,14 @@ export function PedidoDrawer({
 }
 
 // ── Fila de ítem ────────────────────────────────────────────────────────────
+function fmtDraftAmount(price: number, currency: 'ARS' | 'USD' | null): string {
+  if (currency === 'USD') return `US$ ${price.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`;
+  return `$ ${fmtArsInt(price)}`;
+}
+
 function ItemRow({
   item, suppliers, units, usdRateInfo, canAct, onToggleAsked, onPriceSaved, onCancel,
+  onSaveDraft, onClearDraft,
 }: {
   item: ItemVM;
   suppliers: Supplier[];
@@ -222,8 +233,11 @@ function ItemRow({
   onToggleAsked: (asked: boolean, supplier: AskSupplier) => void;
   onPriceSaved: (resolvedItemIds: string[]) => void;
   onCancel: () => void;
+  onSaveDraft: (currency: 'ARS' | 'USD', price: number, note: string | null) => void;
+  onClearDraft: () => void;
 }) {
   const [loadingPrice, setLoadingPrice] = useState(false);
+  const [draftOpen, setDraftOpen] = useState(false);
   const [messages, setMessages] = useState<MessageVM[]>(item.messages);
   const [threadOpen, setThreadOpen] = useState(false);
   const [msgError, setMsgError] = useState<string | null>(null);
@@ -277,6 +291,31 @@ function ItemRow({
           {item.unitSymbol && item.slotChanges.every((c) => c.label !== 'Unidad') && (
             <span className="mt-0.5 inline-block text-ui-sm text-muted">un: {item.unitSymbol}</span>
           )}
+
+          {/* Precio BORRADOR (sub-tanda F) — claramente distinto del oficial. */}
+          {item.draftPrice != null && (
+            <div className="mt-1 inline-flex items-center gap-1.5 rounded-chip border border-warn bg-warn-soft px-2 py-0.5 text-ui-sm text-warn">
+              <span className="h-1.5 w-1.5 rounded-full bg-warn" />
+              <span className="font-semibold uppercase tracking-label text-ui-label">Borrador</span>
+              <span className="font-medium tabular-nums">{fmtDraftAmount(item.draftPrice, item.draftCurrency)}</span>
+              {item.draftAt && <span className="text-faint tabular-nums">· {fmtDateAr(item.draftAt)}</span>}
+              {item.draftNote && (
+                <HoverTooltip label={item.draftNote}>
+                  <StickyNote className="h-3 w-3 cursor-help" strokeWidth={2} aria-label={`Nota del borrador: ${item.draftNote}`} />
+                </HoverTooltip>
+              )}
+              {canAct && (
+                <button
+                  type="button"
+                  onClick={onClearDraft}
+                  title="Quitar el borrador"
+                  className="ml-0.5 hover:brightness-110"
+                >
+                  <X className="h-3 w-3" strokeWidth={2} />
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Precio vivo (sin estado técnico interno — punto 7c). */}
@@ -309,12 +348,22 @@ function ItemRow({
           {item.catalogItemId && (
             <button
               type="button"
-              onClick={() => setLoadingPrice((p) => !p)}
+              onClick={() => { setLoadingPrice((p) => !p); setDraftOpen(false); }}
               className="inline-flex items-center gap-1 rounded-btn border border-cta-border bg-cta-bg px-2.5 py-1 text-ui-sm font-semibold text-white transition-theme hover:brightness-110"
             >
               {loadingPrice ? 'Cerrar' : 'Cargar precio'}
             </button>
           )}
+
+          {/* Cargar como BORRADOR (precio informal por ítem; salida puntual, el
+              default sigue siendo oficial). */}
+          <button
+            type="button"
+            onClick={() => { setDraftOpen((p) => !p); setLoadingPrice(false); }}
+            className="inline-flex items-center gap-1 rounded-btn border border-warn bg-warn-soft px-2.5 py-1 text-ui-sm font-medium text-warn transition-theme hover:brightness-110"
+          >
+            {draftOpen ? 'Cerrar' : item.draftPrice != null ? 'Editar borrador' : 'Borrador'}
+          </button>
 
           {/* Cancelar ítem */}
           <button
@@ -374,7 +423,96 @@ function ItemRow({
           />
         </div>
       )}
+
+      {/* Form de precio BORRADOR (simplificado: moneda + precio + origen) */}
+      {draftOpen && canAct && item.status === 'open' && (
+        <DraftPriceForm
+          initialCurrency={item.draftCurrency ?? 'ARS'}
+          initialPrice={item.draftPrice}
+          initialNote={item.draftNote}
+          onSave={(currency, price, note) => { onSaveDraft(currency, price, note); setDraftOpen(false); }}
+          onCancel={() => setDraftOpen(false)}
+        />
+      )}
     </li>
+  );
+}
+
+// ── Form de precio BORRADOR (sub-tanda F) — simplificado a moneda + precio ────
+function DraftPriceForm({
+  initialCurrency, initialPrice, initialNote, onSave, onCancel,
+}: {
+  initialCurrency: 'ARS' | 'USD';
+  initialPrice: number | null;
+  initialNote: string | null;
+  onSave: (currency: 'ARS' | 'USD', price: number, note: string | null) => void;
+  onCancel: () => void;
+}) {
+  const [currency, setCurrency] = useState<'ARS' | 'USD'>(initialCurrency);
+  const [price, setPrice] = useState(initialPrice != null ? String(initialPrice) : '');
+  const [note, setNote] = useState(initialNote ?? '');
+  const [err, setErr] = useState<string | null>(null);
+
+  function submit() {
+    const p = Number(price);
+    if (!Number.isFinite(p) || p <= 0) { setErr('Ingresá un precio mayor a 0'); return; }
+    onSave(currency, p, note.trim() || null);
+  }
+
+  return (
+    <div className="mt-2 space-y-2 rounded-card border border-warn/40 bg-warn-soft/40 p-3">
+      <p className="text-ui-sm text-muted">
+        Precio <b className="text-warn">borrador</b> (informal, no oficial). No cuenta para el
+        catálogo y vive sólo en este pedido — empujá a cargar el oficial cuando lo consigas.
+      </p>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="flex flex-col gap-0.5 text-ui-sm text-muted">
+          Moneda
+          <select value={currency} onChange={(e) => setCurrency(e.target.value as 'ARS' | 'USD')} className={`${SEL} w-24`}>
+            <option value="ARS">ARS</option>
+            <option value="USD">USD</option>
+          </select>
+        </label>
+        <label className="flex flex-col gap-0.5 text-ui-sm text-muted">
+          Precio
+          <input
+            type="number"
+            step="0.01"
+            min="0"
+            value={price}
+            onChange={(e) => { setPrice(e.target.value); setErr(null); }}
+            placeholder="0,00"
+            className={`${IN} w-32`}
+          />
+        </label>
+        <label className="flex min-w-[140px] flex-1 flex-col gap-0.5 text-ui-sm text-muted">
+          Origen (opcional)
+          <input
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="ej. Mercado Libre"
+            className={IN}
+          />
+        </label>
+      </div>
+      {err && <p className="text-ui-sm text-neg">{err}</p>}
+      <div className="flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="rounded-btn px-2.5 py-1 text-ui-sm text-muted transition-theme hover:text-fg"
+        >
+          Cancelar
+        </button>
+        <button
+          type="button"
+          onClick={submit}
+          className="rounded-btn border border-warn bg-warn-soft px-3 py-1 text-ui-sm font-semibold text-warn transition-theme hover:brightness-110"
+        >
+          Guardar borrador
+        </button>
+      </div>
+    </div>
   );
 }
 

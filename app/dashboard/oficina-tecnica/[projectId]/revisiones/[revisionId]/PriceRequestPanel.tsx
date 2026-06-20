@@ -81,6 +81,13 @@ export type OtRequestItemRow = {
   resolved_at: string | null;
   superseded_at: string | null;
   cancelled_at: string | null;
+  // Sub-tanda F (mig 053) — precio BORRADOR (no oficial) cargado por Compras. Se
+  // refleja acá con un chip "Borrador", distinto del oficial. Opcional: la
+  // construcción optimista de OT no lo setea.
+  draft_price?: number | string | null;
+  draft_currency?: 'ARS' | 'USD' | null;
+  draft_at?: string | null;
+  draft_note?: string | null;
 };
 // Sub-tanda 4 (hilo de consulta por ítem, mig 052) — mensaje del hilo, lado OT.
 export type OtRequestMessageRow = {

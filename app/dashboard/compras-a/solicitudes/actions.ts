@@ -60,6 +60,52 @@ export async function unmarkRequestItemAsked(itemId: string): Promise<ActionResu
   return { success: true };
 }
 
+/** Cargar un PRECIO BORRADOR (no oficial) en un ítem de solicitud (sub-tanda F,
+ *  mig 053). Vive en el price_request_item: NO escribe supplier_prices, NO crea
+ *  precio oficial, NO cuenta en la cobertura del catálogo. Sólo ítems abiertos (un
+ *  resuelto ya tiene oficial). El borrador "muere" en su cotización. */
+export async function saveDraftPrice(
+  requestItemId: string,
+  currency: 'ARS' | 'USD',
+  price: number,
+  note: string | null,
+): Promise<ActionResult> {
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: ctx.error };
+  const { supabase, orgId } = ctx;
+  if (!(price > 0)) return { error: 'El precio debe ser mayor a 0' };
+  if (currency !== 'ARS' && currency !== 'USD') return { error: 'Moneda inválida' };
+  const { error } = await supabase
+    .from('price_request_items')
+    .update({
+      draft_price: price,
+      draft_currency: currency,
+      draft_at: new Date().toISOString(),
+      draft_note: note?.trim() ? note.trim() : null,
+    })
+    .eq('id', requestItemId)
+    .eq('organization_id', orgId)
+    .eq('status', 'open');
+  if (error) return { error: error.message };
+  revalidatePath(REVALIDATE);
+  return { success: true };
+}
+
+/** Quitar el precio borrador de un ítem. */
+export async function clearDraftPrice(requestItemId: string): Promise<ActionResult> {
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: ctx.error };
+  const { supabase, orgId } = ctx;
+  const { error } = await supabase
+    .from('price_request_items')
+    .update({ draft_price: null, draft_currency: null, draft_at: null, draft_note: null })
+    .eq('id', requestItemId)
+    .eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  revalidatePath(REVALIDATE);
+  return { success: true };
+}
+
 /** Compras tomó/abrió el pedido (solicitud → proceso). Idempotente: sólo sella la
  *  marca si estaba null (no la pisa en aperturas posteriores). */
 export async function markRequestOpenedByCompras(requestId: string): Promise<ActionResult> {

@@ -54,6 +54,12 @@ export interface ItemVM {
   otNote: string | null;          // ot_note (comentario de OT)
   /** Slots que OT modificó vs el oficial previo (Opción C; vacío si nada cambió). */
   slotChanges: SlotChange[];
+  // Precio BORRADOR (sub-tanda F) — informal, vive sólo en este pedido. NO oficial,
+  // NO escribe supplier_prices, NO cuenta en cobertura. null = sin borrador.
+  draftPrice: number | null;
+  draftCurrency: 'ARS' | 'USD' | null;
+  draftAt: string | null;
+  draftNote: string | null;
   status: 'open' | 'resolved' | 'cancelled';
   superseded: boolean;
   /** Precio VIVO: si resolved, el supplier_price que lo cerró (ARS por unidad). */

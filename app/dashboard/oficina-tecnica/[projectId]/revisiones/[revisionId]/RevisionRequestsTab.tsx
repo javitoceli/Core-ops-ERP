@@ -409,6 +409,17 @@ function ItemRow({
             {fmtCurrency(Number(it.estimated_impact_ars))}
           </span>
         )}
+        {/* Sub-tanda F — precio BORRADOR cargado por Compras (no oficial). */}
+        {it.draft_price != null && (
+          <span
+            className="shrink-0 inline-flex items-center gap-1 rounded-chip border border-warn bg-warn-soft px-1.5 py-0.5 text-[9px] font-medium text-warn"
+            title={it.draft_note ? `Borrador: ${it.draft_note}` : 'Precio borrador (no oficial)'}
+          >
+            <span className="h-1 w-1 rounded-full bg-warn" />
+            Borrador {it.draft_currency === 'USD' ? 'US$ ' : '$ '}
+            <span className="tabular-nums">{Math.round(Number(it.draft_price)).toLocaleString('es-AR')}</span>
+          </span>
+        )}
         {messages.length > 0 && (
           <button
             type="button"

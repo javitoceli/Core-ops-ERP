@@ -1,4 +1,4 @@
-# IEC-ERP — Estado Actual (foto técnica · act. 2026-06-17: OT cerrada + navegación por área/rol + Compras A rediseñada + Compras A · Solicitudes (tablero de carriles, Activas + Historial + hilo Compras+OT — sub-tandas 1–4) · tabla click-to-open + tipografía Inter-SF sin mono + mig 052 local+remoto)
+# IEC-ERP — Estado Actual (foto técnica · act. 2026-06-20: OT cerrada + nav de DOS ESTADOS + Compras A · Solicitudes (pulido nº1: carriles swimlanes + panel rico + cancelar-desde-OT señal + nota OT/Opción C + precio borrador) · tipografía Inter-SF sin mono · mig 053 local+remoto)
 
 > **Propósito de este documento.** Foto de referencia técnica de la aplicación
 > HOY, pensada para que un chat nuevo (sin el historial de esta sesión) pueda
@@ -306,6 +306,23 @@ commit por sub-trabajo.
   el estado técnico interno (se quitó el label de status del ítem en el drawer; punto 7c). El
   ítem modificado llega **sin precio** (open) — comportamiento ya vigente. `ItemVM.slotChanges`
   nuevo. Normado en `DESIGN_SYSTEM §7/§8`. **Validación E:** lint ✓ · tsc ✓ · build ✓. Sin migración.
+- **Sub-tanda F — Precio BORRADOR (feature nueva, opción A, mig 053):** Compras puede cargar un
+  **precio borrador** (informal, ej. Mercado Libre) **por ítem** cuando no consigue oficial a
+  tiempo. **Aislado a conciencia:** vive en `price_request_items` (mig 053: `draft_price` +
+  `draft_currency` CHECK ARS/USD + `draft_at` + `draft_note`); **NO** escribe `supplier_prices`,
+  **NO** crea oficial, **NO** cuenta en cobertura del catálogo; **muere en su cotización** (otras
+  cotizaciones lo ven sin precio y vuelven a pedirlo). Form **simplificado** (moneda + precio +
+  origen opcional), variante acotada — `PriceAddForm` NO se tocó. Drawer: botón "Borrador" + chip
+  **BORRADOR** (warn, distinto del oficial) con fecha/hora + quitar; optimista
+  (`saveDraftPrice`/`clearDraftPrice`). **Se refleja en OT** con un chip **Borrador** en el ítem
+  de la pestaña Solicitudes (`OtRequestItemRow` + select + `RevisionRequestsTab`). Cliente Supabase
+  **sin tipos generados** → no hizo falta regenerar types.
+  - **mig 053 aplicada LOCAL + REMOTO en el mismo cierre** (gate de conexión confirmado, host
+    `db.abyujctnolewixwcpvik.supabase.co`): remoto con **esquema + tracking**
+    (`schema_migrations` `053`/`price_request_item_draft_price`), remoto **001→053 continuo**;
+    local con esquema (el tracking local lo rehace `db:reset`, igual que 051/052). Entorno queda
+    en **local**.
+  - **Validación F:** lint ✓ · tsc ✓ · build ✓.
 
 ### Tandas recientes (más nueva primero)
 
@@ -328,9 +345,9 @@ commit por sub-trabajo.
 
 ---
 
-## 2. Migraciones aplicadas (001 → 052)
+## 2. Migraciones aplicadas (001 → 053)
 
-Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructivos. Las **relevantes para compuestos** en negrita. **Migración vigente más alta: 052** (Compras A · Solicitudes — hilo de consulta por ítem `price_request_item_messages`, aditiva/reversible). El set vive en `supabase/migrations/` (001→050); abajo el detalle desde 032 (compuestos). El rediseño de OT y la navegación por área/rol **no agregaron migraciones**; el rediseño de **Compras A agregó la 050** (historial de precio). **050 aplicada a local Y remoto, con ESQUEMA + TRACKING alineados** (se aplicó al remoto con el gate de confirmación de conexión — ver `CLAUDE.md §11.1`). Las migs **044–050** se habían aplicado al remoto vía el script Python **sin escribir el tracking** (`supabase_migrations.schema_migrations` figuraba hasta 043 aunque el esquema ya tenía 044–050); el **2026-06-17 se reconcilió** insertando esas 7 filas con el formato `0NN`/nombre-de-archivo, **sin re-ejecutar SQL**. Remoto ahora **001→050 continuo**, tracking = esquema = local. De acá en más, aplicar al remoto de una forma que **también** escriba el tracking (norma `CLAUDE.md §11.1` / `MASTER_PLAN §9`). La **mig 051** (2026-06-17, Compras A · Solicitudes) se aplicó a **local + remoto en el mismo cierre**, con esquema + tracking alineados (gate de conexión; fila de tracking en formato `051`); remoto **001→051 continuo**. La **mig 052** (hilo de consulta por ítem) siguió el mismo procedimiento (gate + tracking formato `052`); remoto **001→052 continuo**.
+Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructivos. Las **relevantes para compuestos** en negrita. **Migración vigente más alta: 053** (Compras A · Solicitudes — precio BORRADOR por ítem `price_request_items.draft_*`, aditiva/reversible). El set vive en `supabase/migrations/` (001→050); abajo el detalle desde 032 (compuestos). El rediseño de OT y la navegación por área/rol **no agregaron migraciones**; el rediseño de **Compras A agregó la 050** (historial de precio). **050 aplicada a local Y remoto, con ESQUEMA + TRACKING alineados** (se aplicó al remoto con el gate de confirmación de conexión — ver `CLAUDE.md §11.1`). Las migs **044–050** se habían aplicado al remoto vía el script Python **sin escribir el tracking** (`supabase_migrations.schema_migrations` figuraba hasta 043 aunque el esquema ya tenía 044–050); el **2026-06-17 se reconcilió** insertando esas 7 filas con el formato `0NN`/nombre-de-archivo, **sin re-ejecutar SQL**. Remoto ahora **001→050 continuo**, tracking = esquema = local. De acá en más, aplicar al remoto de una forma que **también** escriba el tracking (norma `CLAUDE.md §11.1` / `MASTER_PLAN §9`). La **mig 051** (2026-06-17, Compras A · Solicitudes) se aplicó a **local + remoto en el mismo cierre**, con esquema + tracking alineados (gate de conexión; fila de tracking en formato `051`); remoto **001→051 continuo**. La **mig 052** (hilo de consulta por ítem) siguió el mismo procedimiento (gate + tracking formato `052`); remoto **001→052 continuo**. La **mig 053** (precio borrador por ítem) siguió el mismo procedimiento (gate de conexión confirmado + tracking formato `053`/`price_request_item_draft_price`); remoto **001→053 continuo**.
 
 | # | Qué hace |
 |---|----------|
@@ -355,6 +372,7 @@ Todas aditivas salvo 031 (drop de columna sin uso). Schema sin cambios destructi
 | 050 | **`item_price_min_weekly`** (rediseño Compras A): muestreo **semanal** del menor precio comparable (unidad base, ARS) por ítem, para el gráfico de historial del gadget. Tabla aditiva/reversible, RLS `is_org_member(organization_id)`, `unique(org, item, week_start)`. La semana en curso se computa **viva** en cliente/server (no se persiste hasta cerrar); las pasadas se congelan acá. Escritura **best-effort** (`recordWeeklyMin`, defensiva: si la tabla falta no rompe). No toca lógica de precios. |
 | **051** | **Carriles de Compras A · Solicitudes**: `price_request_items.asked_at`/`asked_supplier_id`/`asked_supplier_text` ("pedí al proveedor") + `price_review_requests.is_urgent`/`compras_opened_at` (urgencia manual + "Compras tomó/abrió el pedido"). Alimentan la **capa derivada** de etapas del carril + la señal de novedad. ADITIVA (NULL/false = comportamiento previo), reversible. NO toca la máquina de estados, el trigger 029 ni RLS. Aplicada **local + remoto** con esquema + tracking. |
 | **052** | **Hilo de consulta por ítem (Compras↔OT)**: tabla `price_request_item_messages` (`organization_id`, `request_item_id` FK→`price_request_items` on delete cascade, `author_role` check `compras`/`ot`, `author_id`, `body`, `created_at`) + índice `(request_item_id, created_at)`. RLS `is_org_member` (select/insert; sin update/delete). ADITIVA, reversible. Sin notificación push (el hilo se ve in-app). Aplicada **local + remoto** con esquema + tracking. |
+| **053** | **Precio BORRADOR por ítem (Compras A · Solicitudes)**: `price_request_items.draft_price numeric(14,2)` + `draft_currency text` (CHECK `ARS`/`USD`) + `draft_at timestamptz` + `draft_note text`, todas NULL. Precio informal/no oficial que vive SÓLO en el pedido: NO escribe `supplier_prices`, NO crea oficial, NO cuenta en cobertura. ADITIVA y NULL-compatible (NULL = comportamiento previo); no toca catálogo, la máquina de estados, el trigger 029 ni RLS. REVERSIBLE (drop de las 4 columnas). Aplicada **local + remoto** con esquema + tracking (gate). |
 
 > **Excepciones autorizadas a "no tocar `_compute_recipe_impl`":** mig 043 y 044 (CREATE OR REPLACE con comportamiento NULL-compatible). mig 045/046/047/048/049 NO tocan esa función — 046, 048 y 049 sólo la **reusan** (parity exacto).
 

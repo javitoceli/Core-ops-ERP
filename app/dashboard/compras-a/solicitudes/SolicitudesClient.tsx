@@ -20,6 +20,7 @@ import type { Supplier, Unit } from '../types';
 import {
   markRequestItemAsked, unmarkRequestItemAsked,
   markRequestOpenedByCompras, fetchObraHistorialDetail, archiveObra,
+  saveDraftPrice, clearDraftPrice,
 } from './actions';
 import { cancelPriceRequest, cancelPriceRequestItem } from '../actions';
 import { ObrasPanel } from './ObrasPanel';
@@ -205,6 +206,34 @@ export default function SolicitudesClient({
     })));
   }, []);
 
+  // Precio borrador (sub-tanda F): optimista en el ítem; NO toca stage ni buckets.
+  const onSaveDraft = useCallback((
+    projectId: string, requestId: string, itemId: string,
+    currency: 'ARS' | 'USD', price: number, note: string | null,
+  ) => {
+    const nowIso = new Date().toISOString();
+    const noteText = note?.trim() ? note.trim() : null;
+    void optimistic(
+      (prev) => mapCarril(prev, projectId, requestId, (c) => ({
+        ...c, items: c.items.map((it) => (it.id === itemId
+          ? { ...it, draftPrice: price, draftCurrency: currency, draftAt: nowIso, draftNote: noteText }
+          : it)),
+      })),
+      () => saveDraftPrice(itemId, currency, price, noteText),
+    );
+  }, [optimistic]);
+
+  const onClearDraft = useCallback((projectId: string, requestId: string, itemId: string) => {
+    void optimistic(
+      (prev) => mapCarril(prev, projectId, requestId, (c) => ({
+        ...c, items: c.items.map((it) => (it.id === itemId
+          ? { ...it, draftPrice: null, draftCurrency: null, draftAt: null, draftNote: null }
+          : it)),
+      })),
+      () => clearDraftPrice(itemId),
+    );
+  }, [optimistic]);
+
   const onCancelItem = useCallback((projectId: string, requestId: string, itemId: string) => {
     void optimistic(
       (prev) => mapCarril(prev, projectId, requestId, (c) => ({
@@ -321,6 +350,10 @@ export default function SolicitudesClient({
           onCancelItem={(itemId) =>
             onCancelItem(selectedObra.projectId, openCarril.requestId, itemId)}
           onCancelPedido={(reason) => onCancelPedido(selectedObra.projectId, openCarril.requestId, reason)}
+          onSaveDraft={(itemId, currency, price, note) =>
+            onSaveDraft(selectedObra.projectId, openCarril.requestId, itemId, currency, price, note)}
+          onClearDraft={(itemId) =>
+            onClearDraft(selectedObra.projectId, openCarril.requestId, itemId)}
         />
       )}
     </div>
