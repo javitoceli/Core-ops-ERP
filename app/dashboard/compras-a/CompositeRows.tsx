@@ -222,7 +222,21 @@ export function CompositesFilterSection({
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-muted">{fg.famName}</span>
                   <span className="text-[10px] text-faint">{fg.list.length}</span>
                 </div>
-                <table className="w-full text-xs">
+                <table className="w-full text-xs table-fixed">
+                  {/* Anchos compartidos entre TODAS las tarjetas/familias: colgroup
+                      idéntico + table-fixed → las columnas caen alineadas
+                      verticalmente de una tarjeta a la siguiente (Designación
+                      absorbe el sobrante), como una planilla. Mismo criterio que
+                      SearchSection y la tabla de carga de precios. */}
+                  <colgroup>
+                    <col className="w-auto" />     {/* Designación (flex) */}
+                    <col className="w-[180px]" />  {/* Categoría · Familia */}
+                    <col className="w-[46px]" />   {/* Un. */}
+                    <col className="w-[118px]" />  {/* Estado */}
+                    <col className="w-[150px]" />  {/* Composición */}
+                    <col className="w-[120px]" />  {/* Precio (ARS) */}
+                    <col className="w-[96px]" />   {/* (tipo) */}
+                  </colgroup>
                   <thead>
                     <tr className="bg-inset text-muted text-left">
                       <th className="px-3 py-1.5 font-medium">Designación</th>

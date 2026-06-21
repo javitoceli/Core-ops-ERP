@@ -463,7 +463,7 @@ function DraftPriceForm({
     <div className="mt-2 space-y-2 rounded-card border border-warn/40 bg-warn-soft/40 p-3">
       <p className="text-ui-sm text-muted">
         Precio <b className="text-warn">borrador</b> (informal, no oficial). No cuenta para el
-        catálogo y vive sólo en este pedido — empujá a cargar el oficial cuando lo consigas.
+        catálogo y vive sólo en este pedido.
       </p>
       <div className="flex flex-wrap items-end gap-2">
         <label className="flex flex-col gap-0.5 text-ui-sm text-muted">

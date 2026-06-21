@@ -323,6 +323,14 @@ commit por sub-trabajo.
     local con esquema (el tracking local lo rehace `db:reset`, igual que 051/052). Entorno queda
     en **local**.
   - **Validación F:** lint ✓ · tsc ✓ · build ✓.
+- **Ajustes finos (2026-06-20):** (1) **filtro "Compuestos" de Precios** — las tablas por
+  familia ahora comparten `table-fixed` + `colgroup` idéntico (mismo criterio que `SearchSection`
+  y la tabla de carga de precios), así las columnas (Designación / Categoría·Familia / Un. /
+  Estado / Composición / Precio) caen **alineadas verticalmente entre todas las tarjetas**, como
+  planilla (`CompositeRows.tsx` → `CompositesFilterSection`). (2) Aviso de **precio borrador**
+  recortado: se quitó la frase "empujá a cargar el oficial cuando lo consigas"; se conserva que
+  es informal/no oficial, que no cuenta para el catálogo y que vive sólo en ese pedido
+  (`PedidoDrawer.tsx` → `DraftPriceForm`). **Validación:** lint ✓ · tsc ✓ · build ✓. Sin migración.
 
 ### Tandas recientes (más nueva primero)
 
