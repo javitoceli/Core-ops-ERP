@@ -106,7 +106,7 @@ export type CompositeInfo = {
   recipeName: string | null;
   total: number;
   // maturity = PEOR estado entre componentes (alimenta el breakdown interno).
-  maturity: 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido' | 'sin_precio';
+  maturity: 'oficial' | 'manual_ot' | 'proyectado' | 'desactualizado' | 'sugerido' | 'sin_precio';
   // §5 — estado canónico de 3 valores del compuesto (lo único que se muestra como
   // etiqueta): 'actualizado' (todos oficiales) · 'sin_precio' (todos sin precio) ·
   // 'incompleto' (cualquier otra mezcla, incl. todos con precio pero no oficiales).

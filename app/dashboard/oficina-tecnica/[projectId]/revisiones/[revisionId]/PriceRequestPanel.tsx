@@ -521,7 +521,7 @@ export default function PriceRequestPanel({
   // Incompleto (no también a Sin precio).
   const coverageCounts = useMemo(() => {
     const out: Record<CoverageBucket, number> = {
-      oficial: 0, manual_ot: 0, proyectado: 0, sugerido: 0, sin_precio: 0, incompleto: 0,
+      oficial: 0, manual_ot: 0, proyectado: 0, desactualizado: 0, sugerido: 0, sin_precio: 0, incompleto: 0,
     };
     for (const g of consolidatedRows) out[displayBucketOf(g)] += 1;
     return out;

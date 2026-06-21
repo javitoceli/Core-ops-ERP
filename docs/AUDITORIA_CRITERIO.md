@@ -84,9 +84,10 @@ Cada display de un ítem debe leer cada campo desde una fuente declarada explíc
 
 ### Patrón canónico
 - `lib/priceMaturity.ts`:
-  - `MATURITY_LABEL` (`oficial`→"Actualizado", `manual_ot`→"Manual OT", `proyectado`→"Proyectado", `sugerido`→"Sugerido", `sin_precio`→"Sin precio").
-  - `MATURITY_TONE` (`good`/`warn`/`bad`/`info`).
+  - `MATURITY_LABEL` (`oficial`→"Actualizado", `manual_ot`→"Manual OT", `proyectado`→"Proyectado", `desactualizado`→"Desactualizado", `sugerido`→"Sugerido", `sin_precio`→"Sin precio").
+  - `MATURITY_TONE` (Actualizado=`good` · Proyectado=`warn`/ámbar · Manual OT=`manual`/violeta · Desactualizado=`bad`/rojo · Sin precio=`info`/gris).
   - `resolveMaturity(item)` → `PriceMaturity`.
+- `lib/priceAging.ts` (mig 054): caducidad por antigüedad + competencia. `agedMaturity(source, priceDate, cfg)` deriva Actualizado→Proyectado→Desactualizado por edad; `competesForBestPrice(m)` = sólo Actualizado/Proyectado. T1/T2/coeficiente configurables (`org_price_aging_settings`). Reemplaza el oficial-first; resolución read-time (no caché).
 
 ### Dónde se aplica
 - `RevisionAnalysisPanel.tsx:121-132` — `TONE_BADGE` usa `MATURITY_TONE` correctamente.

@@ -4,6 +4,9 @@ import type { RevisionStatus } from '@/types';
 import { type ComputeSection, defaultComputeSections } from '@/lib/constants';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
 import { perfStart } from '@/lib/perf';
+import { agedMaturity, DEFAULT_PRICE_AGING, type PriceAgingConfig } from '@/lib/priceAging';
+import type { PriceMaturity } from '@/lib/priceMaturity';
+import type { PriceSource } from '@/types';
 import RevisionWorkspace from './RevisionWorkspace';
 import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
 import type { OtRequestRow, OtRequestItemRow, OtRequestMessageRow } from './PriceRequestPanel';
@@ -287,10 +290,29 @@ export default async function RevisionComputePage({
     unitMap[u.id] = u.symbol;
   }
 
+  // Config de caducidad por antigüedad (T1/T2/coeficiente) de la org. Fuente
+  // autoritativa: org_price_aging_settings (mig 054). Fallback a defaults IEC si
+  // no hay fila (o la tabla aún no existe). La madurez del precio se DERIVA
+  // read-time con esta config (regla nueva: Actualizado/Proyectado compiten;
+  // Desactualizado no).
+  const { data: agingRow } = await supabase
+    .from('org_price_aging_settings')
+    .select('t1_days, t2_days, projection_coefficient')
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  const agingCfg: PriceAgingConfig = agingRow
+    ? {
+        t1Days: Number(agingRow.t1_days),
+        t2Days: Number(agingRow.t2_days),
+        projectionCoefficient: Number(agingRow.projection_coefficient),
+      }
+    : DEFAULT_PRICE_AGING;
+
   // Index de precios para autocomplete: por catalog_item_id, preferimos
   // oficial (is_min_price=true) sobre manual_ot. Si solo hay manual_ot,
   // queda como fallback con source='manual_ot' para que el cliente lo marque
-  // como "No validado".
+  // como "No validado". La madurez (source) se DERIVA por antigüedad: un oficial
+  // viejo se muestra Proyectado o Desactualizado (read-time, no toca el dato).
   const bestPrices: CatalogData['bestPrices'] = {};
   type RawPrice = {
     id: string; catalog_item_id: string;
@@ -316,7 +338,9 @@ export default async function RevisionComputePage({
         currency: p.currency,
         usd_rate: p.usd_rate,
         price_date: p.price_date,
-        source: (p.source ?? 'oficial') as 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido',
+        // Madurez derivada read-time: oficial reciente→Actualizado, añejado→
+        // Proyectado, viejo→Desactualizado; manual_ot/sugerido 1:1.
+        source: agedMaturity(p.source as PriceSource | null, p.price_date, agingCfg),
       };
     }
   }
@@ -429,10 +453,12 @@ export default async function RevisionComputePage({
   // supplier_price_id apunta a un oficial). Primero sembramos desde
   // bestPricesRaw (ya cargado para autocomplete); luego, para pin ids que
   // no entraron en esa query (ej: oficiales no-min), un fetch chico extra.
-  type SourceLite = 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido';
-  const pinnedSourceById: Record<string, SourceLite> = {};
-  for (const p of (bestPricesRaw ?? []) as Array<{ id: string; source: string | null }>) {
-    if (p.id) pinnedSourceById[p.id] = (p.source ?? 'oficial') as SourceLite;
+  // Madurez derivada (incl. 'desactualizado') del pin, envejecida read-time por
+  // su price_date — para que una derivada pinneada a un oficial viejo se muestre
+  // Proyectado/Desactualizado igual que en bestPrices.
+  const pinnedSourceById: Record<string, PriceMaturity> = {};
+  for (const p of (bestPricesRaw ?? []) as Array<{ id: string; source: string | null; price_date: string }>) {
+    if (p.id) pinnedSourceById[p.id] = agedMaturity(p.source as PriceSource | null, p.price_date, agingCfg);
   }
   const allPinIds = Array.from(new Set(
     items.map((i) => i.supplier_price_id).filter((x): x is string => !!x),
@@ -441,11 +467,11 @@ export default async function RevisionComputePage({
   if (missingPinIds.length > 0) {
     const { data: extraPins } = await supabase
       .from('supplier_prices')
-      .select('id, source')
+      .select('id, source, price_date')
       .eq('organization_id', orgId)
       .in('id', missingPinIds);
-    for (const p of (extraPins ?? []) as Array<{ id: string; source: string | null }>) {
-      pinnedSourceById[p.id] = (p.source ?? 'oficial') as SourceLite;
+    for (const p of (extraPins ?? []) as Array<{ id: string; source: string | null; price_date: string }>) {
+      pinnedSourceById[p.id] = agedMaturity(p.source as PriceSource | null, p.price_date, agingCfg);
     }
   }
 

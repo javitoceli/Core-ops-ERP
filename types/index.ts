@@ -212,7 +212,9 @@ export interface ComputeRecipePriceResult {
 // ── Solicitudes de revisión de precios OT → Compras A (migración 023) ────
 export type PriceRequestStatus = 'open' | 'in_progress' | 'resolved' | 'cancelled';
 export type PriceRequestItemStatus = 'open' | 'resolved' | 'cancelled';
-export type PriceRequestItemSource = PriceSource | 'sin_precio';
+// Incluye 'desactualizado' (madurez derivada de un oficial viejo): es un
+// current_source válido para un pedido (OT pide porque el precio caducó).
+export type PriceRequestItemSource = PriceSource | 'sin_precio' | 'desactualizado';
 
 export interface PriceReviewRequest {
   id: string;

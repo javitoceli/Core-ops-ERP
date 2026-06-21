@@ -1130,7 +1130,7 @@ type PriceRequestItemInput = {
   // V2.1: marca pedida por OT al momento de la solicitud. Compras la muestra
   // y, si es derivada, la compara contra la marca original del oficial.
   brand?: string | null;
-  currentSource: 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido' | 'sin_precio';
+  currentSource: 'oficial' | 'manual_ot' | 'proyectado' | 'desactualizado' | 'sugerido' | 'sin_precio';
   currentPriceArs: number | null;
   estimatedImpactArs: number | null;
   otNote: string | null;

@@ -5,6 +5,7 @@ import { ChevronRight } from 'lucide-react';
 import type { CostType } from '@/types';
 import type { PriceMaturity } from '@/lib/priceMaturity';
 import { comparableArs, isBaseUnitVariant } from '@/lib/priceCompare';
+import { priceAgeDays, DEFAULT_PRICE_AGING } from '@/lib/priceAging';
 import type { Price, PriceStatus, CompositeInfo } from './types';
 
 // Re-export de los puros de comparación (fuente única: @/lib/priceCompare). Los
@@ -17,15 +18,15 @@ export const COST_LABEL: Record<CostType, string> = {
   material: 'Material', labor: 'Mano de Obra', service: 'Servicio',
   equipment: 'Equipo', subcontract: 'Subcontrato',
 };
-// Tanda B (Sección 5) — el estado de frescura del precio simple (calcStatus) se
-// proyecta sobre el catálogo canónico de madurez. La banda intermedia "A revisar"
-// (30-60d) se colapsa a "Proyectado": >30d ya no es "Actualizado" (decisión Q1).
-// La lógica interna de calcStatus no cambia; sólo el mapeo a la etiqueta visible.
+// El estado de frescura del precio simple (calcStatus) se proyecta sobre el
+// catálogo canónico de madurez con la regla de caducidad (lib/priceAging):
+//   actualizado (0–T1) → Actualizado · a_revisar (T1–T1+T2) → Proyectado (compite)
+//   · vencido (>T1+T2) → Desactualizado (no compite, riesgo).
 export const STATUS_TO_MATURITY: Record<PriceStatus, PriceMaturity> = {
   sin_precio:  'sin_precio',
   actualizado: 'oficial',
   a_revisar:   'proyectado',
-  vencido:     'proyectado',
+  vencido:     'desactualizado',
 };
 
 // §5 — el estado de un ítem/componente es SIEMPRE su madurez canónica de precio
@@ -42,11 +43,13 @@ export function fmtArsInt(n: number): string {
 export function calcStatus(prices: Price[]): PriceStatus {
   if (prices.length === 0) return 'sin_precio';
   const best = prices.find((p) => p.is_min_price) ?? prices[0];
-  const days = Math.floor(
-    (Date.now() - new Date(best.price_date).getTime()) / 86_400_000,
-  );
-  if (days <= 30) return 'actualizado';
-  if (days <= 60) return 'a_revisar';
+  // Caducidad por antigüedad con la config compartida (default IEC; fuente
+  // autoritativa = org_price_aging_settings, leída server-side). Umbrales T1 y
+  // T1+T2, no números mágicos.
+  const days = priceAgeDays(best.price_date);
+  const { t1Days, t2Days } = DEFAULT_PRICE_AGING;
+  if (days <= t1Days) return 'actualizado';
+  if (days <= t1Days + t2Days) return 'a_revisar';
   return 'vencido';
 }
 

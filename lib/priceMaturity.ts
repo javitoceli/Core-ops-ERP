@@ -4,16 +4,26 @@
 // multiplicadores de tipología y nivel) que consume el panel "Análisis de
 // revisión" de Oficina Técnica.
 //
-// Niveles de madurez (de más a menos confiable):
-//   · oficial    → cargado/validado por Compras (supplier_price.source='oficial').
-//   · proyectado → oficial viejo + factor (no implementado en V1).
-//   · manual_ot  → cargado por OT (supplier_price.source='manual_ot') sin validar.
-//   · sugerido   → referencial web/manual (no implementado en V1).
+// Niveles de madurez (de más a menos confiable). Un precio OFICIAL envejece por
+// el reloj (caducidad parametrizable T1/T2, ver lib/priceAging):
+//   · oficial (Actualizado) → cargado/validado por Compras y reciente (edad ≤ T1).
+//                             COMPITE por menor precio.
+//   · proyectado → oficial añejado (T1 < edad ≤ T1+T2): se ajusta por un
+//                  coeficiente monótono (sólo sube). COMPITE por menor precio.
+//   · desactualizado → oficial viejo (edad > T1+T2): precio de riesgo. Se MUESTRA
+//                      como referencia pero NO compite por menor precio.
+//   · manual_ot  → cargado por OT (supplier_price.source='manual_ot') sin validar. NO compite.
+//   · sugerido   → referencial web/manual (no implementado en V1). NO compite.
 //   · sin_precio → unit_price null o 0.
+// Regla de competencia (reemplaza el oficial-first): compiten SÓLO Actualizado
+// (oficial) + Proyectado; gana el menor. El resto no compite. Fuente única de la
+// derivación por antigüedad + coeficiente: lib/priceAging.
 
 import type { PriceSource } from '@/types';
 
-export type PriceMaturity = PriceSource | 'sin_precio';
+// 'desactualizado' es una madurez DERIVADA (oficial viejo), no un PriceSource
+// almacenado: vive sólo en la capa de madurez, nunca en supplier_prices.source.
+export type PriceMaturity = PriceSource | 'sin_precio' | 'desactualizado';
 
 export type MaturityBucket = {
   count: number;     // cantidad de items en este bucket
@@ -21,11 +31,12 @@ export type MaturityBucket = {
 };
 
 export type MaturityBreakdown = {
-  oficial:    MaturityBucket;
-  proyectado: MaturityBucket;
-  manual_ot:  MaturityBucket;
-  sugerido:   MaturityBucket;
-  sin_precio: MaturityBucket;
+  oficial:        MaturityBucket;
+  proyectado:     MaturityBucket;
+  manual_ot:      MaturityBucket;
+  desactualizado: MaturityBucket;
+  sugerido:       MaturityBucket;
+  sin_precio:     MaturityBucket;
   totalCount:  number;
   totalWeight: number;
 };
@@ -35,23 +46,29 @@ export type MaturityBreakdown = {
  *  (igual que los simples), no "Oficial". La jerga interna (oficial/manual_ot/…)
  *  no cambia; sólo el string visible. */
 export const MATURITY_LABEL: Record<PriceMaturity, string> = {
-  oficial:    'Actualizado',
-  proyectado: 'Proyectado',
-  manual_ot:  'Manual OT',
-  sugerido:   'Sugerido',
-  sin_precio: 'Sin precio',
+  oficial:        'Actualizado',
+  proyectado:     'Proyectado',
+  manual_ot:      'Manual OT',
+  desactualizado: 'Desactualizado',
+  sugerido:       'Sugerido',
+  sin_precio:     'Sin precio',
 };
 
 /** Semántica de tono visual única para toda la app. */
 export type MaturityTone = 'good' | 'warn' | 'bad' | 'info' | 'manual' | 'incomplete';
 
-/** Color/estado visual sugerido para UI (verde/amarillo/rojo según riesgo). */
+/** Color/estado visual sugerido para UI. Convención (maqueta definitiva, §5):
+ *  Actualizado = verde (good, compite) · Proyectado = ámbar (warn, compite) ·
+ *  Manual OT = violeta (manual) · Desactualizado = rojo (bad, riesgo, no compite) ·
+ *  Sin precio = gris/neutro (info, ausencia — NO rojo, para distinguirlo de
+ *  Desactualizado de un vistazo). */
 export const MATURITY_TONE: Record<PriceMaturity, MaturityTone> = {
-  oficial:    'good',
-  proyectado: 'info',
-  manual_ot:  'manual',
-  sugerido:   'warn',
-  sin_precio: 'bad',
+  oficial:        'good',
+  proyectado:     'warn',
+  manual_ot:      'manual',
+  desactualizado: 'bad',
+  sugerido:       'warn',
+  sin_precio:     'info',
 };
 
 /** §5 — "Incompleto": estado de un COMPUESTO con madurez heterogénea. No es un
@@ -75,17 +92,21 @@ export function maturityTone(m: PriceMaturity): MaturityTone {
 
 /** §5 — madurez CANÓNICA de un COMPUESTO: SÓLO 3 estados, según los estados de
  *  TODOS sus componentes (recursivo en anidados):
- *   · 'actualizado' → TODOS los componentes están Actualizado (oficial).
+ *   · 'actualizado' → TODOS los componentes COMPITEN por menor precio: Actualizado
+ *      (oficial) o Proyectado. (Antes exigía todos oficiales; con la regla nueva
+ *      Proyectado también compite, así que un compuesto todo-Actualizado/Proyectado
+ *      es Actualizado.)
  *   · 'sin_precio'  → TODOS los componentes están Sin precio.
  *   · 'incompleto'  → CUALQUIER OTRO CASO (toda mezcla; incluye "todos con
- *      precio pero alguno no oficial"). La única forma de NO ser incompleto es
- *      que los componentes sean homogéneos. */
+ *      precio pero alguno NO compite": Desactualizado/Manual OT/Sugerido). La
+ *      única forma de NO ser incompleto es que los componentes sean homogéneos
+ *      (todos compiten, o todos sin precio). */
 export type CompositeState = 'actualizado' | 'incompleto' | 'sin_precio';
 /** Decide el estado de un compuesto a partir de la madurez de sus componentes
  *  (hojas, ya resueltas recursivamente). Sin componentes → 'sin_precio'. */
 export function compositeState(componentMaturities: PriceMaturity[]): CompositeState {
   if (componentMaturities.length === 0) return 'sin_precio';
-  if (componentMaturities.every((m) => m === 'oficial')) return 'actualizado';
+  if (componentMaturities.every((m) => m === 'oficial' || m === 'proyectado')) return 'actualizado';
   if (componentMaturities.every((m) => m === 'sin_precio')) return 'sin_precio';
   return 'incompleto';
 }
@@ -155,11 +176,12 @@ function emptyBucket(): MaturityBucket {
 
 function emptyBreakdown(): MaturityBreakdown {
   return {
-    oficial:    emptyBucket(),
-    proyectado: emptyBucket(),
-    manual_ot:  emptyBucket(),
-    sugerido:   emptyBucket(),
-    sin_precio: emptyBucket(),
+    oficial:        emptyBucket(),
+    proyectado:     emptyBucket(),
+    manual_ot:      emptyBucket(),
+    desactualizado: emptyBucket(),
+    sugerido:       emptyBucket(),
+    sin_precio:     emptyBucket(),
     totalCount:  0,
     totalWeight: 0,
   };
@@ -240,24 +262,26 @@ export type AnalysisCatalogLookup = {
     family_id: string | null;
     unit_id: string | null;
   }>;
-  /** catalog_item_id → fuente de precio confiable resuelta. */
-  bestPriceSourceById: Record<string, PriceSource>;
+  /** catalog_item_id → madurez DERIVADA (read-time, por antigüedad) del mejor
+   *  precio del ítem. Incluye 'desactualizado' (oficial viejo, no compite). */
+  bestPriceSourceById: Record<string, PriceMaturity>;
   /**
    * V1.2.3 — supplier_price_id → source. Necesario para resolver correctamente
    * derivadas pinneadas a oficial via cascada (catalog_item_id=null pero
    * supplier_price_id apunta a un oficial). Sin este lookup, esas filas
    * caen erróneamente a 'manual_ot' aunque tengan precio oficial pinneado.
    */
-  supplierPriceSourceById?: Record<string, PriceSource>;
+  supplierPriceSourceById?: Record<string, PriceMaturity>;
   /**
    * Fase 2.D.3 / 2.D.4 — recipe_id → madurez derivada del compuesto. La calcula
    * el caller desde recipePricesById (componentes resueltos, en vivo o snapshot)
-   * como el PEOR estado entre sus componentes, con jerarquía
-   *   oficial > manual_ot > proyectado > sugerido > sin_precio.
+   * como el PEOR estado entre sus componentes, con jerarquía (competidores
+   * primero, luego no-competidores):
+   *   oficial > proyectado > desactualizado > manual_ot > sugerido > sin_precio.
    * Esto hace que la madurez visual coincida con lo que _compute_recipe_impl
-   * (mig 035) usó para el precio: si el cálculo cayó a manual_ot como fallback
-   * (no había oficial vigente), el compuesto se muestra 'manual_ot' (no se
-   * fuerza a sin_precio).
+   * (mig 054) usó para el precio: si el cálculo cayó a un fallback no-competidor
+   * (no había Actualizado/Proyectado), el compuesto se muestra con ese estado (no
+   * se fuerza a sin_precio).
    */
   recipeMaturityById?: Record<string, PriceMaturity>;
   /** §5 — recipe_id → estado canónico del compuesto (3 valores). Lo calcula el

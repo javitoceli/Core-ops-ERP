@@ -129,17 +129,26 @@
     border-radius:7px; padding:3px 8px; cursor:help}
   .modchip .mk{font-size:8.5px; color:var(--faint); text-transform:uppercase; letter-spacing:.4px}
 
-  /* col Estado precio (madurez) — badges canónicos */
+  /* col Estado precio (madurez) — badges canónicos.
+     Compiten por menor precio: Actualizado (verde) + Proyectado (ámbar).
+     NO compiten: Manual OT (violeta), Desactualizado (rojo, nº viejo + riesgo),
+     Sin precio (neutro/gris = ausencia). Desactualizado y Sin precio se
+     distinguen de un vistazo (rojo con número vs. gris sin número). */
   .badge{display:inline-block; font-size:10px; font-weight:600; border:1px solid transparent;
     border-radius:6px; padding:2px 7px}
   .mat-good{background:var(--accent-soft); color:var(--accent-ink)}
-  .mat-info{background:var(--surface-2); color:var(--muted); border-color:var(--line-2)}
+  .mat-warn{background:var(--warn-soft); color:var(--warn)}
   .mat-manual{background:var(--violet-soft); color:var(--violet)}
   .mat-bad{background:var(--neg-soft); color:var(--neg)}
+  .mat-neutral{background:var(--surface-2); color:var(--muted); border-color:var(--line-2)}
   .vig{display:block; margin-top:4px; font-size:11.5px}
   .vig .num{color:var(--fg); font-weight:600}
   .vig .tag{color:var(--faint); font-size:10px}
   .vig.none{color:var(--faint)}
+  /* desactualizado: número viejo en rojo + señal de riesgo (sólo referencia) */
+  .vig.risk .num{color:var(--neg); font-weight:600}
+  .vig.risk .num::before{content:"⚠ "; font-size:10px}
+  .vig.risk .tag{color:var(--neg); opacity:.9}
   .draftchip{display:inline-flex; align-items:center; gap:5px; margin-top:5px;
     border:1px solid var(--warn); background:var(--warn-soft); color:var(--warn);
     border-radius:999px; padding:2px 7px; font-size:10px; font-weight:600}
@@ -295,9 +304,14 @@
         </div>
         <p style="margin:14px 2px 0; font-size:10.5px; color:var(--faint)">
           La acción de carga cambia según el estado del precio entrante: <b>Sin precio / Manual OT</b> → “Cargar oficial”;
-          <b>Proyectado</b> → “Actualizar precio” (sobrescribe el precio vivo, mismo ítem). “Cargar/Actualizar” y “Borrador”
-          están disponibles aun sin haber marcado el pedido. El formulario de carga y el de borrador se mantienen tal como
-          están hoy (sólo se agrega la variante “Actualizar precio”).
+          <b>Proyectado / Desactualizado</b> → “Actualizar precio” (sobrescribe el precio vivo, mismo ítem). “Cargar/Actualizar”
+          y “Borrador” están disponibles aun sin haber marcado el pedido. El formulario de carga y el de borrador se mantienen
+          tal como están hoy (sólo se agrega la variante “Actualizar precio”).
+        </p>
+        <p style="margin:8px 2px 0; font-size:10.5px; color:var(--faint)">
+          <b>Compiten por menor precio</b> sólo <b>Actualizado</b> (verde) y <b>Proyectado</b> (ámbar); gana el menor.
+          <b>Desactualizado</b> (rojo) muestra el precio viejo como referencia con señal de riesgo pero <b>no compite</b>;
+          <b>Manual OT</b> (violeta) y <b>Sin precio</b> (gris, ausencia) tampoco compiten.
         </p>
       </div>
 
@@ -333,7 +347,7 @@ const SUPPLIERS = ["Electro SA","Distribuidora Norte","Casa del Tablero","Insumo
 
 // brand: {type:'lock',name} | {type:'generic'} | {type:'mod',field,before,after,name}
 // un:   'm' | {type:'mod',before,after}
-// mat:  'sin_precio' | 'manual_ot' | 'proyectado' | 'oficial'
+// mat:  'sin_precio' | 'manual_ot' | 'proyectado' | 'desactualizado' | 'oficial'
 const items = [
   // 1) Sin precio + marca fijada → "Cargar oficial"
   { id:'i1', desig:'Interruptor termomagnético 3x63A curva C', cat:'Protecciones', fam:'Termomagnéticas', un:'u',
@@ -375,13 +389,25 @@ const items = [
     note:'¿Online o interactiva? Confirmame topología.',
     asked:{supplier:'Electro SA', at:'18/06/26 10:32'}, draft:null,
     consult:[{who:'ot', body:'Pedí la online doble conversión, es para el rack de servidores.'}] },
+
+  // 8) Desactualizado — precio viejo en rojo + señal de riesgo. SÓLO referencia:
+  //    NO compite por menor precio. La acción es "Actualizar precio" (sobrescribe
+  //    el precio vivo, mismo ítem) — el form se precarga con el original.
+  { id:'i8', desig:'Disyuntor diferencial 2x40A 30mA', cat:'Protecciones', fam:'Diferenciales', un:'u',
+    brand:{type:'lock', name:'Schneider'}, mat:'desactualizado', price:14200,
+    proj:{ supplier:'Casa del Tablero', brand:'Schneider', un:'u', discount:5, price:14200 },
+    note:'Última carga hace 8 meses — conviene revalidar antes de cotizar.',
+    asked:null, draft:null, consult:[] },
 ];
 
+// Compiten por menor precio: oficial (Actualizado) + proyectado (Proyectado).
+// NO compiten: manual_ot, desactualizado, sin_precio (y borrador, aparte).
 const MAT = {
-  oficial:    { label:'Actualizado', cls:'mat-good',   tag:'vigente' },
-  proyectado: { label:'Proyectado',  cls:'mat-info',   tag:'vigente · añejado' },
-  manual_ot:  { label:'Manual OT',   cls:'mat-manual', tag:'cargado por OT' },
-  sin_precio: { label:'Sin precio',  cls:'mat-bad',    tag:null },
+  oficial:        { label:'Actualizado',    cls:'mat-good',    tag:'vigente · compite' },
+  proyectado:     { label:'Proyectado',     cls:'mat-warn',    tag:'compite' },
+  manual_ot:      { label:'Manual OT',      cls:'mat-manual',  tag:'cargado por OT · no compite' },
+  desactualizado: { label:'Desactualizado', cls:'mat-bad',     tag:'viejo · sólo referencia, no compite' },
+  sin_precio:     { label:'Sin precio',     cls:'mat-neutral', tag:null },
 };
 
 const sel = new Set();
@@ -428,7 +454,9 @@ function priceStateCell(it){
   const m = MAT[it.mat];
   let vig;
   if(it.price!=null){
-    vig = `<span class="vig"><span class="num tabnum">${ars(it.price)}</span>${m.tag?` <span class="tag">${esc(m.tag)}</span>`:''}</span>`;
+    // desactualizado: número viejo con tratamiento de riesgo (rojo + ⚠)
+    const risk = it.mat==='desactualizado' ? ' risk' : '';
+    vig = `<span class="vig${risk}"><span class="num tabnum">${ars(it.price)}</span>${m.tag?` <span class="tag">${esc(m.tag)}</span>`:''}</span>`;
   } else {
     vig = `<span class="vig none">— por cargar</span>`;
   }
@@ -456,7 +484,8 @@ function actionsCell(it){
   }
   // 2) carga dependiente del estado
   let load;
-  if(it.mat==='proyectado'){
+  if(it.mat==='proyectado' || it.mat==='desactualizado'){
+    // ambos tienen precio vivo añejado → se sobrescribe (mismo ítem)
     load=`<button class="act update" onclick="toggle('${it.id}','update')">Actualizar precio</button>`;
   } else {
     const faint = it.mat==='oficial' ? ' faint' : '';
@@ -489,7 +518,7 @@ function panelHTML(it){
 
   if(k==='update'){
     const p = it.proj || {};
-    return `<div class="panel update"><div class="ttl">Actualizar precio · proyectado → vigente (datos del original PRECARGADOS, editables)</div>
+    return `<div class="panel update"><div class="ttl">Actualizar precio · sobrescribe el precio vivo (datos del original PRECARGADOS, editables)</div>
       <div class="frozenform" style="grid-template-columns:repeat(5,1fr)">
         <div class="ff"><label>Proveedor</label><div class="pre"><b>${esc(p.supplier||'—')}</b></div></div>
         <div class="ff"><label>Marca</label><div class="pre"><b>${esc(p.brand||'—')}</b></div></div>
@@ -638,7 +667,9 @@ function recalc(){
   const total=items.length;
   const alDia=items.filter(i=>i.mat==='oficial').length;
   const necesita=items.filter(i=>i.mat!=='oficial').length;
-  const falta=items.filter(i=>i.mat==='sin_precio' && !i.asked).length;
+  // sin precio usable (sin_precio) o precio viejo no aprovechable (desactualizado)
+  // y todavía no pedido → falta por pedir.
+  const falta=items.filter(i=>(i.mat==='sin_precio' || i.mat==='desactualizado') && !i.asked).length;
   document.getElementById('pcount').textContent=`${alDia}/${total}`;
   document.getElementById('barpos').style.width=(total?alDia/total*100:0)+'%';
   document.getElementById('barwait').style.width=(total?necesita/total*100:0)+'%';

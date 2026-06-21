@@ -130,20 +130,48 @@ componente.
 
 | Etiqueta | Significado | Estado de implementación |
 |---|---|---|
-| **Actualizado** | Precio cargado o confirmado por Compras mediante consulta a un proveedor real. Vigente desde su carga y durante el período de vigencia definido. | Vigente |
-| **Proyectado** | Transcurrido el período de vigencia, el precio se recalcula automáticamente a partir de variables económicas (inflación, cotización del dólar, índice CAC) para mantenerse como referencia confiable. | Pendiente de implementar |
-| **Sugerido** | Precio estimado obtenido por scraping de fuentes públicas (marketplaces, sitios de proveedores). Uso exclusivo para estimaciones rápidas; no apto como base de compra. | Pendiente de implementar |
+| **Actualizado** | Precio cargado o confirmado por Compras mediante consulta a un proveedor real y **reciente** (antigüedad ≤ T1). **Compite** por menor precio. | Vigente |
+| **Proyectado** | Precio oficial **añejado** (T1 < antigüedad ≤ T1+T2): se ajusta por un **coeficiente monótono creciente** (sólo sube, nunca baja). Sigue siendo referencia confiable y **compite** por menor precio en igualdad con Actualizado. | Vigente (coeficiente = placeholder identidad hasta definir la fórmula) |
+| **Desactualizado** | Precio oficial **viejo** (antigüedad > T1+T2): precio de riesgo. Se **muestra como referencia** con señal de riesgo pero **NO compite** por menor precio. | Vigente |
+| **Sugerido** | Precio estimado obtenido por scraping de fuentes públicas (marketplaces, sitios de proveedores). Uso exclusivo para estimaciones rápidas; no apto como base de compra. **No compite.** | Pendiente de implementar |
 | **Sin precio** | El ítem carece de dato de precio. | Vigente |
-| **Manual OT** | Precio ingresado manualmente por Oficina Técnica. Constituye una señal de revisión para Compras. | Vigente |
-| **Incompleto** | Ítem compuesto cuya madurez NO es homogénea: cualquier caso que no sea "todos los componentes Actualizado" ni "todos Sin precio" (ver regla de 3 estados abajo). | Vigente |
+| **Manual OT** | Precio ingresado manualmente por Oficina Técnica. Constituye una señal de revisión para Compras. **No compite.** | Vigente |
+| **Incompleto** | Ítem compuesto cuya madurez NO es homogénea: cualquier caso que no sea "todos los componentes compiten (Actualizado/Proyectado)" ni "todos Sin precio" (ver regla de 3 estados abajo). | Vigente |
 
 **Naturaleza de "Actualizado".** Es un estado único, no dos. La carga del precio
-produce el estado "Actualizado", que se mantiene durante todo el período de
-vigencia (actualmente un mes); transcurrido ese período, transiciona a
-"Proyectado". No debe existir ni crearse una segunda etiqueta que represente
-"vigente" o "fresco" como estado separado. Si la capa de implementación necesita
-distinguir el instante de carga del transcurso de la vigencia, es una distinción
-interna no expuesta al usuario.
+produce el estado "Actualizado", que se mantiene durante el período de vigencia
+T1 (default ≈ 1 mes); transcurrido T1 transiciona a "Proyectado", y transcurrido
+T1+T2 (default total ≈ 4 meses) a "Desactualizado". No debe existir ni crearse una
+segunda etiqueta que represente "vigente" o "fresco" como estado separado. Si la
+capa de implementación necesita distinguir el instante de carga del transcurso de
+la vigencia, es una distinción interna no expuesta al usuario.
+
+**Caducidad por antigüedad y competencia por precio (regla canónica, reemplaza el
+"oficial-first").** El precio OFICIAL envejece por el reloj a través de tres
+buckets — Actualizado (0–T1) → Proyectado (T1–T1+T2) → Desactualizado (> T1+T2):
+
+- **Compiten por menor precio:** Actualizado + Proyectado (en igualdad; gana el
+  menor; el Proyectado compara con su precio × coeficiente).
+- **NO compiten:** Desactualizado, Manual OT, Sugerido, Borrador y Sin precio. Un
+  Desactualizado se muestra como referencia de riesgo (su número viejo), nunca gana.
+- Si un ítem tiene un Desactualizado y además un Actualizado/Proyectado, gana el
+  menor de los que compiten; el Desactualizado queda visible como referencia. Si el
+  único precio es Desactualizado, se muestra ese (con su señal de riesgo) y el
+  técnico decide pedir actualización.
+- **T1, T2 y el coeficiente son PARÁMETROS configurables** (default IEC 30 días /
+  90 días / 1.0), almacenados en `org_price_aging_settings` (mig 054) y preparados
+  para un futuro panel de administración de OT (no construido aún). No son números
+  mágicos. El **coeficiente es monótono ≥ 1** (sólo sube, nunca reduce un precio);
+  hoy es un placeholder identidad (1.0) hasta definir la fórmula real
+  (inflación/USD/CAC).
+- **Resolución read-time, no caché (§8).** El ganador y la madurez se DERIVAN en
+  cada lectura desde datos vivos + config (`lib/priceAging`), y dentro del cálculo
+  de compuestos vía `current_date`. `is_min_price` (mig 020) queda como pista "★
+  oficial más barato", **no** como autoridad de competencia. Esto es necesario
+  porque la antigüedad y el coeficiente avanzan con el reloj sin ninguna escritura
+  en DB: un flag/caché stored se desincronizaría.
+- **Snapshots intactos.** La materialización del Desactualizado es read-time sobre
+  datos vivos; las cotizaciones congeladas leen su snapshot y no se ven afectadas.
 
 **Etiqueta eliminada.** Se elimina la etiqueta combinada "Manual OT modificado
 oficial". Cuando Compras valida un precio Manual OT mediante consulta a proveedor
@@ -153,17 +181,17 @@ real, el ítem transiciona a "Actualizado" sin conservar rastro de la combinaci�
 tiene **SÓLO 3 estados posibles**, decididos a partir de la madurez de **TODOS**
 sus componentes (recursivo en anidados):
 
-- **Actualizado** → TODOS los componentes están en "Actualizado" (oficial). Sin
-  ninguna excepción.
+- **Actualizado** → TODOS los componentes **compiten** por menor precio, es decir
+  están en "Actualizado" (oficial) **o** "Proyectado". Sin ninguna excepción.
 - **Sin precio** → TODOS los componentes están en "Sin precio".
 - **Incompleto** → **CUALQUIER OTRO CASO** (toda mezcla). Incluye explícitamente:
   algunos con precio y otros sin precio; todos sin precio salvo uno; y —caso
-  clave— **todos los componentes con precio pero alguno NO oficial**
-  (proyectado/sugerido/manual_ot) ⇒ "Incompleto", **no** "Actualizado".
+  clave— **todos los componentes con precio pero alguno NO compite**
+  (Desactualizado/Manual OT/Sugerido) ⇒ "Incompleto", **no** "Actualizado".
 
-La única forma de NO ser "Incompleto" es la **homogeneidad**: o todos oficiales, o
-todos sin precio. "Incompleto" no es un bucket de madurez propio sino la cara
-visible de un compuesto heterogéneo.
+La única forma de NO ser "Incompleto" es la **homogeneidad**: o todos compiten
+(Actualizado/Proyectado), o todos sin precio. "Incompleto" no es un bucket de
+madurez propio sino la cara visible de un compuesto heterogéneo.
 
 Corolarios:
 - Esta regla rige en **TODAS** las vistas sin excepción: panel de Análisis de OT,
@@ -175,8 +203,11 @@ Corolarios:
   componente por componente en el pop-up (y usa el **peor estado** entre
   componentes para los buckets de madurez).
 - Implementación: helper único `compositeState(componentMaturities[])` en
-  `lib/priceMaturity.ts` (devuelve `'actualizado' | 'incompleto' | 'sin_precio'`),
-  con `compositeLabel`/`compositeTone` derivando etiqueta y tono desde ese estado.
+  `lib/priceMaturity.ts` (devuelve `'actualizado' | 'incompleto' | 'sin_precio'`;
+  "actualizado" = todos los componentes compiten), con `compositeLabel`/
+  `compositeTone` derivando etiqueta y tono desde ese estado. La derivación de
+  madurez por antigüedad + el predicado de competencia viven en `lib/priceAging.ts`
+  (fuente única de T1/T2/coeficiente y de `agedMaturity`/`competesForBestPrice`).
 
 **Convención visual.** Los estados que requieren atención (precio no confirmado o
 de confiabilidad reducida) se señalizan de forma sutil y consistente en toda la
@@ -379,9 +410,11 @@ re-rompe el invariante "porque era más fácil".
   Las tres RPC delegan en `_compute_recipe_impl` (paridad de números); NO son
   caché: leen la fuente viva en cada llamada.
 - **Estado/precio de ítems desde la fuente única.** La madurez y el display de
-  estado derivan de `lib/priceMaturity` (`buildAnalysisRows`, `compositeState`)
-  sobre datos vivos. Nada de cache redundante en `budget_items` ni
-  reimplementaciones locales (§5, §7, §8).
+  estado derivan de `lib/priceMaturity` (`buildAnalysisRows`, `compositeState`) y
+  de `lib/priceAging` (caducidad por antigüedad + competencia: `agedMaturity`,
+  `competesForBestPrice`, T1/T2/coeficiente) sobre datos vivos, **read-time**. Nada
+  de cache redundante en `budget_items` ni reimplementaciones locales (§5, §7, §8).
+  `is_min_price` es una pista, no la autoridad de competencia (§5).
 - **Sin `router.refresh()` global como reflejo de mutaciones.** El reflejo de
   una mutación es Optimistic UI + procesamiento acotado a lo afectado (§6).
   `router.refresh()` queda para reconciliación eventual (evento realtime

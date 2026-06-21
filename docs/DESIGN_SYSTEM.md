@@ -268,7 +268,14 @@ acá impacta toda la app; no duplicar estilos por pantalla.
   punto. Estado aprobado: `text-accent-ink` sobre fondo acento al ~14%. Los badges
   de madurez de precio derivan su tono de `lib/priceMaturity` (`TONE_*_CLASS`);
   componente `components/ui/Badge.tsx`. **Un mismo estado = misma señal visual en
-  toda la app** (Master Plan §5).
+  toda la app** (Master Plan §5). Mapa canónico de tonos de madurez (5 estados
+  visibles): **Actualizado** = verde `good` (acento, compite) · **Proyectado** =
+  ámbar `warn` (compite) · **Manual OT** = violeta `manual` · **Desactualizado** =
+  rojo `bad` (precio viejo + señal de riesgo, NO compite) · **Sin precio** =
+  gris/neutro `info` (ausencia). **Desactualizado (rojo) y Sin precio (gris) deben
+  distinguirse de un vistazo** aunque ambos sean "no aprovechables": el rojo lleva
+  un número viejo (riesgo), el gris es ausencia. (`Incompleto` de compuestos = azul
+  `info`/`incomplete`, eje aparte.)
 - **Inputs / selects densos:** `bg-inset`, `border-line-2`, `text-fg`, `rounded-input`;
   foco `border-accent`. Placeholder `text-faint`. Números a la derecha, tabulares.
   Fuente única: `lib/ui-classes.ts` (`IN` / `SEL`).

@@ -35,12 +35,26 @@ No implementás ni reescribís nada: auditás y reportás.
 
 **B. Madurez de compuesto — regla de 3 estados — MP §5**
 - Un compuesto solo puede ser {Actualizado | Sin precio | Incompleto}.
-  "Actualizado" exige TODOS los componentes oficiales; cualquier mezcla =
-  "Incompleto"; todos con precio pero alguno NO oficial = "Incompleto" (no
-  "Actualizado").
+  "Actualizado" exige que TODOS los componentes **compitan** (Actualizado/
+  Proyectado); cualquier mezcla = "Incompleto"; todos con precio pero alguno que
+  NO compite (Desactualizado/Manual OT/Sugerido) = "Incompleto" (no "Actualizado").
 - ¿Usa el helper único `compositeState()` de `lib/priceMaturity.ts` (+
   `compositeLabel`/`compositeTone`) o reimplementa la lógica local (viola §7)?
 - El breakdown del pop-up usa el peor estado entre componentes.
+
+**B2. Caducidad por antigüedad + competencia por precio — MP §5 (reemplaza oficial-first)**
+- Compiten por menor precio SÓLO Actualizado + Proyectado. Desactualizado, Manual
+  OT, Sugerido, Borrador y Sin precio NO compiten. ¿Reaparece "oficial-first"
+  (oficial gana por ser oficial; o `is_min_price` tratado como autoridad de
+  competencia)? → hallazgo.
+- Estado nuevo `desactualizado` = oficial viejo (edad > T1+T2): se muestra como
+  referencia de riesgo, no compite. ¿Se materializa por antigüedad vía
+  `lib/priceAging` (`agedMaturity`/`competesForBestPrice`) o se reimplementa la
+  banda local (viola §7)?
+- T1/T2/coeficiente: configurables (tabla `org_price_aging_settings`, default IEC),
+  NO números mágicos. Coeficiente monótono ≥ 1 (nunca reduce un precio).
+- Resolución READ-TIME, no caché (§8): un flag/caché stored del ganador se
+  desincroniza con el reloj → hallazgo.
 
 **C. Optimistic UI — MP §6 + CLAUDE.md §3.1**
 - Toda mutación de usuario (seleccionar marca/precio, cargar/editar precio,

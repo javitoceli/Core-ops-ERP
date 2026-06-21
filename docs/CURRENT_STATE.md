@@ -1,4 +1,4 @@
-# IEC-ERP — Estado Actual (foto técnica · act. 2026-06-20: OT cerrada + nav de DOS ESTADOS + Compras A · Solicitudes (pulido nº1: carriles swimlanes + panel rico + cancelar-desde-OT señal + nota OT/Opción C + precio borrador) · tipografía Inter-SF sin mono · mig 053 local+remoto)
+# IEC-ERP — Estado Actual (foto técnica · act. 2026-06-20: OT cerrada + nav de DOS ESTADOS + Compras A · Solicitudes (pulido nº1: carriles swimlanes + panel rico + cancelar-desde-OT señal + nota OT/Opción C + precio borrador) · tipografía Inter-SF sin mono · mig 053 local+remoto · 2026-06-21: caducidad por antigüedad + competencia por madurez (Actualizado+Proyectado compiten; Desactualizado no) reemplaza oficial-first · mig 054 local+remoto)
 
 > **Propósito de este documento.** Foto de referencia técnica de la aplicación
 > HOY, pensada para que un chat nuevo (sin el historial de esta sesión) pueda
@@ -337,19 +337,39 @@ commit por sub-trabajo.
   aviso de borrador en `PedidoDrawer.tsx`) → se verificó en código y no requirió nuevo cambio.
   **Maqueta `docs/bocetos/lista-pedidos-fusionada.html` reescrita** al diseño definitivo (single
   layout, acciones en fila; ya **no** hay toggle A/B): 7 columnas (checkbox · Ítem+cat·fam ·
-  Unidad · Marca · Estado precio · Observación · Acciones); badge de madurez canónico de **4
-  estados** (Actualizado/Proyectado/Manual OT/Sin precio — "Sugerido" omitido, no implementado en
+  Unidad · Marca · Estado precio · Observación · Acciones); badge de madurez canónico de **5
+  estados** (Actualizado verde / Proyectado ámbar / Manual OT violeta / **Desactualizado rojo**
+  (nº viejo + señal de riesgo) / Sin precio gris — "Sugerido" omitido, no implementado en
   V1); **indicador de modificación por OT** = chip de **borde punteado** + tooltip antes/después
   por campo (reemplaza el `anterior → nuevo` tachado); columna **Observación** con ícono ámbar +
   tooltip; acción de carga **dependiente del estado** ("Cargar oficial" vs **"Actualizar precio"**
   con form precargado + aviso de sobrescritura); se **conserva** el control unificado
   Consultar+variante. **Informe Parte 6** entregado aparte en
-  `docs/bocetos/INFORME_modelo_item_vivo.md`. Hallazgo clave: la resolución del **precio ganador
-  es oficial-first** (mig 020 / mig 035), **no** "gana el menor sin importar estado" como asume el
-  spec → **desviación a decidir** antes de construir el backend de "Actualizar precio"; el estado
-  `proyectado` **no se materializa** hoy y la acción de actualización **no existe** (mecanismo
-  limpio disponible = `updateSupplierPrice`, UPDATE in-place). Sólo docs/maqueta: sin migración,
-  sin tocar lógica de app, sin build.
+  `docs/bocetos/INFORME_modelo_item_vivo.md`. Hallazgo clave (oficial-first) **RESUELTO en mig
+  054** (ver abajo): la resolución pasó a **competencia por madurez** (Actualizado + Proyectado
+  compiten por menor; Desactualizado/Manual OT/Sugerido/Borrador/Sin precio no). Sólo docs/maqueta:
+  sin migración, sin tocar lógica de app, sin build.
+- **Caducidad por antigüedad + competencia por precio (mig 054 — reemplaza oficial-first):** el
+  precio oficial envejece por el reloj en 3 buckets — **Actualizado** (0–T1) → **Proyectado**
+  (T1–T1+T2, ajustado por **coeficiente monótono ≥ 1**) → **Desactualizado** (> T1+T2). **Compiten
+  por menor precio sólo Actualizado + Proyectado**; Desactualizado se muestra como referencia de
+  riesgo (no compite), igual que Manual OT/Sugerido/Borrador/Sin precio. **T1/T2/coeficiente**
+  configurables (default IEC 30/90/1.0) en tabla nueva `org_price_aging_settings` (RLS
+  `is_org_member`, seed por org), preparados para un futuro panel de OT (no construido). **Resolución
+  READ-TIME** (no caché, MP §8): fuente única `lib/priceAging` (`agedMaturity`/`competesForBestPrice`/
+  coeficiente), consumida por la lista de Compras A (`calcStatus`), el análisis de OT (`bestPrices`
+  envejecido en `page.tsx`) y, server-side vía `current_date`, por `_compute_recipe_impl`
+  (reescrito: tiering competidores→fallback, `price_state` deriva edad, proyectado × coef) y
+  `compute_composite_cascade` (ranking de madurez con `desactualizado`). `is_min_price` (mig 020)
+  queda como **pista ★** ("oficial más barato"), **no** autoridad de competencia. Estado nuevo
+  `desactualizado` agregado al set canónico (`lib/priceMaturity`: label/tono rojo `bad`; recolor:
+  Proyectado→ámbar `warn`, Sin precio→gris `info` para distinguirlo del rojo) y al CHECK de
+  `price_request_items.current_source`. **Con el coeficiente identidad (1.0) los TOTALES no
+  cambian** — sólo cambian las etiquetas de madurez (envejecen) y qué precio gana cuando hay un
+  Desactualizado más barato que uno fresco. **Snapshots intactos** (read-time sobre datos vivos).
+  Validación: lint ✓ · tsc ✓ · build ✓. Aplicada **local** (esquema + tracking; se reconcilió el
+  tracking 050–054, que estaba sin registrar aunque el esquema ya existía). **Remoto: aplicado tras
+  el gate de conexión §11.1** (esquema + tracking).
 
 ### Tandas recientes (más nueva primero)
 

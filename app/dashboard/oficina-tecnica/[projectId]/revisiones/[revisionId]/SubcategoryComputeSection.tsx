@@ -16,9 +16,10 @@ import { useConfirmModal } from '@/components/ui/useConfirmModal';
 export type BestPriceEntry = {
   id: string; net_price: number | null; brand: string | null;
   currency: string; usd_rate: number | null; price_date: string;
-  // 'oficial' = validado por Compras (gana is_min_price).
-  // 'manual_ot' = fallback cargado por OT, no validado.
-  source?: 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido';
+  // Madurez DERIVADA read-time (agedMaturity en page.tsx): un oficial reciente es
+  // 'oficial' (Actualizado); añejado 'proyectado'; viejo 'desactualizado'.
+  // 'manual_ot'/'sugerido' se mapean 1:1.
+  source?: PriceMaturity;
 };
 
 export type CatalogData = {
@@ -34,7 +35,7 @@ export type CatalogData = {
   // V1.2.3 — supplier_price_id → source. Permite al Panel resolver la
   // madurez de derivadas pinneadas a un supplier_price que no necesariamente
   // es is_min_price (ej: oficial histórico). Opcional para compatibilidad.
-  supplierPriceSourceById?: Record<string, 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido'>;
+  supplierPriceSourceById?: Record<string, PriceMaturity>;
   // V1.2.4 — opciones oficiales por catalog_item_id (sorted asc por net_price_ars).
   // Permite que OT elija entre varias marcas/proveedores/precios oficiales del
   // mismo catalog_item sin disparar derivación falsa.
@@ -83,7 +84,7 @@ export type ComponentResolved = {
   brand_text: string | null;
   unit_price_ars: number | null;
   line_subtotal: number;
-  price_state: 'oficial' | 'manual' | 'proyectado' | 'sugerido' | 'sin_precio';
+  price_state: 'oficial' | 'manual' | 'proyectado' | 'desactualizado' | 'sugerido' | 'sin_precio';
   missing: boolean;
 };
 
@@ -120,13 +121,13 @@ export type OfficialOption = {
 
 type PriceStatus = 'sin_precio' | 'actualizado' | 'a_revisar' | 'vencido' | 'manual_ot';
 
-// §5 — las bandas de antigüedad (a_revisar/vencido) son lógica interna de
-// calcPriceStatus; para MOSTRAR el estado se mapean al catálogo canónico de
-// madurez (igual que Compras A, Tanda B): >30d se comunica "Proyectado". Sólo
-// cambia la etiqueta, la lógica de bandas no se toca.
+// §5 — las bandas (a_revisar/vencido) se mapean al catálogo canónico de madurez.
+// Con la regla nueva (caducidad lib/priceAging): Actualizado (oficial reciente) ·
+// Proyectado (añejado, compite) · Desactualizado (viejo, no compite). La madurez
+// ya viene DERIVADA en bestPrices.source (agedMaturity); acá sólo se rotula.
 const STATUS_TO_MATURITY: Record<PriceStatus, PriceMaturity> = {
   sin_precio: 'sin_precio', actualizado: 'oficial',
-  a_revisar: 'proyectado', vencido: 'proyectado', manual_ot: 'manual_ot',
+  a_revisar: 'proyectado', vencido: 'desactualizado', manual_ot: 'manual_ot',
 };
 
 function comparableArs(p: BestPriceEntry | undefined): number | null {
@@ -138,15 +139,16 @@ function comparableArs(p: BestPriceEntry | undefined): number | null {
 
 function calcPriceStatus(p: BestPriceEntry | undefined): PriceStatus {
   if (!p || comparableArs(p) === null) return 'sin_precio';
-  // Si el precio "ganador" es manual_ot, OT lo usa pero NO lo trata como
-  // oficial. El badge dice "Manual OT" en vez de actualizado/vencido.
-  if (p.source === 'manual_ot') return 'manual_ot';
-  const days = Math.floor(
-    (Date.now() - new Date(p.price_date + 'T12:00:00').getTime()) / 86_400_000,
-  );
-  if (days <= 30) return 'actualizado';
-  if (days <= 60) return 'a_revisar';
-  return 'vencido';
+  // p.source YA viene envejecido (agedMaturity en page.tsx, con la config de la
+  // org): mapeamos esa madurez derivada a la banda de display, sin re-envejecer
+  // acá (evita doble cálculo y desajustes de umbral).
+  switch (p.source) {
+    case 'manual_ot':      return 'manual_ot';
+    case 'proyectado':     return 'a_revisar';
+    case 'desactualizado': return 'vencido';
+    case 'sin_precio':     return 'sin_precio';
+    default:               return 'actualizado'; // oficial reciente (Actualizado)
+  }
 }
 
 // CSS shorthands (compact inputs)

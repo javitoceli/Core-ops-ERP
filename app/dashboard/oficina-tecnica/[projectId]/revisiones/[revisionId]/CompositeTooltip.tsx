@@ -29,18 +29,22 @@ export function Stack2Icon({ className = 'w-4 h-4' }: { className?: string }) {
 // (lib/priceMaturity). price_state usa 'manual' (jerga interna del cálculo de
 // receta) → 'manual_ot'. Antes había un mapa local que duplicaba las etiquetas.
 const PRICE_STATE_TO_MATURITY: Record<ComponentResolved['price_state'], PriceMaturity> = {
-  oficial:    'oficial',
-  manual:     'manual_ot',
-  proyectado: 'proyectado',
-  sugerido:   'sugerido',
-  sin_precio: 'sin_precio',
+  oficial:        'oficial',
+  manual:         'manual_ot',
+  proyectado:     'proyectado',
+  desactualizado: 'desactualizado',
+  sugerido:       'sugerido',
+  sin_precio:     'sin_precio',
 };
+// Tonos alineados a MATURITY_TONE (§5): Proyectado ámbar (compite) · Desactualizado
+// rojo (riesgo, no compite) · Sin precio gris/neutro (ausencia).
 const STATE_PILL_CLASS: Record<ComponentResolved['price_state'], string> = {
-  oficial:    'bg-accent-soft text-accent-ink',
-  manual:     'bg-info-violet-soft text-info-violet',
-  proyectado: 'bg-surface-2 text-muted',
-  sugerido:   'bg-warn-soft text-warn',
-  sin_precio: 'bg-neg-soft text-neg',
+  oficial:        'bg-accent-soft text-accent-ink',
+  manual:         'bg-info-violet-soft text-info-violet',
+  proyectado:     'bg-warn-soft text-warn',
+  desactualizado: 'bg-neg-soft text-neg',
+  sugerido:       'bg-warn-soft text-warn',
+  sin_precio:     'bg-surface-2 text-muted',
 };
 
 function fmtArs(n: number | null | undefined): string {

@@ -16,17 +16,19 @@ import type { CatalogData, ComponentResolved } from '@/app/dashboard/oficina-tec
 // price_state de ComponentResolved → PriceMaturity del bucket de análisis.
 // 'manual' (campo de DB) ≙ 'manual_ot' (tipo de madurez de la app).
 const COMPONENT_STATE_TO_MATURITY: Record<ComponentResolved['price_state'], PriceMaturity> = {
-  oficial:    'oficial',
-  manual:     'manual_ot',
-  proyectado: 'proyectado',
-  sugerido:   'sugerido',
-  sin_precio: 'sin_precio',
+  oficial:        'oficial',
+  manual:         'manual_ot',
+  proyectado:     'proyectado',
+  desactualizado: 'desactualizado',
+  sugerido:       'sugerido',
+  sin_precio:     'sin_precio',
 };
 
 // Rank: mayor = peor (menos confiable). Define qué componente "gana" como
-// estado del compuesto.
+// estado del compuesto. Competidores primero (oficial/proyectado), luego los que
+// NO compiten (desactualizado/manual_ot/sugerido), y sin_precio al final.
 const MATURITY_RANK: Record<PriceMaturity, number> = {
-  oficial: 0, manual_ot: 1, proyectado: 2, sugerido: 3, sin_precio: 4,
+  oficial: 0, proyectado: 1, desactualizado: 2, manual_ot: 3, sugerido: 4, sin_precio: 5,
 };
 
 /** Peor estado de madurez entre los componentes resueltos de una receta. */
@@ -69,10 +71,9 @@ export function buildRevisionLookup(catalogData: CatalogData | null): AnalysisCa
     string,
     { category_id: string | null; family_id: string | null; unit_id: string | null }
   > = {};
-  const bestPriceSourceById: Record<
-    string,
-    'oficial' | 'manual_ot' | 'proyectado' | 'sugerido'
-  > = {};
+  // Madurez derivada (read-time) del mejor precio del catálogo. Incluye
+  // 'desactualizado' (oficial viejo) porque page.tsx ya aplica agedMaturity.
+  const bestPriceSourceById: Record<string, PriceMaturity> = {};
   const recipeMaturityById: Record<string, PriceMaturity> = {};
   const recipeCompositeStateById: Record<string, CompositeState> = {};
 
@@ -119,7 +120,7 @@ export function buildRevisionLookup(catalogData: CatalogData | null): AnalysisCa
 //     un compuesto mixto es "Incompleto", no "Sin precio"/"Manual OT".
 
 export type CoverageBucket =
-  | 'oficial' | 'manual_ot' | 'proyectado' | 'sugerido' | 'sin_precio' | 'incompleto';
+  | 'oficial' | 'manual_ot' | 'proyectado' | 'desactualizado' | 'sugerido' | 'sin_precio' | 'incompleto';
 export type CoverageBreakdown = Record<CoverageBucket, number>;
 
 /** Color CSS (token por rol) de cada bucket para GRÁFICOS (donut, barra
@@ -130,15 +131,16 @@ export const COVERAGE_CSS_COLOR: Record<CoverageBucket, string> = {
   oficial: 'var(--accent)',
   manual_ot: 'var(--info-violet)',
   incompleto: 'var(--info)',
-  proyectado: 'var(--muted)',
+  proyectado: 'var(--warn)',
+  desactualizado: 'var(--neg)',
   sugerido: 'var(--warn)',
-  sin_precio: 'var(--neg)',
+  sin_precio: 'var(--muted)',
 };
 
 /** Orden de display de los buckets de cobertura (leyendas, chips de filtro).
  *  Fuente única para gadget + paneles. */
 export const COVERAGE_ORDER: CoverageBucket[] = [
-  'oficial', 'manual_ot', 'incompleto', 'proyectado', 'sugerido', 'sin_precio',
+  'oficial', 'proyectado', 'manual_ot', 'incompleto', 'desactualizado', 'sugerido', 'sin_precio',
 ];
 
 /** Etiqueta humana de cada bucket (deriva del catálogo canónico §5). */
@@ -147,6 +149,7 @@ export const COVERAGE_LABEL: Record<CoverageBucket, string> = {
   manual_ot: MATURITY_LABEL.manual_ot,
   incompleto: INCOMPLETE_LABEL,
   proyectado: MATURITY_LABEL.proyectado,
+  desactualizado: MATURITY_LABEL.desactualizado,
   sugerido: MATURITY_LABEL.sugerido,
   sin_precio: MATURITY_LABEL.sin_precio,
 };
@@ -171,7 +174,7 @@ export function coverageBucketOf(r: AnalysisItem): CoverageBucket {
 export function coverageBreakdown(rows: AnalysisItem[]): CoverageBreakdown {
   const seen = new Set<string>();
   const out: CoverageBreakdown = {
-    oficial: 0, manual_ot: 0, proyectado: 0, sugerido: 0, sin_precio: 0, incompleto: 0,
+    oficial: 0, manual_ot: 0, proyectado: 0, desactualizado: 0, sugerido: 0, sin_precio: 0, incompleto: 0,
   };
   for (const r of rows) {
     const bucket = coverageBucketOf(r);
