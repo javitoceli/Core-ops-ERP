@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Maqueta — Lista de pedidos fusionada (Compras A · Solicitudes)</title>
+<title>Maqueta — Lista de pedidos fusionada (Compras A · Solicitudes) · diseño definitivo</title>
 <style>
   :root{
     --bg:#0d0f0e; --surface:#15181a; --surface-2:#181c1e; --card:#1b1f21;
@@ -15,6 +15,7 @@
     --pos:#8fe23f; --neg:#e8685a; --warn:#e3b13a;
     --warn-soft:rgba(227,177,58,.13); --neg-soft:rgba(232,104,90,.13);
     --info:#5aa0d8; --info-soft:rgba(90,160,216,.14);
+    --violet:#b69cf0; --violet-soft:rgba(182,156,240,.14);
     --row-hover:rgba(255,255,255,.025); --bar-track:rgba(255,255,255,.07);
   }
   *{box-sizing:border-box}
@@ -30,31 +31,25 @@
   /* ── Top control bar (maqueta, no es de la app) ─────────────────── */
   .topbar{
     position:sticky; top:0; z-index:30;
-    display:flex; align-items:center; gap:16px; flex-wrap:wrap;
+    display:flex; align-items:center; gap:18px; flex-wrap:wrap;
     padding:12px 20px; background:var(--surface); border-bottom:1px solid var(--line);
   }
   .topbar h1{font-size:13px; font-weight:600; margin:0; letter-spacing:.2px}
   .topbar .sub{font-size:11px; color:var(--faint)}
-  .seg{display:inline-flex; border:1px solid var(--line-2); border-radius:9px; overflow:hidden}
-  .seg button{
-    border:0; background:var(--surface-2); color:var(--muted);
-    padding:7px 14px; font-size:12px; font-weight:600;
-  }
-  .seg button.on{background:var(--accent-soft); color:var(--accent-ink)}
-  .seg button+button{border-left:1px solid var(--line)}
-  .legend-diff{font-size:11px; color:var(--muted); max-width:520px}
-  .legend-diff b{color:var(--fg)}
+  .legend{display:flex; flex-wrap:wrap; gap:14px; font-size:11px; color:var(--muted); align-items:center}
+  .legend .it{display:inline-flex; align-items:center; gap:6px}
+  .legend b{color:var(--fg); font-weight:600}
 
-  /* ── Backdrop + drawer (~media pantalla) ────────────────────────── */
+  /* ── Backdrop + drawer (más ancho — la lista densa lo necesita) ─── */
   .stage{position:relative; min-height:calc(100vh - 54px); padding:22px; overflow:hidden}
   .appghost{
-    position:absolute; inset:0; opacity:.18; pointer-events:none;
+    position:absolute; inset:0; opacity:.16; pointer-events:none;
     background:
-      linear-gradient(90deg, var(--surface-2) 0 240px, transparent 240px),
+      linear-gradient(90deg, var(--surface-2) 0 230px, transparent 230px),
       repeating-linear-gradient(0deg, var(--line) 0 1px, transparent 1px 46px);
   }
   .drawer{
-    position:relative; margin-left:auto; width:min(980px,62vw); min-width:620px;
+    position:relative; margin-left:auto; width:min(1240px,84vw); min-width:1000px;
     height:calc(100vh - 98px); display:flex; flex-direction:column;
     background:var(--surface); border:1px solid var(--line-2);
     border-radius:14px; box-shadow:0 24px 70px -20px rgba(0,0,0,.7);
@@ -74,15 +69,6 @@
   .xclose{border:0; background:transparent; color:var(--muted); font-size:18px; padding:2px 6px; border-radius:7px}
   .xclose:hover{background:var(--row-hover); color:var(--fg)}
 
-  /* ── Legend (slotChanges) ───────────────────────────────────────── */
-  .changelegend{
-    display:flex; flex-wrap:wrap; align-items:center; gap:6px;
-    margin:12px 20px 0; padding:7px 10px; font-size:11.5px; color:var(--muted);
-    border-left:2px solid var(--info); background:rgba(90,160,216,.07); border-radius:0 6px 6px 0;
-  }
-  .strike{text-decoration:line-through; color:var(--faint)}
-  .arrow{color:var(--info); font-weight:700}
-
   /* ── Bulk selection bar ─────────────────────────────────────────── */
   .bulkbar{
     display:none; align-items:center; gap:12px; margin:12px 20px 0;
@@ -97,72 +83,90 @@
   .btn-ghost{border:1px solid var(--line-2); background:var(--surface-2); color:var(--muted);
     border-radius:8px; padding:5px 10px; font-size:12px}
 
-  /* ── List ───────────────────────────────────────────────────────── */
+  /* ── List (planilla densa) ──────────────────────────────────────── */
   .listwrap{flex:1; overflow-y:auto; padding:12px 20px 24px}
-  .planilla{border:1px solid var(--line); border-radius:10px; overflow:hidden; background:var(--surface-2)}
-  .colhead{
-    display:grid; align-items:center; gap:12px;
-    padding:8px 12px; background:var(--inset); border-bottom:1px solid var(--line);
-    font-size:9.5px; font-weight:700; text-transform:uppercase; letter-spacing:.6px; color:var(--faint);
+  .planilla{border:1px solid var(--line); border-radius:10px; overflow:visible; background:var(--surface-2)}
+  /* grilla compartida: anchos idénticos en cabecera y en TODAS las filas (planilla). */
+  .colhead, .rowmain{
+    display:grid; align-items:start; gap:10px;
+    grid-template-columns:22px minmax(200px,1fr) 70px 174px 168px 64px minmax(300px,360px);
   }
+  .colhead{
+    align-items:center; padding:8px 12px; background:var(--inset); border-bottom:1px solid var(--line);
+    font-size:9.5px; font-weight:700; text-transform:uppercase; letter-spacing:.6px; color:var(--faint);
+    position:sticky; top:0; z-index:2;
+  }
+  .colhead .r{text-align:right}
   .rowitem{border-bottom:1px solid var(--line)}
   .rowitem:last-child{border-bottom:0}
-  .rowmain{display:grid; align-items:start; gap:10px; padding:10px 12px}
+  .rowmain{padding:11px 12px}
   .rowmain:hover{background:var(--row-hover)}
   .rowmain>*{min-width:0}
-  /* grid templates set per layout via body[data-layout] */
-  body[data-layout="A"] .colhead,
-  body[data-layout="A"] .rowmain{grid-template-columns:24px minmax(0,1fr) 150px 96px 248px}
-  body[data-layout="B"] .colhead,
-  body[data-layout="B"] .rowmain{grid-template-columns:24px minmax(0,1fr) 168px 116px}
 
   .chk{width:15px; height:15px; margin-top:2px; accent-color:var(--accent)}
 
+  /* col Ítem */
   .c-item .desig{font-size:13px; color:var(--fg)}
   .c-item .meta{margin-top:2px; font-size:11px; color:var(--faint); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   .c-item .meta .sep{opacity:.5; margin:0 5px}
-  .notedot{display:inline-block; vertical-align:middle; margin-right:6px}
 
-  /* marca cell */
+  /* col Unidad / Marca */
+  .c-un{font-size:12px; color:var(--muted)}
   .c-brand{font-size:12px}
-  .brandlock{display:inline-flex; align-items:center; gap:5px;
-    border:1px solid var(--line-2); background:var(--raise); color:var(--muted);
-    border-radius:7px; padding:3px 8px; font-weight:500}
-  .brandlock .lk{opacity:.7; font-size:11px}
-  .brandneed{display:block; margin-top:3px; font-size:10px; color:var(--faint)}
   .brandgeneric{color:var(--faint); font-style:italic}
-  .brandchange{display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap}
-  .consultlink{display:inline-block; margin-top:5px; font-size:10.5px; color:var(--info);
-    border:0; background:transparent; padding:0; text-decoration:underline; text-underline-offset:2px}
+  .brandlock{display:inline-flex; align-items:center; gap:5px;
+    border:1px solid var(--line-2); background:var(--raise); color:var(--fg);
+    border-radius:7px; padding:3px 8px; font-weight:500}
+  .brandlock .lk{opacity:.6; font-size:11px}
+  .brandneed{display:block; margin-top:3px; font-size:10px; color:var(--faint)}
+  .consultlink{display:inline-block; margin-top:6px; font-size:10.5px; color:var(--info);
+    border:0; background:transparent; padding:0; text-decoration:underline; text-underline-offset:2px; text-align:left}
   .consultlink.has{color:var(--accent-ink)}
 
-  /* precio cell */
-  .c-price{font-size:12.5px; text-align:right}
-  .p-resolved{color:var(--accent-ink); font-weight:600}
-  .p-wait{color:var(--warn)}
-  .p-none{color:var(--faint)}
+  /* chip de modificación por OT (Parte 2) — borde punteado, sobrio, por campo */
+  .modchip{display:inline-flex; align-items:center; gap:6px;
+    border:1px dashed var(--line-2); background:rgba(255,255,255,.025); color:var(--fg);
+    border-radius:7px; padding:3px 8px; cursor:help}
+  .modchip .mk{font-size:8.5px; color:var(--faint); text-transform:uppercase; letter-spacing:.4px}
+
+  /* col Estado precio (madurez) — badges canónicos */
+  .badge{display:inline-block; font-size:10px; font-weight:600; border:1px solid transparent;
+    border-radius:6px; padding:2px 7px}
+  .mat-good{background:var(--accent-soft); color:var(--accent-ink)}
+  .mat-info{background:var(--surface-2); color:var(--muted); border-color:var(--line-2)}
+  .mat-manual{background:var(--violet-soft); color:var(--violet)}
+  .mat-bad{background:var(--neg-soft); color:var(--neg)}
+  .vig{display:block; margin-top:4px; font-size:11.5px}
+  .vig .num{color:var(--fg); font-weight:600}
+  .vig .tag{color:var(--faint); font-size:10px}
+  .vig.none{color:var(--faint)}
   .draftchip{display:inline-flex; align-items:center; gap:5px; margin-top:5px;
     border:1px solid var(--warn); background:var(--warn-soft); color:var(--warn);
     border-radius:999px; padding:2px 7px; font-size:10px; font-weight:600}
   .draftchip .dt{width:6px;height:6px;border-radius:999px;background:var(--warn)}
 
-  /* actions */
-  .acts{display:flex; flex-wrap:wrap; gap:6px; align-items:flex-start; justify-content:flex-end}
-  body[data-layout="B"] .acts-right{display:none}
-  body[data-layout="B"] .acts-col-head{display:none}
-  .acts-below{display:none; padding:0 12px 11px 50px; gap:6px; flex-wrap:wrap; align-items:center}
-  body[data-layout="B"] .acts-below{display:flex}
+  /* col Observación (Parte 3) */
+  .c-note{display:flex; justify-content:center; padding-top:1px}
+  .noteicon{display:inline-flex; padding:2px; border-radius:6px; background:transparent}
+  .noteicon svg{width:17px; height:17px; stroke-width:2}
+  .noteicon.off{color:var(--faint); opacity:.4}
+  .noteicon.on{color:var(--warn); filter:drop-shadow(0 0 5px rgba(227,177,58,.55)); cursor:help}
+
+  /* col Acciones — todas en la misma fila (layout lateral) */
+  .acts{display:flex; flex-wrap:nowrap; gap:6px; align-items:flex-start; justify-content:flex-end}
   .act{border:1px solid var(--line-2); background:var(--surface-2); color:var(--muted);
     border-radius:8px; padding:5px 9px; font-size:11px; font-weight:500; white-space:nowrap}
   .act:hover{color:var(--fg)}
   .act.primary{border-color:var(--cta-border); background:var(--cta-bg); color:#dff5b8}
+  .act.update{border-color:var(--info); background:var(--info-soft); color:var(--info)}
   .act.draft{border-color:var(--warn); background:var(--warn-soft); color:var(--warn)}
   .act.baja{border:0; background:transparent; color:var(--neg); padding:5px 6px}
-  .askedpill{display:inline-flex; flex-direction:column; gap:2px; max-width:100%}
+  .act.faint{opacity:.6}
+  .askedpill{display:inline-flex; flex-direction:column; gap:2px; max-width:148px}
   .askedpill .top{display:inline-flex; align-items:center; gap:6px; max-width:100%;
     border:1px solid var(--warn); background:var(--warn-soft); color:var(--warn);
     border-radius:8px; padding:4px 9px; font-size:11px; font-weight:600}
-  .askedpill .sup{display:inline-block; max-width:124px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom}
+  .askedpill .sup{display:inline-block; max-width:104px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom}
   .askedpill .top .undo{border:0;background:transparent;color:var(--warn);font-size:13px;line-height:1;padding:0}
   .askedpill .when{font-size:10px; color:var(--faint); padding-left:2px}
 
@@ -173,9 +177,10 @@
   .ok{border:1px solid var(--cta-border); background:var(--cta-bg); color:#dff5b8;
     border-radius:7px; padding:5px 10px; font-size:12px; font-weight:600}
 
-  /* expand panels (placeholders + unified consult) */
+  /* expand panels */
   .panel{margin:0 12px 12px; border-radius:9px; padding:12px 14px; font-size:12px}
   .panel.price{border:1px solid var(--cta-border); background:rgba(168,232,58,.06)}
+  .panel.update{border:1px solid var(--info); background:rgba(90,160,216,.07)}
   .panel.draft{border:1px solid var(--warn); background:var(--warn-soft)}
   .panel.consult{border:1px solid var(--info); background:rgba(90,160,216,.07)}
   .panel .ttl{font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.6px; color:var(--faint); margin-bottom:8px}
@@ -183,7 +188,14 @@
   .ff{display:flex; flex-direction:column; gap:3px}
   .ff label{font-size:10px; color:var(--muted)}
   .ff .fake{background:var(--inset); border:1px dashed var(--line-2); border-radius:6px; padding:6px 8px; color:var(--faint)}
+  .ff .pre{background:var(--inset); border:1px solid var(--line-2); border-radius:6px; padding:6px 8px; color:var(--fg)}
+  .ff .pre b{color:var(--fg)}
   .note-keep{margin-top:9px; font-size:10.5px; color:var(--faint); font-style:italic}
+  .overwrite{margin-top:11px; display:flex; gap:8px; align-items:flex-start;
+    border:1px solid var(--warn); background:var(--warn-soft); border-radius:8px; padding:9px 11px;
+    font-size:11.5px; color:var(--warn)}
+  .overwrite b{color:#f0d27a}
+  .panel .row-actions{margin-top:11px; display:flex; gap:8px; justify-content:flex-end}
 
   .variantbox{margin-top:10px; border-top:1px dashed var(--line-2); padding-top:10px}
   .variantbox label.tog{display:inline-flex; align-items:center; gap:7px; color:var(--info); font-size:11.5px; cursor:pointer}
@@ -207,6 +219,12 @@
   .faltan{font-size:12.5px; font-weight:600}
   .faltan.warn{color:var(--warn)} .faltan.ok{color:var(--accent-ink)}
 
+  /* tooltip flotante — siempre por encima de todo (no lo tapa el overflow del listado) */
+  .tip{position:fixed; z-index:200; display:none; max-width:280px;
+    background:var(--surface-2); border:1px solid var(--line-2); color:var(--fg);
+    border-radius:8px; padding:7px 10px; font-size:11.5px; line-height:1.4;
+    box-shadow:0 10px 28px -8px rgba(0,0,0,.7); pointer-events:none}
+
   /* modal */
   .modal-bg{position:fixed; inset:0; z-index:80; display:none; align-items:center; justify-content:center;
     background:rgba(0,0,0,.5); backdrop-filter:blur(2px)}
@@ -218,18 +236,20 @@
   .modal .actions{display:flex; justify-content:flex-end; gap:8px}
 </style>
 </head>
-<body data-layout="A">
+<body>
 
   <div class="topbar">
     <div>
-      <h1>Maqueta · Lista de pedidos fusionada</h1>
-      <div class="sub">Compras A · Solicitudes — detalle de un pedido (lo que ve Compras al abrir una solicitud)</div>
+      <h1>Maqueta · Lista de pedidos fusionada — diseño definitivo</h1>
+      <div class="sub">Compras A · Solicitudes — lo que ve Compras al abrir un pedido (planilla densa, acciones en fila)</div>
     </div>
-    <div class="seg" role="tablist" aria-label="Propuesta">
-      <button id="tabA" class="on" onclick="setLayout('A')">Propuesta A · acciones a la derecha</button>
-      <button id="tabB" onclick="setLayout('B')">Propuesta B · acciones debajo</button>
+    <div class="legend">
+      <span class="it"><span class="modchip" style="cursor:default"><span class="mk">marca</span>Samet</span> <b>= dato cambiado por OT</b> · pasá el mouse para ver antes/después</span>
+      <span class="it">
+        <span class="noteicon on" style="filter:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5z"/><path d="M15 3v6h6"/></svg></span>
+        <b>= observación de OT</b> (ámbar = hay nota)
+      </span>
     </div>
-    <div class="legend-diff" id="legendDiff"></div>
   </div>
 
   <div class="stage">
@@ -251,14 +271,6 @@
         <div class="otmsg">“Necesito estos precios para cerrar la revisión esta semana. Las marcas fijadas son requisito del cliente.”</div>
       </div>
 
-      <!-- legend slotChanges -->
-      <div class="changelegend">
-        <span class="strike">anterior</span>
-        <span class="arrow">→</span>
-        <span style="color:var(--fg);font-weight:600">nuevo</span>
-        <span>= dato cambiado por Oficina Técnica · conseguí el valor nuevo.</span>
-      </div>
-
       <!-- bulk bar -->
       <div class="bulkbar" id="bulkbar">
         <span class="count" id="bulkcount">0 seleccionados</span>
@@ -272,25 +284,27 @@
         <div class="planilla">
           <div class="colhead">
             <div><input type="checkbox" class="chk" id="selall" onclick="toggleAll(this)" aria-label="Seleccionar todo"></div>
-            <div>Ítem · categoría · familia · unidad</div>
-            <div>Marca pedida (OT)</div>
-            <div style="text-align:right">Precio (lo carga Compras)</div>
-            <div class="acts-col-head" style="text-align:right">Acciones</div>
+            <div>Ítem · categoría · familia</div>
+            <div>Unidad</div>
+            <div>Marca</div>
+            <div>Estado precio</div>
+            <div style="text-align:center">Obs.</div>
+            <div class="r">Acciones</div>
           </div>
           <div id="rows"></div>
         </div>
         <p style="margin:14px 2px 0; font-size:10.5px; color:var(--faint)">
-          El precio lo carga Compras; no llega precio previo. Las tres acciones
-          (“Marcar pedido”, “Cargar precio”, “Borrador”) no interrumpen la lista; “Cargar
-          precio” y “Borrador” están disponibles aun sin haber marcado el pedido. El
-          formulario de carga y el de borrador se mantienen tal como están hoy (no se rediseñan).
+          La acción de carga cambia según el estado del precio entrante: <b>Sin precio / Manual OT</b> → “Cargar oficial”;
+          <b>Proyectado</b> → “Actualizar precio” (sobrescribe el precio vivo, mismo ítem). “Cargar/Actualizar” y “Borrador”
+          están disponibles aun sin haber marcado el pedido. El formulario de carga y el de borrador se mantienen tal como
+          están hoy (sólo se agrega la variante “Actualizar precio”).
         </p>
       </div>
 
       <!-- footer -->
       <div class="dfoot">
         <div class="progress">
-          <div class="lbl"><span>Avance</span><span class="tabnum"><b id="pcount" style="color:var(--fg)">1/7</b> con precio</span></div>
+          <div class="lbl"><span>Avance</span><span class="tabnum"><b id="pcount" style="color:var(--fg)">1/7</b> al día</span></div>
           <div class="track"><div class="pos" id="barpos" style="width:14%"></div><div class="wait" id="barwait" style="width:28%"></div></div>
         </div>
         <span class="faltan warn" id="faltan">Faltan 3 por pedir</span>
@@ -311,84 +325,127 @@
     </div>
   </div>
 
+  <div class="tip" id="tip"></div>
+
 <script>
 // ── Datos de ejemplo ────────────────────────────────────────────────
 const SUPPLIERS = ["Electro SA","Distribuidora Norte","Casa del Tablero","Insumos Industriales"];
+
+// brand: {type:'lock',name} | {type:'generic'} | {type:'mod',field,before,after,name}
+// un:   'm' | {type:'mod',before,after}
+// mat:  'sin_precio' | 'manual_ot' | 'proyectado' | 'oficial'
 const items = [
+  // 1) Sin precio + marca fijada → "Cargar oficial"
   { id:'i1', desig:'Interruptor termomagnético 3x63A curva C', cat:'Protecciones', fam:'Termomagnéticas', un:'u',
-    brand:{type:'lock', name:'Schneider'}, note:null, price:{type:'none'}, asked:null, draft:null, consult:[] },
+    brand:{type:'lock', name:'Schneider'}, mat:'sin_precio', price:null,
+    note:null, asked:null, draft:null, consult:[] },
 
+  // 2) Manual OT — marca MODIFICADA por OT (chip punteado + tooltip) + nota → "Cargar oficial" (marca fijada)
   { id:'i2', desig:'Contactor tripolar 40A bobina 220V', cat:'Maniobra', fam:'Contactores', un:'u',
-    brand:{type:'lock', name:'Siemens'}, note:'Si no hay 40A, consultame por el de 50A.',
-    price:{type:'wait'}, asked:{supplier:'Electro SA', at:'18/06/26 10:32'}, draft:null, consult:[] },
+    brand:{type:'mod', field:'marca', before:'TST', after:'Samet', name:'Samet'},
+    mat:'manual_ot', price:18250,
+    note:'Si no hay 40A, consultame por el de 50A.', asked:null, draft:null, consult:[] },
 
+  // 3) Proyectado — precio vigente → "Actualizar precio" (form precargado, expandido por defecto)
   { id:'i3', desig:'Cable subterráneo 3x6 mm² Sintenax', cat:'Conductores', fam:'Cables de potencia', un:'m',
-    brand:{type:'lock', name:'Prysmian'}, note:null,
-    price:{type:'resolved', ars:1840}, asked:{supplier:'Distribuidora Norte', at:'17/06/26 16:05'}, draft:null, consult:[] },
+    brand:{type:'lock', name:'Prysmian'}, mat:'proyectado', price:1840,
+    proj:{ supplier:'Distribuidora Norte', brand:'Prysmian', un:'m', discount:10, price:1840 },
+    note:'Oficial del semestre pasado, ajustado por índice.', asked:null, draft:null, consult:[] },
 
+  // 4) Actualizado (oficial vigente) — caso raro — marca genérica
   { id:'i4', desig:'Borne de paso 4 mm² riel DIN', cat:'Conexionado', fam:'Bornes', un:'u',
-    brand:{type:'generic'}, note:null, price:{type:'none'}, asked:null, draft:null, consult:[] },
+    brand:{type:'generic'}, mat:'oficial', price:520,
+    note:null, asked:null, draft:null, consult:[] },
 
-  { id:'i5', desig:'Guardamotor regulable 17-23A', cat:'Protecciones', fam:'Guardamotores', un:'u',
-    brand:{type:'change', before:'Legrand', after:'Schneider'}, note:'OT cambió la marca pedida; el cliente unificó a Schneider.',
-    price:{type:'none'}, asked:null, draft:null, consult:[] },
+  // 5) Sin precio + BORRADOR cargado + observación → "Cargar oficial" + "Editar borrador"
+  { id:'i5', desig:'Bandeja portacables perforada 100x50 galv.', cat:'Canalización', fam:'Bandejas', un:'m',
+    brand:{type:'lock', name:'Samet'}, mat:'sin_precio', price:null,
+    note:'El cliente aceptó un equivalente si no se consigue Samet.',
+    asked:null, draft:{ars:9200, at:'19/06/26', origin:'Mercado Libre'}, consult:[] },
 
-  { id:'i6', desig:'Bandeja portacables perforada 100x50 galv.', cat:'Canalización', fam:'Bandejas', un:'m',
-    brand:{type:'lock', name:'Samet'}, note:null,
-    price:{type:'none'}, asked:null, draft:{ars:9200, cur:'ARS', at:'19/06/26', origin:'Mercado Libre'}, consult:[] },
+  // 6) Manual OT — UNIDAD modificada por OT (chip punteado en columna Unidad)
+  { id:'i6', desig:'Precintos de nylon 200 mm', cat:'Conexionado', fam:'Accesorios',
+    un:{type:'mod', before:'u', after:'caja x100'},
+    brand:{type:'lock', name:'3M'}, mat:'manual_ot', price:7400,
+    note:null, asked:null, draft:null, consult:[] },
 
+  // 7) Sin precio + pedido marcado (Pedido a X · fecha) + consulta abierta
   { id:'i7', desig:'UPS online doble conversión 3 kVA', cat:'Energía', fam:'UPS', un:'u',
-    brand:{type:'lock', name:'APC'}, note:'¿Online o interactiva? Confirmame topología.',
-    price:{type:'none'}, asked:null, draft:null,
+    brand:{type:'lock', name:'APC'}, mat:'sin_precio', price:null,
+    note:'¿Online o interactiva? Confirmame topología.',
+    asked:{supplier:'Electro SA', at:'18/06/26 10:32'}, draft:null,
     consult:[{who:'ot', body:'Pedí la online doble conversión, es para el rack de servidores.'}] },
 ];
 
-const sel = new Set();
-const expanded = {}; // id -> 'price' | 'draft' | 'consult' | null
-const layoutLegend = {
-  A:'<b>Propuesta A:</b> las tres acciones por ítem van <b>a la derecha de la fila</b> (columna de acciones).',
-  B:'<b>Propuesta B:</b> las tres acciones por ítem van <b>debajo de la fila</b> (barra de acciones full-width).'
+const MAT = {
+  oficial:    { label:'Actualizado', cls:'mat-good',   tag:'vigente' },
+  proyectado: { label:'Proyectado',  cls:'mat-info',   tag:'vigente · añejado' },
+  manual_ot:  { label:'Manual OT',   cls:'mat-manual', tag:'cargado por OT' },
+  sin_precio: { label:'Sin precio',  cls:'mat-bad',    tag:null },
 };
 
-function setLayout(l){
-  document.body.dataset.layout = l;
-  document.getElementById('tabA').classList.toggle('on', l==='A');
-  document.getElementById('tabB').classList.toggle('on', l==='B');
-  document.getElementById('legendDiff').innerHTML = layoutLegend[l];
-  render();
-}
+const sel = new Set();
+// i3 (Proyectado) abre por defecto su panel "Actualizar precio" para mostrar el form precargado.
+const expanded = { i3:'update' };
 
 function esc(s){return (s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function ars(n){ return '$ ' + Number(n).toLocaleString('es-AR'); }
+
+const NOTE_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5z"/><path d="M15 3v6h6"/></svg>`;
+
+// ── celdas ───────────────────────────────────────────────────────────
+function unitCell(it){
+  if(it.un && it.un.type==='mod'){
+    const tip = `unidad original = ${it.un.before} · unidad modificada = ${it.un.after}`;
+    return `<div class="c-un"><span class="modchip" data-tip="${esc(tip)}"><span class="mk">un.</span>${esc(it.un.after)}</span></div>`;
+  }
+  return `<div class="c-un">${esc(it.un)}</div>`;
+}
 
 function brandCell(it){
   const b=it.brand;
-  if(b.type==='generic') return `<div class="c-brand"><span class="brandgeneric">cualquier marca</span></div>`;
-  if(b.type==='change'){
-    return `<div class="c-brand"><span class="brandchange"><span class="strike">${esc(b.before)}</span>`+
-           `<span class="arrow">→</span><span class="brandlock">${esc(b.after)} <span class="lk">🔒</span></span></span>`+
-           `<span class="brandneed">se necesita esta marca</span>${consultLink(it)}</div>`;
+  let inner;
+  if(b.type==='generic'){
+    inner = `<span class="brandgeneric">cualquier marca</span>`;
+  } else if(b.type==='mod'){
+    const tip = `marca original = ${b.before} · marca modificada = ${b.after}`;
+    inner = `<span class="modchip" data-tip="${esc(tip)}"><span class="mk">marca</span>${esc(b.after)}</span>`
+          + `<span class="brandneed">fijada por OT · se necesita esta marca</span>`;
+  } else {
+    inner = `<span class="brandlock">${esc(b.name)} <span class="lk">🔒</span></span>`
+          + `<span class="brandneed">se necesita esta marca</span>`;
   }
-  return `<div class="c-brand"><span class="brandlock">${esc(b.name)} <span class="lk">🔒</span></span>`+
-         `<span class="brandneed">se necesita esta marca</span>${consultLink(it)}</div>`;
+  return `<div class="c-brand">${inner}${consultLink(it)}</div>`;
 }
 function consultLink(it){
+  if(it.brand.type==='generic') return ''; // sin marca fija no hay variante que proponer
   const n = it.consult.length;
   const lbl = n>0 ? `Consultar / otra marca (${n})` : 'Consultar / otra marca';
   return `<button class="consultlink ${n>0?'has':''}" onclick="toggle('${it.id}','consult')">${lbl}</button>`;
 }
 
-function priceCell(it){
-  const p=it.price; let main='';
-  if(p.type==='resolved') main=`<span class="p-resolved tabnum">$ ${p.ars.toLocaleString('es-AR')}</span>`;
-  else if(p.type==='wait') main=`<span class="p-wait">esperando…</span>`;
-  else main=`<span class="p-none">— por pedir</span>`;
+function priceStateCell(it){
+  const m = MAT[it.mat];
+  let vig;
+  if(it.price!=null){
+    vig = `<span class="vig"><span class="num tabnum">${ars(it.price)}</span>${m.tag?` <span class="tag">${esc(m.tag)}</span>`:''}</span>`;
+  } else {
+    vig = `<span class="vig none">— por cargar</span>`;
+  }
   let draft='';
-  if(it.draft) draft=`<div><span class="draftchip"><span class="dt"></span>BORRADOR $ ${it.draft.ars.toLocaleString('es-AR')} · ${it.draft.at}</span></div>`;
-  return `<div class="c-price">${main}${draft}</div>`;
+  if(it.draft) draft=`<span class="draftchip"><span class="dt"></span>BORRADOR ${ars(it.draft.ars)} · ${it.draft.at}</span>`;
+  return `<div>${`<span class="badge ${m.cls}">${m.label}</span>`}${vig}${draft?`<div>${draft}</div>`:''}</div>`;
 }
 
-function actionsHTML(it){
-  // marcar pedido / pedido a X
+function noteCell(it){
+  if(it.note){
+    return `<div class="c-note"><span class="noteicon on" data-tip="Nota de OT: ${esc(it.note)}">${NOTE_SVG}</span></div>`;
+  }
+  return `<div class="c-note"><span class="noteicon off" title="Sin observación">${NOTE_SVG}</span></div>`;
+}
+
+function actionsCell(it){
+  // 1) Pedido a proveedor
   let ask;
   if(it.asked){
     ask=`<span class="askedpill"><span class="top">✓ Pedido a <span class="sup">${esc(it.asked.supplier)}</span> `+
@@ -397,26 +454,59 @@ function actionsHTML(it){
   } else {
     ask=`<button class="act" onclick="startAsk('${it.id}',this)">Marcar pedido</button>`;
   }
-  const price=`<button class="act primary" onclick="toggle('${it.id}','price')">Cargar precio</button>`;
+  // 2) carga dependiente del estado
+  let load;
+  if(it.mat==='proyectado'){
+    load=`<button class="act update" onclick="toggle('${it.id}','update')">Actualizar precio</button>`;
+  } else {
+    const faint = it.mat==='oficial' ? ' faint' : '';
+    load=`<button class="act primary${faint}" onclick="toggle('${it.id}','price')" `+
+         `${it.mat==='oficial'?'data-tip="Ya vigente — normalmente no se solicita; sólo si hace falta volver a cargarlo."':''}>Cargar oficial</button>`;
+  }
+  // 3) borrador
   const draft=`<button class="act draft" onclick="toggle('${it.id}','draft')">${it.draft?'Editar borrador':'Borrador'}</button>`;
-  const baja=`<button class="act baja" title="Dar de baja este ítem" onclick="askOneBaja('${it.id}')">⨯</button>`;
-  return {ask,price,draft,baja};
+  // baja individual
+  const baja=`<button class="act baja" data-tip="Dar de baja este ítem" onclick="askOneBaja('${it.id}')">⨯</button>`;
+  return `<div class="acts">${ask}${load}${draft}${baja}</div>`;
 }
 
 function panelHTML(it){
   const k=expanded[it.id];
   if(!k) return '';
+
   if(k==='price'){
-    return `<div class="panel price"><div class="ttl">Cargar precio · formulario existente (no se rediseña)</div>
+    const brandTxt = it.brand.type==='generic' ? 'opcional' : (it.brand.name || it.brand.after);
+    return `<div class="panel price"><div class="ttl">Cargar oficial · formulario existente (no se rediseña)</div>
       <div class="frozenform">
         <div class="ff"><label>Proveedor</label><div class="fake">— elegí —</div></div>
-        <div class="ff"><label>Marca</label><div class="fake">${it.brand.type==='lock'?esc(it.brand.name):(it.brand.type==='change'?esc(it.brand.after):'opcional')} (fijada)</div></div>
+        <div class="ff"><label>Marca</label><div class="fake">${esc(brandTxt)}${it.brand.type!=='generic'?' (fijada)':''}</div></div>
         <div class="ff"><label>Precio informado</label><div class="fake">0,00</div></div>
         <div class="ff"><label>Moneda</label><div class="fake">ARS</div></div>
       </div>
       <p class="note-keep">Reusa <code>PriceAddForm</code> tal cual (marca bloqueada + variante + formato + guarda anti-error). Acá sólo se muestra el encaje.</p>
     </div>`;
   }
+
+  if(k==='update'){
+    const p = it.proj || {};
+    return `<div class="panel update"><div class="ttl">Actualizar precio · proyectado → vigente (datos del original PRECARGADOS, editables)</div>
+      <div class="frozenform" style="grid-template-columns:repeat(5,1fr)">
+        <div class="ff"><label>Proveedor</label><div class="pre"><b>${esc(p.supplier||'—')}</b></div></div>
+        <div class="ff"><label>Marca</label><div class="pre"><b>${esc(p.brand||'—')}</b></div></div>
+        <div class="ff"><label>Unidad</label><div class="pre">${esc(p.un||'—')}</div></div>
+        <div class="ff"><label>Descuento</label><div class="pre">${p.discount!=null?p.discount+' %':'—'}</div></div>
+        <div class="ff"><label>Precio vigente</label><div class="pre tabnum"><b>${p.price!=null?ars(p.price):'—'}</b></div></div>
+      </div>
+      <div class="overwrite">
+        <span>⚠️</span>
+        <span>Estás <b>sobrescribiendo el precio vivo</b> de este ítem. <b>No se crea un ítem nuevo</b>: se actualiza bajo el
+        mismo ID y el cambio se propaga a todas las cotizaciones vivas que lo usan. Si el proveedor dejó de comercializar la
+        marca, cambiá marca/proveedor acá mismo.</span>
+      </div>
+      <div class="row-actions"><button class="btn-ghost" onclick="toggle('${it.id}','update')">Cancelar</button><button class="ok">Guardar (sobrescribe)</button></div>
+    </div>`;
+  }
+
   if(k==='draft'){
     return `<div class="panel draft"><div class="ttl">Borrador · formulario existente (no se rediseña)</div>
       <div class="frozenform" style="grid-template-columns:repeat(3,1fr)">
@@ -427,10 +517,11 @@ function panelHTML(it){
       <p class="note-keep">Precio informal, no oficial. No cuenta para el catálogo y vive sólo en este pedido.</p>
     </div>`;
   }
+
   // consult = función UNIFICADA: consultar a OT + proponer/cargar otra marca (variante)
   const thread = it.consult.map(m=>`<div class="msg ${m.who}"><span class="who">${m.who==='ot'?'Oficina Técnica':'Compras'}</span>${esc(m.body)}</div>`).join('')
     || `<div style="font-size:11px;color:var(--faint)">Sin mensajes todavía.</div>`;
-  const brandName = it.brand.type==='lock'?it.brand.name:(it.brand.type==='change'?it.brand.after:'la marca pedida');
+  const brandName = it.brand.type==='mod'?it.brand.after:(it.brand.name||'la marca pedida');
   return `<div class="panel consult"><div class="ttl">Consultar a OT · proponer otra marca (variante) — una sola función</div>
     <div class="thread">${thread}</div>
     <div class="sendrow"><input class="inp" placeholder="Consulta para OT (ej. esta marca no se consigue, ¿uso otra?)…"><button class="ok">Enviar</button></div>
@@ -445,29 +536,23 @@ function panelHTML(it){
 
 function rowHTML(it){
   const checked = sel.has(it.id)?'checked':'';
-  const note = it.note
-    ? `<span class="notedot" title="Nota de OT: ${esc(it.note)}">🟡</span>`
-    : `<span class="notedot" style="opacity:.25" title="Sin nota">⚪</span>`;
-  const meta = `${esc(it.cat)}<span class="sep">·</span>${esc(it.fam)}<span class="sep">·</span>un: ${esc(it.un)}`;
-  const a = actionsHTML(it);
-  const rightActs = `<div class="acts acts-right">${a.ask}${it.price.type!=='resolved'?a.price:''}${it.price.type!=='resolved'?a.draft:''}${a.baja}</div>`;
-  const belowActs = `<div class="acts-below">${a.ask}${it.price.type!=='resolved'?a.price:''}${it.price.type!=='resolved'?a.draft:''}<span style="flex:1"></span>${a.baja}</div>`;
+  const meta = `${esc(it.cat)}<span class="sep">·</span>${esc(it.fam)}`;
   return `<div class="rowitem" data-id="${it.id}">
     <div class="rowmain">
       <div><input type="checkbox" class="chk" ${checked} onclick="toggleSel('${it.id}',this)"></div>
-      <div class="c-item"><div class="desig">${note}${esc(it.desig)}</div><div class="meta">${meta}</div></div>
+      <div class="c-item"><div class="desig">${esc(it.desig)}</div><div class="meta">${meta}</div></div>
+      ${unitCell(it)}
       ${brandCell(it)}
-      ${priceCell(it)}
-      ${rightActs}
+      ${priceStateCell(it)}
+      ${noteCell(it)}
+      ${actionsCell(it)}
     </div>
-    ${belowActs}
     ${panelHTML(it)}
   </div>`;
 }
 
 function render(){
   document.getElementById('rows').innerHTML = items.map(rowHTML).join('');
-  // bulk bar
   const bb=document.getElementById('bulkbar');
   bb.classList.toggle('show', sel.size>0);
   document.getElementById('bulkcount').textContent = `${sel.size} seleccionado${sel.size!==1?'s':''}`;
@@ -480,7 +565,7 @@ function toggleAll(el){ sel.clear(); if(el.checked) items.forEach(i=>sel.add(i.i
 function clearSel(){ sel.clear(); render(); }
 
 // ── expand panels ───────────────────────────────────────────────────
-function toggle(id,kind){ expanded[id] = (expanded[id]===kind)?null:kind; render(); }
+function toggle(id,kind){ expanded[id] = (expanded[id]===kind)?null:kind; hideTip(); render(); }
 
 // ── marcar pedido ───────────────────────────────────────────────────
 function startAsk(id,btn){
@@ -498,10 +583,9 @@ function confirmAsk(id){
   const f=n=>String(n).padStart(2,'0');
   it.asked={ supplier: v==='__o'?'(otro)':v,
     at:`${f(now.getDate())}/${f(now.getMonth()+1)}/${String(now.getFullYear()).slice(2)} ${f(now.getHours())}:${f(now.getMinutes())}` };
-  if(it.price.type==='none') it.price={type:'wait'};
   render(); recalc();
 }
-function undoAsk(id){ const it=items.find(i=>i.id===id); it.asked=null; if(it.price.type==='wait') it.price={type:'none'}; render(); recalc(); }
+function undoAsk(id){ const it=items.find(i=>i.id===id); it.asked=null; render(); recalc(); }
 
 // ── baja con confirmación ───────────────────────────────────────────
 let pendingBaja=null;
@@ -517,7 +601,7 @@ function askBulkBaja(){
 }
 function doBaja(){
   if(!pendingBaja) return;
-  pendingBaja.ids.forEach(id=>{ const idx=items.findIndex(i=>i.id===id); if(idx>=0) items.splice(idx,1); sel.delete(id); });
+  pendingBaja.ids.forEach(id=>{ const idx=items.findIndex(i=>i.id===id); if(idx>=0) items.splice(idx,1); sel.delete(id); delete expanded[id]; });
   pendingBaja=null; closeModal(); render(); recalc();
 }
 
@@ -531,21 +615,39 @@ function openModal(ttl,msg,okLabel){
 function closeModal(){ document.getElementById('modalbg').classList.remove('show'); pendingBaja=null; }
 document.getElementById('modalok').onclick=doBaja;
 
+// ── tooltip flotante (siempre por encima del overflow del listado) ───
+const tipEl=document.getElementById('tip');
+function showTip(target){
+  tipEl.textContent=target.getAttribute('data-tip');
+  tipEl.style.display='block';
+  const r=target.getBoundingClientRect();
+  const tw=tipEl.offsetWidth, th=tipEl.offsetHeight;
+  let left=Math.min(window.innerWidth-8-tw, Math.max(8, r.left));
+  let top=r.top - th - 8;
+  if(top<8) top=r.bottom+8; // si no entra arriba, abajo
+  tipEl.style.left=left+'px';
+  tipEl.style.top=top+'px';
+}
+function hideTip(){ tipEl.style.display='none'; }
+document.addEventListener('mouseover', e=>{ const t=e.target.closest('[data-tip]'); if(t) showTip(t); });
+document.addEventListener('mouseout',  e=>{ const t=e.target.closest('[data-tip]'); if(t) hideTip(); });
+document.querySelector('.listwrap').addEventListener('scroll', hideTip);
+
 // ── footer recompute ────────────────────────────────────────────────
 function recalc(){
   const total=items.length;
-  const con=items.filter(i=>i.price.type==='resolved').length;
-  const wait=items.filter(i=>i.price.type==='wait').length;
-  const falta=items.filter(i=>i.price.type==='none' && !i.asked).length;
-  document.getElementById('pcount').textContent=`${con}/${total}`;
-  document.getElementById('barpos').style.width=(total?con/total*100:0)+'%';
-  document.getElementById('barwait').style.width=(total?wait/total*100:0)+'%';
+  const alDia=items.filter(i=>i.mat==='oficial').length;
+  const necesita=items.filter(i=>i.mat!=='oficial').length;
+  const falta=items.filter(i=>i.mat==='sin_precio' && !i.asked).length;
+  document.getElementById('pcount').textContent=`${alDia}/${total}`;
+  document.getElementById('barpos').style.width=(total?alDia/total*100:0)+'%';
+  document.getElementById('barwait').style.width=(total?necesita/total*100:0)+'%';
   const f=document.getElementById('faltan');
   f.textContent = falta>0?`Faltan ${falta} por pedir`:'Todo pedido';
   f.className='faltan '+(falta>0?'warn':'ok');
 }
 
-setLayout('A');
+render();
 recalc();
 </script>
 </body>

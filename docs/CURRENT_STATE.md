@@ -331,6 +331,25 @@ commit por sub-trabajo.
   recortado: se quitó la frase "empujá a cargar el oficial cuando lo consigas"; se conserva que
   es informal/no oficial, que no cuenta para el catálogo y que vive sólo en ese pedido
   (`PedidoDrawer.tsx` → `DraftPriceForm`). **Validación:** lint ✓ · tsc ✓ · build ✓. Sin migración.
+- **Lista de pedidos fusionada — diseño definitivo + verificación de ítem vivo (2026-06-21):**
+  Parte 0 (los 2 arreglos directos de Precios) ya estaba **aplicada** en `624d74d` (alineación de
+  columnas del filtro Compuestos vía `table-fixed`+`colgroup` en `CompositeRows.tsx`; recorte del
+  aviso de borrador en `PedidoDrawer.tsx`) → se verificó en código y no requirió nuevo cambio.
+  **Maqueta `docs/bocetos/lista-pedidos-fusionada.html` reescrita** al diseño definitivo (single
+  layout, acciones en fila; ya **no** hay toggle A/B): 7 columnas (checkbox · Ítem+cat·fam ·
+  Unidad · Marca · Estado precio · Observación · Acciones); badge de madurez canónico de **4
+  estados** (Actualizado/Proyectado/Manual OT/Sin precio — "Sugerido" omitido, no implementado en
+  V1); **indicador de modificación por OT** = chip de **borde punteado** + tooltip antes/después
+  por campo (reemplaza el `anterior → nuevo` tachado); columna **Observación** con ícono ámbar +
+  tooltip; acción de carga **dependiente del estado** ("Cargar oficial" vs **"Actualizar precio"**
+  con form precargado + aviso de sobrescritura); se **conserva** el control unificado
+  Consultar+variante. **Informe Parte 6** entregado aparte en
+  `docs/bocetos/INFORME_modelo_item_vivo.md`. Hallazgo clave: la resolución del **precio ganador
+  es oficial-first** (mig 020 / mig 035), **no** "gana el menor sin importar estado" como asume el
+  spec → **desviación a decidir** antes de construir el backend de "Actualizar precio"; el estado
+  `proyectado` **no se materializa** hoy y la acción de actualización **no existe** (mecanismo
+  limpio disponible = `updateSupplierPrice`, UPDATE in-place). Sólo docs/maqueta: sin migración,
+  sin tocar lógica de app, sin build.
 
 ### Tandas recientes (más nueva primero)
 
