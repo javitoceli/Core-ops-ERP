@@ -77,7 +77,7 @@
   .appghost{position:absolute; inset:0; opacity:.12; pointer-events:none;
     background:linear-gradient(90deg, var(--surface-2) 0 230px, transparent 230px),
       repeating-linear-gradient(0deg, var(--line) 0 1px, transparent 1px 46px);}
-  .drawer{position:relative; margin-left:auto; width:min(1260px,86vw); min-width:1040px;
+  .drawer{position:relative; margin-left:auto; width:min(1500px,95vw); min-width:1180px;
     height:calc(100vh - 98px); display:flex; flex-direction:column;
     background:var(--surface); border:1px solid var(--line-2);
     border-radius:var(--r-xl); box-shadow:var(--sh-lg); overflow:hidden;}
@@ -124,17 +124,19 @@
   .btn.ghost{background:transparent}
 
   /* ── Listado (planilla densa) ─────────────────────────────── */
-  .listwrap{flex:1; overflow-y:auto; padding:0}
-  /* grilla compartida cabecera + filas. Divisoria vertical antes de Gestión (col 7). */
+  .listwrap{flex:1; overflow:auto; padding:0}
+  /* grilla compartida cabecera + filas. Gestión queda ENCERRADA por divisorias a ambos lados:
+     antes de Gestión (col 7) y antes de Acciones (col 8). Anchos fijos = columnas alineadas como tabla. */
   .colhead, .rowmain{
     display:grid; align-items:start; gap:12px;
-    grid-template-columns:24px minmax(180px,1fr) 52px 138px 112px 38px 168px minmax(352px,1.35fr);
-    padding:0 18px;
+    grid-template-columns:26px minmax(240px,1fr) 110px 152px 116px 44px 184px 432px;
+    padding:0 18px; min-width:1180px;
   }
   .colhead{align-items:center; padding-top:11px; padding-bottom:11px; background:var(--inset);
     border-bottom:1px solid var(--line); position:sticky; top:0; z-index:3;
     font-size:10px; font-weight:600; text-transform:uppercase; letter-spacing:.05em; color:var(--faint);}
-  .colhead .gest, .rowmain .gest{border-left:1px solid var(--line-2); padding-left:13px; margin-left:-1px}
+  .colhead .gest, .rowmain .gest,
+  .colhead .col-acts, .rowmain .acts{border-left:1px solid var(--line-2); padding-left:13px; margin-left:-1px}
   .rowitem{border-bottom:1px solid var(--line)}
   .rowitem:last-child{border-bottom:0}
   .rowmain{padding-top:12px; padding-bottom:12px}
@@ -160,10 +162,11 @@
 
   /* col Unidad / Marca + candado + chip de modificación punteado */
   .c-un{font-size:12.5px; color:var(--muted); font-variant-numeric:tabular-nums}
+  .c-un .modchip{white-space:nowrap}
   .c-brand{font-size:12.5px}
   .brandgeneric{color:var(--faint); font-style:italic}
   .brandlock{display:inline-flex; align-items:center; gap:6px; color:var(--text); font-weight:500}
-  .brandlock .ic{width:13px; height:13px; color:var(--muted)}
+  .brandlock svg{width:13px; height:13px; color:var(--muted); flex:0 0 auto}
   .modchip{display:inline-flex; align-items:center; gap:6px; border:1px dashed var(--line-2);
     background:color-mix(in srgb, var(--text) 3%, transparent); color:var(--text);
     border-radius:var(--r-xs); padding:3px 8px; cursor:help}
@@ -178,12 +181,13 @@
   .mat-bad{background:var(--neg-soft); color:var(--neg)}
   .mat-neutral{background:var(--surface-2); color:var(--muted); border-color:var(--line-2)}
 
-  /* col Observación (nota) */
+  /* col Observación (nota — ícono rounded fino; encendido en ámbar con glow moderno) */
   .c-note{display:flex; justify-content:center; padding-top:1px}
   .noteicon{display:inline-flex; padding:2px; border-radius:var(--r-xs)}
-  .noteicon .ic{width:17px; height:17px}
-  .noteicon.off{color:var(--faint); opacity:.45}
-  .noteicon.on{color:var(--warn); cursor:help; filter:drop-shadow(0 0 5px var(--warn-soft))}
+  .noteicon svg{width:17px; height:17px}
+  .noteicon.off{color:var(--faint); opacity:.42}
+  .noteicon.on{color:var(--warn); cursor:help;
+    filter:drop-shadow(0 0 4px rgba(227,177,58,.5)) drop-shadow(0 0 9px rgba(227,177,58,.30))}
 
   /* col Gestión (comunica progreso; lleva los números CONSEGUIDOS, bien visibles) */
   .gest{font-size:12px}
@@ -201,27 +205,32 @@
   .gest .editdraft{display:block; margin-top:4px; font-size:10.5px; color:var(--info); background:none; border:0; padding:0; text-decoration:underline; text-underline-offset:2px}
   .gest .cancel{color:var(--neg); font-weight:600}
 
-  /* col Acciones (3 en fila, ancladas a la IZQUIERDA) */
-  .acts{display:flex; flex-wrap:wrap; gap:5px; align-items:flex-start; justify-content:flex-start}
-  /* check "pedí al proveedor" (réplica .ask del boceto) */
+  /* col Acciones — slots de ancho FIJO (mismo lugar y ancho en toda fila, no bailan entre estados):
+     [Pedir/Pedido 148] [Cargar/Actualizar 144] [Borrador 76] [eliminar 30] */
+  .acts{display:grid; grid-template-columns:148px 144px 76px 30px; gap:6px; align-items:start}
+  .acts>*{width:100%; min-width:0}
+  .acts .supplierpick{grid-column:1 / -1}
+  /* check "pedí al proveedor" — caja del check SIEMPRE en la misma x (ancla izquierda) */
   .ask{display:inline-flex; align-items:center; gap:6px; height:30px; padding:0 9px; border-radius:var(--r-sm);
-    border:1px solid var(--line-2); background:var(--surface-2); color:var(--muted); font-weight:600; font-size:11.5px}
-  .ask .box{width:16px; height:16px; border-radius:4px; border:1.5px solid var(--line-2); display:grid; place-items:center; color:transparent}
+    border:1px solid var(--line-2); background:var(--surface-2); color:var(--muted); font-weight:600; font-size:11.5px;
+    justify-content:flex-start; white-space:nowrap; overflow:hidden}
+  .ask .box{width:16px; height:16px; border-radius:4px; border:1.5px solid var(--line-2); display:grid; place-items:center; color:transparent; flex:0 0 auto}
   .ask .box .ic{width:11px; height:11px}
   .ask:hover{color:var(--text); border-color:var(--line-2)}
   .ask.on{color:var(--green-ink); border-color:var(--green-ink); background:color-mix(in srgb, var(--lima) 10%, transparent)}
   .ask.on .box{border-color:var(--green-ink); background:var(--green-ink); color:var(--bg)}
-  .act{display:inline-flex; align-items:center; gap:5px; height:30px; padding:0 9px; border-radius:var(--r-sm);
-    border:1px solid var(--line-2); background:var(--surface-2); color:var(--muted); font-size:11.5px; font-weight:600}
-  .act .ic{width:13px; height:13px}
+  .act{display:inline-flex; align-items:center; justify-content:center; gap:5px; height:30px; padding:0 9px; border-radius:var(--r-sm);
+    border:1px solid var(--line-2); background:var(--surface-2); color:var(--muted); font-size:11.5px; font-weight:600; white-space:nowrap}
+  .act .ic{width:13px; height:13px; flex:0 0 auto}
   .act:hover{color:var(--text)}
   .act.primary{border-color:var(--cta-border); background:var(--cta-bg); color:#dff5b8}
   [data-theme="light"] .act.primary{color:var(--green-ink)}
   .act.update{border-color:var(--info); background:var(--info-soft); color:var(--info)}
   .act.draft{border-color:var(--warn); background:var(--warn-soft); color:var(--warn)}
   .act.faint{opacity:.55}
-  .act.baja{border:0; background:transparent; color:var(--neg); padding:0 7px; height:30px}
-  .supplierpick{display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap}
+  .act.baja{border:0; background:transparent; color:var(--neg); padding:0; height:30px; justify-content:center}
+  .act.baja:hover{color:var(--neg); background:var(--neg-soft)}
+  .supplierpick{display:flex; align-items:center; gap:6px; flex-wrap:wrap}
   select,.inp{font-family:inherit; font-size:12px; color:var(--text); background:var(--inset);
     border:1px solid var(--line-2); border-radius:var(--r-sm); padding:6px 8px}
   select:focus,.inp:focus{outline:0; border-color:var(--lima)}
@@ -240,7 +249,7 @@
   .ff .pre b{color:var(--text)}
   .ff .locked{display:flex; align-items:center; gap:6px; background:var(--raise); border:1px solid var(--line-2);
     border-radius:var(--r-xs); padding:6px 8px; color:var(--muted)}
-  .ff .locked .ic{width:12px; height:12px}
+  .ff .locked svg{width:13px; height:13px; flex:0 0 auto}
   .variantchk{margin-top:8px; display:inline-flex; align-items:center; gap:7px; font-size:11.5px; color:var(--violet); cursor:pointer}
   .variantchk input{accent-color:var(--violet)}
   .variantchk .hint{color:var(--muted)}
@@ -264,8 +273,27 @@
   .cmsg.compras{align-self:flex-end; background:color-mix(in srgb, var(--lima) 13%, var(--surface)); border:1px solid var(--line); color:var(--text)}
   .cmsg.tecnica{align-self:flex-start; background:var(--card); border:1px solid var(--line); color:var(--text)}
   .cempty{font-size:12px; color:var(--faint); font-style:italic}
-  .cinput{display:flex; gap:8px}
+  /* adjuntos (imagen / PDF) — chip dentro del mensaje y staged sobre el input */
+  .catt{display:flex; align-items:center; gap:7px; margin-top:7px; width:max-content; max-width:100%;
+    border:1px solid var(--line-2); background:var(--inset); border-radius:var(--r-sm); padding:5px 9px;
+    font-size:11px; color:var(--text)}
+  .catt svg{width:15px; height:15px; color:var(--muted); flex:0 0 auto}
+  .catt .caname{font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .catt .casize{color:var(--faint); font-variant-numeric:tabular-nums}
+  .cinput{display:flex; gap:8px; align-items:center}
   .cinput .inp{flex:1}
+  .cattach{display:grid; place-items:center; width:32px; height:32px; flex:0 0 auto;
+    border-radius:var(--r-sm); border:1px solid var(--line-2); background:var(--surface-2); color:var(--muted)}
+  .cattach:hover{color:var(--text); border-color:var(--green-ink); background:var(--raise)}
+  .cattach svg{width:16px; height:16px}
+  .cstage{margin-top:9px; display:flex; align-items:center; gap:9px; flex-wrap:wrap}
+  .catt.staged{margin-top:0; border-color:var(--green-ink); color:var(--text);
+    background:color-mix(in srgb, var(--lima) 8%, var(--inset))}
+  .catt.staged svg{color:var(--green-ink)}
+  .cax{display:grid; place-items:center; width:17px; height:17px; border:0; background:transparent; color:var(--faint); padding:0; margin-left:2px}
+  .cax:hover{color:var(--neg)}
+  .cax svg{width:12px; height:12px}
+  .chint{font-size:10.5px; color:var(--faint); font-style:italic}
 
   /* ── Footer: barra de avance con camión (réplica .dfoot del boceto) ─ */
   .dfoot{flex:0 0 auto; display:flex; align-items:center; gap:16px; flex-wrap:wrap;
@@ -308,7 +336,7 @@
     <span class="spacer"></span>
     <div class="legend">
       <span class="it"><span class="modchip" style="cursor:default"><span class="mk">marca</span>Samet</span> <b>= dato cambiado por OT</b></span>
-      <span class="it"><span class="brandlock"><span class="ic" data-ic="lock"></span>Schneider</span> <b>= marca fijada</b></span>
+      <span class="it"><span class="brandlock" id="legendLock">Schneider</span> <b>= marca fijada</b></span>
     </div>
     <button class="themebtn" id="themeBtn" title="Cambiar tema (dark · grey · light)"></button>
   </div>
@@ -347,7 +375,7 @@
           <div>Estado</div>
           <div style="text-align:center">Obs.</div>
           <div class="gest">Gestión</div>
-          <div>Acciones</div>
+          <div class="col-acts">Acciones</div>
         </div>
         <div id="rows"></div>
       </div>
@@ -412,6 +440,16 @@ function hydrate(root){
   });
 }
 
+/* Íconos "lindos" rounded (candado · nota · adjuntar) — trazo redondeado, fino y bonito.
+   Van por fuera de icon() para conservar stroke-linecap/linejoin round (icon() usa inglete recto). */
+const RIC = (p,sw)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw||1.8}" `+
+  `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const LOCK_SVG = RIC('<rect x="3" y="11" width="18" height="11" rx="2.2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>', 2);
+const NOTE_SVG = RIC('<path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5z"/><path d="M15 3v6h6"/>', 2);
+const CLIP_SVG = RIC('<path d="M21.4 11.05 12.2 20.24a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>');
+const ATT_IMG_SVG = RIC('<rect x="3" y="3" width="18" height="18" rx="2.4"/><circle cx="8.5" cy="8.5" r="1.6"/><path d="m21 15-5-5L5 21"/>');
+const ATT_PDF_SVG = RIC('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 13h6M9 17h6M9 9h1"/>');
+
 /* ============================================================
    Datos de ejemplo (corregidos según §9)
    mat: 'sin_precio'|'manual_ot'|'proyectado'|'oficial'|'desactualizado'
@@ -449,7 +487,11 @@ const items = [
   { id:'i5', desig:'Bandeja portacables perforada 100x50 galv.', cat:'Canalización', fam:'Bandejas', un:'m',
     brand:{type:'lock', name:'Samet'}, mat:'sin_precio', ref:null,
     note:'El cliente aceptó un equivalente si no se consigue Samet.',
-    consult:[], asked:null, got:null, draft:{ars:9200, at:'19/06/26'} },
+    consult:[
+      { by:'compras', text:'No consigo Samet en 100x50. El proveedor ofrece esta otra marca homologada, te adjunto la foto. ¿Sirve?', when:'19/06 15:20', att:{kind:'img', name:'bandeja-alternativa.jpg', size:'1,8 MB'} },
+      { by:'tecnica', text:'Sí, esa marca está homologada para esta obra. Avanzá con esa.', when:'19/06 16:05' },
+    ],
+    asked:null, got:null, draft:{ars:9200, at:'19/06/26'} },
 
   // 6) Manual OT · UNIDAD modificada por OT (chip punteado en Unidad) → "Cargar oficial"
   { id:'i6', desig:'Precintos de nylon 200 mm', cat:'Conexionado', fam:'Accesorios',
@@ -461,7 +503,10 @@ const items = [
   { id:'i7', desig:'UPS online doble conversión 3 kVA', cat:'Energía', fam:'UPS', un:'u',
     brand:{type:'lock', name:'APC'}, mat:'sin_precio', ref:null,
     note:'¿Online o interactiva? Confirmame topología.',
-    consult:[{by:'tecnica', text:'Pedí la online doble conversión, es para el rack de servidores.', when:'ayer'}],
+    consult:[
+      { by:'compras', text:'El proveedor pregunta si la querés online doble conversión o line-interactive. ¿Cuál pido?', when:'18/06 09:10' },
+      { by:'tecnica', text:'Online doble conversión, es para el rack de servidores. Te paso la ficha que mandó el cliente.', when:'18/06 11:42', att:{kind:'pdf', name:'ficha-UPS-rack.pdf', size:'420 KB'} },
+    ],
     asked:{supplier:'Electro SA', at:'18/06/26 10:32'}, got:null, draft:null },
 
   // 8) Desactualizado · marca ORIGINAL (sin candado/mod, §9) · referencia VIEJA en tooltip → "Actualizar precio"
@@ -515,7 +560,7 @@ function brandCell(it){
     return `<div class="c-brand"><span class="modchip" data-tip="${esc(tip)}"><span class="mk">marca</span>${esc(b.after)}</span></div>`;
   }
   if(b.type==='lock'){
-    return `<div class="c-brand"><span class="brandlock">${icon('lock')}${esc(b.name)}</span></div>`;
+    return `<div class="c-brand"><span class="brandlock">${LOCK_SVG}${esc(b.name)}</span></div>`;
   }
   return `<div class="c-brand">${esc(b.name)}</div>`; // plain
 }
@@ -528,8 +573,8 @@ function estadoCell(it){
   return `<div><span class="badge ${m.cls}" data-tip="${esc(tip)}">${m.label}</span></div>`;
 }
 function noteCell(it){
-  if(it.note) return `<div class="c-note"><span class="noteicon on" data-tip="Observación de OT: ${esc(it.note)}">${icon('file')}</span></div>`;
-  return `<div class="c-note"><span class="noteicon off" title="Sin observación">${icon('file')}</span></div>`;
+  if(it.note) return `<div class="c-note"><span class="noteicon on" data-tip="Observación de OT: ${esc(it.note)}">${NOTE_SVG}</span></div>`;
+  return `<div class="c-note"><span class="noteicon off" title="Sin observación">${NOTE_SVG}</span></div>`;
 }
 function gestionCell(it){
   // §6: comunica progreso; lleva los números CONSEGUIDOS (no de referencia).
@@ -583,7 +628,7 @@ function panelHTML(it){
   if(k==='price'){
     const locked = it.brand.type==='lock';
     const brandField = locked
-      ? `<div class="ff"><label>Marca</label><div class="locked">${icon('lock')} ${esc(it.brand.name)} (fijada por OT)</div>`+
+      ? `<div class="ff"><label>Marca</label><div class="locked">${LOCK_SVG} ${esc(it.brand.name)} (fijada por OT)</div>`+
         `<label class="variantchk"><input type="checkbox"> Proponer otra marca (variante) <span class="hint">— habilita editar la marca</span></label></div>`
       : `<div class="ff"><label>Marca</label><div class="fake">${it.brand.type==='generic'?'opcional':esc(it.brand.name||'—')}</div></div>`;
     return `<div class="panel price"><div class="ttl">Cargar oficial · mismo formulario que Catálogo (no se rediseña)</div>
@@ -625,13 +670,28 @@ function panelHTML(it){
     </div>`;
   }
 
-  // consultar a OT (canal genérico, §2) — separado de la variante
-  const thread = it.consult.map(m=>`<div class="cmsg ${m.by}"><span class="cwho">${m.by==='compras'?'Compras':'O. Técnica'} · ${esc(m.when)}</span>${esc(m.text)}</div>`).join('')
+  // consultar a OT (chat REGISTRADO por ítem, §5) — la consulta de Compras y la respuesta de OT
+  // quedan guardadas acá; cada ítem tiene su propio hilo, no se mezcla con otros.
+  const attChip = a => `<div class="catt">${a.kind==='img'?ATT_IMG_SVG:ATT_PDF_SVG}`+
+    `<span class="caname">${esc(a.name)}</span>${a.size?`<span class="casize">${esc(a.size)}</span>`:''}</div>`;
+  const thread = it.consult.map(m=>
+      `<div class="cmsg ${m.by}"><span class="cwho">${m.by==='compras'?'Compras':'O. Técnica'} · ${esc(m.when)}</span>`+
+      `${esc(m.text)}${m.att?attChip(m.att):''}</div>`).join('')
     || `<div class="cempty">Sin consultas todavía sobre este ítem.</div>`;
+  const n = it.consult.length;
+  const headNote = n>0 ? `— hilo registrado · ${n} mensaje${n!==1?'s':''}` : '— canal puntual del ítem, sin spam';
   return `<div class="panel consult"><div class="cbox">
-    <div class="chead">${icon('envelope')} Consultar a <b>Oficina Técnica</b> sobre <b>${esc(it.desig)}</b> <span class="cnote">— canal puntual del ítem, sin spam</span></div>
+    <div class="chead">${icon('envelope')} Consultar a <b>Oficina Técnica</b> sobre <b>${esc(it.desig)}</b> <span class="cnote">${headNote}</span></div>
     <div class="cmsgs">${thread}</div>
-    <div class="cinput"><input class="inp" placeholder="Escribir a O. Técnica… (duda técnica, marca alternativa, etc.)"><button class="btn primary sm">${icon('arrowRight')} Enviar</button></div>
+    <div class="cinput">
+      <button class="cattach" title="Adjuntar imagen o PDF">${CLIP_SVG}</button>
+      <input class="inp" placeholder="Escribir a O. Técnica… (duda técnica, marca alternativa, etc.)">
+      <button class="btn primary sm">${icon('arrowRight')} Enviar</button>
+    </div>
+    <div class="cstage">
+      <span class="catt staged">${ATT_IMG_SVG}<span class="caname">foto-tablero.jpg</span><span class="casize">2,1 MB</span><button class="cax" title="Quitar adjunto">${icon('x')}</button></span>
+      <span class="chint">se adjuntará al enviar — admite imagen o PDF</span>
+    </div>
   </div></div>`;
 }
 
@@ -745,6 +805,7 @@ document.getElementById('themeBtn').addEventListener('click', cycleTheme);
 /* ── init ────────────────────────────────────────────────── */
 applyTheme('dark');
 hydrate(document);
+document.getElementById('legendLock').insertAdjacentHTML('afterbegin', LOCK_SVG);
 render();
 </script>
 </body>

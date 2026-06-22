@@ -359,6 +359,19 @@ commit por sub-trabajo.
   054** (ver abajo): la resolución pasó a **competencia por madurez** (Actualizado + Proyectado
   compiten por menor; Desactualizado/Manual OT/Sugerido/Borrador/Sin precio no). Sólo docs/maqueta:
   sin migración, sin tocar lógica de app, sin build.
+- **Lista de pedidos fusionada — pulido del artefacto (2026-06-22):** seis ajustes finos sobre
+  `docs/bocetos/lista-pedidos-fusionada.html` (sigue siendo SÓLO maqueta, sin tocar app): (1) grilla
+  realineada como tabla con drawer más ancho (`min(1500px,95vw)`) y **Unidad ensanchada** (110px,
+  chip `caja x100` en una línea, ya no pisa la marca); (2) **divisoria vertical también entre Gestión
+  y Acciones** → Gestión queda encerrada entre dos líneas; (3) **Acciones con slots de ancho fijo**
+  (`148/144/76/30`) → los botones no cambian de tamaño ni posición entre estados (el check
+  Pedir/Pedido ocupa el mismo slot, Cargar/Actualizar mismo ancho, eliminar siempre en su lugar);
+  (4) **íconos candado y nota rounded "finos"** (Lucide, fuera de `icon()` para conservar trazo
+  redondeado) + nota encendida en ámbar con **glow** más marcado; (5) **consulta = chat registrado
+  por ítem** (hilo ida/vuelta Compras↔OT guardado, contador `✉ N`, burbujas tipo mensajería); (6)
+  **adjuntar imagen/PDF** en la consulta (botón clip, chip de adjunto dentro del mensaje, adjunto
+  staged sobre el input). Verificado con render Playwright en los 3 temas (sin errores de consola).
+  Sin migración, sin lógica de app, sin build.
 - **Caducidad por antigüedad + competencia por precio (mig 054 — reemplaza oficial-first):** el
   precio oficial envejece por el reloj en 3 buckets — **Actualizado** (0–T1) → **Proyectado**
   (T1–T1+T2, ajustado por **coeficiente monótono ≥ 1**) → **Desactualizado** (> T1+T2). **Compiten
