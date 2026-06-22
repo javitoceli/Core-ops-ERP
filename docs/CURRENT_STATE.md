@@ -335,16 +335,26 @@ commit por sub-trabajo.
   Parte 0 (los 2 arreglos directos de Precios) ya estaba **aplicada** en `624d74d` (alineación de
   columnas del filtro Compuestos vía `table-fixed`+`colgroup` en `CompositeRows.tsx`; recorte del
   aviso de borrador en `PedidoDrawer.tsx`) → se verificó en código y no requirió nuevo cambio.
-  **Maqueta `docs/bocetos/lista-pedidos-fusionada.html` reescrita** al diseño definitivo (single
-  layout, acciones en fila; ya **no** hay toggle A/B): 7 columnas (checkbox · Ítem+cat·fam ·
-  Unidad · Marca · Estado precio · Observación · Acciones); badge de madurez canónico de **5
+  **Maqueta `docs/bocetos/lista-pedidos-fusionada.html` reconstruida sobre la BASE VISUAL de
+  Claude Design** (boceto `compras-solicitudes-carriles`): mismos tokens (3 temas dark/grey/light),
+  check **"pedir a proveedor"** (patrón `.ask`), **"consultar" como ícono bajo el ítem** (canal
+  genérico Compras↔OT, separado de la variante), y **footer con camión** (barra de avance "pedí
+  x/total · con precio x/total" + "faltan N por pedir" + Cargar precio). 8 columnas (checkbox ·
+  Ítem+cat·fam·**consultar** · Unidad · Marca · **Estado** (sólo chip; referencia de precio en
+  tooltip) · Obs · │ **Gestión** (lleva los números CONSEGUIDOS: "$… oficial"/"$… borrador"/"Pedido
+  a X·fecha"/"por cargar") · **Acciones** (pedido · carga · borrador, ancladas a la izquierda));
+  badge de madurez canónico de **5
   estados** (Actualizado verde / Proyectado ámbar / Manual OT violeta / **Desactualizado rojo**
   (nº viejo + señal de riesgo) / Sin precio gris — "Sugerido" omitido, no implementado en
-  V1); **indicador de modificación por OT** = chip de **borde punteado** + tooltip antes/después
-  por campo (reemplaza el `anterior → nuevo` tachado); columna **Observación** con ícono ámbar +
-  tooltip; acción de carga **dependiente del estado** ("Cargar oficial" vs **"Actualizar precio"**
-  con form precargado + aviso de sobrescritura); se **conserva** el control unificado
-  Consultar+variante. **Informe Parte 6** entregado aparte en
+  V1); **indicador de modificación por OT** = chip de **borde punteado** + tooltip
+  "marca original: X → modificada a: Y" (igual en marca y unidad; la **designación** no se modifica
+  inline); marca **fijada** = candado (sin texto "fijada por OT"); acción de carga **dependiente del
+  estado** ("Cargar oficial" vs **"Actualizar precio"**, NO desplegado por defecto, con form
+  precargado + aviso de sobrescritura). **Consultar y variante SEPARADOS** (cambio de este pulido):
+  "Consultar" es canal genérico bajo el ítem; **"proponer otra marca (variante)" se movió DENTRO del
+  form "Cargar oficial"** (marca bloqueada + check `allowVariant`). §9: un Proyectado/Actualizado al
+  que OT le cambia marca/unidad pasa a **Manual OT** (el ejemplo Proyectado llega con su marca
+  original, sin candado/mod). **Informe Parte 6** entregado aparte en
   `docs/bocetos/INFORME_modelo_item_vivo.md`. Hallazgo clave (oficial-first) **RESUELTO en mig
   054** (ver abajo): la resolución pasó a **competencia por madurez** (Actualizado + Proyectado
   compiten por menor; Desactualizado/Manual OT/Sugerido/Borrador/Sin precio no). Sólo docs/maqueta:
