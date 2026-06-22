@@ -372,6 +372,32 @@ commit por sub-trabajo.
   **adjuntar imagen/PDF** en la consulta (botón clip, chip de adjunto dentro del mensaje, adjunto
   staged sobre el input). Verificado con render Playwright en los 3 temas (sin errores de consola).
   Sin migración, sin lógica de app, sin build.
+- **Lista de pedidos fusionada — IMPLEMENTADA en la app (2026-06-22):** la maqueta se llevó a la
+  pantalla real, **reemplazando `PedidoDrawer`** (lista `ItemRow`) dentro de `SolicitudesClient` (el
+  board de carriles se conserva; **§11 desactivado en local** por pedido del usuario → se cablearon
+  las acciones monetarias sin gate). **Datos:** `ItemVM` extendido con **madurez** (`agedMaturity`
+  sobre el precio que el ítem referencia —resuelto o el oficial del que deriva—; `'sin_precio'` si no
+  hay), **precio de referencia** (`comparableArs`, tooltip) y **precio referenciado completo**
+  (`Price`, para Actualizar); `family_code_snapshot` + `source`/`price_date` sumados a los selects
+  (`buildVM`/`page`/`fetchObraHistorialDetail`). **Layout** (`PedidoDrawer.tsx` reescrito en tokens
+  semánticos, drawer `w-[95vw] max-w-[1500px]`): 7 columnas (Ítem+cat·familia+consultar · Unidad ·
+  Marca con candado · Estado=chip de madurez `Badge`+referencia en tooltip · Obs ámbar con glow ·
+  **Gestión encerrada entre dos divisorias** · Acciones con **slots de ancho fijo**), chips de
+  modificación de OT (marca/unidad) con tooltip "original→modificada", footer con barra de avance +
+  camión. **Acciones cableadas a la lógica viva:** Pedir/Pedido (`markRequestItemAsked`), **Cargar
+  oficial** (`PriceAddForm`+`addSupplierPrice`, marca bloqueada+variante), **Actualizar precio**
+  (Proyectado/Desactualizado → `PriceEditForm`+`updateSupplierPrice` vía `PriceMutationContext`,
+  sobrescribe el precio vivo con aviso; reflejo optimista re-deriva madurez), **Borrador**
+  (`saveDraftPrice`/`clear`), cancelar. Optimistic UI (nuevo handler `onPriceUpdated`). **Consulta =
+  chat por ítem con adjuntos** (`ConsultaThread` extendido: botón adjuntar + **pegado Ctrl+V** de
+  imagen + chips staged + chips en el mensaje con carga perezosa de URL firmada). **Mig 055**
+  (`price_request_item_message_attachments` + bucket privado `consulta-adjuntos` 8 MB imagen/PDF +
+  RLS `is_org_member` por carpeta-org) **aplicada y trackeada en LOCAL** (remoto queda para el deploy;
+  embed PostgREST verificado HTTP 200). **Coeficiente de Proyectado en ×1.0** (placeholder
+  parametrizado, lib/priceAging). Huérfano **`RequestsSection`/`RequestDetail` eliminado** (estaba
+  muerto). **Validación:** lint ✓ · tsc ✓ · build ✓ · mig aplicada/verificada. **Pendiente:** smoke
+  visual en la app corriendo (lo hace el usuario con `npm run dev`) y aplicar mig 055 al remoto al ir
+  a vivo.
 - **Caducidad por antigüedad + competencia por precio (mig 054 — reemplaza oficial-first):** el
   precio oficial envejece por el reloj en 3 buckets — **Actualizado** (0–T1) → **Proyectado**
   (T1–T1+T2, ajustado por **coeficiente monótono ≥ 1**) → **Desactualizado** (> T1+T2). **Compiten

@@ -6,6 +6,9 @@
 
 import type { CarrilStage } from '@/lib/priceRequests';
 import type { PriceRequestStatus } from '@/types';
+import type { PriceMaturity } from '@/lib/priceMaturity';
+import type { ThreadAttachment } from '@/components/ui/ConsultaThread';
+import type { Price } from '../types';
 
 export type { CarrilStage } from '@/lib/priceRequests';
 export type ObraEstado = 'activa' | 'historial';
@@ -33,6 +36,8 @@ export interface MessageVM {
   authorRole: 'compras' | 'ot';
   body: string;
   createdAt: string;
+  /** Adjuntos (imagen/PDF, mig 055). url null = se pide al tocar (carga perezosa). */
+  attachments?: ThreadAttachment[];
 }
 
 // ── Slot que OT modificó respecto del oficial previo (sub-tanda E / 7b) ──────
@@ -50,10 +55,21 @@ export interface ItemVM {
   id: string;
   designation: string;            // designation_snapshot
   categoryName: string | null;    // category_name_snapshot
+  familyCode: string | null;      // family_code_snapshot (para "categoría · familia")
   unitSymbol: string | null;      // unit_symbol_snapshot
   otNote: string | null;          // ot_note (comentario de OT)
   /** Slots que OT modificó vs el oficial previo (Opción C; vacío si nada cambió). */
   slotChanges: SlotChange[];
+  // ── Madurez del PRECIO QUE EL ÍTEM REFERENCIA (resuelto, o el oficial del que
+  //    deriva), envejecido con agedMaturity (lib/priceAging). 'sin_precio' si el
+  //    ítem no referencia ningún precio. Fuente del chip Estado.
+  maturity: PriceMaturity;
+  /** Precio de referencia (ARS por unidad base, comparableArs) del precio referenciado;
+   *  null si Sin precio. Sólo para tooltip (oficial/proyectado/desactualizado). */
+  referenceArs: number | null;
+  /** Fila completa del supplier_price referenciado (para "Actualizar precio" →
+   *  updateSupplierPrice/PriceEditForm). null si el ítem no referencia un precio. */
+  referencedPrice: Price | null;
   // Precio BORRADOR (sub-tanda F) — informal, vive sólo en este pedido. NO oficial,
   // NO escribe supplier_prices, NO cuenta en cobertura. null = sin borrador.
   draftPrice: number | null;

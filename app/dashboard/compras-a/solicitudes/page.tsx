@@ -5,11 +5,13 @@ import { fetchAllRows } from '@/lib/supabaseHelpers';
 import { deriveObraEstado } from '@/lib/priceRequests';
 import SolicitudesClient from './SolicitudesClient';
 import type { ObraVM } from './types';
+import type { Price } from '../types';
 import {
-  REQUEST_SELECT, ITEM_SELECT, MESSAGE_SELECT, resolvedPriceIdsOf, buildPriceArsMap,
-  buildMessagesByItem, buildOfficialLookups, toCarrilVM, groupItemsByRequest,
-  type RequestRow, type ItemRow, type ProjectRow, type RevisionRow, type PriceRow,
-  type MessageRow,
+  REQUEST_SELECT, ITEM_SELECT, MESSAGE_SELECT, FULL_PRICE_SELECT, resolvedPriceIdsOf,
+  buildPriceArsMap, buildReferencedFullMap, buildMessagesByItem, buildOfficialLookups,
+  toCarrilVM, groupItemsByRequest,
+  type RequestRow, type ItemRow, type ProjectRow, type RevisionRow,
+  type MessageRow, type SupplierPriceFullRow,
 } from './buildVM';
 
 // ── Compras A · Solicitudes (tablero de carriles) — server component ─────────
@@ -118,15 +120,17 @@ export default async function SolicitudesPage() {
     activeItemRows.map((i) => i.derived_from_catalog_item_id).filter((x): x is string => !!x),
   ));
   const spIds = Array.from(new Set([...resolvedIds, ...derivedSpIds]));
-  let spRows: Array<PriceRow & { brand: string | null }> = [];
+  let spRows: SupplierPriceFullRow[] = [];
+  const referencedFullById = new Map<string, Price>();
   if (spIds.length > 0) {
     const { data } = await supabase
       .from('supplier_prices')
-      .select('id, net_price, currency, usd_rate, brand')
+      .select(FULL_PRICE_SELECT)
       .in('id', spIds)
       .eq('organization_id', orgId);
-    spRows = (data ?? []) as Array<PriceRow & { brand: string | null }>;
+    spRows = (data ?? []) as SupplierPriceFullRow[];
     for (const [k, v] of buildPriceArsMap(spRows)) priceArsById.set(k, v);
+    for (const [k, v] of buildReferencedFullMap(spRows)) referencedFullById.set(k, v);
   }
   let officialCatRows: Array<{ id: string; designation: string; unit_id: string | null }> = [];
   if (derivedCatIds.length > 0) {
@@ -147,7 +151,7 @@ export default async function SolicitudesPage() {
   const obrasActivas: ObraVM[] = activeProjectIds.map((projectId) => {
     const project = projectById.get(projectId)!;
     const reqs = requestsByProject.get(projectId)!;
-    const carriles = reqs.map((r) => toCarrilVM(r, itemsByRequest, revisionById, priceArsById, messagesByItem, lookups));
+    const carriles = reqs.map((r) => toCarrilVM(r, itemsByRequest, revisionById, priceArsById, messagesByItem, lookups, referencedFullById));
     return {
       projectId,
       name: project.name,

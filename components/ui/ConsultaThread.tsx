@@ -5,16 +5,34 @@
 // OT (pestaña Solicitudes de la revisión). Lista de mensajes (Compras vs OT
 // diferenciados por token) + compose. El estado (lista local + optimista) lo
 // maneja el padre; este componente sólo pinta y dispara onSend. Sin push.
+//
+// Adjuntos (mig 055): imagen/PDF por mensaje. El compose permite adjuntar archivos
+// (botón + pegado Ctrl+V de una imagen del portapapeles) que se muestran "staged"
+// antes de enviar. onSend recibe (body, files). Los adjuntos ya enviados se ven
+// como chips: con url directa (recién subido) o vía onOpenAttachment (carga
+// perezosa de la URL firmada al tocarlos).
 
-import { useState } from 'react';
-import { Send } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Send, Paperclip, FileText, ImageIcon, X } from 'lucide-react';
 
+export type ThreadAttachment = {
+  id: string;
+  name: string;
+  mimeType: string;
+  /** URL firmada lista para abrir (recién subido). null → se pide con onOpenAttachment. */
+  url: string | null;
+};
 export type ThreadMessage = {
   id: string;
   authorRole: 'compras' | 'ot';
   body: string;
   createdAt: string;
+  attachments?: ThreadAttachment[];
 };
+
+const ACCEPT = 'image/png,image/jpeg,image/webp,application/pdf';
+const ACCEPT_SET = new Set(['image/png', 'image/jpeg', 'image/webp', 'application/pdf']);
+const MAX_BYTES = 8 * 1024 * 1024; // 8 MB
 
 function fmtWhen(iso: string): string {
   const d = new Date(iso);
@@ -22,24 +40,64 @@ function fmtWhen(iso: string): string {
     day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit',
   });
 }
+function fmtSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toLocaleString('es-AR', { maximumFractionDigits: 1 })} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+const isImg = (mime: string) => mime.startsWith('image/');
 
 export function ConsultaThread({
   messages, canPost, onSend, error, placeholder,
+  canAttach = false, onOpenAttachment,
 }: {
   messages: ThreadMessage[];
   canPost: boolean;
-  onSend: (body: string) => void;
+  onSend: (body: string, files: File[]) => void;
   error: string | null;
   /** Texto del textarea (varía según el lado: Compras pregunta, OT responde). */
   placeholder?: string;
+  /** Habilita adjuntar imagen/PDF (Compras). Default off (p. ej. lado OT). */
+  canAttach?: boolean;
+  /** Abre un adjunto ya guardado (sin url cargada): el padre pide la URL firmada. */
+  onOpenAttachment?: (att: ThreadAttachment) => void;
 }) {
   const [draft, setDraft] = useState('');
+  const [staged, setStaged] = useState<File[]>([]);
+  const [attErr, setAttErr] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  function addFiles(files: FileList | File[]) {
+    const next: File[] = [];
+    for (const f of Array.from(files)) {
+      if (!ACCEPT_SET.has(f.type)) { setAttErr('Sólo imágenes (PNG/JPG/WebP) o PDF.'); continue; }
+      if (f.size > MAX_BYTES) { setAttErr(`"${f.name}" supera el máximo de 8 MB.`); continue; }
+      next.push(f);
+    }
+    if (next.length) { setStaged((prev) => [...prev, ...next]); setAttErr(null); }
+  }
+
+  function onPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    if (!canAttach) return;
+    const imgs = Array.from(e.clipboardData.items)
+      .filter((it) => it.kind === 'file' && it.type.startsWith('image/'))
+      .map((it) => it.getAsFile())
+      .filter((f): f is File => !!f);
+    if (imgs.length) {
+      e.preventDefault();
+      // Las imágenes pegadas suelen venir sin nombre → uno legible con timestamp local.
+      const named = imgs.map((f) => f.name && f.name !== 'image.png'
+        ? f : new File([f], `pegado-${fmtWhen(new Date().toISOString()).replace(/[/:\s]/g, '-')}.png`, { type: f.type }));
+      addFiles(named);
+    }
+  }
 
   function send() {
     const text = draft.trim();
-    if (!text) return;
-    onSend(text);
+    if (!text && staged.length === 0) return;
+    onSend(text, staged);
     setDraft('');
+    setStaged([]);
+    setAttErr(null);
   }
 
   return (
@@ -49,7 +107,7 @@ export function ConsultaThread({
           Sin consultas todavía sobre este ítem.
         </p>
       ) : (
-        <ul className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+        <ul className="max-h-64 space-y-1.5 overflow-y-auto pr-1">
           {messages.map((m) => {
             const mine = m.authorRole === 'compras';
             return (
@@ -62,7 +120,10 @@ export function ConsultaThread({
                   <p className="text-ui-label font-medium text-muted">
                     {mine ? 'Compras' : 'Oficina Técnica'} · {fmtWhen(m.createdAt)}
                   </p>
-                  <p className="mt-0.5 whitespace-pre-wrap">{m.body}</p>
+                  {m.body && <p className="mt-0.5 whitespace-pre-wrap">{m.body}</p>}
+                  {m.attachments?.map((a) => (
+                    <AttachmentChip key={a.id} att={a} onOpen={onOpenAttachment} />
+                  ))}
                 </div>
               </li>
             );
@@ -73,27 +134,95 @@ export function ConsultaThread({
       {error && <p className="mt-1.5 text-ui-sm text-neg">{error}</p>}
 
       {canPost && (
-        <div className="mt-2 flex items-end gap-1.5">
-          <textarea
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }}
-            rows={2}
-            placeholder={placeholder ?? 'Escribí un mensaje…'}
-            className="min-h-0 flex-1 resize-none rounded-input border border-line-2 bg-surface px-2 py-1.5 text-ui-sm text-fg placeholder:text-faint transition-theme focus:border-accent focus:outline-none"
-          />
-          <button
-            type="button"
-            onClick={send}
-            disabled={!draft.trim()}
-            title="Enviar (Ctrl/Cmd + Enter)"
-            className="inline-flex shrink-0 items-center gap-1 rounded-btn border border-cta-border bg-cta-bg px-2.5 py-1.5 text-ui-sm font-semibold text-white transition-theme hover:brightness-110 disabled:opacity-50"
-          >
-            <Send className="h-3.5 w-3.5" strokeWidth={2} />
-            Enviar
-          </button>
-        </div>
+        <>
+          <div className="mt-2 flex items-end gap-1.5">
+            {canAttach && (
+              <>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept={ACCEPT}
+                  multiple
+                  className="hidden"
+                  onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }}
+                />
+                <button
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  title="Adjuntar imagen o PDF"
+                  aria-label="Adjuntar imagen o PDF"
+                  className="grid h-9 w-9 shrink-0 place-items-center rounded-input border border-line-2 bg-surface-2 text-muted transition-theme hover:border-accent hover:text-fg"
+                >
+                  <Paperclip className="h-4 w-4" strokeWidth={2} />
+                </button>
+              </>
+            )}
+            <textarea
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onPaste={onPaste}
+              onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }}
+              rows={2}
+              placeholder={placeholder ?? 'Escribí un mensaje…'}
+              className="min-h-0 flex-1 resize-none rounded-input border border-line-2 bg-surface px-2 py-1.5 text-ui-sm text-fg placeholder:text-faint transition-theme focus:border-accent focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={send}
+              disabled={!draft.trim() && staged.length === 0}
+              title="Enviar (Ctrl/Cmd + Enter)"
+              className="inline-flex shrink-0 items-center gap-1 rounded-btn border border-cta-border bg-cta-bg px-2.5 py-1.5 text-ui-sm font-semibold text-white transition-theme hover:brightness-110 disabled:opacity-50"
+            >
+              <Send className="h-3.5 w-3.5" strokeWidth={2} />
+              Enviar
+            </button>
+          </div>
+
+          {/* Adjuntos staged (antes de enviar) */}
+          {staged.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              {staged.map((f, i) => (
+                <span
+                  key={`${f.name}-${i}`}
+                  className="inline-flex items-center gap-1.5 rounded-input border border-accent bg-accent-soft px-2 py-1 text-ui-label text-fg"
+                >
+                  {isImg(f.type)
+                    ? <ImageIcon className="h-3.5 w-3.5 shrink-0 text-accent-ink" strokeWidth={2} />
+                    : <FileText className="h-3.5 w-3.5 shrink-0 text-accent-ink" strokeWidth={2} />}
+                  <span className="max-w-[160px] truncate font-medium">{f.name}</span>
+                  <span className="tabular-nums text-faint">{fmtSize(f.size)}</span>
+                  <button
+                    type="button"
+                    onClick={() => setStaged((prev) => prev.filter((_, j) => j !== i))}
+                    title="Quitar adjunto"
+                    className="text-faint transition-theme hover:text-neg"
+                  >
+                    <X className="h-3 w-3" strokeWidth={2} />
+                  </button>
+                </span>
+              ))}
+              <span className="text-ui-label italic text-faint">se adjuntará al enviar — imagen o PDF (máx. 8 MB)</span>
+            </div>
+          )}
+          {attErr && <p className="mt-1.5 text-ui-sm text-neg">{attErr}</p>}
+        </>
       )}
     </div>
   );
+}
+
+// ── Chip de adjunto en un mensaje (link directo o carga perezosa de la URL) ──
+function AttachmentChip({ att, onOpen }: { att: ThreadAttachment; onOpen?: (att: ThreadAttachment) => void }) {
+  const Icon = isImg(att.mimeType) ? ImageIcon : FileText;
+  const inner = (
+    <>
+      <Icon className="h-3.5 w-3.5 shrink-0 text-muted" strokeWidth={2} />
+      <span className="max-w-[200px] truncate font-medium">{att.name}</span>
+    </>
+  );
+  const cls = 'mt-1 inline-flex items-center gap-1.5 rounded-input border border-line-2 bg-inset px-2 py-1 text-ui-label text-fg transition-theme hover:border-accent';
+  if (att.url) {
+    return <a href={att.url} target="_blank" rel="noopener noreferrer" className={cls}>{inner}</a>;
+  }
+  return <button type="button" onClick={() => onOpen?.(att)} className={cls}>{inner}</button>;
 }

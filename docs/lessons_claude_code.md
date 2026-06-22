@@ -55,3 +55,19 @@ server de test), NO correr en paralelo `tsc --noEmit`, `next lint`, otro
 durante. Matiz sobre la lección anterior: `tsc`/`lint` no tocan `.next` (son
 seguros para el build artifact), pero **compiten por CPU/RAM** con el server del
 E2E → falsos rojos por starvation, no por el código.
+
+---
+
+## 2026-06-22 — No sobre-pausar por gate §11 cuando el usuario ya definió el alcance
+
+**Contexto**: al planificar la lista de pedidos fusionada, frené con
+`AskUserQuestion` para confirmar el alcance y "el gate antes de cablear montos"
+(Actualizar precio / variante). El usuario rechazó la pregunta y aclaró que en
+LOCAL el **gate §11 está desactivado**: ejecutar de una todo lo monetario, sin
+checkpoints, porque no hay datos vivos ni plata real; las trabas se reinstalan al
+ir a vivo.
+
+**Lección**: cuando el usuario entrega una spec detallada y por fases con los
+gates ya marcados, no re-preguntar por confirmaciones que la spec ya resuelve.
+En LOCAL no aplicar el gate §11 (ver memoria `gate-11-local-disabled`). Reservar
+`AskUserQuestion` para forks reales sin default; un alcance ya escrito no es uno.

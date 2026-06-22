@@ -15,8 +15,10 @@ import { useEffect, useMemo, useState, useCallback } from 'react';
 import {
   computeRequestStatus, deriveCarrilStage, deriveCancelledStageAt,
 } from '@/lib/priceRequests';
+import { agedMaturity } from '@/lib/priceAging';
+import { comparableArs } from '@/lib/priceCompare';
 import type { UsdRateInfo } from '@/lib/usd-rate';
-import type { Supplier, Unit } from '../types';
+import type { Supplier, Unit, Price } from '../types';
 import {
   markRequestItemAsked, unmarkRequestItemAsked,
   markRequestOpenedByCompras, fetchObraHistorialDetail, archiveObra,
@@ -206,6 +208,20 @@ export default function SolicitudesClient({
     })));
   }, []);
 
+  // "Actualizar precio": updateSupplierPrice ya sobrescribió el precio vivo; sólo
+  // reflejamos el precio referenciado y re-derivamos la madurez (Proyectado/
+  // Desactualizado → Actualizado al refrescar la fecha) y la referencia.
+  const onPriceUpdated = useCallback((
+    projectId: string, requestId: string, itemId: string, price: Price,
+  ) => {
+    setActivas((prev) => mapCarril(prev, projectId, requestId, (c) => ({
+      ...c,
+      items: c.items.map((it) => (it.id === itemId
+        ? { ...it, referencedPrice: price, maturity: agedMaturity(price.source, price.price_date), referenceArs: comparableArs(price) }
+        : it)),
+    })));
+  }, []);
+
   // Precio borrador (sub-tanda F): optimista en el ítem; NO toca stage ni buckets.
   const onSaveDraft = useCallback((
     projectId: string, requestId: string, itemId: string,
@@ -347,6 +363,8 @@ export default function SolicitudesClient({
             onToggleAsked(selectedObra.projectId, openCarril.requestId, itemId, asked, supplier)}
           onPriceSaved={(resolvedItemIds) =>
             onPriceSaved(selectedObra.projectId, openCarril.requestId, resolvedItemIds)}
+          onPriceUpdated={(itemId, price) =>
+            onPriceUpdated(selectedObra.projectId, openCarril.requestId, itemId, price)}
           onCancelItem={(itemId) =>
             onCancelItem(selectedObra.projectId, openCarril.requestId, itemId)}
           onCancelPedido={(reason) => onCancelPedido(selectedObra.projectId, openCarril.requestId, reason)}

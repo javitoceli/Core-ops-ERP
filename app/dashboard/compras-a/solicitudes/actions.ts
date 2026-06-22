@@ -9,15 +9,19 @@
 // Cargar precio y cancelar NO viven acá: se reusan addSupplierPrice (+ trigger 029)
 // y cancelPriceRequest / cancelPriceRequestItem de compras-a/actions.ts.
 
+import { randomUUID } from 'crypto';
 import { revalidatePath } from 'next/cache';
 import { getActionCtx } from '@/lib/auth/getActionCtx';
 import type { ActionResult } from '@/lib/types/actions';
 import type { CarrilVM, MessageVM } from './types';
+import type { ThreadAttachment } from '@/components/ui/ConsultaThread';
 import {
-  REQUEST_SELECT, ITEM_SELECT, MESSAGE_SELECT, resolvedPriceIdsOf, buildPriceArsMap,
-  buildMessagesByItem, buildOfficialLookups, toCarrilVM, groupItemsByRequest,
-  type RequestRow, type ItemRow, type RevisionRow, type PriceRow, type MessageRow,
+  REQUEST_SELECT, ITEM_SELECT, MESSAGE_SELECT, FULL_PRICE_SELECT, resolvedPriceIdsOf,
+  buildPriceArsMap, buildReferencedFullMap, buildMessagesByItem, buildOfficialLookups,
+  toCarrilVM, groupItemsByRequest,
+  type RequestRow, type ItemRow, type RevisionRow, type MessageRow, type SupplierPriceFullRow,
 } from './buildVM';
+import type { Price } from '../types';
 
 const REVALIDATE = '/dashboard/compras-a/solicitudes';
 
@@ -246,15 +250,17 @@ export async function fetchObraHistorialDetail(projectId: string): Promise<
     items.map((i) => i.derived_from_catalog_item_id).filter((x): x is string => !!x),
   ));
   const spIds = Array.from(new Set([...resolvedIds, ...derivedSpIds]));
-  let spRows: Array<PriceRow & { brand: string | null }> = [];
+  let spRows: SupplierPriceFullRow[] = [];
+  const referencedFullById = new Map<string, Price>();
   if (spIds.length > 0) {
     const { data } = await supabase
       .from('supplier_prices')
-      .select('id, net_price, currency, usd_rate, brand')
+      .select(FULL_PRICE_SELECT)
       .in('id', spIds)
       .eq('organization_id', orgId);
-    spRows = (data ?? []) as Array<PriceRow & { brand: string | null }>;
+    spRows = (data ?? []) as SupplierPriceFullRow[];
     for (const [k, v] of buildPriceArsMap(spRows)) priceArsById.set(k, v);
+    for (const [k, v] of buildReferencedFullMap(spRows)) referencedFullById.set(k, v);
   }
   let officialCatRows: Array<{ id: string; designation: string; unit_id: string | null }> = [];
   const unitSymbolById = new Map<string, string>();
@@ -269,36 +275,96 @@ export async function fetchObraHistorialDetail(projectId: string): Promise<
   const lookups = buildOfficialLookups(spRows, officialCatRows, unitSymbolById);
 
   const carriles = requests
-    .map((r) => toCarrilVM(r, itemsByRequest, revisionById, priceArsById, messagesByItem, lookups))
+    .map((r) => toCarrilVM(r, itemsByRequest, revisionById, priceArsById, messagesByItem, lookups, referencedFullById))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return { success: true, carriles };
 }
 
-/** Compras escribe una consulta en el hilo de un ítem. author_role = 'compras'
- *  (esta pantalla). El lado OT (responder) se diseña en la sub-tanda 4. */
-export async function postRequestItemMessage(
-  requestItemId: string, body: string,
-): Promise<{ error: string } | { success: true; message: MessageVM }> {
+// ── Consulta de Compras a OT por ítem (texto + adjuntos imagen/PDF, mig 055) ──
+const ATTACH_BUCKET = 'consulta-adjuntos';
+const ATTACH_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'application/pdf']);
+const ATTACH_MAX = 8 * 1024 * 1024; // 8 MB
+const EXT_BY_MIME: Record<string, string> = {
+  'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'application/pdf': 'pdf',
+};
+
+/** Compras escribe una consulta con texto y/o adjuntos (imagen/PDF). Inserta el
+ *  mensaje, sube cada archivo al bucket privado bajo {org}/{messageId}/ y registra
+ *  su metadata; devuelve el mensaje con las URLs firmadas listas para mostrar.
+ *  Valida tipo (PNG/JPG/WebP/PDF) y tamaño (≤ 8 MB) por archivo. */
+export async function postConsultaMessage(formData: FormData): Promise<
+  { error: string } | { success: true; message: MessageVM }
+> {
   const ctx = await getActionCtx();
   if ('error' in ctx) return { error: ctx.error };
   const { supabase, user, orgId } = ctx;
-  const text = body.trim();
-  if (!text) return { error: 'El mensaje está vacío' };
-  const { data, error } = await supabase
+
+  const requestItemId = String(formData.get('requestItemId') ?? '');
+  if (!requestItemId) return { error: 'Falta el ítem de la consulta' };
+  const body = String(formData.get('body') ?? '').trim();
+  const files = formData.getAll('files').filter((f): f is File => typeof f !== 'string' && f.size > 0);
+  if (!body && files.length === 0) return { error: 'Escribí un mensaje o adjuntá un archivo' };
+  for (const f of files) {
+    if (!ATTACH_MIME.has(f.type)) return { error: `Tipo no permitido: ${f.name} (sólo imagen o PDF)` };
+    if (f.size > ATTACH_MAX) return { error: `"${f.name}" supera el máximo de 8 MB` };
+  }
+
+  const { data: msg, error: msgErr } = await supabase
     .from('price_request_item_messages')
     .insert({
-      organization_id: orgId,
-      request_item_id: requestItemId,
-      author_role: 'compras',
-      author_id: user.id,
-      body: text,
+      organization_id: orgId, request_item_id: requestItemId,
+      author_role: 'compras', author_id: user.id, body,
     })
     .select('id, created_at')
     .single();
-  if (error) return { error: error.message };
+  if (msgErr) return { error: msgErr.message };
+
+  const attachments: ThreadAttachment[] = [];
+  for (const f of files) {
+    const ext = EXT_BY_MIME[f.type] ?? 'bin';
+    const path = `${orgId}/${msg.id}/${randomUUID()}.${ext}`;
+    const { error: upErr } = await supabase.storage
+      .from(ATTACH_BUCKET)
+      .upload(path, f, { contentType: f.type, upsert: false });
+    if (upErr) return { error: `No se pudo subir ${f.name}: ${upErr.message}` };
+    const { data: row, error: rowErr } = await supabase
+      .from('price_request_item_message_attachments')
+      .insert({
+        organization_id: orgId, message_id: msg.id, storage_path: path,
+        file_name: f.name, mime_type: f.type, size_bytes: f.size,
+      })
+      .select('id')
+      .single();
+    if (rowErr) return { error: rowErr.message };
+    const { data: signed } = await supabase.storage.from(ATTACH_BUCKET).createSignedUrl(path, 3600);
+    attachments.push({ id: row.id, name: f.name, mimeType: f.type, url: signed?.signedUrl ?? null });
+  }
+
   revalidatePath(REVALIDATE);
   return {
     success: true,
-    message: { id: data.id, authorRole: 'compras', body: text, createdAt: data.created_at },
+    message: { id: msg.id, authorRole: 'compras', body, createdAt: msg.created_at, attachments },
   };
+}
+
+/** URL firmada (1 h) de un adjunto ya guardado — carga perezosa al tocar el chip.
+ *  RLS acota a la org del usuario (select sobre la tabla de adjuntos). */
+export async function getConsultaAttachmentUrl(attachmentId: string): Promise<
+  { error: string } | { success: true; url: string }
+> {
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: ctx.error };
+  const { supabase, orgId } = ctx;
+  const { data, error } = await supabase
+    .from('price_request_item_message_attachments')
+    .select('storage_path')
+    .eq('id', attachmentId)
+    .eq('organization_id', orgId)
+    .single();
+  if (error || !data) return { error: error?.message ?? 'Adjunto no encontrado' };
+  const { data: signed, error: sErr } = await supabase.storage
+    .from(ATTACH_BUCKET)
+    .createSignedUrl(data.storage_path, 3600);
+  if (sErr || !signed) return { error: sErr?.message ?? 'No se pudo generar el enlace' };
+  return { success: true, url: signed.signedUrl };
 }

@@ -9,6 +9,8 @@ import {
 } from '@/lib/priceRequests';
 import { comparableArs } from '@/lib/priceCompare';
 import { normalizeIdentity } from '@/lib/textSearch';
+import { agedMaturity, DEFAULT_PRICE_AGING, type PriceAgingConfig } from '@/lib/priceAging';
+import type { Price } from '../types';
 import type { CarrilVM, ItemVM, MessageVM, SlotChange } from './types';
 
 // ── Filas crudas de Supabase (selects de la pantalla) ───────────────────────
@@ -34,6 +36,7 @@ export type ItemRow = {
   budget_item_id: string | null;
   designation_snapshot: string;
   category_name_snapshot: string | null;
+  family_code_snapshot: string | null;
   unit_symbol_snapshot: string | null;
   ot_note: string | null;
   status: 'open' | 'resolved' | 'cancelled';
@@ -60,9 +63,35 @@ export type ProjectRow = {
 };
 export type RevisionRow = { id: string; revision_number: number; name: string | null };
 export type PriceRow = { id: string; net_price: number | null; currency: string; usd_rate: number | null };
+
+// ── Precio referenciado COMPLETO (para madurez + "Actualizar precio") ─────────
+// Columnas del supplier_price que el ítem referencia (resuelto o derivado): se
+// usan para (a) derivar la madurez con agedMaturity(source, price_date) y (b)
+// precargar PriceEditForm al sobrescribir el precio vivo. Forma = `Price`.
+export const FULL_PRICE_SELECT =
+  'id, catalog_item_id, supplier_id, brand, unit_price, discount_pct, net_price, currency, usd_rate, price_date, is_min_price, notes, source, pack_size_label, pack_quantity, pack_unit_id';
+export type SupplierPriceFullRow = Price & { brand: string | null };
+
+/** Mapa id → fila completa del supplier_price (para madurez + Actualizar precio). */
+export function buildReferencedFullMap(rows: ReadonlyArray<SupplierPriceFullRow>): Map<string, Price> {
+  const m = new Map<string, Price>();
+  for (const r of rows) m.set(r.id, r as Price);
+  return m;
+}
+
+/** Id del precio que el ítem REFERENCIA: el resuelto si está cerrado, si no el
+ *  oficial del que deriva. null si no referencia ninguno (→ Sin precio). */
+export function referencedPriceIdOf(it: ItemRow): string | null {
+  if (it.status === 'resolved' && it.resolved_supplier_price_id) return it.resolved_supplier_price_id;
+  return it.derived_from_supplier_price_id;
+}
+export type MessageAttachmentRow = {
+  id: string; file_name: string; mime_type: string; storage_path: string;
+};
 export type MessageRow = {
   id: string; request_item_id: string;
   author_role: 'compras' | 'ot'; body: string; created_at: string;
+  attachments?: MessageAttachmentRow[];
 };
 
 // ── Oficial del que deriva un ítem modificado por OT (sub-tanda E / 7b) ───────
@@ -127,17 +156,24 @@ export function computeSlotChanges(it: ItemRow, lookups: OfficialLookups): SlotC
 
 // Columnas comunes a todos los selects de price_request_items de la pantalla.
 export const ITEM_SELECT =
-  'id, request_id, catalog_item_id, budget_item_id, designation_snapshot, category_name_snapshot, unit_symbol_snapshot, ot_note, status, resolved_supplier_price_id, superseded_at, cancelled_at, asked_at, asked_supplier_id, asked_supplier_text, brand_snapshot, brand_locked_snapshot, recipe_id_snapshot, change_reason, derived_from_catalog_item_id, derived_from_supplier_price_id, draft_price, draft_currency, draft_at, draft_note';
+  'id, request_id, catalog_item_id, budget_item_id, designation_snapshot, category_name_snapshot, family_code_snapshot, unit_symbol_snapshot, ot_note, status, resolved_supplier_price_id, superseded_at, cancelled_at, asked_at, asked_supplier_id, asked_supplier_text, brand_snapshot, brand_locked_snapshot, recipe_id_snapshot, change_reason, derived_from_catalog_item_id, derived_from_supplier_price_id, draft_price, draft_currency, draft_at, draft_note';
 export const REQUEST_SELECT =
   'id, project_id, revision_id, request_type, requested_by, status, note, created_at, updated_at, resolved_at, target_date, is_urgent, compras_opened_at';
-export const MESSAGE_SELECT = 'id, request_item_id, author_role, body, created_at';
+export const MESSAGE_SELECT =
+  'id, request_item_id, author_role, body, created_at, attachments:price_request_item_message_attachments(id, file_name, mime_type, storage_path)';
 
-/** Mapa request_item_id → mensajes del hilo (ordenados por fecha asc). */
+/** Mapa request_item_id → mensajes del hilo (ordenados por fecha asc). Los adjuntos
+ *  vienen con metadata (sin url): la URL firmada se pide al tocarlos (carga perezosa). */
 export function buildMessagesByItem(rows: ReadonlyArray<MessageRow>): Map<string, MessageVM[]> {
   const m = new Map<string, MessageVM[]>();
   const sorted = [...rows].sort((a, b) => a.created_at.localeCompare(b.created_at));
   for (const r of sorted) {
-    const vm: MessageVM = { id: r.id, authorRole: r.author_role, body: r.body, createdAt: r.created_at };
+    const vm: MessageVM = {
+      id: r.id, authorRole: r.author_role, body: r.body, createdAt: r.created_at,
+      attachments: (r.attachments ?? []).map((a) => ({
+        id: a.id, name: a.file_name, mimeType: a.mime_type, url: null,
+      })),
+    };
     const arr = m.get(r.request_item_id);
     if (arr) arr.push(vm); else m.set(r.request_item_id, [vm]);
   }
@@ -177,14 +213,30 @@ export function toItemVM(
   priceArsById: Map<string, number>,
   messagesByItem: Map<string, MessageVM[]>,
   lookups: OfficialLookups = EMPTY_OFFICIAL_LOOKUPS,
+  referencedFullById: Map<string, Price> = new Map(),
+  cfg: PriceAgingConfig = DEFAULT_PRICE_AGING,
+  now: Date = new Date(),
 ): ItemVM {
+  // Madurez del precio que el ítem referencia (resuelto o derivado), envejecido.
+  // Sin referencia → 'sin_precio'. El precio de referencia (tooltip) y la fila
+  // completa (Actualizar precio) salen del mismo id referenciado.
+  const refId = referencedPriceIdOf(it);
+  const referencedPrice = refId ? referencedFullById.get(refId) ?? null : null;
+  const maturity = referencedPrice
+    ? agedMaturity(referencedPrice.source, referencedPrice.price_date, cfg, now)
+    : 'sin_precio';
+  const referenceArs = refId ? priceArsById.get(refId) ?? null : null;
   return {
     id: it.id,
     designation: it.designation_snapshot,
     categoryName: it.category_name_snapshot,
+    familyCode: it.family_code_snapshot,
     unitSymbol: it.unit_symbol_snapshot,
     otNote: it.ot_note,
     slotChanges: computeSlotChanges(it, lookups),
+    maturity,
+    referenceArs,
+    referencedPrice,
     status: it.status,
     superseded: !!it.superseded_at,
     resolvedPriceArs:
@@ -217,6 +269,9 @@ export function toCarrilVM(
   priceArsById: Map<string, number>,
   messagesByItem: Map<string, MessageVM[]>,
   lookups: OfficialLookups = EMPTY_OFFICIAL_LOOKUPS,
+  referencedFullById: Map<string, Price> = new Map(),
+  cfg: PriceAgingConfig = DEFAULT_PRICE_AGING,
+  now: Date = new Date(),
 ): CarrilVM {
   const its = itemsByRequest.get(req.id) ?? [];
   const stageItems: StageItem[] = its.map((i) => ({
@@ -257,7 +312,8 @@ export function toCarrilVM(
     comprasOpenedAt: req.compras_opened_at,
     isNew: req.status === 'open' && !req.compras_opened_at,
     createdAt: req.created_at,
-    items: its.filter((i) => !i.superseded_at).map((i) => toItemVM(i, priceArsById, messagesByItem, lookups)),
+    items: its.filter((i) => !i.superseded_at)
+      .map((i) => toItemVM(i, priceArsById, messagesByItem, lookups, referencedFullById, cfg, now)),
   };
 }
 
