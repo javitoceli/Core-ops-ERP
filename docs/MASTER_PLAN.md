@@ -374,6 +374,14 @@ establecido a mantener.
   re-apuntar valores de tokens, sin tocar componentes. El criterio fino (tipografía,
   iconografía, componentes, gráficos, anti-bug de theming) está en
   `docs/DESIGN_SYSTEM.md` — **lectura obligatoria para cualquier cambio de UI**.
+- **Alineación de grilla (app-wide).** Toda lista/tabla/comparación/grupo de
+  acciones alinea columnas y controles como rejilla coherente con **anchos
+  compartidos entre cards/filas/secciones** (un control repetido por fila cae
+  siempre en la misma columna; barras de %, precios y unidades incluidas). La
+  prolijidad **nunca** trunca ni esconde info: si no entra, se ensancha/reorganiza o
+  se usa ícono+tooltip. Regla canónica y patrón de implementación
+  (`grid-template-columns` compartido o `table-fixed`+`<colgroup>` único) en
+  `docs/DESIGN_SYSTEM.md` §1.6 y §7.
 
 ---
 

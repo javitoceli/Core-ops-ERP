@@ -16,6 +16,9 @@ import type { ActionResult } from '@/lib/types/actions';
 import type { CarrilVM, MessageVM } from './types';
 import type { ThreadAttachment } from '@/components/ui/ConsultaThread';
 import {
+  CONSULTA_BUCKET, CONSULTA_MIME, CONSULTA_MAX_BYTES, CONSULTA_EXT_BY_MIME, signConsultaUrls,
+} from '@/lib/consultaAttachments';
+import {
   REQUEST_SELECT, ITEM_SELECT, MESSAGE_SELECT, FULL_PRICE_SELECT, resolvedPriceIdsOf,
   buildPriceArsMap, buildReferencedFullMap, buildMessagesByItem, buildOfficialLookups,
   toCarrilVM, groupItemsByRequest,
@@ -230,17 +233,17 @@ export async function fetchObraHistorialDetail(projectId: string): Promise<
 
   const priceArsById = new Map<string, number>();
   const resolvedIds = resolvedPriceIdsOf(items);
-  const messagesByItem = items.length > 0
-    ? buildMessagesByItem(
-        (
-          (await supabase
-            .from('price_request_item_messages')
-            .select(MESSAGE_SELECT)
-            .eq('organization_id', orgId)
-            .in('request_item_id', items.map((i) => i.id))).data ?? []
-        ) as MessageRow[],
-      )
-    : new Map();
+  let messagesByItem = new Map<string, MessageVM[]>();
+  if (items.length > 0) {
+    const { data: msgRaw } = await supabase
+      .from('price_request_item_messages')
+      .select(MESSAGE_SELECT)
+      .eq('organization_id', orgId)
+      .in('request_item_id', items.map((i) => i.id));
+    const rows = (msgRaw ?? []) as MessageRow[];
+    const signed = await signConsultaUrls(supabase, rows.flatMap((m) => (m.attachments ?? []).map((a) => a.storage_path)));
+    messagesByItem = buildMessagesByItem(rows, signed);
+  }
   // Precios vivos + marca/designación/unidad del oficial del que deriva un ítem
   // modificado por OT (sub-tanda E: `anterior → nuevo`).
   const derivedSpIds = Array.from(new Set(
@@ -281,12 +284,7 @@ export async function fetchObraHistorialDetail(projectId: string): Promise<
 }
 
 // ── Consulta de Compras a OT por ítem (texto + adjuntos imagen/PDF, mig 055) ──
-const ATTACH_BUCKET = 'consulta-adjuntos';
-const ATTACH_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'application/pdf']);
-const ATTACH_MAX = 8 * 1024 * 1024; // 8 MB
-const EXT_BY_MIME: Record<string, string> = {
-  'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'application/pdf': 'pdf',
-};
+// Constantes del bucket/tipos/tamaño y el firmado: fuente única en lib/consultaAttachments.
 
 /** Compras escribe una consulta con texto y/o adjuntos (imagen/PDF). Inserta el
  *  mensaje, sube cada archivo al bucket privado bajo {org}/{messageId}/ y registra
@@ -305,8 +303,8 @@ export async function postConsultaMessage(formData: FormData): Promise<
   const files = formData.getAll('files').filter((f): f is File => typeof f !== 'string' && f.size > 0);
   if (!body && files.length === 0) return { error: 'Escribí un mensaje o adjuntá un archivo' };
   for (const f of files) {
-    if (!ATTACH_MIME.has(f.type)) return { error: `Tipo no permitido: ${f.name} (sólo imagen o PDF)` };
-    if (f.size > ATTACH_MAX) return { error: `"${f.name}" supera el máximo de 8 MB` };
+    if (!CONSULTA_MIME.has(f.type)) return { error: `Tipo no permitido: ${f.name} (sólo imagen o PDF)` };
+    if (f.size > CONSULTA_MAX_BYTES) return { error: `"${f.name}" supera el máximo de 8 MB` };
   }
 
   const { data: msg, error: msgErr } = await supabase
@@ -321,10 +319,10 @@ export async function postConsultaMessage(formData: FormData): Promise<
 
   const attachments: ThreadAttachment[] = [];
   for (const f of files) {
-    const ext = EXT_BY_MIME[f.type] ?? 'bin';
+    const ext = CONSULTA_EXT_BY_MIME[f.type] ?? 'bin';
     const path = `${orgId}/${msg.id}/${randomUUID()}.${ext}`;
     const { error: upErr } = await supabase.storage
-      .from(ATTACH_BUCKET)
+      .from(CONSULTA_BUCKET)
       .upload(path, f, { contentType: f.type, upsert: false });
     if (upErr) return { error: `No se pudo subir ${f.name}: ${upErr.message}` };
     const { data: row, error: rowErr } = await supabase
@@ -336,7 +334,7 @@ export async function postConsultaMessage(formData: FormData): Promise<
       .select('id')
       .single();
     if (rowErr) return { error: rowErr.message };
-    const { data: signed } = await supabase.storage.from(ATTACH_BUCKET).createSignedUrl(path, 3600);
+    const { data: signed } = await supabase.storage.from(CONSULTA_BUCKET).createSignedUrl(path, 3600);
     attachments.push({ id: row.id, name: f.name, mimeType: f.type, url: signed?.signedUrl ?? null });
   }
 
@@ -363,7 +361,7 @@ export async function getConsultaAttachmentUrl(attachmentId: string): Promise<
     .single();
   if (error || !data) return { error: error?.message ?? 'Adjunto no encontrado' };
   const { data: signed, error: sErr } = await supabase.storage
-    .from(ATTACH_BUCKET)
+    .from(CONSULTA_BUCKET)
     .createSignedUrl(data.storage_path, 3600);
   if (sErr || !signed) return { error: sErr?.message ?? 'No se pudo generar el enlace' };
   return { success: true, url: signed.signedUrl };

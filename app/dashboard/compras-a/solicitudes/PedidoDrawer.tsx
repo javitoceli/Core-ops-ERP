@@ -248,7 +248,7 @@ export function PedidoDrawer({
 // ── Fila de ítem (7 columnas + panel desplegable) ───────────────────────────
 function fmtDraftAmount(price: number, currency: 'ARS' | 'USD' | null): string {
   if (currency === 'USD') return `US$ ${price.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`;
-  return `$ ${fmtArsInt(price)}`;
+  return fmtArsInt(price); // fmtArsInt ya antepone "$ "
 }
 
 function ItemRow({
@@ -544,7 +544,7 @@ function MaturityChip({ maturity, referenceArs }: { maturity: ItemVM['maturity']
   const showRef = (maturity === 'oficial' || maturity === 'proyectado' || maturity === 'desactualizado') && referenceArs != null;
   if (!showRef) return badge;
   return (
-    <HoverTooltip label={`Referencia ${MATURITY_LABEL[maturity].toLowerCase()}: $ ${fmtArsInt(referenceArs)}`}>
+    <HoverTooltip label={`Referencia ${MATURITY_LABEL[maturity].toLowerCase()}: ${fmtArsInt(referenceArs)}`}>
       <span className="cursor-help">{badge}</span>
     </HoverTooltip>
   );
@@ -556,7 +556,7 @@ function GestionCell({ item, supplierName, canAct, onEditDraft }: { item: ItemVM
     return (
       <span className="inline-flex items-baseline gap-1.5">
         <span className="text-ui-heading font-bold tabular-nums text-fg">
-          {item.resolvedPriceArs != null ? `$ ${fmtArsInt(item.resolvedPriceArs)}` : 'Resuelto'}
+          {item.resolvedPriceArs != null ? fmtArsInt(item.resolvedPriceArs) : 'Resuelto'}
         </span>
         <span className="text-ui-label font-semibold uppercase tracking-label text-accent-ink">oficial</span>
       </span>

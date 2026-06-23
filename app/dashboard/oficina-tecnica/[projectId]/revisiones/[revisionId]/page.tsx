@@ -3,6 +3,7 @@ import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/se
 import type { RevisionStatus } from '@/types';
 import { type ComputeSection, defaultComputeSections } from '@/lib/constants';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
+import { ATTACHMENTS_EMBED, signConsultaUrls } from '@/lib/consultaAttachments';
 import { perfStart } from '@/lib/perf';
 import { agedMaturity, DEFAULT_PRICE_AGING, type PriceAgingConfig } from '@/lib/priceAging';
 import type { PriceMaturity } from '@/lib/priceMaturity';
@@ -222,11 +223,26 @@ export default async function RevisionComputePage({
       if (existingRequestItems.length > 0) {
         const { data: msgRaw } = await supabase
           .from('price_request_item_messages')
-          .select('id, request_item_id, author_role, body, created_at')
+          .select(`id, request_item_id, author_role, body, created_at, ${ATTACHMENTS_EMBED}`)
           .eq('organization_id', orgId)
           .in('request_item_id', existingRequestItems.map((ri) => ri.id))
           .order('created_at', { ascending: true });
-        existingRequestMessages = (msgRaw ?? []) as OtRequestMessageRow[];
+        // Adjuntos (mig 055): firmamos las URLs server-side para que OT VEA y abra
+        // lo que adjuntó Compras (misma org → RLS is_org_member lo permite).
+        type MsgRaw = Omit<OtRequestMessageRow, 'attachments'> & {
+          attachments?: { id: string; file_name: string; mime_type: string; storage_path: string }[];
+        };
+        const rawRows = (msgRaw ?? []) as MsgRaw[];
+        const signed = await signConsultaUrls(
+          supabase, rawRows.flatMap((r) => (r.attachments ?? []).map((a) => a.storage_path)),
+        );
+        existingRequestMessages = rawRows.map((r) => ({
+          id: r.id, request_item_id: r.request_item_id, author_role: r.author_role,
+          body: r.body, created_at: r.created_at,
+          attachments: (r.attachments ?? []).map((a) => ({
+            id: a.id, name: a.file_name, mimeType: a.mime_type, url: signed.get(a.storage_path) ?? null,
+          })),
+        }));
       }
     }
   }

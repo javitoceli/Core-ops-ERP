@@ -32,7 +32,7 @@ import type {
   PriceRequestStatus, PriceRequestItemStatus, PriceRequestItemSource,
 } from '@/types';
 import { createPriceReviewRequest, requestRevisionCancellation, cancelRevisionRequestItem, postRevisionItemMessage } from './actions';
-import type { ThreadMessage } from '@/components/ui/ConsultaThread';
+import type { ThreadMessage, ThreadAttachment } from '@/components/ui/ConsultaThread';
 import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
 import { CompositeIconTooltip } from './CompositeTooltip';
 import RevisionRequestsTab from './RevisionRequestsTab';
@@ -96,6 +96,9 @@ export type OtRequestMessageRow = {
   author_role: 'compras' | 'ot';
   body: string;
   created_at: string;
+  // Adjuntos (mig 055) con URL firmada ya resuelta en el loader (page.tsx), para
+  // que OT VEA y abra lo que adjuntó Compras (mismo bucket, RLS por org).
+  attachments?: ThreadAttachment[];
 };
 
 // Estado de solicitud previa por budget_item_id:
@@ -356,7 +359,10 @@ function buildMsgMap(rows: OtRequestMessageRow[]): Map<string, ThreadMessage[]> 
   const m = new Map<string, ThreadMessage[]>();
   const sorted = [...rows].sort((a, b) => a.created_at.localeCompare(b.created_at));
   for (const r of sorted) {
-    const vm: ThreadMessage = { id: r.id, authorRole: r.author_role, body: r.body, createdAt: r.created_at };
+    const vm: ThreadMessage = {
+      id: r.id, authorRole: r.author_role, body: r.body, createdAt: r.created_at,
+      attachments: r.attachments,
+    };
     const arr = m.get(r.request_item_id);
     if (arr) arr.push(vm); else m.set(r.request_item_id, [vm]);
   }
@@ -940,7 +946,7 @@ export default function PriceRequestPanel({
               )}
             </label>
           </td>
-          <td className={`w-full max-w-0 px-3 py-1.5 ${alreadyRequested ? 'text-muted' : 'text-fg'}`}>
+          <td className={`px-3 py-1.5 ${alreadyRequested ? 'text-muted' : 'text-fg'}`}>
             <span className="flex min-w-0 items-center gap-1.5">
               {g.is_composite && g.recipe_id && (
                 <span className="inline-flex shrink-0 items-center">
@@ -984,7 +990,7 @@ export default function PriceRequestPanel({
             </span>
           </td>
           {opts.middle === 'category' ? (
-            <td className="whitespace-nowrap px-3 py-1.5 text-muted">
+            <td className="truncate px-3 py-1.5 text-muted" title={g.category_name ?? undefined}>
               {g.category_name || '—'}
             </td>
           ) : (
@@ -1040,6 +1046,21 @@ export default function PriceRequestPanel({
           </tr>
         )}
       </Fragment>
+    );
+  }
+
+  // Anchos de columna COMPARTIDOS por TODAS las tablas (globos por estado y Por
+  // categoría) → con `table-fixed` las columnas alinean ENTRE cards, no sólo dentro
+  // de cada una. Designación = flexible (col sin width); el resto, ancho fijo.
+  function colGroup() {
+    return (
+      <colgroup>
+        <col style={{ width: 40 }} />
+        <col />
+        <col style={{ width: 160 }} />
+        <col style={{ width: 124 }} />
+        <col style={{ width: 190 }} />
+      </colgroup>
     );
   }
 
@@ -1403,7 +1424,8 @@ export default function PriceRequestPanel({
             // ── Modo: Por categoría — UNA sola tabla (columnas alineadas entre
             //    grupos). Cada categoría es una fila-encabezado que abre su grupo.
             <div className="overflow-hidden rounded-card border border-line-2 bg-surface shadow-card">
-              <table className="w-full">
+              <table className="w-full table-fixed">
+                {colGroup()}
                 {tableHead('state')}
                 {categoryGroups.map((g) => (
                   <tbody key={g.name} className="divide-y divide-line">
@@ -1468,7 +1490,8 @@ export default function PriceRequestPanel({
                       </button>
                     </div>
                     <div className="border-t border-line">
-                      <table className="w-full">
+                      <table className="w-full table-fixed">
+                        {colGroup()}
                         {tableHead('category')}
                         <tbody className="divide-y divide-line">
                           {bucketRows.map((r) => renderRow(r, { middle: 'category', barMax: visibleBarMax }))}

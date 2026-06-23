@@ -122,7 +122,7 @@ export function ConsultaThread({
                   </p>
                   {m.body && <p className="mt-0.5 whitespace-pre-wrap">{m.body}</p>}
                   {m.attachments?.map((a) => (
-                    <AttachmentChip key={a.id} att={a} onOpen={onOpenAttachment} />
+                    <AttachmentView key={a.id} att={a} onOpen={onOpenAttachment} />
                   ))}
                 </div>
               </li>
@@ -211,9 +211,26 @@ export function ConsultaThread({
   );
 }
 
-// ── Chip de adjunto en un mensaje (link directo o carga perezosa de la URL) ──
-function AttachmentChip({ att, onOpen }: { att: ThreadAttachment; onOpen?: (att: ThreadAttachment) => void }) {
-  const Icon = isImg(att.mimeType) ? ImageIcon : FileText;
+// ── Adjunto en un mensaje: thumbnail si es imagen con URL; si no, chip ───────
+// (link directo cuando hay URL firmada; carga perezosa al tocar si no la hay).
+function AttachmentView({ att, onOpen }: { att: ThreadAttachment; onOpen?: (att: ThreadAttachment) => void }) {
+  const img = isImg(att.mimeType);
+  // Imagen con URL → previsualización (thumbnail) clickeable que abre el original.
+  if (img && att.url) {
+    return (
+      <a href={att.url} target="_blank" rel="noopener noreferrer" className="mt-1 block w-fit" title={att.name}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={att.url}
+          alt={att.name}
+          className="max-h-44 max-w-[220px] rounded-input border border-line-2 object-cover transition-theme hover:border-accent"
+        />
+        <span className="mt-0.5 block max-w-[220px] truncate text-ui-label text-faint">{att.name}</span>
+      </a>
+    );
+  }
+  // PDF, o imagen sin URL (fallback): chip con ícono + nombre.
+  const Icon = img ? ImageIcon : FileText;
   const inner = (
     <>
       <Icon className="h-3.5 w-3.5 shrink-0 text-muted" strokeWidth={2} />

@@ -50,6 +50,20 @@ migrados; se elimina a medida que se re-skinea.
    universal). **El significado de cada token no cambia entre temas**; sólo su valor.
 5. **Animación sutil.** Casi imperceptible y sólo donde aporta (alertas que
    respiran, focus, micro-hover). En modo trabajo, sin distracción. Nunca `linear`.
+6. **Alineación de grilla (rejilla coherente, app-wide).** Toda lista, tabla,
+   comparación o conjunto de acciones alinea sus columnas y controles como una
+   rejilla coherente: **anchos compartidos entre cards/filas/secciones**, no
+   recalculados por cada bloque. Un control que se repite por fila (botón de nota,
+   acciones, chip de estado) cae **siempre en la misma columna/línea vertical**, sin
+   desplazarse según su contenido. Cada dato/botón recibe el espacio propio de su
+   tipo de información, manteniendo coherencia en toda la interfaz. **La prolijidad
+   nunca sacrifica legibilidad ni función:** si alinear dejaría algo ilegible o
+   cortado, se **ensancha, se reorganiza o se usa ícono+tooltip** — jamás se esconde
+   ni se trunca información necesaria. Implementación típica: una sola definición de
+   columnas a nivel del contenedor (CSS grid con `grid-template-columns` compartido,
+   o `table-fixed` + un `<colgroup>` único reutilizado por todas las cards) para que
+   al recorrer cards/filas ninguna columna se mueva — incluidas barras de %, precios
+   y unidades. Donde hoy no se cumpla, corregirlo al tocar esa pantalla.
 
 ---
 
@@ -282,6 +296,11 @@ acá impacta toda la app; no duplicar estilos por pantalla.
 - **Tablas densas:** `th` 10px uppercase `text-faint`; `td` `8px 14px`, 13px,
   `border-line`. Números (`P. unit.`, `Total`, `Cant.`) a la derecha, tabulares,
   `text-fg`. Hover de fila `bg-row-hover`. El aire va en encabezados, no en filas.
+  **Alineación entre cards (Principio §1.6):** cuando una vista repite la misma
+  tabla en varias cards/globos (ej. OT · Análisis por estado), todas comparten un
+  **`<colgroup>` único + `table-fixed`** para que las columnas alineen ENTRE cards,
+  no sólo dentro de cada una; la columna flexible (designación) trunca con tooltip,
+  las demás van a ancho fijo.
 - **Modal:** sobre `<dialog>` nativo (`components/ui/Modal.tsx`), `rounded-modal`,
   `bg-card`, `border-line-2`, backdrop oscuro translúcido.
 - **Tabs:** `components/ui/Tabs.tsx` — activo con borde inferior `border-accent` y

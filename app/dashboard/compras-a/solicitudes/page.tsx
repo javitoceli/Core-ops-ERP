@@ -4,6 +4,7 @@ import { fetchOfficialUsdRate } from '@/lib/usd-rate';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
 import { deriveObraEstado } from '@/lib/priceRequests';
 import SolicitudesClient from './SolicitudesClient';
+import { signConsultaUrls } from '@/lib/consultaAttachments';
 import type { ObraVM } from './types';
 import type { Price } from '../types';
 import {
@@ -80,7 +81,11 @@ export default async function SolicitudesPage() {
   const revisions = (revisionsRaw ?? []) as RevisionRow[];
   const suppliers = (suppliersRaw ?? []) as SupplierRow[];
   const units = (unitsRaw ?? []) as UnitRow[];
-  const messagesByItem = buildMessagesByItem((messagesRaw ?? []) as MessageRow[]);
+  const messageRows = (messagesRaw ?? []) as MessageRow[];
+  const signedUrlByPath = await signConsultaUrls(
+    supabase, messageRows.flatMap((m) => (m.attachments ?? []).map((a) => a.storage_path)),
+  );
+  const messagesByItem = buildMessagesByItem(messageRows, signedUrlByPath);
 
   // Precio VIVO de los ítems cerrados (sólo de obras Activas — Historial se trae al abrir).
   const projectById = new Map(projects.map((p) => [p.id, p]));

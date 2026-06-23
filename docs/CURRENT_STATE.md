@@ -398,6 +398,28 @@ commit por sub-trabajo.
   muerto). **Validación:** lint ✓ · tsc ✓ · build ✓ · mig aplicada/verificada. **Pendiente:** smoke
   visual en la app corriendo (lo hace el usuario con `npm run dev`) y aplicar mig 055 al remoto al ir
   a vivo.
+- **Correcciones lista fusionada + alineación global + doc de carga (2026-06-23):** (1) **doble `$`**
+  en Estado/Gestión arreglado (`fmtArsInt` ya antepone `$`; se quitó el prefijo duplicado en
+  `PedidoDrawer`). (2) **Adjuntos de consulta visibles de ambos lados:** el lado OT no cargaba los
+  adjuntos (su query de mensajes no los traía). Se centralizó en `lib/consultaAttachments.ts` (bucket,
+  tipos/tamaño, embed `ATTACHMENTS_EMBED`, firmado batch `signConsultaUrls`); ahora **Compras y OT
+  firman las URLs server-side** (RLS `is_org_member` por carpeta-org → ambos roles ven/abren) y
+  `ConsultaThread` muestra **thumbnail** de imagen (no sólo el nombre) + chip para PDF. La RLS de
+  lectura ya era correcta; el bug era de carga. (3) **OT · Análisis — columnas alineadas ENTRE cards:**
+  los globos por estado usaban una `<table>` por globo (anchos propios); ahora todas comparten
+  `table-fixed` + un `<colgroup>` único → las columnas (designación/categoría/precio/barra/impacto)
+  alinean entre cards; designación trunca con tooltip. (4) **Regla de alineación de grilla** agregada
+  como principio app-wide en `docs/DESIGN_SYSTEM.md` §1.6 + nota en §7 (Tablas densas) + pointer en
+  `docs/MASTER_PLAN.md` §9: anchos compartidos entre cards/filas, control repetido siempre en su
+  columna, y **nunca truncar/esconder para alinear** (ensanchar/reorganizar/tooltip). (5) **Borrador
+  sobre Proyectado/Desactualizado — confirmado sin cambios:** `saveDraftPrice` sólo escribe `draft_*`
+  en `price_request_items` (status open), no toca `supplier_prices` ni el catálogo; la madurez se
+  deriva del precio referenciado (oficial añejado), independiente del borrador → el ítem **permanece
+  Proyectado/Desactualizado** y el borrador no cuenta como actualización. (6) **Doc
+  `docs/CARGA_ITEMS_EXCEL.md`** con el procedimiento real de carga del catálogo desde el F6
+  (`scripts/import/*`: fuente, requisitos, orden canalización→cables→cajas→módulos→`run_all_remaining`,
+  dry-run/`--execute`, idempotencia, verificación, limpiezas de Módulos). **Validación:** lint ✓ ·
+  tsc ✓ · build ✓. Sin migración nueva. Pendiente: smoke visual en la app corriendo.
 - **Caducidad por antigüedad + competencia por precio (mig 054 — reemplaza oficial-first):** el
   precio oficial envejece por el reloj en 3 buckets — **Actualizado** (0–T1) → **Proyectado**
   (T1–T1+T2, ajustado por **coeficiente monótono ≥ 1**) → **Desactualizado** (> T1+T2). **Compiten

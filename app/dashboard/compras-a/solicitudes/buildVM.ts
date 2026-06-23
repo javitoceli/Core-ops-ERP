@@ -163,15 +163,20 @@ export const MESSAGE_SELECT =
   'id, request_item_id, author_role, body, created_at, attachments:price_request_item_message_attachments(id, file_name, mime_type, storage_path)';
 
 /** Mapa request_item_id → mensajes del hilo (ordenados por fecha asc). Los adjuntos
- *  vienen con metadata (sin url): la URL firmada se pide al tocarlos (carga perezosa). */
-export function buildMessagesByItem(rows: ReadonlyArray<MessageRow>): Map<string, MessageVM[]> {
+ *  llevan su URL firmada si se pasó `signedUrlByPath` (firmado batch en el loader);
+ *  si no, url null y se resuelve al tocarlos (carga perezosa). */
+export function buildMessagesByItem(
+  rows: ReadonlyArray<MessageRow>,
+  signedUrlByPath: Map<string, string> = new Map(),
+): Map<string, MessageVM[]> {
   const m = new Map<string, MessageVM[]>();
   const sorted = [...rows].sort((a, b) => a.created_at.localeCompare(b.created_at));
   for (const r of sorted) {
     const vm: MessageVM = {
       id: r.id, authorRole: r.author_role, body: r.body, createdAt: r.created_at,
       attachments: (r.attachments ?? []).map((a) => ({
-        id: a.id, name: a.file_name, mimeType: a.mime_type, url: null,
+        id: a.id, name: a.file_name, mimeType: a.mime_type,
+        url: signedUrlByPath.get(a.storage_path) ?? null,
       })),
     };
     const arr = m.get(r.request_item_id);
