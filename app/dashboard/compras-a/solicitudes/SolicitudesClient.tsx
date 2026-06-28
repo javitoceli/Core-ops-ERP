@@ -11,7 +11,7 @@
 // Reactivación automática: es pura derivación en el server (deriveObraEstado) —
 // al llegar un pedido open la obra reaparece en Activas en el próximo resync.
 
-import { useEffect, useMemo, useState, useCallback } from 'react';
+import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   computeRequestStatus, deriveCarrilStage, deriveCancelledStageAt,
 } from '@/lib/priceRequests';
@@ -104,32 +104,50 @@ export default function SolicitudesClient({
     [selectedObra, openRequestId],
   );
 
-  const lazyLoadHistorial = useCallback((projectId: string) => {
-    setDetail((cur) => {
-      if (cur[projectId]) return cur; // ya en cache
-      setLoadingId(projectId);
-      void fetchObraHistorialDetail(projectId).then((res) => {
+  // Carga perezosa del detalle de una obra de Historial. Vive en un EFECTO
+  // post-commit (no dentro de un updater de setState — eso era impuro y disparaba
+  // el warning "Cannot update a component (Router) while rendering"). Guard por ref
+  // (cache + en vuelo) para no relanzar; .catch revierte "cargando" y avisa si el
+  // server falla (permitiendo reintento al reabrir la obra).
+  const requestedHistorial = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (tab !== 'historial' || !selectedObraId) return;
+    const projectId = selectedObraId;
+    if (detail[projectId] || requestedHistorial.current.has(projectId)) return;
+    requestedHistorial.current.add(projectId);
+    let active = true;
+    setLoadingId(projectId);
+    fetchObraHistorialDetail(projectId)
+      .then((res) => {
+        if (!active) return;
         setLoadingId((c) => (c === projectId ? null : c));
-        if ('error' in res) setError(res.error);
-        else setDetail((prev) => ({ ...prev, [projectId]: res.carriles }));
+        if ('error' in res) {
+          requestedHistorial.current.delete(projectId); // permitir reintento
+          setError(res.error);
+        } else {
+          setDetail((prev) => ({ ...prev, [projectId]: res.carriles }));
+        }
+      })
+      .catch((e) => {
+        if (!active) return;
+        setLoadingId((c) => (c === projectId ? null : c));
+        requestedHistorial.current.delete(projectId);
+        setError(e instanceof Error ? e.message : 'No se pudo cargar el detalle de la obra');
       });
-      return cur;
-    });
-  }, []);
+    return () => { active = false; };
+  }, [tab, selectedObraId, detail]);
 
   const onSelectObra = useCallback((id: string) => {
     setSelectedObraId(id);
     setOpenRequestId(null);
-    if (tab === 'historial') lazyLoadHistorial(id);
-  }, [tab, lazyLoadHistorial]);
+  }, []);
 
   const onTabChange = useCallback((t: TabKey) => {
     setTab(t);
     setOpenRequestId(null);
     const first = (t === 'activas' ? obrasActivas : obrasHistorial)[0]?.projectId ?? null;
     setSelectedObraId(first);
-    if (t === 'historial' && first) lazyLoadHistorial(first);
-  }, [obrasActivas, obrasHistorial, lazyLoadHistorial]);
+  }, [obrasActivas, obrasHistorial]);
 
   // ── Optimistic con revert (sólo sobre Activas; Historial es de lectura) ─────
   const optimistic = useCallback(
