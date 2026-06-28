@@ -5,8 +5,10 @@ description: >-
   categorías canónicas de estado, invariantes de madurez de precio (regla de 3
   estados), Optimistic UI, identidad viva, snapshots/caché y lógica compartida.
   Acotado al diff (no audita todo el repo) y cita la sección del Master Plan en
-  cada hallazgo. Invocar SOLO a pedido explícito del usuario al cerrar una
-  tanda; NO usar automáticamente ni de forma proactiva.
+  cada hallazgo. Respalda el gate de cierre (docs/CRITERIO.md §5): se corre al
+  cerrar tandas con cambios de UI o de cálculo —sobre todo en diffs grandes o
+  dudosos— y también a pedido. No es un auto-hook por guardado: lo dispara el
+  cierre de tanda o el usuario.
 tools: Read, Grep, Glob, Bash
 ---
 

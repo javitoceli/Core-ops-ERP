@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronUp, TriangleAlert, StickyNote } from 'lucide-react';
 import { updateSectionVariosPct } from './actions';
 import { matchesQuery } from '@/lib/textSearch';
+import { comparableArs as comparableArsBase } from '@/lib/priceCompare';
 import { maturityLabel, type PriceMaturity } from '@/lib/priceMaturity';
 // Fase 2.D.3 — Stack2Icon + tooltip de componentes extraídos a un módulo
 // compartido para reuso en el panel Solicitud de precio.
@@ -130,11 +131,11 @@ const STATUS_TO_MATURITY: Record<PriceStatus, PriceMaturity> = {
   a_revisar: 'proyectado', vencido: 'desactualizado', manual_ot: 'manual_ot',
 };
 
+// §7 — la fórmula "precio comparable en ARS" es única y vive en lib/priceCompare
+// (comparableArs). Acá sólo se adapta el caso `undefined`; la conversión no se
+// re-implementa (BestPriceEntry es estructuralmente compatible con ComparablePrice).
 function comparableArs(p: BestPriceEntry | undefined): number | null {
-  if (!p) return null;
-  if (p.currency === 'ARS') return p.net_price;
-  if (p.currency === 'USD' && p.usd_rate && p.net_price !== null) return p.net_price * p.usd_rate;
-  return null;
+  return p ? comparableArsBase(p) : null;
 }
 
 function calcPriceStatus(p: BestPriceEntry | undefined): PriceStatus {

@@ -1,7 +1,34 @@
 # Lecciones acumuladas — Claude Code en Core Ops ERP
 
-Cada entrada documenta una corrección del usuario que vale recordar para no
-repetir el error. Leer al inicio de cada sesión nueva.
+Dos tipos de entrada, ambas para leer al inicio de cada sesión:
+- **Correcciones** (abajo, por fecha): un error que el usuario corrigió, para no
+  repetirlo.
+- **Criterios aprobados reutilizables** (sección siguiente): cuando el usuario
+  aprueba "así debe quedar este tipo de elemento", se sedimenta el **principio**
+  para replicarlo. Forma parte del contrato `docs/CRITERIO.md` (Pieza 5).
+
+**Regla del bucle:** se guarda el **enfoque/principio resuelto por token** (que
+funcione en los 3 temas), **nunca** el color crudo de un tema puntual. Ej.: "la
+nota de aviso resalta lo justo, se nota sin gritar, con el token de alerta del
+tema" — no "usar `amber-700`".
+
+---
+
+## Criterios aprobados reutilizables (UI / cálculo)
+
+### 2026-06-28 — Si una función única ya existe para un cálculo, se REUSA (no copia inline)
+
+**Criterio:** cuando hay una función única para un cálculo (`lib/money`,
+`lib/priceCompare`, `lib/textSearch`, etc.), el call-site la **importa y la usa**;
+no se mantiene una copia inline idéntica al lado. Si otra área necesita lo mismo,
+consume la misma función.
+
+**Matiz (decidido por el usuario):** esto **no** obliga a perseguir diferencias de
+**centavo** por redondeo entre paths cuando la fórmula y el rate (mismo Banco
+Nación) son los mismos — eso es deuda aceptable, riesgo sin beneficio. La regla es
+sobre **no duplicar la fórmula**, no sobre emparejar el último centavo. Aplicado:
+deduplicación de `comparableArs` (OT) y de la conversión en `compras-b/actions.ts`
+hacia `netPriceArs`, sin cambiar ningún valor calculado.
 
 ---
 

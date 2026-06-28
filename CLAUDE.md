@@ -25,6 +25,8 @@ Core Ops ERP es una aplicación web modular para presupuestos de obras eléctric
 
 ## 1. Lectura obligatoria del Master Plan (y del Design System para UI)
 
+**Índice de criterio:** `docs/CRITERIO.md` es el contrato CORTO que dice qué se verifica y dónde vive cada regla (apunta a las fuentes —Design System, Master Plan, `lib/money`, `lib/priceAging`, etc.—, no las redefine). Orienta rápido antes de entrar al detalle, y es la base del enforcement mecánico (§5) y del gate de cierre (§5/§8).
+
 Antes de modificar código, leer `docs/MASTER_PLAN.md` e identificar qué sección aplica al cambio solicitado. Si la aplicación ya resuelve ese patrón, reutilizar el patrón existente. Si el cambio no encaja en ninguna sección vigente, no improvisar criterio: plantear la duda y acordar el criterio antes de implementar. Las excepciones a una regla del Master Plan son válidas pero deben declararse explícitamente.
 
 **Para cualquier cambio de UI** (un componente, un color, un ícono, un chip, una tabla, un gráfico), leer además `docs/DESIGN_SYSTEM.md` — es lectura obligatoria al mismo nivel que el Master Plan. Define la capa de tokens (white-label), tipografía, iconografía, componentes, gráficos y el anti-bug de theming. Regla dura: consumir tokens por rol mediante utilidades semánticas, nunca colores crudos de la paleta Tailwind. Ante conflicto entre una recomendación de skill y el Design System, prevalece el Design System.
@@ -40,6 +42,8 @@ Si a mitad de la implementación aparece ambigüedad real, frená y preguntá. N
 Antes de implementar algo nuevo, mirá cómo se hizo algo equivalente en otra parte del proyecto. Si el resto de la app usa Optimistic UI, este feature también. Si el resto de la app usa un combobox jerárquico para elegir ítems, este feature también. Consistencia > criterio personal.
 
 Si encontrás dos patrones distintos para lo mismo, frená y preguntá cuál seguir.
+
+Este relevamiento de precedentes (¿el control / gadget / nota / cálculo ya está resuelto en la app? → replicar ESE criterio) es **parte del proceso de planificación**, no opcional. Ver `docs/CRITERIO.md` §3.
 
 ### 3.1 Optimistic UI obligatorio (inserts, updates y cálculos derivados)
 
@@ -62,9 +66,12 @@ No reportes una tarea como terminada sin:
 - `npm run build` limpio.
 - `npm run lint` limpio (sin warnings nuevos).
 - `tsc --noEmit` limpio.
+- `npm run lint:criterio` limpio (enforcement de criterio: color crudo de paleta + diálogos nativos; sólo falla código NUEVO, ver `docs/CRITERIO.md` §4).
 - Evidencia funcional: smoke test, render manual de la página afectada, o el output relevante del cambio.
 
 Si algo no se puede verificar automáticamente, decilo explícito en el reporte en vez de afirmar que funciona.
+
+**Gate de criterio (cierre de tandas con cambios de UI o de cálculo).** Antes de cerrar, correr la autoevaluación de `docs/CRITERIO.md` §5: `npm run lint:criterio`, el checklist de los 7 principios contra el diff y —en diffs grandes o dudosos— el agente `guardian-master-plan`. Si un desvío corresponde a algo que el usuario pidió explícitamente distinto, **no se "corrige"**: se respeta como excepción intencional y se deja constancia en el cierre.
 
 ## 6. Soluciones elegantes, sin sobreingeniería
 
@@ -81,6 +88,8 @@ No agregues features que no se pidieron. Si ves algo que claramente está mal en
 ## 8. Bucle de aprendizaje
 
 Mantené un archivo `docs/lessons_claude_code.md`. Cada vez que el usuario corrija una decisión de implementación tuya (ej: "el buscador plano no sirve, usá jerárquico"), agregá una entrada al archivo con fecha, contexto y la lección aprendida.
+
+Registrá ahí también los **criterios aprobados reutilizables**: cuando el usuario aprueba "así debe quedar este tipo de elemento", se sedimenta el **principio resuelto por token** (que funcione en los 3 temas), **nunca** el color crudo de un tema puntual (`docs/CRITERIO.md` §6).
 
 Al inicio de cada sesión nueva, leelo. No repitas errores ya documentados.
 

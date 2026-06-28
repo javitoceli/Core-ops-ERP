@@ -490,8 +490,15 @@ export async function approveStrategy(caseId: string, globalUsdRate?: number | n
           : (o.usd_rate ?? null);
       }
       if (effectiveRate != null) {
-        const netUnitUsd = (o.unit_price ?? 0) * (1 - (o.discount_pct ?? 0) / 100);
-        effectiveNetArs = Math.round(netUnitUsd * effectiveRate * 100) / 100;
+        // §7 — fuente única (lib/money). Misma fórmula y mismo redondeo a
+        // centavos que el resto de los paths de guardado; se reusa en vez de
+        // mantener la conversión duplicada inline. Resultado idéntico.
+        effectiveNetArs = netPriceArs({
+          unitPrice: o.unit_price ?? 0,
+          discountPct: o.discount_pct,
+          currency: 'USD',
+          usdRate: effectiveRate,
+        });
       }
     }
     return {

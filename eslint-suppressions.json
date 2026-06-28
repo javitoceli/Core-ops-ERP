@@ -1,0 +1,105 @@
+{
+  "app/dashboard/catalogo/CatalogClient.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 1
+    }
+  },
+  "app/dashboard/compras-a/PriceAddForm.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 4
+    }
+  },
+  "app/dashboard/compras-b/CasePanel.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 3
+    }
+  },
+  "app/dashboard/compras-b/ComprasBClient.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 2
+    }
+  },
+  "app/dashboard/compras-b/ExecutionStage.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 8
+    },
+    "no-alert": {
+      "count": 2
+    }
+  },
+  "app/dashboard/compras-b/ItemGridRow.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 7
+    }
+  },
+  "app/dashboard/compras-b/PricingStage.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 1
+    }
+  },
+  "app/dashboard/compras-b/SlotEditor.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 3
+    }
+  },
+  "app/dashboard/compras-b/StrategyStage.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 10
+    }
+  },
+  "app/dashboard/gerencia/ComprasBApprovalDashboard.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 9
+    }
+  },
+  "app/dashboard/gerencia/GerenciaClient.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 2
+    }
+  },
+  "app/dashboard/gerencia/ProjectDashboard.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 43
+    }
+  },
+  "app/dashboard/oficina-tecnica/[projectId]/revisiones/[revisionId]/CompositeTooltip.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 2
+    }
+  },
+  "app/dashboard/oficina-tecnica/[projectId]/revisiones/[revisionId]/RevisionFlowControls.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 1
+    }
+  },
+  "app/dashboard/oficina-tecnica/[projectId]/revisiones/[revisionId]/RevisionRequestsTab.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 2
+    }
+  },
+  "app/dashboard/oficina-tecnica/recetas/RecipesDashboardClient.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 2
+    }
+  },
+  "app/dashboard/oficina-tecnica/recetas/[compositeId]/CompositeEditorClient.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 7
+    }
+  },
+  "app/dashboard/oficina-tecnica/recetas/[compositeId]/HierarchicalComponentSelector.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 2
+    }
+  },
+  "app/dashboard/oficina-tecnica/recetas/[compositeId]/InlineManualItemEditor.tsx": {
+    "criterio/no-raw-color-classes": {
+      "count": 1
+    }
+  },
+  "lib/constants.ts": {
+    "criterio/no-raw-color-classes": {
+      "count": 17
+    }
+  }
+}
