@@ -18,13 +18,15 @@ import { usePathname } from 'next/navigation';
 import { activeAreaId, activeItemHref, areaLanding, getArea } from '@/lib/nav/match';
 import type { NavArea, NavItem } from '@/lib/nav/types';
 import { useNavView } from './NavViewContext';
+import AccountMenu from './AccountMenu';
 
 interface SidebarProps {
   open: boolean;
   onClose: () => void;
+  userEmail: string | null;
 }
 
-export default function Sidebar({ open, onClose }: SidebarProps) {
+export default function Sidebar({ open, onClose, userEmail }: SidebarProps) {
   const pathname = usePathname();
   const { view } = useNavView();
 
@@ -62,9 +64,9 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
       >
         {area &&
           (expanded ? (
-            <AreaNavExpanded area={area} activeHref={activeHref} onNavigate={onClose} />
+            <AreaNavExpanded area={area} activeHref={activeHref} onNavigate={onClose} userEmail={userEmail} />
           ) : (
-            <AreaNavCollapsed area={area} activeHref={activeHref} onNavigate={onClose} />
+            <AreaNavCollapsed area={area} activeHref={activeHref} onNavigate={onClose} userEmail={userEmail} />
           ))}
       </aside>
     </>
@@ -77,10 +79,12 @@ function AreaNavExpanded({
   area,
   activeHref,
   onNavigate,
+  userEmail,
 }: {
   area: NavArea;
   activeHref: string | null;
   onNavigate: () => void;
+  userEmail: string | null;
 }) {
   return (
     <>
@@ -109,8 +113,9 @@ function AreaNavExpanded({
         </ul>
       </nav>
 
-      <div className="shrink-0 border-t border-line px-5 py-3">
-        <p className="text-ui-label uppercase tracking-label text-faint">ERP MVP 01</p>
+      {/* Control de cuenta al pie (tema + cerrar sesión + configuración). */}
+      <div className="shrink-0 border-t border-line px-3 py-2.5">
+        <AccountMenu email={userEmail} collapsed={false} />
       </div>
     </>
   );
@@ -174,10 +179,12 @@ function AreaNavCollapsed({
   area,
   activeHref,
   onNavigate,
+  userEmail,
 }: {
   area: NavArea;
   activeHref: string | null;
   onNavigate: () => void;
+  userEmail: string | null;
 }) {
   return (
     <>
@@ -206,6 +213,11 @@ function AreaNavCollapsed({
           />
         ))}
       </nav>
+
+      {/* Control de cuenta al pie del rail (mismo control que en expandido). */}
+      <div className="flex shrink-0 justify-center border-t border-line px-1.5 py-2.5">
+        <AccountMenu email={userEmail} collapsed />
+      </div>
     </>
   );
 }

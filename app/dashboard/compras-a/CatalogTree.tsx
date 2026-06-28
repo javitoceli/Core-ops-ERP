@@ -163,14 +163,19 @@ export default function CatalogTree({
                   >
                     {cat.name}
                   </span>
-                  {warnByCat[cat.id] && (
-                    <span
-                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn"
-                      title="Tiene ítems sin precio cargado"
-                      aria-hidden
-                    />
-                  )}
-                  <span className="shrink-0 text-ui-label tabular-nums text-faint">{catCount}</span>
+                  {/* Contador en slot de ancho fijo + puntito de estado anclado a
+                      la derecha (verde = todo con precio · gris = faltan precios).
+                      El ancho fijo del número mantiene la columna de puntitos
+                      alineada sin importar la cantidad de dígitos. */}
+                  <span className="w-7 shrink-0 text-right text-ui-label tabular-nums text-faint">{catCount}</span>
+                  <span className="grid w-3 shrink-0 place-items-center" aria-hidden>
+                    {catCount > 0 && (
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${warnByCat[cat.id] ? 'bg-faint' : 'bg-pos'}`}
+                        title={warnByCat[cat.id] ? 'Le faltan precios' : 'Todos los ítems con precio'}
+                      />
+                    )}
+                  </span>
                 </button>
 
                 {/* Familias de la categoría desplegada (guía hairline) */}

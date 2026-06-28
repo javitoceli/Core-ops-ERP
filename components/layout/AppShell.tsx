@@ -7,7 +7,13 @@ import Header from './Header';
 import NavViewSwitcher from './NavViewSwitcher';
 import { NavViewProvider } from './NavViewContext';
 
-export default function AppShell({ children }: { children: React.ReactNode }) {
+export default function AppShell({
+  children,
+  userEmail,
+}: {
+  children: React.ReactNode;
+  userEmail: string | null;
+}) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const pathname = usePathname();
 
@@ -22,6 +28,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <Sidebar
           open={sidebarOpen}
           onClose={() => setSidebarOpen(false)}
+          userEmail={userEmail}
         />
 
         <div className="flex flex-1 flex-col overflow-hidden min-w-0">

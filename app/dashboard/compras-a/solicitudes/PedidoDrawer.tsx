@@ -13,7 +13,7 @@
 // precio vivo), saveDraftPrice/clearDraftPrice, cancelar. Optimistic UI (lo
 // orquesta SolicitudesClient). Madurez = lib/priceAging (precio referenciado).
 
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import {
   X, Mail, MessageSquare, Check, Ban, Clock, StickyNote, Lock,
   Pencil, Truck, Trash2,
@@ -40,8 +40,11 @@ type Panel = 'price' | 'update' | 'draft' | 'consult' | null;
 
 // Grilla compartida cabecera + filas (px fijos = columnas alineadas como tabla;
 // Ítem flexible). Gestión y Acciones quedan encerradas por divisorias verticales.
+// Unidad/Marca/Estado angostas (su contenido es corto); Obs ensanchada porque
+// ahora aloja la nota + el ícono de consultar (antes el chip "consultar" colgaba
+// bajo el ítem y engrosaba la fila). Gestión y Acciones sin cambios.
 const GRID =
-  'minmax(240px,1fr) 100px 156px 128px 46px 196px 452px';
+  'minmax(220px,1fr) 84px 132px 104px 72px 196px 452px';
 // Acciones: slots de ancho FIJO (mismo lugar/ancho en toda fila, no bailan entre
 // estados): [Pedir/Pedido] [Cargar/Actualizar] [Borrador] [eliminar].
 const ACT_GRID = '152px 152px 82px 34px';
@@ -98,6 +101,25 @@ export function PedidoDrawer({
   const pedidos = live.filter((i) => i.status === 'resolved' || i.askedAt).length;
   const faltanPorPedir = total - pedidos;
   const isActive = carril.headerStatus === 'open' || carril.headerStatus === 'in_progress';
+
+  // Agrupar por categoría (mismo patrón que OT · Análisis: encabezado de grupo
+  // sobrio + filas debajo). Preserva el orden de aparición de los ítems dentro de
+  // cada grupo → pedir/cargar NO reordena ni manda el ítem al fondo: sólo cambia
+  // su estado de Gestión en su lugar, dentro de su categoría.
+  const itemGroups: { name: string; items: ItemVM[] }[] = [];
+  {
+    const idxByName = new Map<string, number>();
+    for (const it of live) {
+      const name = it.categoryName ?? 'Sin categoría';
+      let idx = idxByName.get(name);
+      if (idx === undefined) {
+        idx = itemGroups.length;
+        idxByName.set(name, idx);
+        itemGroups.push({ name, items: [] });
+      }
+      itemGroups[idx].items.push(it);
+    }
+  }
 
   return (
     <div
@@ -183,21 +205,32 @@ export function PedidoDrawer({
             <p className="py-10 text-center text-ui-base text-faint">Este pedido no tiene ítems vivos.</p>
           ) : (
             <ul>
-              {live.map((it) => (
-                <ItemRow
-                  key={it.id}
-                  item={it}
-                  suppliers={suppliers}
-                  units={units}
-                  usdRateInfo={usdRateInfo}
-                  canAct={isActive}
-                  onToggleAsked={(asked, supplier) => onToggleAsked(it.id, asked, supplier)}
-                  onPriceSaved={onPriceSaved}
-                  onPriceUpdated={(price) => onPriceUpdated(it.id, price)}
-                  onCancel={() => onCancelItem(it.id)}
-                  onSaveDraft={(currency, price, note) => onSaveDraft(it.id, currency, price, note)}
-                  onClearDraft={() => onClearDraft(it.id)}
-                />
+              {itemGroups.map((g) => (
+                <Fragment key={g.name}>
+                  {/* Encabezado de categoría (sobrio, como OT · Análisis) */}
+                  <li className="border-b border-line bg-raise px-4 py-1.5">
+                    <span className="text-ui-sm font-semibold text-fg">{g.name}</span>
+                    <span className="ml-2 text-ui-label tabular-nums text-muted">
+                      {g.items.length} ítem{g.items.length !== 1 ? 's' : ''}
+                    </span>
+                  </li>
+                  {g.items.map((it) => (
+                    <ItemRow
+                      key={it.id}
+                      item={it}
+                      suppliers={suppliers}
+                      units={units}
+                      usdRateInfo={usdRateInfo}
+                      canAct={isActive}
+                      onToggleAsked={(asked, supplier) => onToggleAsked(it.id, asked, supplier)}
+                      onPriceSaved={onPriceSaved}
+                      onPriceUpdated={(price) => onPriceUpdated(it.id, price)}
+                      onCancel={() => onCancelItem(it.id)}
+                      onSaveDraft={(currency, price, note) => onSaveDraft(it.id, currency, price, note)}
+                      onClearDraft={() => onClearDraft(it.id)}
+                    />
+                  ))}
+                </Fragment>
               ))}
             </ul>
           )}
@@ -319,10 +352,10 @@ function ItemRow({
   return (
     <li className="border-b border-line last:border-0">
       <div
-        className="grid items-start gap-3 px-4 py-3 transition-theme hover:bg-row-hover"
+        className="grid items-start gap-2.5 px-4 py-2 transition-theme hover:bg-row-hover"
         style={{ gridTemplateColumns: GRID }}
       >
-        {/* 1 · Ítem + categoría·familia + consultar */}
+        {/* 1 · Ítem + categoría·familia (el chip "consultar" se movió a la columna Obs) */}
         <div className="min-w-0">
           <p className="truncate text-ui-body font-medium text-fg" title={item.designation}>{item.designation}</p>
           <p className="mt-0.5 truncate text-ui-sm text-faint">
@@ -330,11 +363,6 @@ function ItemRow({
             {item.familyCode ? <span className="px-1 opacity-50">·</span> : null}
             {item.familyCode}
           </p>
-          <ConsultButton
-            count={messages.length}
-            active={panel === 'consult'}
-            onClick={() => togglePanel('consult')}
-          />
         </div>
 
         {/* 2 · Unidad */}
@@ -354,9 +382,14 @@ function ItemRow({
           <MaturityChip maturity={item.maturity} referenceArs={item.referenceArs} />
         </div>
 
-        {/* 5 · Observación (nota de OT, ámbar con glow) */}
-        <div className="flex justify-center pt-0.5">
+        {/* 5 · Observación (nota de OT) + consultar a OT — íconos chicos, prolijos */}
+        <div className="flex items-center justify-center gap-2.5 pt-0.5">
           <NoteIcon otNote={item.otNote} />
+          <ConsultIconButton
+            count={messages.length}
+            active={panel === 'consult'}
+            onClick={() => togglePanel('consult')}
+          />
         </div>
 
         {/* 6 · Gestión (bloque encerrado entre divisorias) */}
@@ -489,23 +522,33 @@ function ItemRow({
   );
 }
 
-// ── Botón "consultar" bajo el ítem (✉ N si hay hilo) ────────────────────────
-function ConsultButton({ count, active, onClick }: { count: number; active: boolean; onClick: () => void }) {
+// ── Ícono "consultar a OT" (columna Obs) — se enciende + contador si hay hilo ─
+// Reemplaza al chip que colgaba bajo el ítem. Ícono chico con tooltip; al tocarlo
+// abre/cierra el chat de consulta del ítem (con adjuntos). Cuando hay mensajes se
+// enciende (acento) y muestra el contador como badge.
+function ConsultIconButton({ count, active, onClick }: { count: number; active: boolean; onClick: () => void }) {
   const has = count > 0;
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      title="Consultar a Oficina Técnica"
-      className={`mt-1.5 inline-flex h-6 items-center gap-1 rounded-chip border px-2 text-ui-label font-medium transition-theme ${
-        active || has
-          ? 'border-accent bg-accent-soft text-accent-ink'
-          : 'border-line-2 bg-surface-2 text-muted hover:text-fg'
-      }`}
-    >
-      {has ? <Mail className="h-3 w-3" strokeWidth={2} /> : <MessageSquare className="h-3 w-3" strokeWidth={2} />}
-      {has ? <span className="tabular-nums">{count}</span> : 'consultar'}
-    </button>
+    <HoverTooltip label="consultar a Oficina Técnica">
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label="consultar a Oficina Técnica"
+        aria-pressed={active}
+        className={`relative grid h-7 w-7 place-items-center rounded-input border transition-theme ${
+          active || has
+            ? 'border-accent bg-accent-soft text-accent-ink'
+            : 'border-line-2 bg-surface-2 text-faint hover:text-fg'
+        }`}
+      >
+        {has ? <Mail className="h-3.5 w-3.5" strokeWidth={2} /> : <MessageSquare className="h-3.5 w-3.5" strokeWidth={2} />}
+        {has && (
+          <span className="absolute -right-1 -top-1 grid h-3.5 min-w-[14px] place-items-center rounded-full bg-accent px-0.5 text-[9px] font-bold leading-none text-bg tabular-nums">
+            {count}
+          </span>
+        )}
+      </button>
+    </HoverTooltip>
   );
 }
 
@@ -669,7 +712,9 @@ function DraftPriceForm({
 // ── Columna de NOTA de OT — ámbar + glow + tooltip cuando hay comentario ─────
 function NoteIcon({ otNote }: { otNote: string | null }) {
   if (!otNote) {
-    return <StickyNote className="mt-0.5 h-4 w-4 shrink-0 text-faint/40" strokeWidth={2} aria-hidden />;
+    // Vacío: gris apagado (recesivo, como "por cargar") para que NO parezca que
+    // todas las filas tienen nota. La nota real se distingue por el ámbar + glow.
+    return <StickyNote className="mt-0.5 h-4 w-4 shrink-0 text-faint/30" strokeWidth={2} aria-hidden />;
   }
   return (
     <HoverTooltip label={otNote} className="mt-0.5">

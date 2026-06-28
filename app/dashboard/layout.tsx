@@ -11,5 +11,5 @@ export default async function DashboardLayout({
   if (!user) redirect('/login');
   if (!orgId) redirect('/setup');
 
-  return <AppShell>{children}</AppShell>;
+  return <AppShell userEmail={user.email ?? null}>{children}</AppShell>;
 }

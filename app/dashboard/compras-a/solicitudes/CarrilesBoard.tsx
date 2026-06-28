@@ -203,6 +203,16 @@ function CarrilLane({ carril, ticket, onOpen }: { carril: CarrilVM; ticket: numb
         className="flex flex-col gap-1 px-3.5 py-3 text-left transition-theme hover:bg-raise"
       >
         <div className="flex items-center gap-2">
+          {/* Novedad (≠ urgencia): solicitud recién llegada sin abrir. Mismo idiom
+              que ObrasPanel (punto celeste con pulse), distinto del resplandor
+              naranja-rojizo de urgencia. */}
+          {carril.isNew && !cancelled && (
+            <span
+              className="h-2 w-2 shrink-0 rounded-full bg-info animate-pulse"
+              title="Solicitud recién llegada"
+              aria-label="Novedad"
+            />
+          )}
           <span className={`text-ui-body font-semibold tracking-ui-tight text-fg ${cancelled ? 'line-through' : ''}`}>
             Ticket {String(ticket).padStart(3, '0')}
           </span>
@@ -307,13 +317,19 @@ function Node({ done }: { done: boolean }) {
   return <span className="relative z-[1] h-5 w-5 rounded-full border-2 border-dashed border-line-2 bg-surface-2" />;
 }
 
-// Globitos: un punto por ítem vivo (gris=por pedir / naranja=esperando / verde=con precio).
+// Globitos: un punto por ítem vivo (gris=por pedir / naranja=esperando / verde=con
+// precio). Acumulación tipo "batería": lo terminado (verde) se agrupa al principio,
+// luego lo pedido/esperando (naranja) y lo por pedir (gris) al final → de un vistazo
+// se ve cuánto falta (todo verde salvo las últimas = faltan esas). Anchas iguales
+// (flex-1), ancladas (no flotan según la cantidad).
 function Globitos({ items }: { items: ItemVM[] }) {
   const live = items.filter((i) => i.status !== 'cancelled' && !i.superseded);
   if (live.length === 0) return null;
+  const rank = (it: ItemVM) => (it.status === 'resolved' ? 0 : it.askedAt ? 1 : 2);
+  const sorted = [...live].sort((a, b) => rank(a) - rank(b));
   return (
     <div className="mt-1.5 flex gap-0.5">
-      {live.map((it) => {
+      {sorted.map((it) => {
         const cls = it.status === 'resolved' ? 'bg-pos' : it.askedAt ? 'bg-warn' : 'bg-bar-track';
         return <span key={it.id} className={`h-1.5 flex-1 rounded-full ${cls}`} />;
       })}
@@ -334,6 +350,10 @@ function StageCard({ carril, stageKey, onOpen }: { carril: CarrilVM; stageKey: S
           <div className="flex items-center gap-1.5 text-ui-base font-semibold text-fg">
             <Mail className={`h-3.5 w-3.5 ${STAGE_ICON_COLOR.solicitud}`} strokeWidth={2} aria-hidden />
             Llegó {carril.note ? 'con nota' : 'de O. Técnica'}
+            {/* Novedad: elemento nuevo dentro del flujo (sin abrir) */}
+            {carril.isNew && (
+              <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-info animate-pulse" aria-hidden />
+            )}
           </div>
           {carril.note && (
             <p className="mt-1 line-clamp-2 text-ui-sm italic text-muted">&ldquo;{carril.note}&rdquo;</p>

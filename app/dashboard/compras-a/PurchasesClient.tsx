@@ -165,6 +165,9 @@ export default function PurchasesClient({
     if (catId) setSelectedCatId(catId);
     setPriceViewId(null);
     setShowQuickAdd(false); setShowSuppliers(false);
+    // Al elegir una familia del árbol, el filtro "Compuestos" se apaga solo y se
+    // muestran los ítems de esa familia (no obliga a destildarlo a mano).
+    setShowCompositeFilter(false);
   }
   // Tabla 100% click-to-open: la fila (simple o compuesta) togglea su detalle/
   // cascada. Ya no hay alta de precio por fila ("+ Proveedor") — el primer precio

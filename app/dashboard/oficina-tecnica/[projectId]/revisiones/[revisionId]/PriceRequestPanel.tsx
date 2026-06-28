@@ -1563,7 +1563,7 @@ export default function PriceRequestPanel({
               className={`${BTN} shrink-0`}
             >
               <ShoppingCart size={15} strokeWidth={2} className="text-accent" aria-hidden />
-              {pending ? 'Enviando…' : 'Solicitar revisión'}
+              {pending ? 'Enviando…' : 'Solicitar precios'}
             </button>
           </div>
           <p className="text-[10px] text-faint">
