@@ -109,6 +109,15 @@ const config: Config = {
           "0%, 100%": { boxShadow: "0 0 0 0 rgba(231, 111, 81, 0)" },
           "50%": { boxShadow: "0 0 0 4px rgba(231, 111, 81, .08), 0 0 20px rgba(231, 111, 81, .16)" },
         },
+        // Halo de NOVEDAD: anillo + glow AZUL/celeste por token (--info, resuelve por
+        // tema) que respira. Variante elegida para señalar el pedido recién llegado
+        // en el tablero (recuadro de la etapa "Solicitud"). Mantiene la sombra base
+        // de la card (--sh-sm) + el anillo/glow de novedad. Distinto del breathe-urgent
+        // (urgencia, naranja-rojizo) y del breathe ámbar. Sólo box-shadow (anti-bug).
+        "breathe-novelty": {
+          "0%, 100%": { boxShadow: "var(--sh-sm), 0 0 0 1px color-mix(in srgb, var(--info) 20%, transparent), 0 0 14px -2px color-mix(in srgb, var(--info) 22%, transparent)" },
+          "50%": { boxShadow: "var(--sh-sm), 0 0 0 1px color-mix(in srgb, var(--info) 44%, transparent), 0 0 26px 0 color-mix(in srgb, var(--info) 38%, transparent)" },
+        },
         // Entrada de paneles/overlays: slide-up 12px→0 + fade (Design System §5).
         "panel-in": {
           from: { opacity: "0", transform: "translateY(12px)" },
@@ -131,6 +140,7 @@ const config: Config = {
         navglow: "navglow 3.4s ease-in-out infinite",
         breathe: "breathe 4s ease infinite",
         "breathe-urgent": "breathe-urgent 4.2s ease infinite",
+        "breathe-novelty": "breathe-novelty 3.8s ease-in-out infinite",
         "panel-in": "panel-in 250ms cubic-bezier(.4, 0, .2, 1)",
         "modal-in": "modal-in 200ms cubic-bezier(.4, 0, .2, 1)",
         "fade-in": "fade-in 150ms ease-out",

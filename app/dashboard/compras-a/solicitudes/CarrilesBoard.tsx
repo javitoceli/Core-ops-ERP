@@ -203,16 +203,6 @@ function CarrilLane({ carril, ticket, onOpen }: { carril: CarrilVM; ticket: numb
         className="flex flex-col gap-1 px-3.5 py-3 text-left transition-theme hover:bg-raise"
       >
         <div className="flex items-center gap-2">
-          {/* Novedad (≠ urgencia): solicitud recién llegada sin abrir. Mismo idiom
-              que ObrasPanel (punto celeste con pulse), distinto del resplandor
-              naranja-rojizo de urgencia. */}
-          {carril.isNew && !cancelled && (
-            <span
-              className="h-2 w-2 shrink-0 rounded-full bg-info animate-pulse"
-              title="Solicitud recién llegada"
-              aria-label="Novedad"
-            />
-          )}
           <span className={`text-ui-body font-semibold tracking-ui-tight text-fg ${cancelled ? 'line-through' : ''}`}>
             Ticket {String(ticket).padStart(3, '0')}
           </span>
@@ -343,17 +333,19 @@ function StageCard({ carril, stageKey, onOpen }: { carril: CarrilVM; stageKey: S
     <button
       type="button"
       onClick={onOpen}
-      className={`relative z-[1] w-full max-w-[210px] rounded-input border border-l-[3px] border-line-2 ${STAGE_LEFT[stageKey]} bg-card px-2.5 py-2 text-left shadow-card transition-theme hover:shadow-pop`}
+      // Novedad: el recuadro de la etapa "Solicitud" de un pedido recién llegado
+      // (isNew, aún sin abrir) respira con el halo de novedad (anillo + glow azul
+      // por token --info, en los 3 temas). Al abrirlo pasa a "proceso" y el halo se
+      // apaga. ≠ urgencia (naranja-rojizo). La card en sí no cambia.
+      className={`relative z-[1] w-full max-w-[210px] rounded-input border border-l-[3px] border-line-2 ${STAGE_LEFT[stageKey]} bg-card px-2.5 py-2 text-left shadow-card transition-theme hover:shadow-pop ${
+        carril.isNew && stageKey === 'solicitud' ? 'motion-safe:animate-breathe-novelty' : ''
+      }`}
     >
       {stageKey === 'solicitud' && (
         <>
           <div className="flex items-center gap-1.5 text-ui-base font-semibold text-fg">
             <Mail className={`h-3.5 w-3.5 ${STAGE_ICON_COLOR.solicitud}`} strokeWidth={2} aria-hidden />
             Llegó {carril.note ? 'con nota' : 'de O. Técnica'}
-            {/* Novedad: elemento nuevo dentro del flujo (sin abrir) */}
-            {carril.isNew && (
-              <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-info animate-pulse" aria-hidden />
-            )}
           </div>
           {carril.note && (
             <p className="mt-1 line-clamp-2 text-ui-sm italic text-muted">&ldquo;{carril.note}&rdquo;</p>
