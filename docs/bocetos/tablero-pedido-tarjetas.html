@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Tablero · diseños de tarjeta de pedido (glow de ambiente)</title>
+<style>
+  /* ============================================================
+     Tokens reales del Design System (copiados de app/globals.css).
+     Esta exploración es del DISEÑO de la tarjeta (superficie, esquina,
+     glow de ambiente), NO del efecto de novedad (ya elegido: normal =
+     actual, novedad = anillo+glow azul). El color de ambiente sale del
+     COLOR DE ETAPA (--stage) → como las imágenes de referencia, cada
+     card lleva su color. Todo por token: correcto en los 3 temas.
+     ============================================================ */
+  :root {
+    --bg:#0d0f0e; --surface:#15181a; --surface-2:#181c1e; --card:#1b1f21; --raise:#23282b; --inset:#101314;
+    --line:rgba(255,255,255,.07); --line-2:rgba(255,255,255,.12);
+    --text:#f1f3f0; --muted:#969d97; --faint:#5e655f; --row-hover:rgba(255,255,255,.025); --nav-on:rgba(255,255,255,.05);
+    --accent:#a8e83a; --accent-ink:#a8e83a; --cta-bg:#243018; --cta-border:rgba(168,232,58,.16);
+    --pos:#8fe23f; --neg:#e8685a; --warn:#e3b13a; --accent-soft:rgba(168,232,58,.13);
+    --warn-soft:rgba(227,177,58,.13); --neg-soft:rgba(232,104,90,.13);
+    --info:#5aa0d8; --info-soft:rgba(90,160,216,.14);
+    --bar-track:rgba(255,255,255,.07);
+  }
+  [data-theme="grey"] {
+    --bg:#272d2c; --surface:#2d3433; --surface-2:#313938; --card:#353e3c; --raise:#3d4644; --inset:#252c2b;
+    --line:rgba(255,255,255,.065); --line-2:rgba(255,255,255,.11);
+    --text:#e3e7e0; --muted:#9aa39a; --faint:#6b736b; --row-hover:rgba(255,255,255,.028); --nav-on:rgba(255,255,255,.05);
+    --accent:#a3df3c; --accent-ink:#aee64a; --cta-bg:#2c3d22; --cta-border:rgba(168,232,58,.18);
+    --pos:#86d847; --neg:#e07365; --warn:#dfb049; --accent-soft:rgba(163,223,60,.14);
+    --warn-soft:rgba(223,176,73,.14); --neg-soft:rgba(224,115,101,.14);
+    --info:#62a9de; --info-soft:rgba(98,169,222,.15);
+    --bar-track:rgba(255,255,255,.08);
+  }
+  [data-theme="light"] {
+    --bg:#edeeea; --surface:#fbfbf9; --surface-2:#fdfdfb; --card:#fdfdfb; --raise:#f1f1ec; --inset:#f3f3ee;
+    --line:rgba(30,38,28,.10); --line-2:rgba(30,38,28,.16);
+    --text:#1c221b; --muted:#5f665c; --faint:#9aa098; --row-hover:rgba(30,38,28,.028); --nav-on:rgba(132,187,36,.14);
+    --accent:#84bb24; --accent-ink:#3f7a16; --cta-bg:#234b27; --cta-border:rgba(30,38,28,.16);
+    --pos:#4f9a2c; --neg:#c1483c; --warn:#b07d1e; --accent-soft:rgba(132,187,36,.15);
+    --warn-soft:rgba(176,125,30,.13); --neg-soft:rgba(193,72,60,.11);
+    --info:#2e6f9e; --info-soft:rgba(46,111,158,.12);
+    --bar-track:rgba(30,38,28,.09);
+  }
+
+  /* Color de etapa activo (lo setea el switcher). Por defecto "prov" = warn. */
+  :root { --stage: var(--warn); }
+
+  * { box-sizing: border-box; }
+  html, body { margin:0; padding:0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    letter-spacing:-0.011em; -webkit-font-smoothing: antialiased;
+    transition: background-color .25s ease, color .25s ease;
+  }
+
+  .toolbar {
+    position: sticky; top:0; z-index:20;
+    display:flex; align-items:center; gap:18px; flex-wrap:wrap;
+    padding:14px 28px; background:var(--surface); border-bottom:1px solid var(--line);
+  }
+  .toolbar h1 { font-size:15px; font-weight:700; margin:0; }
+  .toolbar .sub { font-size:12px; color:var(--muted); }
+  .ctl { display:flex; align-items:center; gap:8px; }
+  .ctl > .lbl { font-size:10.5px; text-transform:uppercase; letter-spacing:.08em; color:var(--faint); font-weight:700; }
+  .seg { display:inline-flex; gap:4px; padding:4px; background:var(--inset); border:1px solid var(--line-2); border-radius:8px; }
+  .seg button {
+    font:inherit; font-size:12px; font-weight:600; cursor:pointer;
+    border:1px solid transparent; border-radius:6px; padding:5px 11px;
+    background:transparent; color:var(--muted); transition:color .2s ease, border-color .2s ease;
+    display:inline-flex; align-items:center; gap:6px;
+  }
+  .seg button[aria-pressed="true"] { background:var(--nav-on); color:var(--accent-ink); border-color:var(--cta-border); }
+  .seg .sw { width:9px; height:9px; border-radius:50%; }
+
+  .wrap { padding:26px 28px 60px; }
+  .note {
+    max-width:1000px; margin:0 0 24px; font-size:12.5px; line-height:1.6; color:var(--muted);
+    background:var(--surface-2); border:1px solid var(--line); border-radius:10px; padding:12px 14px;
+  }
+  .note b { color:var(--text); }
+  .note code { background:var(--inset); padding:1px 5px; border-radius:4px; font-size:11.5px; }
+
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:34px 30px; }
+  .cell { display:flex; flex-direction:column; gap:10px; }
+  .cell h2 { font-size:13px; font-weight:700; margin:0; letter-spacing:-0.01em; }
+  .cell p { font-size:11.5px; color:var(--muted); margin:0; line-height:1.5; }
+  .stage-area { padding:18px; border-radius:12px; background:var(--surface-2); border:1px solid var(--line); }
+
+  /* ============================================================
+     Contenido común de la card (carril · etapa "Llegó de OT")
+     ============================================================ */
+  .card {
+    position: relative; width: 100%; border-radius: 11px;
+    background: var(--card); border: 1px solid var(--line-2); overflow: hidden;
+    transition: border-color .2s ease, box-shadow .2s ease;
+  }
+  .card .inner { position:relative; z-index:2; padding: 12px 14px 14px; }
+  .card .title { display:flex; align-items:center; gap:7px; font-size:13px; font-weight:600; color:var(--text); }
+  .card .title svg { width:14px; height:14px; color:var(--muted); }
+  .globitos { display:flex; gap:3px; margin:10px 0 0; }
+  .globitos span { height:6px; flex:1; border-radius:99px; }
+  .g-pos{background:var(--pos)} .g-warn{background:var(--warn)} .g-track{background:var(--bar-track)}
+  .card .meta { margin-top:8px; font-size:12px; color:var(--muted); }
+  .card .cta { margin-top:10px; display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:600; color:var(--accent-ink); }
+  .card .cta svg { width:12px; height:12px; }
+  .card .chip {
+    position:absolute; top:10px; right:10px; z-index:3; font-size:10px; font-weight:700;
+    text-transform:uppercase; letter-spacing:.06em; padding:2px 7px; border-radius:99px;
+    color:var(--stage); background:color-mix(in srgb, var(--stage) 14%, transparent);
+    border:1px solid color-mix(in srgb, var(--stage) 30%, transparent);
+  }
+
+  /* ── Estado NOVEDAD (ya elegido: anillo + glow azul que respira) ──
+     Independiente del color de etapa: la novedad SIEMPRE es el azul. */
+  .card.nov { border-color: color-mix(in srgb, var(--info) 48%, var(--line-2)); animation: breatheNov 3.8s ease-in-out infinite; }
+  @keyframes breatheNov {
+    0%,100%{ box-shadow: 0 0 0 1px color-mix(in srgb,var(--info) 20%,transparent), 0 0 14px -2px color-mix(in srgb,var(--info) 20%,transparent); }
+    50%    { box-shadow: 0 0 0 1px color-mix(in srgb,var(--info) 44%,transparent), 0 0 24px 0   color-mix(in srgb,var(--info) 36%,transparent); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .card.nov { animation:none; box-shadow: 0 0 0 1px color-mix(in srgb,var(--info) 40%,transparent), 0 0 22px 0 color-mix(in srgb,var(--info) 30%,transparent); }
+  }
+
+  /* ============================================================
+     DISEÑOS DE TARJETA (lo que estamos comparando)
+     ============================================================ */
+
+  /* D0 — Franja superior fina (base anterior, referencia) */
+  .d0 .inner { padding-top: 13px; }
+  .d0::before { content:""; position:absolute; top:0; left:0; right:0; height:3px; z-index:1;
+    background: linear-gradient(90deg, var(--stage), color-mix(in srgb,var(--stage) 20%,transparent)); }
+
+  /* D1 — Esquina inferior con glow (corner bloom) ← efecto de referencia */
+  .d1::before { content:""; position:absolute; right:-18%; bottom:-34%; width:78%; height:86%; z-index:1; pointer-events:none;
+    background: radial-gradient(circle at 72% 72%, color-mix(in srgb,var(--stage) 42%,transparent), transparent 60%);
+    filter: blur(2px); }
+
+  /* D2 — Glow inferior envolvente (sube desde el borde de abajo, como el login ref) */
+  .d2::before { content:""; position:absolute; left:0; right:0; bottom:-46%; height:96%; z-index:1; pointer-events:none;
+    background: radial-gradient(125% 100% at 50% 100%, color-mix(in srgb,var(--stage) 34%,transparent), transparent 68%); }
+
+  /* D3 — Tono pleno en la esquina (esquinita coloreada, sólida con degradé) */
+  .d3 .inner { padding-bottom: 16px; }
+  .d3::after { content:""; position:absolute; right:0; bottom:0; width:78px; height:78px; z-index:1; pointer-events:none;
+    background: radial-gradient(circle at 100% 100%, var(--stage) 0%, color-mix(in srgb,var(--stage) 55%,transparent) 34%, transparent 72%); }
+
+  /* D4 — Degradado de superficie teñido (de la esquina sup-izq al base) */
+  .d4 { background: linear-gradient(135deg, color-mix(in srgb,var(--stage) 14%, var(--card)) 0%, var(--card) 52%); }
+
+  /* D5 — Glass translúcido (superficie semitransparente + blur + brillo interior) */
+  .d5 { background: color-mix(in srgb, var(--card) 64%, transparent); backdrop-filter: blur(9px); -webkit-backdrop-filter: blur(9px);
+    border-color: color-mix(in srgb, var(--line-2) 70%, transparent); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 7%, transparent); }
+  .d5::before { content:""; position:absolute; inset:0; z-index:1; pointer-events:none;
+    background: radial-gradient(110% 70% at 18% 0%, color-mix(in srgb,var(--stage) 16%,transparent), transparent 60%); }
+
+  /* D6 — Mancha difusa detrás (ambient blob, el "globo" de las referencias) */
+  .blob-host { position:relative; }
+  .blob-host::before { content:""; position:absolute; left:-8%; bottom:-14%; width:72%; height:74%; z-index:0; pointer-events:none;
+    background: radial-gradient(circle, color-mix(in srgb,var(--stage) 50%,transparent), transparent 60%); filter: blur(30px); }
+  .blob-host .card { position:relative; z-index:1; }
+
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <div>
+      <h1>Diseños de tarjeta de pedido — glow de ambiente</h1>
+      <div class="sub">El efecto de novedad ya está elegido (normal + anillo·glow azul). Acá comparamos el DISEÑO de la card.</div>
+    </div>
+    <div class="ctl">
+      <span class="lbl">Tema</span>
+      <div class="seg" role="group" aria-label="Tema">
+        <button data-theme-btn="dark" aria-pressed="true">Oscuro</button>
+        <button data-theme-btn="grey" aria-pressed="false">Grey</button>
+        <button data-theme-btn="light" aria-pressed="false">Claro</button>
+      </div>
+    </div>
+    <div class="ctl">
+      <span class="lbl">Color de etapa</span>
+      <div class="seg" role="group" aria-label="Color de etapa">
+        <button data-stage="var(--faint)" aria-pressed="false"><span class="sw" style="background:var(--faint)"></span>Solicitud</button>
+        <button data-stage="var(--info)" aria-pressed="false"><span class="sw" style="background:var(--info)"></span>Proceso</button>
+        <button data-stage="var(--warn)" aria-pressed="true"><span class="sw" style="background:var(--warn)"></span>Proveedor</button>
+        <button data-stage="var(--pos)" aria-pressed="false"><span class="sw" style="background:var(--pos)"></span>Listo</button>
+      </div>
+    </div>
+    <div class="ctl">
+      <span class="lbl">Estado</span>
+      <div class="seg" role="group" aria-label="Estado">
+        <button data-state="normal" aria-pressed="true">Normal</button>
+        <button data-state="nov" aria-pressed="false">Novedad</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <div class="note">
+      Cada card lleva su color por el <b>color de etapa</b> (<code>--stage</code>) — como tus imágenes de referencia, donde cada tarjeta
+      tiene su tono. Probá el switcher de etapa (Solicitud = gris, Proceso = celeste, Proveedor = ámbar, Listo = verde) y de tema.
+      El botón <b>Novedad</b> aplica encima el efecto ya elegido (anillo + glow azul que respira) sobre cualquier diseño — la novedad
+      siempre es azul, independiente del color de etapa. Decime qué diseño te gusta (o combiná: p. ej. "D1 con la franja de D0").
+    </div>
+
+    <div class="grid">
+      <div class="cell">
+        <h2>D0 · Franja superior fina</h2>
+        <p>La base anterior: sin barra lateral, sólo una franja fina arriba con el color de etapa. Sobria y minimalista.</p>
+        <div class="stage-area"><div class="card d0" data-card></div></div>
+      </div>
+
+      <div class="cell">
+        <h2>D1 · Esquina inferior con glow</h2>
+        <p>El efecto de tus referencias: un bloom de color difuso que nace de la esquina inferior derecha y se mete en la card.</p>
+        <div class="stage-area"><div class="card d1" data-card></div></div>
+      </div>
+
+      <div class="cell">
+        <h2>D2 · Glow inferior envolvente</h2>
+        <p>El color sube desde el borde inferior a lo ancho (como el glow del login de referencia). Atmosférico y parejo.</p>
+        <div class="stage-area"><div class="card d2" data-card></div></div>
+      </div>
+
+      <div class="cell">
+        <h2>D3 · Tono pleno en la esquina</h2>
+        <p>Esquinita inferior derecha coloreada a tono pleno con degradé suave. Marca el color sin invadir el contenido.</p>
+        <div class="stage-area"><div class="card d3" data-card></div></div>
+      </div>
+
+      <div class="cell">
+        <h2>D4 · Degradado de superficie</h2>
+        <p>Toda la superficie es un degradé teñido sutil (de la esquina superior al base). Da profundidad sin elementos extra.</p>
+        <div class="stage-area"><div class="card d4" data-card></div></div>
+      </div>
+
+      <div class="cell">
+        <h2>D5 · Glass translúcido</h2>
+        <p>Superficie semitransparente con desenfoque y un brillo interior de color. El look más moderno/“glassy” (estilo login ref).</p>
+        <div class="stage-area"><div class="card d5" data-card></div></div>
+      </div>
+
+      <div class="cell">
+        <h2>D6 · Mancha difusa detrás</h2>
+        <p>Un “globo” de color muy desenfocado detrás de la esquina; la card flota encima. El efecto más envolvente de las referencias.</p>
+        <div class="stage-area"><div class="blob-host"><div class="card d6" data-card></div></div></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const MAIL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 5L2 7"/></svg>';
+  const ARROW = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+  const inner = `
+    <span class="chip">solicitud</span>
+    <div class="inner">
+      <div class="title">${MAIL} Llegó de O. Técnica</div>
+      <div class="globitos"><span class="g-pos"></span><span class="g-pos"></span><span class="g-warn"></span><span class="g-track"></span><span class="g-track"></span></div>
+      <div class="meta">5 ítems</div>
+      <div class="cta">${ARROW} abrir → pasa a proceso</div>
+    </div>`;
+  document.querySelectorAll('[data-card]').forEach(c => { c.innerHTML = inner; });
+
+  function press(group, match) { group.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(match(b)))); }
+
+  // Tema
+  document.querySelectorAll('[data-theme-btn]').forEach(b => b.addEventListener('click', () => {
+    document.documentElement.setAttribute('data-theme', b.dataset.themeBtn);
+    press(b.parentElement, x => x === b);
+  }));
+  // Color de etapa
+  document.querySelectorAll('[data-stage]').forEach(b => b.addEventListener('click', () => {
+    document.documentElement.style.setProperty('--stage', b.dataset.stage);
+    press(b.parentElement, x => x === b);
+  }));
+  // Estado normal / novedad
+  document.querySelectorAll('[data-state]').forEach(b => b.addEventListener('click', () => {
+    const nov = b.dataset.state === 'nov';
+    document.querySelectorAll('[data-card]').forEach(c => c.classList.toggle('nov', nov));
+    press(b.parentElement, x => x === b);
+  }));
+</script>
+</body>
+</html>
