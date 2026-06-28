@@ -207,25 +207,25 @@ export function PriceAddForm({
                 maxLength={100}
                 placeholder="Otra marca (variante)"
                 required
-                className={`${IN} border-violet-300 focus:border-violet-500`}
+                className={`${IN} border-info-violet focus:border-info-violet`}
                 autoFocus
               />
             ) : (
               <input name="brand" maxLength={100} placeholder="Opcional" className={IN} />
             )}
             {variantEligible && (
-              <label className="mt-1 flex items-center gap-1.5 text-[10px] text-violet-700 cursor-pointer select-none">
+              <label className="mt-1 flex items-center gap-1.5 text-[10px] text-info-violet cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={variantOn}
                   onChange={(e) => setVariantOn(e.target.checked)}
-                  className="accent-violet-600"
+                  className="accent-info-violet"
                 />
                 Asignar variante (otra marca)
               </label>
             )}
             {variantEligible && variantOn && (
-              <p className="mt-1 text-[9px] text-violet-700">
+              <p className="mt-1 text-[9px] text-info-violet">
                 Cierra el pedido con esta marca y la propaga a los ítems hermanos
                 de la revisión que pedían <span className="font-medium">{lockedBrand}</span>.
               </p>

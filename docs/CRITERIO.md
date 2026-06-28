@@ -93,6 +93,21 @@ El baseline **no nombra áreas exentas**: se poda solo a medida que se corrigen
 desvíos. A medida que se re-skinea un área, sus líneas salen del baseline y la
 regla pasa a exigirle el criterio pleno.
 
+**Limpieza por área = parte del trabajo (criterio universal).** Al re-skinear o
+trabajar **cualquier** área —la que sea, sin excepciones—, limpiar sus colores
+crudos es parte de la tarea, no un extra opcional:
+1. Pasar `npm run lint:criterio` sobre el área.
+2. Migrar **cada** color crudo al token semántico que corresponda, **sin cambiar
+   comportamiento ni layout** (sólo crudo → token). Si un valor es una excepción
+   intencional sin token equivalente, **no se fuerza** un token que no aplica: se
+   marca y se reporta para que el usuario decida.
+3. `npm run lint:criterio:prune` para sacar sus entradas del baseline → queda
+   enforced de verdad.
+
+El baseline es sólo una red transitoria para no frenar el trabajo en áreas aún no
+tocadas; **encogerlo es la dirección**, nunca agrandarlo (salvo deuda aceptada a
+propósito y declarada).
+
 ---
 
 ## 5. Gate de criterio al cierre de tanda (automático, no a pedido)

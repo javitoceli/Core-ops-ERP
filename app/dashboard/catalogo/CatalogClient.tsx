@@ -513,7 +513,7 @@ function PresetsTab({
   return (
     <div>
       {confirmModal}
-      <div className="mb-4 rounded border border-blue-100 bg-blue-50/40 px-3 py-2 text-xs text-blue-800">
+      <div className="mb-4 rounded border border-info bg-info-soft px-3 py-2 text-xs text-info">
         Un <strong>preset</strong> es una plantilla de cómputo: agrupa categorías
         reales con su tipo de costo y orden. <strong>No es una categoría</strong>.
         Cuando una revisión se crea desde un preset, copia las secciones a su

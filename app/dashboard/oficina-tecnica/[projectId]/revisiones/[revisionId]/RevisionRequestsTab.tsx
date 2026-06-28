@@ -190,7 +190,7 @@ export default function RevisionRequestsTab({
             data-testid="ot-request-globe"
             className={`rounded-lg border overflow-hidden transition-shadow ${
               isActive
-                ? 'border-indigo-200 bg-surface hover:shadow-sm'
+                ? 'border-info bg-surface hover:shadow-sm'
                 : 'border-line bg-inset opacity-70'
             } ${isExpanded ? 'shadow-md' : ''}`}
           >
@@ -331,7 +331,7 @@ function RequestItemList({
       {compositeGroups.map((g, gi) => (
         <div key={`comp-${gi}`} className="rounded border border-line bg-surface overflow-hidden">
           <div className="bg-inset px-2.5 py-1 border-b border-line flex items-center gap-1.5">
-            <span className="text-blue-600 text-[10px]">▣</span>
+            <span className="text-info text-[10px]">▣</span>
             <span className="text-[11px] font-medium text-fg truncate">{g.name}</span>
             <span className="text-[10px] text-faint ml-auto">
               {g.leaves.length} componente{g.leaves.length !== 1 ? 's' : ''}

@@ -666,7 +666,7 @@ export default function CompositeEditorClient({
             </button>
           </div>
           <div className="mt-2 flex items-center gap-2 text-[11px] text-faint">
-            <StackIcon className="w-3.5 h-3.5 text-blue-600" />
+            <StackIcon className="w-3.5 h-3.5 text-info" />
             <span>kind = composite (no editable)</span>
           </div>
         </div>
@@ -700,7 +700,7 @@ export default function CompositeEditorClient({
             type="button"
             onClick={() => setNewRecipeOpen(true)}
             disabled={pending}
-            className="text-xs font-medium text-blue-700 hover:text-blue-900 disabled:opacity-40"
+            className="text-xs font-medium text-info hover:brightness-110 disabled:opacity-40"
           >
             + Nueva composición
           </button>
@@ -722,7 +722,7 @@ export default function CompositeEditorClient({
                   className={[
                     'flex items-center gap-2 px-3 py-2 text-xs font-medium border-b-2 transition-theme -mb-px shrink-0',
                     active
-                      ? 'border-blue-600 text-blue-700 bg-blue-50'
+                      ? 'border-info text-info bg-info-soft'
                       : 'border-transparent text-muted hover:text-fg hover:border-line-2',
                   ].join(' ')}
                 >
@@ -941,7 +941,7 @@ export default function CompositeEditorClient({
                 variantes de Compras (estructura congelada) no agregan componentes. */}
             {structureFrozen ? (
               <div className="mt-3 pt-3 border-t border-line">
-                <p className="text-[11px] text-blue-700 bg-blue-50/60 border border-blue-100 rounded px-2 py-1.5" data-testid="frozen-structure-note">
+                <p className="text-[11px] text-info bg-info-soft border border-info rounded px-2 py-1.5" data-testid="frozen-structure-note">
                   Variante de <strong>Compras</strong> — estructura congelada (la define Oficina Técnica).
                   Acá sólo se eligen marcas/precios de los componentes; no se agregan, quitan ni cambian cantidades.
                 </p>
@@ -984,7 +984,7 @@ export default function CompositeEditorClient({
                   });
                 }}
                 disabled={pending || activeComponents.length === 0}
-                className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-40 transition-theme"
+                className="rounded bg-info px-3 py-1.5 text-xs font-medium text-white hover:brightness-110 disabled:opacity-40 transition-theme"
               >
                 Crear y solicitar precios
               </button>
@@ -1472,7 +1472,7 @@ function ComponentRow({
         <div className="flex items-center gap-2 min-w-0">
           {isComposite && (
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-                 className="w-3.5 h-3.5 shrink-0 text-blue-600">
+                 className="w-3.5 h-3.5 shrink-0 text-info">
               <path d="M12 4l-8 4l8 4l8 -4l-8 -4" />
               <path d="M4 12l8 4l8 -4" />
               <path d="M4 16l8 4l8 -4" />
@@ -1498,7 +1498,7 @@ function ComponentRow({
             <div className="text-[10px] text-faint">
               [{item ? (catName[item.category_id] ?? '—') : '—'}]
               {item?.unit_id && ` · u. base ${unitSym[item.unit_id] ?? '—'}`}
-              {isManualItem && <span className="ml-1 text-blue-600">· manual</span>}
+              {isManualItem && <span className="ml-1 text-info">· manual</span>}
             </div>
             {isFailed && component.__draftError && (
               <div className="text-[10px] text-neg mt-0.5">

@@ -160,7 +160,7 @@ export function CompositeIconTooltip({
   recipeName,
   authorRole,
   components,
-  iconClassName = 'w-4 h-4 text-blue-600',
+  iconClassName = 'w-4 h-4 text-info',
 }: {
   recipeName: string;
   authorRole?: 'ot' | 'compras';
@@ -229,7 +229,7 @@ export function CompositeDesignationCell({
         <span
           data-testid="composite-snapshot-badge"
           title={`Composición congelada al enviar a cliente · ${snapDate}`}
-          className="shrink-0 text-[9px] uppercase tracking-wider border rounded px-1 py-0.5 text-violet-700 bg-violet-50 border-violet-200"
+          className="shrink-0 text-[9px] uppercase tracking-wider border rounded px-1 py-0.5 text-info-violet bg-info-violet-soft border-info-violet"
         >
           Snapshot {snapDate}
         </span>

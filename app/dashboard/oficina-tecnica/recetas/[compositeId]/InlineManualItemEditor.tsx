@@ -122,7 +122,7 @@ export default function InlineManualItemEditor({
         ref={anchorRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="shrink-0 text-faint hover:text-blue-600 transition-theme"
+        className="shrink-0 text-faint hover:text-info transition-theme"
         title="Editar ítem manual"
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"

@@ -340,7 +340,7 @@ function Btn({
     emerald: 'border-accent text-accent-ink hover:bg-accent-soft',
     amber:   'border-warn text-warn hover:bg-warn-soft',
     red:     'border-neg text-neg hover:bg-neg-soft',
-    teal:    'border-teal-300 text-teal-700 hover:bg-teal-50',
+    teal:    'border-info text-info hover:bg-info-soft',
     gray:    'border-line text-muted hover:bg-row-hover',
   };
   return (

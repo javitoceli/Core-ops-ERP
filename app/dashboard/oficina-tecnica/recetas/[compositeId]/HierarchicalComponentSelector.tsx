@@ -195,7 +195,7 @@ export default function HierarchicalComponentSelector({
         {/* Ítem */}
         <div className="flex-[2] min-w-[200px]">
           <label className="block text-[10px] font-medium uppercase tracking-wider text-faint mb-1">
-            Ítem {isManual && <span className="text-blue-700 normal-case tracking-normal">· crear manual</span>}
+            Ítem {isManual && <span className="text-info normal-case tracking-normal">· crear manual</span>}
           </label>
           <input
             type="text"
@@ -243,7 +243,7 @@ export default function HierarchicalComponentSelector({
             type="button"
             onClick={handleAdd}
             disabled={!canAdd || pending}
-            className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-40 transition-theme"
+            className="rounded bg-info px-3 py-1.5 text-xs font-medium text-white hover:brightness-110 disabled:opacity-40 transition-theme"
           >
             {pending ? '…' : 'Agregar'}
           </button>
