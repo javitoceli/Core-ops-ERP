@@ -205,6 +205,7 @@ export default async function SolicitudesPage() {
 
   return (
     <SolicitudesClient
+      orgId={orgId}
       obrasActivas={obrasActivas}
       obrasHistorial={obrasHistorial}
       areas={areas}

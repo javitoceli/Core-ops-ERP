@@ -151,7 +151,7 @@ export default function RevisionRequestsTab({
         <p className="flex items-center gap-2 text-[11px] text-muted">
           <span>{activeCount} activa{activeCount !== 1 ? 's' : ''} · {requests.length} en total</span>
           {itemsNeedingOt > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-chip border border-info bg-info-soft px-1.5 py-0.5 text-[10px] font-medium text-info">
+            <span className="inline-flex items-center gap-1 rounded-chip border border-info bg-info-soft px-1.5 py-0.5 text-[10px] font-medium text-info motion-safe:animate-breathe-novelty">
               <MessageSquare className="h-3 w-3" strokeWidth={2} />
               {itemsNeedingOt} consulta{itemsNeedingOt !== 1 ? 's' : ''} para responder
             </span>
@@ -224,7 +224,7 @@ export default function RevisionRequestsTab({
                 {cancelledItems > 0 && <span className="text-muted">{cancelledItems} de baja</span>}
                 {orphanItems > 0 && <span className="text-neg">{orphanItems} fuera de cotización</span>}
                 {globeNeedsOt && (
-                  <span className="inline-flex items-center gap-1 rounded-chip border border-info bg-info-soft px-1.5 py-0.5 text-[10px] font-medium text-info">
+                  <span className="inline-flex items-center gap-1 rounded-chip border border-info bg-info-soft px-1.5 py-0.5 text-[10px] font-medium text-info motion-safe:animate-breathe-novelty">
                     <MessageSquare className="h-3 w-3" strokeWidth={2} />
                     consulta
                   </span>
@@ -486,7 +486,7 @@ function ItemRow({
             title="Hilo de consulta de Compras"
             className={`shrink-0 inline-flex items-center gap-1 rounded-chip border px-1.5 py-0.5 text-[10px] font-medium transition-theme ${
               needsOt
-                ? 'border-info bg-info-soft text-info'
+                ? 'border-info bg-info-soft text-info motion-safe:animate-breathe-novelty'
                 : threadOpen
                   ? 'border-accent bg-accent-soft text-accent-ink'
                   : 'border-line-2 bg-surface-2 text-muted hover:text-fg'

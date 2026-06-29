@@ -150,6 +150,11 @@ export default function RevisionWorkspace({
   const recipeIdsKey = realtimeRecipeIds.join(',');
   const itemIdsSet = useMemo(() => new Set(realtimeCatalogItemIds), [itemIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const recipeIdsSet = useMemo(() => new Set(realtimeRecipeIds), [recipeIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Tiempo real del CHAT de consulta (ley §11): ids de los request_items de esta
+  // revisión, para refrescar cuando Compras escribe un mensaje (el resync de
+  // messagesByItem por props lo muestra solo, sin F5).
+  const requestItemIdsKey = existingRequestItems.map((i) => i.id).join(',');
+  const requestItemIdsSet = useMemo(() => new Set(existingRequestItems.map((i) => i.id)), [requestItemIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     // R8: coalescer ráfagas de eventos Realtime en un solo router.refresh (varios
@@ -223,6 +228,12 @@ export default function RevisionWorkspace({
           pickStr(payload.new, 'id') ??
           pickStr(payload.old, 'id');
         if (recId && recipeIdsSet.has(recId)) refresh.trigger();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'price_request_item_messages' }, (payload) => {
+        const itemId =
+          pickStr(payload.new, 'request_item_id') ??
+          pickStr(payload.old, 'request_item_id');
+        if (itemId && requestItemIdsSet.has(itemId)) refresh.trigger();
       });
 
     channel.subscribe((status) => {
@@ -241,7 +252,7 @@ export default function RevisionWorkspace({
       fallbackPoller.dispose();
       void supabaseBrowser.removeChannel(channel);
     };
-  }, [revisionId, itemIdsSet, recipeIdsSet, router]);
+  }, [revisionId, itemIdsSet, recipeIdsSet, requestItemIdsSet, router]);
 
   // ── catalog_items creados en sesión vía promoción a Varios family ──────────
   // Al cargar un ítem manual, createBudgetItem puede devolver un catalog_item

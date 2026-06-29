@@ -102,6 +102,8 @@ export interface ItemVM {
   brandLocked: boolean;
   /** Hilo de consulta por ítem (Compras↔OT). Seed del server; el envío es optimista. */
   messages: MessageVM[];
+  /** Mensajes de OT no leídos por Compras (created_at > last_read_compras). Indicador "no leído". */
+  unreadCount: number;
 }
 
 // ── Carril = un pedido (price_review_request) ───────────────────────────────

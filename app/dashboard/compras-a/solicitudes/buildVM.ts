@@ -56,6 +56,9 @@ export type ItemRow = {
   draft_currency: 'ARS' | 'USD' | null;
   draft_at: string | null;
   draft_note: string | null;
+  // Estado de lectura del hilo por rol (mig 056). Indicador de no-leído (Parte 2).
+  last_read_compras_at: string | null;
+  last_read_ot_at: string | null;
 };
 export type ProjectRow = {
   id: string; name: string; client: string | null;
@@ -156,7 +159,7 @@ export function computeSlotChanges(it: ItemRow, lookups: OfficialLookups): SlotC
 
 // Columnas comunes a todos los selects de price_request_items de la pantalla.
 export const ITEM_SELECT =
-  'id, request_id, catalog_item_id, budget_item_id, designation_snapshot, category_name_snapshot, family_code_snapshot, unit_symbol_snapshot, ot_note, status, resolved_supplier_price_id, superseded_at, cancelled_at, asked_at, asked_supplier_id, asked_supplier_text, brand_snapshot, brand_locked_snapshot, recipe_id_snapshot, change_reason, derived_from_catalog_item_id, derived_from_supplier_price_id, draft_price, draft_currency, draft_at, draft_note';
+  'id, request_id, catalog_item_id, budget_item_id, designation_snapshot, category_name_snapshot, family_code_snapshot, unit_symbol_snapshot, ot_note, status, resolved_supplier_price_id, superseded_at, cancelled_at, asked_at, asked_supplier_id, asked_supplier_text, brand_snapshot, brand_locked_snapshot, recipe_id_snapshot, change_reason, derived_from_catalog_item_id, derived_from_supplier_price_id, draft_price, draft_currency, draft_at, draft_note, last_read_compras_at, last_read_ot_at';
 export const REQUEST_SELECT =
   'id, project_id, revision_id, request_type, requested_by, status, note, created_at, updated_at, resolved_at, target_date, is_urgent, compras_opened_at';
 export const MESSAGE_SELECT =
@@ -262,6 +265,8 @@ export function toItemVM(
     // Los mensajes-marcador de "solicitud de cancelación" (sub-tanda D) son señal,
     // no charla: se filtran del hilo de consulta visible.
     messages: (messagesByItem.get(it.id) ?? []).filter((m) => !isCancelRequestMessage(m.body)),
+    // Single-instance: lo sobreescribe toConsolidatedItemVM con el cómputo del grupo.
+    unreadCount: 0,
     // Precio BORRADOR (sub-tanda F) — vive en el ítem; NO es oficial.
     draftPrice: it.draft_price != null ? Number(it.draft_price) : null,
     draftCurrency: it.draft_currency,
@@ -345,11 +350,22 @@ export function toConsolidatedItemVM(
   }
   merged.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
+  // No leídos por Compras: mensajes de OT posteriores a la última lectura del grupo
+  // (max de las instancias; null = nunca leído → todos cuentan).
+  const groupLastReadCompras = rows.reduce<string | null>((max, r) => {
+    const v = r.last_read_compras_at;
+    return v && (max === null || v > max) ? v : max;
+  }, null);
+  const unreadCount = merged.filter(
+    (m) => m.authorRole === 'ot' && (groupLastReadCompras === null || m.createdAt > groupLastReadCompras),
+  ).length;
+
   return {
     ...base,
     id: rep.id,
     instanceIds: openRows.map((r) => r.id),
     count: nonCancelled.length,
+    unreadCount,
     status,
     askedAt: askedRow?.asked_at ?? null,
     askedSupplierId: askedRow?.asked_supplier_id ?? null,

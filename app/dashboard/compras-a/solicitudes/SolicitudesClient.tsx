@@ -12,6 +12,9 @@
 // al llegar un pedido open la obra reaparece en Activas en el próximo resync.
 
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
+import { supabase as supabaseBrowser } from '@/lib/supabase/client';
+import { createFallbackPoller, stableSignature, pickStr, createDebouncer } from '@/lib/realtimeFallback';
 import {
   computeRequestStatus, deriveCarrilStage, deriveCancelledStageAt,
 } from '@/lib/priceRequests';
@@ -31,6 +34,7 @@ import { PedidoDrawer } from './PedidoDrawer';
 import type { ObraVM, CarrilVM, ItemVM, TabKey } from './types';
 
 type Props = {
+  orgId: string;
   obrasActivas: ObraVM[];
   obrasHistorial: ObraVM[];
   areas: string[];
@@ -86,8 +90,9 @@ async function fanOut(
 }
 
 export default function SolicitudesClient({
-  obrasActivas, obrasHistorial, areas, suppliers, units, usdRateInfo,
+  orgId, obrasActivas, obrasHistorial, areas, suppliers, units, usdRateInfo,
 }: Props) {
+  const router = useRouter();
   const [activas, setActivas] = useState<ObraVM[]>(obrasActivas);
   const [historial, setHistorial] = useState<ObraVM[]>(obrasHistorial);
   const [detail, setDetail] = useState<Record<string, CarrilVM[]>>({}); // cache perezoso
@@ -102,6 +107,51 @@ export default function SolicitudesClient({
   // Resync con el server (revalidatePath) sin pisar selección.
   useEffect(() => { setActivas(obrasActivas); }, [obrasActivas]);
   useEffect(() => { setHistorial(obrasHistorial); }, [obrasHistorial]);
+
+  // Tiempo real (ley MASTER_PLAN §11): el tablero refleja EN VIVO la llegada y el
+  // cambio de estado de solicitudes/ítems y los mensajes de chat de la org —sin
+  // recargar—. Canal postgres_changes filtrado por organization_id + debounce →
+  // router.refresh (reconciliación eventual; reusa el resync por props de arriba).
+  // Fallback barato si el canal cae. Espejo del patrón de RevisionWorkspace.
+  useEffect(() => {
+    const refresh = createDebouncer(() => router.refresh(), 400);
+    const fallbackPoller = createFallbackPoller({
+      fetchSignature: async () => {
+        const { data, error } = await supabaseBrowser
+          .from('price_review_requests')
+          .select('id, status, updated_at, compras_opened_at, is_urgent, target_date')
+          .eq('organization_id', orgId)
+          .order('id');
+        if (error) return null;
+        return stableSignature([data ?? []]);
+      },
+      onChange: () => router.refresh(),
+    });
+
+    const mine = (payload: { new: unknown; old: unknown }) =>
+      pickStr(payload.new, 'organization_id') === orgId ||
+      pickStr(payload.old, 'organization_id') === orgId;
+
+    const channel = supabaseBrowser
+      .channel('solicitudes-realtime')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'price_review_requests' },
+        (payload) => { if (mine(payload)) refresh.trigger(); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'price_request_items' },
+        (payload) => { if (mine(payload)) refresh.trigger(); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'price_request_item_messages' },
+        (payload) => { if (mine(payload)) refresh.trigger(); });
+
+    channel.subscribe((status) => {
+      if (status === 'SUBSCRIBED') fallbackPoller.stop();
+      else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') fallbackPoller.start();
+    });
+
+    return () => {
+      refresh.cancel();
+      fallbackPoller.dispose();
+      void supabaseBrowser.removeChannel(channel);
+    };
+  }, [orgId, router]);
 
   // Obra mostrada en el main: Activas trae carriles inline; Historial los toma del
   // cache perezoso (vacío hasta que se carga al abrir).

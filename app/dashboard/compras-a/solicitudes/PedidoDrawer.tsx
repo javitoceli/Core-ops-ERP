@@ -28,7 +28,7 @@ import { PriceEditForm } from '../PriceEditForm';
 import { PriceMutationContext } from '../PriceMutationContext';
 import { ConsultaThread, type ThreadAttachment } from '@/components/ui/ConsultaThread';
 import { HoverTooltip } from '@/components/ui/HoverTooltip';
-import { postConsultaMessage, getConsultaAttachmentUrl } from './actions';
+import { postConsultaMessage, getConsultaAttachmentUrl, markThreadReadCompras } from './actions';
 import { ReasonPromptModal } from './ReasonPromptModal';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import type { Supplier, Unit, Price } from '../types';
@@ -304,9 +304,38 @@ function ItemRow({
   const [messages, setMessages] = useState<MessageVM[]>(item.messages);
   const [msgError, setMsgError] = useState<string | null>(null);
   const [priceError, setPriceError] = useState<string | null>(null);
+  // Marca de lectura local (optimista): mensajes de OT posteriores a `readAt` siguen
+  // contando como nuevos (así una respuesta que llega DESPUÉS de leer vuelve a latir).
+  const [readAt, setReadAt] = useState<string | null>(null);
 
   const open = item.status === 'open';
   const togglePanel = (p: Exclude<Panel, null>) => setPanel((cur) => (cur === p ? null : p));
+
+  // No leídos: hasta abrir el hilo, el conteo del server (item.unreadCount); luego de
+  // abrir, sólo los mensajes de OT más nuevos que la lectura.
+  const unread = readAt
+    ? messages.filter((m) => m.authorRole === 'ot' && m.createdAt > readAt).length
+    : item.unreadCount;
+
+  function openConsult() {
+    const opening = panel !== 'consult';
+    togglePanel('consult');
+    if (opening) {
+      setReadAt(new Date().toISOString());
+      void markThreadReadCompras([item.id]); // sella la lectura (instancia representativa)
+    }
+  }
+
+  // Resync del hilo desde props (espejo): al refrescar por Realtime/navegación, los
+  // mensajes del server entran y el hilo abierto los muestra solo; se conservan los
+  // optimistas en vuelo (tmp-) que el server aún no devolvió.
+  useEffect(() => {
+    setMessages((prev) => {
+      const serverIds = new Set(item.messages.map((m) => m.id));
+      const pendingTemps = prev.filter((m) => m.id.startsWith('tmp-') && !serverIds.has(m.id));
+      return [...item.messages, ...pendingTemps];
+    });
+  }, [item.messages]);
 
   // Hilo de consulta: append optimista (con preview local de adjuntos); revert +
   // aviso inline si el server falla. En éxito se reemplaza por el mensaje real (URLs
@@ -396,9 +425,10 @@ function ItemRow({
         <div className="flex items-center justify-center gap-2.5 pt-0.5">
           <NoteIcon otNote={item.otNote} />
           <ConsultIconButton
-            count={messages.length}
+            unread={unread}
+            total={messages.length}
             active={panel === 'consult'}
-            onClick={() => togglePanel('consult')}
+            onClick={openConsult}
           />
         </div>
 
@@ -534,27 +564,33 @@ function ItemRow({
 
 // ── Ícono "consultar a OT" (columna Obs) — se enciende + contador si hay hilo ─
 // Reemplaza al chip que colgaba bajo el ítem. Ícono chico con tooltip; al tocarlo
-// abre/cierra el chat de consulta del ítem (con adjuntos). Cuando hay mensajes se
-// enciende (acento) y muestra el contador como badge.
-function ConsultIconButton({ count, active, onClick }: { count: number; active: boolean; onClick: () => void }) {
-  const has = count > 0;
+// abre/cierra el chat de consulta del ítem (con adjuntos). Con mensajes se enciende
+// (acento) y muestra el contador. Con mensajes NUEVOS de OT (no leídos) RESPIRA con
+// el halo de novedad (azul/info) y muestra el contador de nuevos; se apaga al abrir.
+function ConsultIconButton({
+  unread, total, active, onClick,
+}: { unread: number; total: number; active: boolean; onClick: () => void }) {
+  const hasUnread = unread > 0;
+  const has = total > 0;
   return (
-    <HoverTooltip label="consultar a Oficina Técnica">
+    <HoverTooltip label={hasUnread ? `${unread} mensaje${unread !== 1 ? 's' : ''} nuevo${unread !== 1 ? 's' : ''} de OT` : 'consultar a Oficina Técnica'}>
       <button
         type="button"
         onClick={onClick}
         aria-label="consultar a Oficina Técnica"
         aria-pressed={active}
         className={`relative grid h-7 w-7 place-items-center rounded-input border transition-theme ${
-          active || has
-            ? 'border-accent bg-accent-soft text-accent-ink'
-            : 'border-line-2 bg-surface-2 text-faint hover:text-fg'
+          hasUnread
+            ? 'border-info bg-info-soft text-info motion-safe:animate-breathe-novelty'
+            : active || has
+              ? 'border-accent bg-accent-soft text-accent-ink'
+              : 'border-line-2 bg-surface-2 text-faint hover:text-fg'
         }`}
       >
         {has ? <Mail className="h-3.5 w-3.5" strokeWidth={2} /> : <MessageSquare className="h-3.5 w-3.5" strokeWidth={2} />}
-        {has && (
-          <span className="absolute -right-1 -top-1 grid h-3.5 min-w-[14px] place-items-center rounded-full bg-accent px-0.5 text-[9px] font-bold leading-none text-bg tabular-nums">
-            {count}
+        {(hasUnread || has) && (
+          <span className={`absolute -right-1 -top-1 grid h-3.5 min-w-[14px] place-items-center rounded-full px-0.5 text-[9px] font-bold leading-none tabular-nums text-bg ${hasUnread ? 'bg-info' : 'bg-accent'}`}>
+            {hasUnread ? unread : total}
           </span>
         )}
       </button>

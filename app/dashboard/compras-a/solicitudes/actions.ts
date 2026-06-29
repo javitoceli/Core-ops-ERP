@@ -345,6 +345,24 @@ export async function postConsultaMessage(formData: FormData): Promise<
   };
 }
 
+/** Compras leyó el hilo de consulta de un ítem (consolidado): sella la lectura en
+ *  la instancia representativa (now()) → el cómputo de no-leído (mensajes de OT
+ *  posteriores a la última lectura) da 0. Indicador de no-leído, Parte 2 (mig 056).
+ *  Sin revalidatePath: leer no cambia datos para otros; el cliente apaga optimista. */
+export async function markThreadReadCompras(itemIds: string[]): Promise<ActionResult> {
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: ctx.error };
+  const { supabase, orgId } = ctx;
+  if (itemIds.length === 0) return { success: true };
+  const { error } = await supabase
+    .from('price_request_items')
+    .update({ last_read_compras_at: new Date().toISOString() })
+    .in('id', itemIds)
+    .eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  return { success: true };
+}
+
 /** URL firmada (1 h) de un adjunto ya guardado — carga perezosa al tocar el chip.
  *  RLS acota a la org del usuario (select sobre la tabla de adjuntos). */
 export async function getConsultaAttachmentUrl(attachmentId: string): Promise<
