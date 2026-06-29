@@ -80,13 +80,13 @@ export function PedidoDrawer({
   units: Unit[];
   usdRateInfo: UsdRateInfo;
   onClose: () => void;
-  onToggleAsked: (itemId: string, asked: boolean, supplier: AskSupplier) => void;
+  onToggleAsked: (instanceIds: string[], asked: boolean, supplier: AskSupplier) => void;
   onPriceSaved: (resolvedItemIds: string[]) => void;
   onPriceUpdated: (itemId: string, price: Price) => void;
-  onCancelItem: (itemId: string) => void;
+  onCancelItem: (instanceIds: string[]) => void;
   onCancelPedido: (reason: string) => void;
-  onSaveDraft: (itemId: string, currency: 'ARS' | 'USD', price: number, note: string | null) => void;
-  onClearDraft: (itemId: string) => void;
+  onSaveDraft: (instanceIds: string[], currency: 'ARS' | 'USD', price: number, note: string | null) => void;
+  onClearDraft: (instanceIds: string[]) => void;
 }) {
   const [cancelOpen, setCancelOpen] = useState(false);
   useEffect(() => {
@@ -222,12 +222,12 @@ export function PedidoDrawer({
                       units={units}
                       usdRateInfo={usdRateInfo}
                       canAct={isActive}
-                      onToggleAsked={(asked, supplier) => onToggleAsked(it.id, asked, supplier)}
+                      onToggleAsked={(asked, supplier) => onToggleAsked(it.instanceIds, asked, supplier)}
                       onPriceSaved={onPriceSaved}
                       onPriceUpdated={(price) => onPriceUpdated(it.id, price)}
-                      onCancel={() => onCancelItem(it.id)}
-                      onSaveDraft={(currency, price, note) => onSaveDraft(it.id, currency, price, note)}
-                      onClearDraft={() => onClearDraft(it.id)}
+                      onCancel={() => onCancelItem(it.instanceIds)}
+                      onSaveDraft={(currency, price, note) => onSaveDraft(it.instanceIds, currency, price, note)}
+                      onClearDraft={() => onClearDraft(it.instanceIds)}
                     />
                   ))}
                 </Fragment>
@@ -355,9 +355,19 @@ function ItemRow({
         className="grid items-start gap-2.5 px-4 py-2 transition-theme hover:bg-row-hover"
         style={{ gridTemplateColumns: GRID }}
       >
-        {/* 1 · Ítem + categoría·familia (el chip "consultar" se movió a la columna Obs) */}
+        {/* 1 · Ítem (×N si se usa varias veces) + categoría·familia */}
         <div className="min-w-0">
-          <p className="truncate text-ui-body font-medium text-fg" title={item.designation}>{item.designation}</p>
+          <div className="flex items-center gap-1.5">
+            <p className="truncate text-ui-body font-medium text-fg" title={item.designation}>{item.designation}</p>
+            {item.count > 1 && (
+              <span
+                className="shrink-0 rounded-chip bg-raise px-1.5 text-ui-label font-semibold tabular-nums text-muted"
+                title={`Usado ${item.count} veces en la cotización · un solo precio resuelve todas`}
+              >
+                ×{item.count}
+              </span>
+            )}
+          </div>
           <p className="mt-0.5 truncate text-ui-sm text-faint">
             {item.categoryName ?? '—'}
             {item.familyCode ? <span className="px-1 opacity-50">·</span> : null}

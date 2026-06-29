@@ -233,6 +233,9 @@ export function toItemVM(
   const referenceArs = refId ? priceArsById.get(refId) ?? null : null;
   return {
     id: it.id,
+    // Single-instance por defecto; toConsolidatedItemVM los sobreescribe al agrupar.
+    instanceIds: it.status === 'open' ? [it.id] : [],
+    count: 1,
     designation: it.designation_snapshot,
     categoryName: it.category_name_snapshot,
     familyCode: it.family_code_snapshot,
@@ -264,6 +267,102 @@ export function toItemVM(
     draftCurrency: it.draft_currency,
     draftAt: it.draft_at,
     draftNote: it.draft_note,
+  };
+}
+
+// ── Consolidación por identidad de ítem (igual criterio que OT · Análisis) ────
+// Un ítem usado N veces en la cotización llega a la solicitud como N filas
+// (price_request_items, una por budget_item). Para Compras es UN solo precio a
+// buscar: consolidamos por identidad en UNA fila (×N). La clave reusa la de
+// Análisis: catalog_item efectivo + designación + unidad + marca (normalizadas);
+// los compuestos por recipe_id. Cargar el precio resuelve todas las instancias
+// (trigger 029, por catalog_item + unidad + marca), así que el abanico de acciones
+// (pedir/borrador/cancelar) cubre el resto.
+//
+// DIVERGENCIA INTENCIONAL respecto de la clave de Análisis: acá NO se incluye
+// `source` en la clave. Análisis lo usa para separar oficial/manual_ot/etc. en su
+// vista; para la SOLICITUD la granularidad correcta es la que resuelve el trigger
+// 029 (catalog_item + unidad + marca, ignora source): consolidar por esa misma
+// clave garantiza que "una fila = un precio a cargar = todas las instancias que el
+// trigger cerrará juntas". Incluir source partiría filas que igual se resuelven en
+// bloque. (Ver docs/lessons_claude_code.md.)
+export function itemIdentityKey(it: ItemRow): string {
+  if (it.recipe_id_snapshot) {
+    return `recipe:${it.recipe_id_snapshot}|${normalizeIdentity(it.designation_snapshot)}`;
+  }
+  const eff = it.catalog_item_id ?? it.derived_from_catalog_item_id ?? null;
+  const desc = normalizeIdentity(it.designation_snapshot);
+  return [
+    eff ?? `libre:${desc}`,
+    desc,
+    normalizeIdentity(it.unit_symbol_snapshot ?? ''),
+    normalizeIdentity(it.brand_snapshot ?? ''),
+  ].join('|');
+}
+
+/** Construye UNA ItemVM consolidada a partir de las instancias (no superseded) de
+ *  una misma identidad dentro de un pedido. Campos de identidad del representante
+ *  (idénticos en el grupo); campos de ESTADO agregados. */
+export function toConsolidatedItemVM(
+  rows: ItemRow[],
+  priceArsById: Map<string, number>,
+  messagesByItem: Map<string, MessageVM[]>,
+  lookups: OfficialLookups = EMPTY_OFFICIAL_LOOKUPS,
+  referencedFullById: Map<string, Price> = new Map(),
+  cfg: PriceAgingConfig = DEFAULT_PRICE_AGING,
+  now: Date = new Date(),
+): ItemVM {
+  const openRows = rows.filter((r) => r.status === 'open');
+  const nonCancelled = rows.filter((r) => r.status !== 'cancelled');
+  // Representante: una instancia ABIERTA si el grupo está abierto (la madurez/
+  // referencia debe reflejar el estado vivo), si no la primera.
+  const rep = openRows[0] ?? rows[0];
+  const base = toItemVM(rep, priceArsById, messagesByItem, lookups, referencedFullById, cfg, now);
+
+  const status: ItemRow['status'] =
+    openRows.length > 0 ? 'open'
+      : rows.some((r) => r.status === 'resolved') ? 'resolved'
+        : 'cancelled';
+
+  // "Pedido" sólo si TODAS las instancias abiertas están pedidas (el pedir se abre
+  // a todas; un estado parcial se muestra como "por pedir").
+  const allAsked = openRows.length > 0 && openRows.every((r) => r.asked_at);
+  const askedRow = allAsked ? openRows[0] : undefined;
+  const resolvedRow = rows.find((r) => r.status === 'resolved' && r.resolved_supplier_price_id);
+  const draftRow = openRows.find((r) => r.draft_price != null);
+
+  // Hilo de consulta: unión de los hilos de todas las instancias (deduplicado +
+  // orden por fecha; los marcadores de cancelación ya se filtran en toItemVM, acá
+  // re-filtramos por las instancias no representativas).
+  const seen = new Set<string>();
+  const merged: MessageVM[] = [];
+  for (const r of rows) {
+    for (const m of (messagesByItem.get(r.id) ?? [])) {
+      if (isCancelRequestMessage(m.body) || seen.has(m.id)) continue;
+      seen.add(m.id);
+      merged.push(m);
+    }
+  }
+  merged.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
+  return {
+    ...base,
+    id: rep.id,
+    instanceIds: openRows.map((r) => r.id),
+    count: nonCancelled.length,
+    status,
+    askedAt: askedRow?.asked_at ?? null,
+    askedSupplierId: askedRow?.asked_supplier_id ?? null,
+    askedSupplierText: askedRow?.asked_supplier_text ?? null,
+    resolvedPriceArs:
+      status === 'resolved' && resolvedRow?.resolved_supplier_price_id
+        ? priceArsById.get(resolvedRow.resolved_supplier_price_id) ?? null
+        : null,
+    draftPrice: draftRow?.draft_price != null ? Number(draftRow.draft_price) : null,
+    draftCurrency: draftRow?.draft_currency ?? null,
+    draftAt: draftRow?.draft_at ?? null,
+    draftNote: draftRow?.draft_note ?? null,
+    messages: merged,
   };
 }
 
@@ -317,8 +416,19 @@ export function toCarrilVM(
     comprasOpenedAt: req.compras_opened_at,
     isNew: req.status === 'open' && !req.compras_opened_at,
     createdAt: req.created_at,
-    items: its.filter((i) => !i.superseded_at)
-      .map((i) => toItemVM(i, priceArsById, messagesByItem, lookups, referencedFullById, cfg, now)),
+    items: (() => {
+      const liveRows = its.filter((i) => !i.superseded_at);
+      const groups = new Map<string, ItemRow[]>();
+      const order: string[] = [];
+      for (const r of liveRows) {
+        const k = itemIdentityKey(r);
+        let arr = groups.get(k);
+        if (!arr) { arr = []; groups.set(k, arr); order.push(k); }
+        arr.push(r);
+      }
+      return order.map((k) =>
+        toConsolidatedItemVM(groups.get(k)!, priceArsById, messagesByItem, lookups, referencedFullById, cfg, now));
+    })(),
   };
 }
 

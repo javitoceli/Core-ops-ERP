@@ -51,8 +51,18 @@ export interface SlotChange {
 }
 
 // ── Ítem de un pedido (campos vivos + aditivos) ─────────────────────────────
+// CONSOLIDADO por identidad (igual que OT · Análisis): un ítem usado N veces en la
+// cotización es UNA fila con `count` (×N), no N filas. `id` es la instancia
+// representativa (target del hilo de consulta); `instanceIds` son las instancias
+// ABIERTAS del grupo, sobre las que se abren en abanico las acciones (pedir,
+// borrador, cancelar). Cargar el precio resuelve TODAS las instancias del ítem en
+// la cotización vía trigger 029 (no hace falta abanico para eso).
 export interface ItemVM {
   id: string;
+  /** Instancias ABIERTAS del grupo (mismo ítem usado N veces) — abanico de acciones. */
+  instanceIds: string[];
+  /** Veces que el ítem se usa en la cotización (×N), instancias no canceladas. */
+  count: number;
   designation: string;            // designation_snapshot
   categoryName: string | null;    // category_name_snapshot
   familyCode: string | null;      // family_code_snapshot (para "categoría · familia")

@@ -28,6 +28,7 @@ import {
   isRequestActive, isCancelRequestMessage,
 } from '@/lib/priceRequests';
 import { ConsultaThread, type ThreadMessage } from '@/components/ui/ConsultaThread';
+import { normalizeIdentity } from '@/lib/textSearch';
 import type { OtRequestRow, OtRequestItemRow } from './PriceRequestPanel';
 
 type Props = {
@@ -293,6 +294,54 @@ export default function RevisionRequestsTab({
 
 // ── Lista de ítems de un globo (simples + compuestos agrupados) ────────────────
 
+// ── Consolidación por identidad (lado OT) ──────────────────────────────────────
+// El ítem usado N veces llega como N filas (price_request_items). Para la solicitud
+// es UNA: consolidamos por identidad (la fila OT no trae catalog_item/unidad/marca,
+// así que la clave es designación + source; los compuestos por recipe_id). Hilo de
+// consulta = unión de las instancias; cancelar se abre en abanico a las abiertas.
+type OtConsolidated = {
+  rep: OtRequestItemRow;
+  instanceIds: string[];        // instancias ABIERTAS (abanico de cancelar)
+  count: number;                // ×N (instancias no canceladas)
+  messages: ThreadMessage[];    // unión de los hilos
+};
+
+function otIdentityKey(it: OtRequestItemRow): string {
+  if (it.recipe_id_snapshot) {
+    return `recipe:${it.recipe_id_snapshot}|${normalizeIdentity(it.designation_snapshot)}`;
+  }
+  return `${normalizeIdentity(it.designation_snapshot)}|${it.current_source}`;
+}
+
+function consolidateOt(
+  items: OtRequestItemRow[],
+  messagesByItem: Map<string, ThreadMessage[]>,
+): OtConsolidated[] {
+  const groups = new Map<string, OtRequestItemRow[]>();
+  const order: string[] = [];
+  for (const it of items) {
+    const k = otIdentityKey(it);
+    let arr = groups.get(k);
+    if (!arr) { arr = []; groups.set(k, arr); order.push(k); }
+    arr.push(it);
+  }
+  return order.map((k) => {
+    const rows = groups.get(k)!;
+    const open = rows.filter((r) => r.status === 'open');
+    const nonCancelled = rows.filter((r) => r.status !== 'cancelled');
+    const rep = open[0] ?? rows[0];
+    const seen = new Set<string>();
+    const merged: ThreadMessage[] = [];
+    for (const r of rows) for (const m of (messagesByItem.get(r.id) ?? [])) {
+      if (seen.has(m.id)) continue;
+      seen.add(m.id);
+      merged.push(m);
+    }
+    merged.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return { rep, instanceIds: open.map((r) => r.id), count: nonCancelled.length, messages: merged };
+  });
+}
+
 function RequestItemList({
   items, liveDesignationByBudgetItem, canCancel, onCancelItem,
   messagesByItem, onPostMessage, msgError,
@@ -305,26 +354,29 @@ function RequestItemList({
   onPostMessage: (itemId: string, body: string) => void;
   msgError: string | null;
 }) {
-  // Compuestos: ítems-componente con recipe_id_snapshot + budget_item_id → se
-  // agrupan bajo el compuesto. Simples / huérfanos → fila plana.
+  // Consolidar por identidad y luego agrupar compuestos por recipe (un compuesto
+  // usado N veces = un grupo ×N con sus componentes una sola vez). Simples planos.
   const { compositeGroups, simples } = useMemo(() => {
-    const groups = new Map<string, { name: string; leaves: OtRequestItemRow[] }>();
-    const flat: OtRequestItemRow[] = [];
-    for (const it of items) {
+    const consolidated = consolidateOt(items, messagesByItem);
+    const groups = new Map<string, { name: string; count: number; leaves: OtConsolidated[] }>();
+    const order: string[] = [];
+    const flat: OtConsolidated[] = [];
+    for (const c of consolidated) {
+      const it = c.rep;
       if (it.recipe_id_snapshot && it.budget_item_id) {
-        const key = `${it.budget_item_id}::${it.recipe_id_snapshot}`;
-        const g = groups.get(key) ?? {
-          name: liveDesignationByBudgetItem[it.budget_item_id] ?? 'Compuesto',
-          leaves: [],
-        };
-        g.leaves.push(it);
-        groups.set(key, g);
+        let g = groups.get(it.recipe_id_snapshot);
+        if (!g) {
+          g = { name: liveDesignationByBudgetItem[it.budget_item_id] ?? 'Compuesto', count: c.count, leaves: [] };
+          groups.set(it.recipe_id_snapshot, g);
+          order.push(it.recipe_id_snapshot);
+        }
+        g.leaves.push(c);
       } else {
-        flat.push(it);
+        flat.push(c);
       }
     }
-    return { compositeGroups: Array.from(groups.values()), simples: flat };
-  }, [items, liveDesignationByBudgetItem]);
+    return { compositeGroups: order.map((k) => groups.get(k)!), simples: flat };
+  }, [items, liveDesignationByBudgetItem, messagesByItem]);
 
   return (
     <div className="space-y-2">
@@ -333,17 +385,20 @@ function RequestItemList({
           <div className="bg-inset px-2.5 py-1 border-b border-line flex items-center gap-1.5">
             <span className="text-info text-[10px]">▣</span>
             <span className="text-[11px] font-medium text-fg truncate">{g.name}</span>
+            {g.count > 1 && (
+              <span className="shrink-0 rounded-chip bg-raise px-1.5 text-[10px] font-semibold tabular-nums text-muted">×{g.count}</span>
+            )}
             <span className="text-[10px] text-faint ml-auto">
               {g.leaves.length} componente{g.leaves.length !== 1 ? 's' : ''}
             </span>
           </div>
           <div className="divide-y divide-line">
-            {g.leaves.map((it) => (
+            {g.leaves.map((c) => (
               <ItemRow
-                key={it.id} it={it} indented canCancel={canCancel}
-                onCancel={() => onCancelItem(it.id)}
-                messages={messagesByItem.get(it.id) ?? []}
-                onPost={(body) => onPostMessage(it.id, body)}
+                key={c.rep.id} it={c.rep} count={c.count} indented canCancel={canCancel}
+                onCancel={() => c.instanceIds.forEach((id) => onCancelItem(id))}
+                messages={c.messages}
+                onPost={(body) => onPostMessage(c.rep.id, body)}
                 msgError={msgError}
               />
             ))}
@@ -353,12 +408,12 @@ function RequestItemList({
 
       {simples.length > 0 && (
         <div className="rounded border border-line bg-surface divide-y divide-line overflow-hidden">
-          {simples.map((it) => (
+          {simples.map((c) => (
             <ItemRow
-              key={it.id} it={it} canCancel={canCancel}
-              onCancel={() => onCancelItem(it.id)}
-              messages={messagesByItem.get(it.id) ?? []}
-              onPost={(body) => onPostMessage(it.id, body)}
+              key={c.rep.id} it={c.rep} count={c.count} canCancel={canCancel}
+              onCancel={() => c.instanceIds.forEach((id) => onCancelItem(id))}
+              messages={c.messages}
+              onPost={(body) => onPostMessage(c.rep.id, body)}
               msgError={msgError}
             />
           ))}
@@ -369,9 +424,10 @@ function RequestItemList({
 }
 
 function ItemRow({
-  it, indented = false, canCancel, onCancel, messages, onPost, msgError,
+  it, count = 1, indented = false, canCancel, onCancel, messages, onPost, msgError,
 }: {
   it: OtRequestItemRow;
+  count?: number;
   indented?: boolean;
   canCancel: boolean;
   onCancel: () => void;
@@ -390,6 +446,9 @@ function ItemRow({
           <span className={`text-[11px] ${orphan ? 'text-faint line-through' : 'text-fg'}`}>
             {it.designation_snapshot}
           </span>
+          {count > 1 && (
+            <span className="ml-1.5 rounded-chip bg-raise px-1.5 text-[9px] font-semibold tabular-nums text-muted">×{count}</span>
+          )}
           {orphan && (
             <span className="ml-1.5 text-[9px] text-neg italic">ya no está en la cotización</span>
           )}

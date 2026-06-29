@@ -72,6 +72,19 @@ function rederiveObra(obra: ObraVM): ObraVM {
   };
 }
 
+// Abre en abanico una acción de servidor sobre las N instancias (abiertas) de un
+// ítem consolidado: el ítem llega a la solicitud N veces (una por uso) pero para
+// Compras es uno solo; pedir/cargar-borrador/cancelar impactan a todas. Devuelve el
+// primer error, o success si todas ok. (Cargar PRECIO no usa esto: el trigger 029
+// ya resuelve todas las instancias del catalog_item de una.)
+async function fanOut(
+  ids: string[],
+  fn: (id: string) => Promise<{ error: string } | { success: boolean }>,
+): Promise<{ error: string } | { success: boolean }> {
+  const results = await Promise.all(ids.map(fn));
+  return results.find((r) => 'error' in r) ?? { success: true };
+}
+
 export default function SolicitudesClient({
   obrasActivas, obrasHistorial, areas, suppliers, units, usdRateInfo,
 }: Props) {
@@ -197,9 +210,10 @@ export default function SolicitudesClient({
   }, [tab, selectedObra, optimistic]);
 
   const onToggleAsked = useCallback((
-    projectId: string, requestId: string, itemId: string,
+    projectId: string, requestId: string, instanceIds: string[],
     asked: boolean, supplier: { id: string | null; text: string | null },
   ) => {
+    if (instanceIds.length === 0) return;
     const nowIso = asked ? new Date().toISOString() : null;
     const apply = (item: ItemVM): ItemVM => ({
       ...item,
@@ -209,9 +223,9 @@ export default function SolicitudesClient({
     });
     void optimistic(
       (prev) => mapCarril(prev, projectId, requestId, (c) => ({
-        ...c, items: c.items.map((it) => (it.id === itemId ? apply(it) : it)),
+        ...c, items: c.items.map((it) => (it.id === instanceIds[0] ? apply(it) : it)),
       })),
-      () => (asked ? markRequestItemAsked(itemId, supplier) : unmarkRequestItemAsked(itemId)),
+      () => fanOut(instanceIds, (id) => (asked ? markRequestItemAsked(id, supplier) : unmarkRequestItemAsked(id))),
     );
   }, [optimistic]);
 
@@ -222,7 +236,10 @@ export default function SolicitudesClient({
     const ids = new Set(resolvedItemIds);
     setActivas((prev) => mapCarril(prev, projectId, requestId, (c) => ({
       ...c,
-      items: c.items.map((it) => (ids.has(it.id) ? { ...it, status: 'resolved' as const } : it)),
+      items: c.items.map((it) =>
+        (ids.has(it.id) || it.instanceIds.some((id) => ids.has(id)))
+          ? { ...it, status: 'resolved' as const, instanceIds: [] }
+          : it),
     })));
   }, []);
 
@@ -242,39 +259,42 @@ export default function SolicitudesClient({
 
   // Precio borrador (sub-tanda F): optimista en el ítem; NO toca stage ni buckets.
   const onSaveDraft = useCallback((
-    projectId: string, requestId: string, itemId: string,
+    projectId: string, requestId: string, instanceIds: string[],
     currency: 'ARS' | 'USD', price: number, note: string | null,
   ) => {
+    if (instanceIds.length === 0) return;
     const nowIso = new Date().toISOString();
     const noteText = note?.trim() ? note.trim() : null;
     void optimistic(
       (prev) => mapCarril(prev, projectId, requestId, (c) => ({
-        ...c, items: c.items.map((it) => (it.id === itemId
+        ...c, items: c.items.map((it) => (it.id === instanceIds[0]
           ? { ...it, draftPrice: price, draftCurrency: currency, draftAt: nowIso, draftNote: noteText }
           : it)),
       })),
-      () => saveDraftPrice(itemId, currency, price, noteText),
+      () => fanOut(instanceIds, (id) => saveDraftPrice(id, currency, price, noteText)),
     );
   }, [optimistic]);
 
-  const onClearDraft = useCallback((projectId: string, requestId: string, itemId: string) => {
+  const onClearDraft = useCallback((projectId: string, requestId: string, instanceIds: string[]) => {
+    if (instanceIds.length === 0) return;
     void optimistic(
       (prev) => mapCarril(prev, projectId, requestId, (c) => ({
-        ...c, items: c.items.map((it) => (it.id === itemId
+        ...c, items: c.items.map((it) => (it.id === instanceIds[0]
           ? { ...it, draftPrice: null, draftCurrency: null, draftAt: null, draftNote: null }
           : it)),
       })),
-      () => clearDraftPrice(itemId),
+      () => fanOut(instanceIds, (id) => clearDraftPrice(id)),
     );
   }, [optimistic]);
 
-  const onCancelItem = useCallback((projectId: string, requestId: string, itemId: string) => {
+  const onCancelItem = useCallback((projectId: string, requestId: string, instanceIds: string[]) => {
+    if (instanceIds.length === 0) return;
     void optimistic(
       (prev) => mapCarril(prev, projectId, requestId, (c) => ({
         ...c, items: c.items.map((it) =>
-          it.id === itemId ? { ...it, status: 'cancelled' as const } : it),
+          it.id === instanceIds[0] ? { ...it, status: 'cancelled' as const, instanceIds: [] } : it),
       })),
-      () => cancelPriceRequestItem(itemId),
+      () => fanOut(instanceIds, (id) => cancelPriceRequestItem(id)),
     );
   }, [optimistic]);
 
@@ -377,19 +397,19 @@ export default function SolicitudesClient({
           units={units}
           usdRateInfo={usdRateInfo}
           onClose={() => setOpenRequestId(null)}
-          onToggleAsked={(itemId, asked, supplier) =>
-            onToggleAsked(selectedObra.projectId, openCarril.requestId, itemId, asked, supplier)}
+          onToggleAsked={(instanceIds, asked, supplier) =>
+            onToggleAsked(selectedObra.projectId, openCarril.requestId, instanceIds, asked, supplier)}
           onPriceSaved={(resolvedItemIds) =>
             onPriceSaved(selectedObra.projectId, openCarril.requestId, resolvedItemIds)}
           onPriceUpdated={(itemId, price) =>
             onPriceUpdated(selectedObra.projectId, openCarril.requestId, itemId, price)}
-          onCancelItem={(itemId) =>
-            onCancelItem(selectedObra.projectId, openCarril.requestId, itemId)}
+          onCancelItem={(instanceIds) =>
+            onCancelItem(selectedObra.projectId, openCarril.requestId, instanceIds)}
           onCancelPedido={(reason) => onCancelPedido(selectedObra.projectId, openCarril.requestId, reason)}
-          onSaveDraft={(itemId, currency, price, note) =>
-            onSaveDraft(selectedObra.projectId, openCarril.requestId, itemId, currency, price, note)}
-          onClearDraft={(itemId) =>
-            onClearDraft(selectedObra.projectId, openCarril.requestId, itemId)}
+          onSaveDraft={(instanceIds, currency, price, note) =>
+            onSaveDraft(selectedObra.projectId, openCarril.requestId, instanceIds, currency, price, note)}
+          onClearDraft={(instanceIds) =>
+            onClearDraft(selectedObra.projectId, openCarril.requestId, instanceIds)}
         />
       )}
     </div>

@@ -16,6 +16,25 @@ tema" — no "usar `amber-700`".
 
 ## Criterios aprobados reutilizables (UI / cálculo)
 
+### 2026-06-28 — La solicitud consolida por identidad como Análisis, pero la clave OMITE `source`
+
+**Criterio:** los ítems de una solicitud de precio se muestran CONSOLIDADOS por
+identidad (una fila ×N, no una por instancia), reusando la clave de identidad de
+OT · Análisis (catalog_item efectivo + designación + unidad + marca normalizadas
+con `normalizeIdentity`; compuestos por `recipe_id`). **Matiz aprobado:** a
+diferencia de Análisis, la clave de la SOLICITUD **no incluye `source`**. Razón:
+la granularidad correcta para Compras es la que resuelve el trigger 029 (por
+catalog_item + unidad + marca, sin mirar source) — "una fila = un precio a cargar
+= todas las instancias que el trigger cierra juntas". Incluir source partiría
+filas que igual se resuelven en bloque. Las acciones que NO son cargar-precio
+(pedir/borrador/cancelar) se abren en abanico (`fanOut`) sobre las instancias
+abiertas (`instanceIds`); el abanico no es transaccional pero el resync por
+`revalidatePath` reconcilia. Aplicado en `lib`/`solicitudes/buildVM.ts`
+(`itemIdentityKey`, `toConsolidatedItemVM`) y, en display, en la pestaña
+Solicitudes de OT (`RevisionRequestsTab`, clave reducida designación+source porque
+su fila no trae catalog_item/unidad/marca).
+
+
 ### 2026-06-28 — Si una función única ya existe para un cálculo, se REUSA (no copia inline)
 
 **Criterio:** cuando hay una función única para un cálculo (`lib/money`,
