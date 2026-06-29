@@ -59,6 +59,19 @@ puntuales (no se nombran íconos, colores literales ni componentes):
 7. **Estados con señal única.** Un mismo estado = misma señal visual en toda la app;
    etiquetas/tonos del catálogo canónico, no redefinidos local (MASTER_PLAN §5,
    DESIGN_SYSTEM §7).
+8. **Comunicación y estado entre áreas, en tiempo real (ley permanente).** Toda
+   funcionalidad de COMUNICACIÓN o CAMBIO DE ESTADO entre áreas (chat Compras↔OT,
+   llegada/actualización de solicitudes y su tren de estados, aprobaciones de
+   Gerencia, recepción en Compras B, respuestas, futuras notificaciones) se refleja
+   EN VIVO: si alguien mira la pantalla y otra área genera un evento que le concierne,
+   aparece solo en pocos segundos, **sin recargar ni salir y volver a entrar**. La
+   latencia normal ida-y-vuelta es aceptable; lo inaceptable es que no aparezca hasta
+   el F5. Mecanismo único: canal Realtime (`postgres_changes`) filtrado por los ids
+   relevantes de la pantalla + debounce de ráfaga, con el fallback barato de
+   `lib/realtimeFallback.ts` cuando el canal cae (nunca poll de página entera). De
+   aquí en más, todo lo nuevo o re-trabajado de comunicación/estado entre áreas
+   **nace en vivo por defecto**; lo de módulos aún no terminados cumple al construirse.
+   Autoridad: MASTER_PLAN §11.
 
 ---
 

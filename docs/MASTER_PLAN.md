@@ -441,6 +441,23 @@ re-rompe el invariante "porque era más fácil".
   `docs/LOCAL_SUPABASE.md`); el hosted no recibe tráfico de corridas normales.
   En E2E, el login es ÚNICO por corrida (storageState del setup project), no
   por test.
+- **Comunicación/estado entre áreas = tiempo real por defecto (ley permanente).**
+  Toda funcionalidad de COMUNICACIÓN o CAMBIO DE ESTADO entre áreas —chat
+  Compras↔OT, llegada y actualización de solicitudes/pedidos y su tren de estados
+  en el tablero, aprobaciones de Gerencia, recepción de materiales en Compras B,
+  futuras notificaciones— debe reflejarse EN VIVO: si alguien mira la pantalla y
+  otra área genera un evento que le concierne, aparece solo en pocos segundos, sin
+  recargar ni salir y volver a entrar. La latencia normal ida-y-vuelta es aceptable;
+  lo inaceptable es que no aparezca hasta el F5. **Mecanismo:** canal Realtime
+  (`postgres_changes`) filtrado por los ids relevantes de la pantalla + debounce de
+  ráfaga (patrón `RevisionWorkspace`), con el fallback barato de
+  `lib/realtimeFallback.ts` cuando el canal cae (nunca poll de página entera; ver
+  reglas de arriba). De aquí en adelante, todo lo que se construya o re-trabaje que
+  implique comunicación/estado entre áreas NACE en tiempo real; lo que pertenezca a
+  módulos aún no terminados (Gerencia, Compras B, tren de estados de revisión
+  diferido) cumple la ley cuando esos módulos se construyan. Publicar una tabla
+  nueva a Realtime es una migración aditiva (patrón mig 036, `ALTER PUBLICATION
+  supabase_realtime ADD TABLE …`), sujeta al flujo de §11/§11.1 de `CLAUDE.md`.
 
 ---
 
