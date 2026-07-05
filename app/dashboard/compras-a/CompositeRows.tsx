@@ -227,15 +227,19 @@ export function CompositesFilterSection({
                       idéntico + table-fixed → las columnas caen alineadas
                       verticalmente de una tarjeta a la siguiente (Designación
                       absorbe el sobrante), como una planilla. Mismo criterio que
-                      SearchSection y la tabla de carga de precios. */}
+                      SearchSection y la tabla de carga de precios.
+                      Columnas: Designación (flex) · Categoría · Familia · Un. ·
+                      Estado · Composición · Precio (ARS) · (tipo).
+                      OJO: <colgroup> sólo admite <col> como hijos — sin espacios
+                      ni comentarios en la misma línea (hydration error de React). */}
                   <colgroup>
-                    <col className="w-auto" />     {/* Designación (flex) */}
-                    <col className="w-[180px]" />  {/* Categoría · Familia */}
-                    <col className="w-[46px]" />   {/* Un. */}
-                    <col className="w-[118px]" />  {/* Estado */}
-                    <col className="w-[150px]" />  {/* Composición */}
-                    <col className="w-[120px]" />  {/* Precio (ARS) */}
-                    <col className="w-[96px]" />   {/* (tipo) */}
+                    <col className="w-auto" />
+                    <col className="w-[180px]" />
+                    <col className="w-[46px]" />
+                    <col className="w-[118px]" />
+                    <col className="w-[150px]" />
+                    <col className="w-[120px]" />
+                    <col className="w-[96px]" />
                   </colgroup>
                   <thead>
                     <tr className="bg-inset text-muted text-left">

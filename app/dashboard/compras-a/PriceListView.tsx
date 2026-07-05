@@ -245,18 +245,23 @@ export function PriceListView({
                   <table className="w-full text-xs table-fixed">
                     {/* Anchos compartidos entre TODOS los globos: colgroup idéntico
                         + table-fixed → las columnas caen alineadas verticalmente de
-                        un globo al siguiente (Obs. absorbe el sobrante). */}
+                        un globo al siguiente (Obs. absorbe el sobrante).
+                        Columnas: Formato · Marca · Mon. · P. informado · Desc. ·
+                        P. neto · ≈ /unidad base · Fecha · Obs. (flex) · acciones.
+                        OJO: <colgroup> sólo admite <col> como hijos — sin espacios
+                        ni comentarios en la misma línea (hydration error de React:
+                        "whitespace text nodes cannot be a child of <colgroup>"). */}
                     <colgroup>
-                      <col className="w-[150px]" /> {/* Formato */}
-                      <col className="w-[112px]" /> {/* Marca */}
-                      <col className="w-[48px]" />  {/* Mon. */}
-                      <col className="w-[104px]" /> {/* P. informado */}
-                      <col className="w-[60px]" />  {/* Desc. */}
-                      <col className="w-[116px]" /> {/* P. neto */}
-                      <col className="w-[122px]" /> {/* ≈ /unidad base */}
-                      <col className="w-[78px]" />  {/* Fecha */}
-                      <col />                        {/* Obs. (flex) */}
-                      <col className="w-[64px]" />  {/* acciones */}
+                      <col className="w-[150px]" />
+                      <col className="w-[112px]" />
+                      <col className="w-[48px]" />
+                      <col className="w-[104px]" />
+                      <col className="w-[60px]" />
+                      <col className="w-[116px]" />
+                      <col className="w-[122px]" />
+                      <col className="w-[78px]" />
+                      <col />
+                      <col className="w-[64px]" />
                     </colgroup>
                     <thead>
                       <tr className="text-faint text-left border-b border-line">

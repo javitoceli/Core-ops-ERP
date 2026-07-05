@@ -67,9 +67,12 @@ export function countSuppliers(prices: Price[]): number {
 
 export function fmtPrice(n: number | null, currency = 'ARS'): string {
   if (n === null) return '—';
-  const rounded = Math.round(n);
-  if (currency === 'ARS') return `$ ${rounded.toLocaleString('es-AR')}`;
-  return `${currency} ${rounded.toLocaleString('es-AR')}`;
+  // ARS: entero (pesos redondeados, convención de toda la app).
+  if (currency === 'ARS') return `$ ${Math.round(n).toLocaleString('es-AR')}`;
+  // USD (u otra divisa): SIEMPRE 2 decimales — el usuario debe ver el número
+  // exacto con el que la app convierte (16,13 × dólar, no "16" × dólar). Sólo
+  // formato de display; el cálculo usa el neto sin redondear.
+  return `${currency} ${n.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 export function fmtDate(d: string): string {
