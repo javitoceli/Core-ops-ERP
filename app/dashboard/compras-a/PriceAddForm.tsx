@@ -61,12 +61,10 @@ export function PriceAddForm({
   const [discPct,   setDiscPct]   = useState('0');
   const [packQty,   setPackQty]   = useState('');
   const [currency,  setCurrency]  = useState('ARS');
-  // Pre-poblamos con cotización oficial vía dolarapi (venta) cuando el form
-  // arranca en USD. El usuario puede sobrescribir manualmente. No hay
-  // persistencia auto/manual a nivel fila (ver USD global en deudas).
-  const [usdRate,   setUsdRate]   = useState(
-    usdRateInfo.available && usdRateInfo.rate ? String(usdRateInfo.rate) : ''
-  );
+  // 058 — la cotización NO se tipea: el peso de un precio USD se deriva SIEMPRE
+  // del dólar oficial vivo (server-side la resuelve getLiveUsdRate; acá sólo se
+  // muestra la vigente y el equivalente estimado).
+  const liveRate = usdRateInfo.available && usdRateInfo.rate ? usdRateInfo.rate : null;
   const [error,     setError]     = useState<string | null>(null);
   // Fase 2.J (regresión) — `saving` simple (no useTransition): la escritura se
   // awaitea; al confirmar, el form se CIERRA al instante (urgente, no detrás de
@@ -85,17 +83,17 @@ export function PriceAddForm({
   useEffect(() => { setVariantOn(false); }, [requestItemId, lockedBrand]);
 
   const netPrice = (parseFloat(unitPrice) || 0) * (1 - (parseFloat(discPct) || 0) / 100);
-  const arsEquiv = currency === 'USD' && usdRate
-    ? netPrice * (parseFloat(usdRate) || 0)
+  const arsEquiv = currency === 'USD' && liveRate
+    ? netPrice * liveRate
     : null;
   const today    = new Date().toISOString().slice(0, 10);
 
   // Tanda 5c — guarda anti-error: neto por unidad base en ARS del valor tipeado,
   // con las MISMAS reglas que `comparableArs` (neto = informado·(1−desc/100); si
-  // USD → ·usd_rate; si pack > 1 → /pack). Si es groseramente atípico vs el menor
-  // comparable actual, se intercepta el submit y se pide confirmación.
+  // USD → ·tasa oficial viva; si pack > 1 → /pack). Si es groseramente atípico vs
+  // el menor comparable actual, se intercepta el submit y se pide confirmación.
   const netArsTyped = currency === 'USD'
-    ? netPrice * (parseFloat(usdRate) || 0)
+    ? netPrice * (liveRate ?? 0)
     : netPrice;
   const packN = parseFloat(packQty) || 0;
   const newPerBaseArs = packN > 1 ? netArsTyped / packN : netArsTyped;
@@ -280,44 +278,32 @@ export function PriceAddForm({
           </div>
         </div>
 
-        {/* Bloque cotización USD — solo visible cuando la moneda es USD */}
+        {/* Bloque cotización USD — solo visible cuando la moneda es USD.
+            058: informativo, sin input. Se persiste el monto en USD; el peso se
+            deriva SIEMPRE del dólar oficial vivo (refresco ~1h). */}
         {currency === 'USD' && (
           <div className="mt-2 mb-2 flex gap-3 items-end rounded border border-warn bg-warn-soft p-2">
-            <div className="w-36">
-              <label className="block text-[10px] text-muted mb-1 font-medium">
-                Cotización USD * <span className="text-faint font-normal">(ARS por USD)</span>
-              </label>
-              <input
-                name="usd_rate"
-                type="number"
-                step="0.01"
-                min="0.01"
-                required
-                placeholder="Ej: 1450"
-                className={IN}
-                value={usdRate}
-                onChange={(e) => { setConfirmed(false); setUsdRate(e.target.value); }}
-              />
-              {usdRateInfo.available && usdRateInfo.rate && (
-                <button
-                  type="button"
-                  onClick={() => { setConfirmed(false); setUsdRate(String(usdRateInfo.rate)); }}
-                  className="mt-1 text-[10px] text-warn underline hover:brightness-110"
-                >
-                  Usar oficial: {usdRateInfo.rate}
-                </button>
-              )}
+            <div className="w-40">
+              <p className="text-[10px] text-muted mb-1 font-medium">
+                Dólar oficial vigente <span className="text-faint font-normal">(ARS por USD)</span>
+              </p>
+              <div className="w-full rounded border border-warn bg-surface-2 px-2 py-1.5 text-xs tabular-nums font-medium text-fg">
+                {liveRate != null ? `$ ${liveRate.toLocaleString('es-AR')}` : 'No disponible'}
+              </div>
+              <p className="mt-1 text-[9px] text-faint">
+                {liveRate != null
+                  ? `Fuente: ${usdRateInfo.source}`
+                  : 'Fuente caída: se usará la última cotización guardada.'}
+              </p>
             </div>
             <div className="flex-1">
-              <p className="text-[10px] text-muted mb-1">Equivalente ARS (precio neto)</p>
+              <p className="text-[10px] text-muted mb-1">Equivalente ARS hoy (precio neto)</p>
               <div className="w-full rounded border border-warn bg-surface-2 px-2 py-1.5 text-xs tabular-nums font-medium text-warn">
                 {arsEquiv !== null && unitPrice ? fmtPrice(arsEquiv, 'ARS') : '—'}
               </div>
-              {usdRateInfo.available && (
-                <p className="mt-1 text-[9px] text-faint">
-                  Oficial vigente: {usdRateInfo.source}
-                </p>
-              )}
+              <p className="mt-1 text-[9px] text-faint">
+                Se guarda el precio en USD; el peso sigue al dólar oficial del día.
+              </p>
             </div>
           </div>
         )}

@@ -56,18 +56,23 @@ function brandFilteredPrices(node: CompositeTreeNode, pricesByItem: Record<strin
 }
 // Precio resuelto de una hoja para mostrar: el elegido si sigue vigente, si no
 // el más barato de la marca. Respeta marca fija (B1) + USD (B3, vía MoneyDual).
-function resolvedLeafPrice(node: CompositeTreeNode, pricesByItem: Record<string, Price[]>): Price | undefined {
+// 058 — `liveRate`: tasa oficial viva para comparar/mostrar filas USD.
+function resolvedLeafPrice(
+  node: CompositeTreeNode, pricesByItem: Record<string, Price[]>, liveRate?: number | null,
+): Price | undefined {
   const candidates = brandFilteredPrices(node, pricesByItem);
   const chosen = node.selectedSupplierPriceId ? candidates.find((p) => p.id === node.selectedSupplierPriceId) : undefined;
-  return chosen ?? pickBestForRow(candidates, node.unitId ?? null);
+  return chosen ?? pickBestForRow(candidates, node.unitId ?? null, liveRate);
 }
 // Fase 2.I (B2) — precio (ARS, por unidad) + estado de un nodo para la vista
 // compacta. Anidados agregan recursivamente sus hijos (peor estado gana).
 type NodeDisplay = { ars: number | null; state: 'official' | 'incomplete' | 'empty' };
-function nodeDisplay(node: CompositeTreeNode, pricesByItem: Record<string, Price[]>): NodeDisplay {
+function nodeDisplay(
+  node: CompositeTreeNode, pricesByItem: Record<string, Price[]>, liveRate?: number | null,
+): NodeDisplay {
   if (node.kind !== 'composite') {
-    const price = resolvedLeafPrice(node, pricesByItem);
-    const netArs = price ? comparableArs(price) : null;
+    const price = resolvedLeafPrice(node, pricesByItem, liveRate);
+    const netArs = price ? comparableArs(price, liveRate) : null;
     if (price == null || netArs == null) return { ars: null, state: 'empty' };
     const perBase = price.pack_quantity && price.pack_quantity > 0 ? netArs / price.pack_quantity : netArs;
     return { ars: perBase, state: node.isOfficial ? 'official' : 'incomplete' };
@@ -76,7 +81,7 @@ function nodeDisplay(node: CompositeTreeNode, pricesByItem: Record<string, Price
   if (children.length === 0) return { ars: null, state: 'empty' };
   let sum = 0; let anyMissing = false; let allOfficial = true;
   for (const ch of children) {
-    const d = nodeDisplay(ch, pricesByItem);
+    const d = nodeDisplay(ch, pricesByItem, liveRate);
     if (d.ars == null) { anyMissing = true; allOfficial = false; }
     else { sum += ch.quantity * d.ars; if (d.state !== 'official') allOfficial = false; }
   }
@@ -115,7 +120,8 @@ function CascadeLeafPrices({
   const prices = lockedBrand
     ? all.filter((p) => (p.brand ?? '').trim().toLowerCase() === lockedBrand)
     : all;
-  const best = pickBestForRow(prices, node.unitId ?? null);
+  const liveRate = usdRateInfo.available ? usdRateInfo.rate : null;
+  const best = pickBestForRow(prices, node.unitId ?? null, liveRate);
   const defaultId = best?.id ?? null;
   const selectedId = node.selectedSupplierPriceId ?? null;
   const supName = (id: string | null) => (id ? (suppliers.find((s) => s.id === id)?.name ?? '—') : 'Sin prov.');
@@ -150,7 +156,7 @@ function CascadeLeafPrices({
                 {supName(p.supplier_id)} · {p.brand || '—'}
                 {p.id === defaultId && <span className="ml-1 text-[9px] text-accent-ink">(más barato)</span>}
               </span>
-              <span className="shrink-0"><MoneyDual p={p} inline /></span>
+              <span className="shrink-0"><MoneyDual p={p} inline liveUsdRate={liveRate} /></span>
               <span className="text-[9px] text-faint shrink-0">{fmtDate(p.price_date)}</span>
             </label>
           ))}
@@ -202,9 +208,11 @@ function CascadeNode({
   // Fase 2.I (B6) — jerarquía visual: principal (nivel 0) vs interno (anidado).
   const nameTone = depth === 0 ? 'font-medium text-fg' : 'text-muted';
 
+  const liveRate = usdRateInfo.available ? usdRateInfo.rate : null;
+
   if (node.kind === 'composite') {
     const children = node.children ?? [];
-    const disp = nodeDisplay(node, pricesByItem); // B2 — estado + precio del anidado
+    const disp = nodeDisplay(node, pricesByItem, liveRate); // B2 — estado + precio del anidado
     return (
       <div data-testid="cascade-composite">
         <div style={pad} className="flex items-center gap-1.5 py-1 text-[11px] border-b border-line">
@@ -269,7 +277,7 @@ function CascadeNode({
   // Fase 2.I (B1/B3) — precio resuelto RESPETANDO la marca fija. Si OT fijó marca
   // y no hay precio de esa marca → sin precio (no cae a otra). MoneyDual muestra
   // el indicador USD cuando corresponde, también para "más barato vigente".
-  const shown = resolvedLeafPrice(node, pricesByItem);
+  const shown = resolvedLeafPrice(node, pricesByItem, liveRate);
   // Tanda B (Q2) — la etiqueta de la hoja deriva del SOURCE real del precio
   // resuelto (no un genérico "Cargado"): oficial→"Actualizado", manual_ot→
   // "Manual OT", proyectado→"Proyectado", sugerido→"Sugerido". Sin precio →
@@ -298,7 +306,7 @@ function CascadeNode({
         <span className="w-28 shrink-0 text-right">
           {/* Fase 2.J (A) — USD DEBAJO del ARS (apilado), no al lado: el ARS
               queda alineado en la columna y el (USD x) en chico abajo. */}
-          {shown ? <MoneyDual p={shown} /> : <span className="text-faint">—</span>}
+          {shown ? <MoneyDual p={shown} liveUsdRate={liveRate} /> : <span className="text-faint">—</span>}
         </span>
         <span className="w-24 shrink-0 text-right">
           <button onClick={() => setOpen((o) => !o)} className={BTN_S} data-testid="cascade-choose-price">

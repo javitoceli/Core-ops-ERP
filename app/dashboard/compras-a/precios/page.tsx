@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
-import { fetchOfficialUsdRate, fetchUsdRateHistory } from '@/lib/usd-rate';
+import { fetchUsdRateHistory } from '@/lib/usd-rate';
+import { getLiveUsdRate } from '@/lib/usdRateLive';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
 import PurchasesClient, { type CompositeInfo } from '../PurchasesClient';
 import { compositeState, type CompositeState, type PriceMaturity } from '@/lib/priceMaturity';
@@ -83,7 +84,9 @@ export default async function ComprasAPreciosPage() {
         .order('price_date', { ascending: false }),
     ),
 
-    fetchOfficialUsdRate(),
+    // 058 — tasa viva + sync a org_usd_rate (si cambió, el trigger DB re-deriva
+    // el ARS cacheado de los precios USD). Fallback a la última guardada.
+    getLiveUsdRate(supabase, orgId),
     // Fase 2.C — recetas (para resolver nombre + total/madurez de los compuestos
     // de la lista). Tabla chica; sin paginar.
     supabase
@@ -101,8 +104,11 @@ export default async function ComprasAPreciosPage() {
   // (peor estado entre componentes) y árbol para la cascada "Ver/Editar
   // composiciones". Readonly; el precio sale de la receta, nunca de un
   // supplier_price simple sobre el compuesto.
-  const MATURITY_RANK: Record<string, number> = { oficial: 0, manual_ot: 1, proyectado: 2, sugerido: 3, sin_precio: 4 };
-  const COMP_STATE_TO_MAT: Record<string, string> = { oficial: 'oficial', manual: 'manual_ot', proyectado: 'proyectado', sugerido: 'sugerido', sin_precio: 'sin_precio' };
+  // 058 — jerarquía canónica de mig 054 (competidores primero): oficial <
+  // proyectado < desactualizado < manual_ot < sugerido < sin_precio. Antes este
+  // mapa no contemplaba 'desactualizado' (lo colapsaba a sin_precio).
+  const MATURITY_RANK: Record<string, number> = { oficial: 0, proyectado: 1, desactualizado: 2, manual_ot: 3, sugerido: 4, sin_precio: 5 };
+  const COMP_STATE_TO_MAT: Record<string, string> = { oficial: 'oficial', proyectado: 'proyectado', desactualizado: 'desactualizado', manual: 'manual_ot', sugerido: 'sugerido', sin_precio: 'sin_precio' };
   // §5 — peor estado entre componentes (breakdown) + estado canónico de 3
   // valores del compuesto (display) vía compositeState (fuente única en lib).
   function deriveMaturity(comps: Array<{ price_state?: string; missing?: boolean }>): { worst: CompositeInfo['maturity']; state: CompositeState } {
@@ -112,7 +118,7 @@ export default async function ComprasAPreciosPage() {
     for (const c of comps) {
       const m = c.missing ? 'sin_precio' : (COMP_STATE_TO_MAT[c.price_state ?? ''] ?? 'sin_precio');
       maturities.push(m);
-      if ((MATURITY_RANK[m] ?? 4) > (MATURITY_RANK[worst] ?? 0)) worst = m;
+      if ((MATURITY_RANK[m] ?? 5) > (MATURITY_RANK[worst] ?? 0)) worst = m;
     }
     return { worst: worst as CompositeInfo['maturity'], state: compositeState(maturities as PriceMaturity[]) };
   }

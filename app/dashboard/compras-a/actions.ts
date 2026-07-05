@@ -9,6 +9,7 @@ import { normalizeIdentity } from '@/lib/textSearch';
 import { rollupRequestStatus } from '@/lib/priceRequests';
 import { findOrCreateSubcategory } from '@/lib/catalogHelpers';
 import { recordWeeklyMin, getWeeklyHistory } from '@/lib/priceHistory';
+import { getLiveUsdRate } from '@/lib/usdRateLive';
 
 // La pantalla de carga/visualización de precios vive en /dashboard/compras-a/precios
 // (Inicio del área es un placeholder sin datos). El revalidate apunta a la ruta
@@ -258,13 +259,17 @@ export async function addSupplierPrice(formData: FormData) {
   if (variant && !brand) return { error: 'Marca requerida cuando asignás variante' };
   if (variant && !fromRequestItemId) return { error: 'Variante sólo aplica a una solicitud' };
 
-  // Cotización para precios USD — requerida para comparación correcta vs ARS
-  const usd_rate_raw = currency === 'USD'
-    ? parseFloat(formData.get('usd_rate') as string)
-    : null;
-  if (currency === 'USD' && (isNaN(usd_rate_raw!) || usd_rate_raw! <= 0))
-    return { error: 'La cotización USD es requerida para precios en dólares' };
-  const usd_rate = usd_rate_raw ?? null;
+  // 058 — la cotización NO viene del form: se toma la oficial VIVA server-side
+  // (getLiveUsdRate: fuente 1h-cache → fallback a la última guardada en
+  // org_usd_rate). Se persiste en usd_rate SOLO como referencia histórica del
+  // momento de carga; toda conversión a pesos usa la tasa vigente.
+  let usd_rate: number | null = null;
+  if (currency === 'USD') {
+    const live = await getLiveUsdRate(supabase, orgId);
+    if (!live.available || !live.rate || live.rate <= 0)
+      return { error: 'No hay cotización USD oficial disponible (fuente caída y sin valor guardado). Reintentá más tarde.' };
+    usd_rate = live.rate;
+  }
 
   // Idempotencia (anti doble-fire / reintento): si ya existe una fila idéntica
   // activa creada en los últimos ~10s, reusamos esa en vez de insertar otra.
@@ -574,23 +579,32 @@ export async function updateSupplierPrice(priceId: string, formData: FormData) {
     return { error: 'Cantidad por pack inválida (debe ser > 0 o vacío)' };
   }
 
-  const usd_rate_raw = currency === 'USD'
-    ? parseFloat(formData.get('usd_rate') as string)
-    : null;
-  if (currency === 'USD' && (isNaN(usd_rate_raw!) || usd_rate_raw! <= 0))
-    return { error: 'La cotización USD es requerida para precios en dólares' };
-  const usd_rate = usd_rate_raw ?? null;
-
   // Detectar si el cambio toca dato económico vs solo metadata.
   // V2 base — cambios en pack_quantity también son económicos: alteran el
   // per-base-ars y por tanto el cascade pin a budget_items.
+  // 058 — usd_rate ya NO participa: la cotización no es un input del form y el
+  // movimiento del dólar no constituye "actualizar el precio" (no reinicia el
+  // reloj de antigüedad; el peso sigue solo a la tasa viva).
   const existingPackQty = existing.pack_quantity != null ? Number(existing.pack_quantity) : null;
   const economicChanged =
     Number(existing.unit_price) !== unit_price_raw ||
     Number(existing.discount_pct) !== discount_pct ||
     existing.currency !== currency ||
-    Number(existing.usd_rate ?? 0) !== Number(usd_rate ?? 0) ||
     (existingPackQty ?? 0) !== (pack_quantity ?? 0);
+
+  // 058 — usd_rate = referencia histórica del momento de carga/edición del
+  // monto. Se refresca a la tasa oficial viva sólo cuando hay cambio económico
+  // (o la fila USD no tenía referencia); en ediciones de metadata se conserva.
+  let usd_rate: number | null =
+    currency === 'USD' && existing.currency === 'USD' && existing.usd_rate != null
+      ? Number(existing.usd_rate)
+      : null;
+  if (currency === 'USD' && (economicChanged || usd_rate == null)) {
+    const live = await getLiveUsdRate(supabase, orgId);
+    if (!live.available || !live.rate || live.rate <= 0)
+      return { error: 'No hay cotización USD oficial disponible (fuente caída y sin valor guardado). Reintentá más tarde.' };
+    usd_rate = live.rate;
+  }
 
   // Si el caller mandó fecha, respetarla. Si no, refrescar solo cuando hay
   // cambio económico real.
@@ -1021,9 +1035,15 @@ export async function promoteManualItemToVarios(args: PromoteArgs) {
   // 8. Si vino precio, registrar supplier_price
   if (args.unitPrice != null && Number.isFinite(args.unitPrice) && args.unitPrice >= 0) {
     const currency = args.currency ?? 'ARS';
-    const usd_rate = currency === 'USD' ? (args.usdRate ?? null) : null;
-    if (currency === 'USD' && (!usd_rate || usd_rate <= 0)) {
-      return { error: 'Precio USD requiere cotización válida' };
+    // 058 — cotización oficial viva (referencia histórica); args.usdRate queda
+    // como último fallback de compatibilidad si la fuente y la tabla fallan.
+    let usd_rate: number | null = null;
+    if (currency === 'USD') {
+      const live = await getLiveUsdRate(supabase, orgId);
+      usd_rate = live.available && live.rate && live.rate > 0 ? live.rate : (args.usdRate ?? null);
+      if (!usd_rate || usd_rate <= 0) {
+        return { error: 'Precio USD requiere cotización oficial disponible' };
+      }
     }
     const { error: priceErr } = await supabase
       .from('supplier_prices')
@@ -1146,9 +1166,13 @@ export async function duplicateRecipeForPricing(sourceRecipeId: string, newName:
     // inventamos nada — espejamos la resolución del cálculo de precio para que el
     // valor frozen en la copia coincida con el que computaría el server.
     const SRC_RANK: Record<string, number> = { oficial: 1, manual_ot: 2, proyectado: 3, sugerido: 4 };
+    // 058 — comparación con la tasa oficial viva (fallback snapshot de la fila),
+    // espejo de la conversión de _compute_recipe_impl.
+    const liveUsd = await getLiveUsdRate(supabase, orgId);
+    const liveRate = liveUsd.available && liveUsd.rate && liveUsd.rate > 0 ? liveUsd.rate : null;
     const perBaseArs = (p: PriceRow): number => {
       const net = Number(p.net_price ?? 0);
-      const arsNet = p.currency === 'USD' ? net * Number(p.usd_rate ?? 1) : net;
+      const arsNet = p.currency === 'USD' ? net * Number(liveRate ?? p.usd_rate ?? 1) : net;
       const pq = Number(p.pack_quantity ?? 0);
       return pq > 0 ? arsNet / pq : arsNet;
     };

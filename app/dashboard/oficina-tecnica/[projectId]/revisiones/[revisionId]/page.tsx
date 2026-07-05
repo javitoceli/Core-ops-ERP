@@ -6,6 +6,7 @@ import { fetchAllRows } from '@/lib/supabaseHelpers';
 import { ATTACHMENTS_EMBED, signConsultaUrls } from '@/lib/consultaAttachments';
 import { perfStart } from '@/lib/perf';
 import { agedMaturity, DEFAULT_PRICE_AGING, type PriceAgingConfig } from '@/lib/priceAging';
+import { getLiveUsdRate } from '@/lib/usdRateLive';
 import type { PriceMaturity } from '@/lib/priceMaturity';
 import type { PriceSource } from '@/types';
 import RevisionWorkspace from './RevisionWorkspace';
@@ -68,7 +69,7 @@ export default async function RevisionComputePage({
   ] = await Promise.all([
     supabase
       .from('budget_revisions')
-      .select('id, revision_number, name, status, project_id, load_template_id, replaces_revision_id, replacement_reason')
+      .select('id, revision_number, name, status, project_id, load_template_id, replaces_revision_id, replacement_reason, usd_rate_at_send')
       .eq('id', revisionId)
       .eq('organization_id', orgId)
       .maybeSingle(),
@@ -324,6 +325,12 @@ export default async function RevisionComputePage({
       }
     : DEFAULT_PRICE_AGING;
 
+  // 058 — tasa oficial VIVA para convertir opciones USD a pesos (y sync a
+  // org_usd_rate: si cambió, el trigger DB re-deriva el ARS cacheado de los
+  // ítems USD de revisiones editables antes de que esta página los lea).
+  const liveUsd = await getLiveUsdRate(supabase, orgId);
+  const liveUsdRate = liveUsd.available && liveUsd.rate && liveUsd.rate > 0 ? liveUsd.rate : null;
+
   // Index de precios para autocomplete: por catalog_item_id, preferimos
   // oficial (is_min_price=true) sobre manual_ot. Si solo hay manual_ot,
   // queda como fallback con source='manual_ot' para que el cliente lo marque
@@ -356,7 +363,8 @@ export default async function RevisionComputePage({
         price_date: p.price_date,
         // Madurez derivada read-time: oficial reciente→Actualizado, añejado→
         // Proyectado, viejo→Desactualizado; manual_ot/sugerido 1:1.
-        source: agedMaturity(p.source as PriceSource | null, p.price_date, agingCfg),
+        // 058 — USD: 2 estados (Actualizado ≤T1+T2 → Desactualizado), sin coef.
+        source: agedMaturity(p.source as PriceSource | null, p.price_date, agingCfg, undefined, p.currency),
       };
     }
   }
@@ -374,8 +382,10 @@ export default async function RevisionComputePage({
     if (p.source !== 'oficial') continue;
     if (!p.catalog_item_id) continue;
     const net = Number(p.net_price ?? 0);
-    const netArs = p.currency === 'USD' && p.usd_rate
-      ? net * Number(p.usd_rate)
+    // 058 — conversión con la tasa oficial viva (fallback snapshot de la fila).
+    const effRate = p.currency === 'USD' ? (liveUsdRate ?? (p.usd_rate != null ? Number(p.usd_rate) : null)) : null;
+    const netArs = p.currency === 'USD' && effRate
+      ? net * effRate
       : net;
     const packQty = p.pack_quantity != null ? Number(p.pack_quantity) : null;
     // V2 base — precio por unidad BASE: si hay pack_quantity > 0, dividir;
@@ -473,8 +483,8 @@ export default async function RevisionComputePage({
   // su price_date — para que una derivada pinneada a un oficial viejo se muestre
   // Proyectado/Desactualizado igual que en bestPrices.
   const pinnedSourceById: Record<string, PriceMaturity> = {};
-  for (const p of (bestPricesRaw ?? []) as Array<{ id: string; source: string | null; price_date: string }>) {
-    if (p.id) pinnedSourceById[p.id] = agedMaturity(p.source as PriceSource | null, p.price_date, agingCfg);
+  for (const p of (bestPricesRaw ?? []) as Array<{ id: string; source: string | null; price_date: string; currency: string }>) {
+    if (p.id) pinnedSourceById[p.id] = agedMaturity(p.source as PriceSource | null, p.price_date, agingCfg, undefined, p.currency);
   }
   const allPinIds = Array.from(new Set(
     items.map((i) => i.supplier_price_id).filter((x): x is string => !!x),
@@ -483,11 +493,11 @@ export default async function RevisionComputePage({
   if (missingPinIds.length > 0) {
     const { data: extraPins } = await supabase
       .from('supplier_prices')
-      .select('id, source, price_date')
+      .select('id, source, price_date, currency')
       .eq('organization_id', orgId)
       .in('id', missingPinIds);
-    for (const p of (extraPins ?? []) as Array<{ id: string; source: string | null; price_date: string }>) {
-      pinnedSourceById[p.id] = agedMaturity(p.source as PriceSource | null, p.price_date, agingCfg);
+    for (const p of (extraPins ?? []) as Array<{ id: string; source: string | null; price_date: string; currency: string }>) {
+      pinnedSourceById[p.id] = agedMaturity(p.source as PriceSource | null, p.price_date, agingCfg, undefined, p.currency);
     }
   }
 
@@ -626,6 +636,8 @@ export default async function RevisionComputePage({
     // la revisión está enviada/aceptada y se lee del congelado.
     snapshotMetaByRecipe,
     isSnapshotView,
+    // 058 — tasa oficial viva para conversiones USD de display en el cómputo.
+    liveUsdRate,
   };
 
   t.end(`levels=${levels.length} typs=${typologyIds.length} items=${items.length}`);

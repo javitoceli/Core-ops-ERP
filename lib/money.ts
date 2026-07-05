@@ -15,7 +15,11 @@ type NetPriceArgs = {
   discountPct: number | null | undefined;
   /** Moneda de la fila: 'ARS' | 'USD'. */
   currency: string;
-  /** Tipo de cambio ARS/USD. Solo se aplica si currency === 'USD' y es > 0. */
+  /** Tipo de cambio ARS/USD. Solo se aplica si currency === 'USD' y es > 0.
+   *  058 — para precios VIVOS el caller debe pasar la tasa oficial VIVA
+   *  (getLiveUsdRate), no el snapshot supplier_prices.usd_rate; el snapshot
+   *  queda como referencia histórica / fallback de degradación. Sólo el
+   *  snapshot comercial (envío al cliente) congela una tasa. */
   usdRate: number | null | undefined;
 };
 

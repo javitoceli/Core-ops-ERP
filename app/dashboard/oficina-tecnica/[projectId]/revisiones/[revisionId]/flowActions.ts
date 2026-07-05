@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { getActionCtx } from '@/lib/auth/getActionCtx';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
+import { getLiveUsdRate } from '@/lib/usdRateLive';
 import type { RevisionStatus } from '@/types';
 
 // ============================================================================
@@ -381,9 +382,25 @@ export async function markRevisionSentToClient(
   if (!SEND_TO_CLIENT_FROM.includes(rev.status as RevisionStatus))
     return { error: `Transición inválida desde ${rev.status}` };
 
+  // 058 — SNAPSHOT COMERCIAL: capturar el dólar oficial VIVO ANTES de congelar.
+  // getLiveUsdRate upsertea org_usd_rate; si la tasa cambió, el trigger DB
+  // re-deriva el ARS cacheado de los ítems USD de esta revisión (el estado
+  // actual —aprobada_para_enviar— todavía NO está excluido de las cascadas).
+  // Recién después se flipea el status: desde ahí el peso queda congelado a
+  // este dólar y no se mueve nunca más. Best-effort: si no hay tasa (fuente
+  // caída y sin valor guardado), se envía igual con usd_rate_at_send NULL
+  // (los ítems conservan su último ARS derivado).
+  const liveUsd = await getLiveUsdRate(ctx.supabase, ctx.orgId);
+  const usdRateAtSend = liveUsd.available && liveUsd.rate && liveUsd.rate > 0 ? liveUsd.rate : null;
+
   const { error } = await ctx.supabase
     .from('budget_revisions')
-    .update({ status: 'enviada_cliente', emitted_at: new Date().toISOString() })
+    .update({
+      status: 'enviada_cliente',
+      emitted_at: new Date().toISOString(),
+      // Dólar de referencia de la cotización congelada (columna mig 058).
+      usd_rate_at_send: usdRateAtSend,
+    })
     .eq('id', revisionId);
   if (error) return { error: error.message };
 

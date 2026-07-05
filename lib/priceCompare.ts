@@ -36,11 +36,19 @@ export function weekStartOf(d: Date): string {
   return x.toISOString().slice(0, 10);
 }
 
-/** Precio comparable en ARS para ordenar/mostrar. USD sin cotización → null. */
-export function comparableArs(p: ComparablePrice): number | null {
+/** Precio comparable en ARS para ordenar/mostrar.
+ *
+ *  058 — el peso de un precio USD se deriva SIEMPRE del dólar oficial VIVO
+ *  (`liveUsdRate`, obtenido server-side vía getLiveUsdRate y bajado por props).
+ *  `p.usd_rate` (snapshot del día de carga) queda como fallback de degradación
+ *  cuando no hay tasa viva disponible. USD sin ninguna cotización → null
+ *  (excluido de la comparación, regla mig 008). */
+export function comparableArs(p: ComparablePrice, liveUsdRate?: number | null): number | null {
   if (p.currency === 'ARS') return p.net_price;
-  if (p.currency === 'USD' && p.usd_rate && p.net_price !== null)
-    return p.net_price * p.usd_rate;
+  if (p.currency === 'USD' && p.net_price !== null) {
+    const rate = liveUsdRate && liveUsdRate > 0 ? liveUsdRate : p.usd_rate;
+    if (rate && rate > 0) return p.net_price * rate;
+  }
   return null;
 }
 
@@ -67,12 +75,17 @@ export function isBaseUnitVariant(p: ComparablePrice, itemUnitId: string | null)
   return true;
 }
 
-/** Mejor precio comparable por unidad base (ARS) del ítem; null si no hay comparable. */
-export function bestComparableArs(prices: ComparablePrice[], itemUnitId: string | null): number | null {
+/** Mejor precio comparable por unidad base (ARS) del ítem; null si no hay comparable.
+ *  `liveUsdRate`: tasa oficial viva para las filas USD (ver comparableArs). */
+export function bestComparableArs(
+  prices: ComparablePrice[],
+  itemUnitId: string | null,
+  liveUsdRate?: number | null,
+): number | null {
   let best: number | null = null;
   for (const p of prices) {
     if (!isBaseUnitVariant(p, itemUnitId)) continue;
-    const ars = comparableArs(p); if (ars == null) continue;
+    const ars = comparableArs(p, liveUsdRate); if (ars == null) continue;
     const perBase = p.pack_quantity && p.pack_quantity > 1 ? ars / p.pack_quantity : ars;
     if (best == null || perBase < best) best = perBase;
   }

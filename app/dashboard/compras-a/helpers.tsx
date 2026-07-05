@@ -48,6 +48,12 @@ export function calcStatus(prices: Price[]): PriceStatus {
   // T1+T2, no números mágicos.
   const days = priceAgeDays(best.price_date);
   const { t1Days, t2Days } = DEFAULT_PRICE_AGING;
+  // 058 — precios USD: SOLO 2 estados (Actualizado ≤ T1+T2 → Desactualizado).
+  // Sin "a_revisar"/Proyectado: el peso ya sigue al dólar oficial vivo. El
+  // reloj cuenta desde la última edición del monto USD (price_date).
+  if (best.currency === 'USD') {
+    return days <= t1Days + t2Days ? 'actualizado' : 'vencido';
+  }
   if (days <= t1Days) return 'actualizado';
   if (days <= t1Days + t2Days) return 'a_revisar';
   return 'vencido';
@@ -88,16 +94,19 @@ export function fmtDate(d: string): string {
  * Si no hay variantes base, devolvemos undefined → la fila muestra "—"
  * (el ítem aún no tiene precio en su unidad base, hay solo packs).
  * is_min_price del trigger se conserva como ★ pero solo informa.
+ *
+ * 058 — `liveUsdRate`: tasa oficial viva para comparar filas USD (fallback al
+ * snapshot de la fila si no se pasa; ver comparableArs).
  */
-export function pickBestForRow(prices: Price[], itemUnitId: string | null): Price | undefined {
+export function pickBestForRow(
+  prices: Price[], itemUnitId: string | null, liveUsdRate?: number | null,
+): Price | undefined {
   if (prices.length === 0) return undefined;
   const base = prices.filter((p) => isBaseUnitVariant(p, itemUnitId));
   if (base.length === 0) return undefined;
   return [...base].sort((a, b) => {
-    const aA = a.currency === 'USD' && a.usd_rate && a.net_price != null
-      ? a.net_price * a.usd_rate : (a.net_price ?? Infinity);
-    const bA = b.currency === 'USD' && b.usd_rate && b.net_price != null
-      ? b.net_price * b.usd_rate : (b.net_price ?? Infinity);
+    const aA = comparableArs(a, liveUsdRate) ?? Infinity;
+    const bA = comparableArs(b, liveUsdRate) ?? Infinity;
     return aA - bA;
   })[0];
 }
@@ -107,11 +116,12 @@ export function pickBestForRow(prices: Price[], itemUnitId: string | null): Pric
 export type ProviderBest = { supplierId: string | null; name: string; brand: string | null; ars: number };
 export function providerBests(
   prices: Price[], itemUnitId: string | null, supMap: Record<string, string>,
+  liveUsdRate?: number | null,
 ): ProviderBest[] {
   const byProv = new Map<string, ProviderBest>();
   for (const p of prices) {
     if (!isBaseUnitVariant(p, itemUnitId)) continue;
-    const ars = comparableArs(p);
+    const ars = comparableArs(p, liveUsdRate);
     if (ars == null) continue;
     const key = p.supplier_id ?? '__none__';
     const cur = byProv.get(key);
@@ -130,11 +140,13 @@ export function providerBests(
 export function fmtUsdAmount(net: number): string {
   return 'USD ' + net.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
-export function MoneyDual({ p, inline = false }: { p: Price | undefined; inline?: boolean }) {
+export function MoneyDual({ p, inline = false, liveUsdRate }: {
+  p: Price | undefined; inline?: boolean; liveUsdRate?: number | null;
+}) {
   if (!p) return <span className="text-faint">—</span>;
   const net = p.net_price ?? p.unit_price ?? null;
   if (p.currency === 'USD') {
-    const ars = comparableArs(p);
+    const ars = comparableArs(p, liveUsdRate);
     const arsStr = ars !== null ? '$ ' + Math.round(ars).toLocaleString('es-AR') : '—';
     const usdStr = net !== null ? fmtUsdAmount(net) : null;
     if (inline) {

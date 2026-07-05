@@ -83,8 +83,9 @@ export function SearchSection({
                 );
               }
               const itemPrices = pricesByItem[item.id] ?? [];
+              const liveRate   = usdRateInfo.available ? usdRateInfo.rate : null;
               const status     = calcStatus(itemPrices);
-              const best       = pickBestForRow(itemPrices, item.unit_id ?? null);
+              const best       = pickBestForRow(itemPrices, item.unit_id ?? null, liveRate);
               const isOpen     = priceViewId === item.id;
               const provCount  = countSuppliers(itemPrices);
               return (
@@ -117,7 +118,7 @@ export function SearchSection({
                     </td>
                     <td className="px-3 py-2 font-medium text-fg text-right whitespace-nowrap">
                       {best ? (
-                        <MoneyDual p={best} />
+                        <MoneyDual p={best} liveUsdRate={liveRate} />
                       ) : itemPrices.length > 0 ? (
                         <span className="text-[10px] text-warn italic font-normal">
                           Solo packs cargados

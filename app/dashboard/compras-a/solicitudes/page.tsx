@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
-import { fetchOfficialUsdRate } from '@/lib/usd-rate';
+import { getLiveUsdRate } from '@/lib/usdRateLive';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
 import { deriveObraEstado } from '@/lib/priceRequests';
 import SolicitudesClient from './SolicitudesClient';
@@ -72,7 +72,8 @@ export default async function SolicitudesPage() {
     fetchAllRows(() =>
       supabase.from('price_request_item_messages').select(MESSAGE_SELECT).eq('organization_id', orgId),
     ),
-    fetchOfficialUsdRate(),
+    // 058 — tasa viva + sync a org_usd_rate (trigger DB re-deriva ARS cacheados).
+    getLiveUsdRate(supabase, orgId),
   ]);
 
   const requests = (requestsRaw ?? []) as RequestRow[];
@@ -134,7 +135,8 @@ export default async function SolicitudesPage() {
       .in('id', spIds)
       .eq('organization_id', orgId);
     spRows = (data ?? []) as SupplierPriceFullRow[];
-    for (const [k, v] of buildPriceArsMap(spRows)) priceArsById.set(k, v);
+    const liveRate = usdRateInfo.available ? usdRateInfo.rate : null;
+    for (const [k, v] of buildPriceArsMap(spRows, liveRate)) priceArsById.set(k, v);
     for (const [k, v] of buildReferencedFullMap(spRows)) referencedFullById.set(k, v);
   }
   let officialCatRows: Array<{ id: string; designation: string; unit_id: string | null }> = [];

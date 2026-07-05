@@ -55,6 +55,9 @@ export type CatalogData = {
   // para el badge "Snapshot"; isSnapshotView marca el modo a nivel revisión.
   snapshotMetaByRecipe?: Record<string, { snapshotted_at: string }>;
   isSnapshotView?: boolean;
+  // 058 — tasa oficial USD viva (getLiveUsdRate en page.tsx) para convertir
+  // bestPrices USD a pesos en display. Fallback: snapshot por fila.
+  liveUsdRate?: number | null;
 };
 
 // Fase 2.B — receta publicada (no-borrador) referenciable desde el cómputo.
@@ -134,12 +137,12 @@ const STATUS_TO_MATURITY: Record<PriceStatus, PriceMaturity> = {
 // §7 — la fórmula "precio comparable en ARS" es única y vive en lib/priceCompare
 // (comparableArs). Acá sólo se adapta el caso `undefined`; la conversión no se
 // re-implementa (BestPriceEntry es estructuralmente compatible con ComparablePrice).
-function comparableArs(p: BestPriceEntry | undefined): number | null {
-  return p ? comparableArsBase(p) : null;
+function comparableArs(p: BestPriceEntry | undefined, liveUsdRate?: number | null): number | null {
+  return p ? comparableArsBase(p, liveUsdRate) : null;
 }
 
-function calcPriceStatus(p: BestPriceEntry | undefined): PriceStatus {
-  if (!p || comparableArs(p) === null) return 'sin_precio';
+function calcPriceStatus(p: BestPriceEntry | undefined, liveUsdRate?: number | null): PriceStatus {
+  if (!p || comparableArs(p, liveUsdRate) === null) return 'sin_precio';
   // p.source YA viene envejecido (agedMaturity en page.tsx, con la config de la
   // org): mapeamos esa madurez derivada a la banda de display, sin re-envejecer
   // acá (evita doble cálculo y desajustes de umbral).
@@ -1016,7 +1019,7 @@ export default function SubcategoryComputeSection({
 
     // Fallback (sin oficiales): bestPrices (manual_ot) o ítem provisional cross-typology.
     const bp = catalogData?.bestPrices[newItemId];
-    const officialArs = comparableArs(bp);
+    const officialArs = comparableArs(bp, catalogData?.liveUsdRate);
     const needsRef = !bp || bp.brand == null || officialArs === null;
     const refItem = needsRef
       ? (allRevisionItems?.find(
@@ -1150,7 +1153,7 @@ export default function SubcategoryComputeSection({
   // Price status for selected catalog item (shown inline in price cell)
   const rowSelItem = catalogData?.items.find((i) => i.id === rowItemId) ?? null;
   const rowBpData  = rowSelItem ? catalogData?.bestPrices[rowSelItem.id] : undefined;
-  const rowStatus  = calcPriceStatus(rowBpData);
+  const rowStatus  = calcPriceStatus(rowBpData, catalogData?.liveUsdRate);
 
   // V2.3 — formatos oficiales disponibles para el ítem seleccionado (load row).
   // Mostramos chevron en Unidad solo si hay >1. Mostramos chevron en Marca solo

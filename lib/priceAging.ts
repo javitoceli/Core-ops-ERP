@@ -48,22 +48,36 @@ export function priceAgeDays(priceDate: string, now: Date = new Date()): number 
 
 /**
  * Madurez derivada de un precio según su ORIGEN + ANTIGÜEDAD. Sólo el origen
- * 'oficial' envejece (Actualizado → Proyectado → Desactualizado). El resto del
- * origen se mapea 1:1 (manual_ot, sugerido, proyectado-legacy). Sin fecha → se
- * asume Actualizado (no podemos envejecer sin dato).
+ * 'oficial' envejece. El resto del origen se mapea 1:1 (manual_ot, sugerido,
+ * proyectado-legacy). Sin fecha → se asume Actualizado (no podemos envejecer
+ * sin dato).
+ *
+ * Reloj por MONEDA (058):
+ *   · ARS: Actualizado (≤T1) → Proyectado (≤T1+T2, × coeficiente) →
+ *     Desactualizado.
+ *   · USD: SOLO 2 estados — Actualizado (≤T1+T2) → Desactualizado. NUNCA pasa
+ *     por Proyectado ni recibe el coeficiente: su peso ya se deriva del dólar
+ *     oficial vivo (sería doble ajuste). Mismo umbral total T1+T2, sin
+ *     parámetro nuevo. El reloj cuenta desde la última edición del monto en
+ *     USD (price_date); el movimiento del dólar NO lo reinicia.
  */
 export function agedMaturity(
   source: PriceSource | null | undefined,
   priceDate: string | null | undefined,
   cfg: PriceAgingConfig = DEFAULT_PRICE_AGING,
   now: Date = new Date(),
+  currency?: string | null,
 ): PriceMaturity {
   const s = (source ?? 'oficial') as PriceSource;
   if (s !== 'oficial') return s; // manual_ot / proyectado(legacy) / sugerido
   if (!priceDate) return 'oficial';
   const age = priceAgeDays(priceDate, now);
+  const threshold = cfg.t1Days + cfg.t2Days;
+  if (currency === 'USD') {
+    return age <= threshold ? 'oficial' : 'desactualizado'; // 2 estados, sin coef
+  }
   if (age <= cfg.t1Days) return 'oficial';                 // Actualizado
-  if (age <= cfg.t1Days + cfg.t2Days) return 'proyectado'; // ajustado por coeficiente
+  if (age <= threshold) return 'proyectado';               // ajustado por coeficiente
   return 'desactualizado';                                 // riesgo, no compite
 }
 
@@ -76,6 +90,9 @@ export function competesForBestPrice(m: PriceMaturity): boolean {
  * Precio efectivo/comparable de un Proyectado: raw × coeficiente (≥ 1, sólo sube).
  * Para cualquier otra madurez devuelve el raw sin tocar. Placeholder identidad: con
  * el coeficiente default (1) no altera el número.
+ *
+ * Nota 058: un precio USD nunca llega acá como 'proyectado' (agedMaturity le da
+ * sólo Actualizado/Desactualizado), así que el coeficiente jamás se le aplica.
  */
 export function projectedArs(
   rawArs: number,

@@ -5,7 +5,7 @@ import { Star, Plus, Pencil, Trash2 } from 'lucide-react';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import { deletePrice, deactivatePrice } from './actions';
 import { PriceMutationContext } from './PriceMutationContext';
-import { fmtPrice, fmtDate, fmtArsInt, providerBests } from './helpers';
+import { fmtPrice, fmtDate, fmtArsInt, providerBests, comparableArs } from './helpers';
 import { PriceAddForm } from './PriceAddForm';
 import { PriceEditForm } from './PriceEditForm';
 import { PriceDispersion } from '@/components/ui/charts/PriceDispersion';
@@ -90,6 +90,10 @@ export function PriceListView({
     });
   }
 
+  // 058 — tasa oficial VIVA para toda conversión USD→ARS del detalle (fuente
+  // única comparableArs; el snapshot por fila queda como fallback).
+  const liveRate = usdRateInfo.available ? usdRateInfo.rate : null;
+
   // Agrupar por supplier_id. null → "Sin proveedor".
   type SupplierGroup = { id: string | null; name: string; rows: Price[] };
   const groups: SupplierGroup[] = (() => {
@@ -102,15 +106,7 @@ export function PriceListView({
     }
     // Orden interno por precio neto absoluto ARS asc.
     for (const g of map.values()) {
-      g.rows.sort((a, b) => {
-        const aA = a.currency === 'USD' && a.usd_rate && a.net_price != null
-          ? a.net_price * a.usd_rate
-          : (a.net_price ?? 0);
-        const bA = b.currency === 'USD' && b.usd_rate && b.net_price != null
-          ? b.net_price * b.usd_rate
-          : (b.net_price ?? 0);
-        return aA - bA;
-      });
+      g.rows.sort((a, b) => (comparableArs(a, liveRate) ?? 0) - (comparableArs(b, liveRate) ?? 0));
     }
     // Orden de grupos: el que tiene el min_price arriba, luego por nombre.
     return Array.from(map.values()).sort((a, b) => {
@@ -124,7 +120,7 @@ export function PriceListView({
   const hasActiveOfficial = prices.some((p) => !p.source || p.source === 'oficial');
 
   // Tanda 3a — resumen + dispersión: mejor comparable por proveedor (unidad base).
-  const pb = providerBests(prices, itemUnitId, supMap);
+  const pb = providerBests(prices, itemUnitId, supMap, liveRate);
   const summN = pb.length;
   const summBest = pb[0]?.ars;
   const summMax = pb[pb.length - 1]?.ars;
@@ -136,9 +132,7 @@ export function PriceListView({
   function groupArs(g: SupplierGroup): number {
     const p = g.rows[0];
     if (!p) return 0;
-    return p.currency === 'USD' && p.usd_rate && p.net_price != null
-      ? p.net_price * p.usd_rate
-      : (p.net_price ?? 0);
+    return comparableArs(p, liveRate) ?? 0;
   }
 
   return (
@@ -283,9 +277,7 @@ export function PriceListView({
                         const isOficial = !p.source || p.source === 'oficial';
                         const subordinated = !isOficial && hasActiveOfficial;
                         const isEditing = editingId === p.id;
-                        const netArs = p.currency === 'USD' && p.usd_rate && p.net_price != null
-                          ? p.net_price * p.usd_rate
-                          : (p.net_price ?? 0);
+                        const netArs = comparableArs(p, liveRate) ?? 0;
                         const hasPack = !!p.pack_quantity && p.pack_quantity > 0;
                         const perBaseArs = hasPack && p.pack_quantity ? netArs / p.pack_quantity : null;
                         return (
@@ -345,7 +337,7 @@ export function PriceListView({
                               </td>
                               <td className="px-3 py-1.5 tabular-nums font-medium text-fg whitespace-nowrap">
                                 {fmtPrice(p.net_price, p.currency)}
-                                {p.currency === 'USD' && p.usd_rate && p.net_price !== null && (
+                                {p.currency === 'USD' && p.net_price !== null && netArs > 0 && (
                                   <div className="text-[9px] text-faint tabular-nums">
                                     ≈ {fmtPrice(netArs, 'ARS')}
                                   </div>

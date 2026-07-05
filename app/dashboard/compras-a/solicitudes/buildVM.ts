@@ -197,11 +197,15 @@ export function resolvedPriceIdsOf(items: ReadonlyArray<ItemRow>): string[] {
   ));
 }
 
-/** Mapa supplier_price_id → ARS comparable (fuente única lib/priceCompare). */
-export function buildPriceArsMap(spRows: ReadonlyArray<PriceRow>): Map<string, number> {
+/** Mapa supplier_price_id → ARS comparable (fuente única lib/priceCompare).
+ *  058 — `liveUsdRate`: tasa oficial viva para filas USD (fallback snapshot). */
+export function buildPriceArsMap(
+  spRows: ReadonlyArray<PriceRow>,
+  liveUsdRate?: number | null,
+): Map<string, number> {
   const m = new Map<string, number>();
   for (const sp of spRows) {
-    const a = comparableArs(sp);
+    const a = comparableArs(sp, liveUsdRate);
     if (a != null) m.set(sp.id, a);
   }
   return m;
@@ -230,8 +234,9 @@ export function toItemVM(
   // completa (Actualizar precio) salen del mismo id referenciado.
   const refId = referencedPriceIdOf(it);
   const referencedPrice = refId ? referencedFullById.get(refId) ?? null : null;
+  // 058 — moneda al envejecer: USD tiene sólo 2 estados (ver lib/priceAging).
   const maturity = referencedPrice
-    ? agedMaturity(referencedPrice.source, referencedPrice.price_date, cfg, now)
+    ? agedMaturity(referencedPrice.source, referencedPrice.price_date, cfg, now, referencedPrice.currency)
     : 'sin_precio';
   const referenceArs = refId ? priceArsById.get(refId) ?? null : null;
   return {

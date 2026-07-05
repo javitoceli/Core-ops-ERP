@@ -11,6 +11,7 @@
 
 import 'server-only';
 import { comparableArs, isBaseUnitVariant, bestComparableArs, weekStartOf } from '@/lib/priceCompare';
+import { getLiveUsdRate } from '@/lib/usdRateLive';
 import type { createServerSupabaseClient } from '@/lib/supabase/server';
 
 /**
@@ -71,8 +72,13 @@ export async function recordWeeklyMin(
     };
     const prices = priceRows as PriceRow[];
 
+    // 058 — el punto semanal se congela con la tasa oficial VIVA del momento
+    // (fallback: snapshot por fila si la fuente y la tabla fallan).
+    const liveUsd = await getLiveUsdRate(supabase, orgId);
+    const liveRate = liveUsd.available && liveUsd.rate && liveUsd.rate > 0 ? liveUsd.rate : null;
+
     // 2) ¿hay comparable? Si no, no congelamos nada.
-    const best = bestComparableArs(prices, itemUnitId);
+    const best = bestComparableArs(prices, itemUnitId, liveRate);
     if (best == null) return;
 
     // 3) row ganador → proveedor. Misma mini-lógica que bestComparableArs, pero
@@ -82,7 +88,7 @@ export async function recordWeeklyMin(
     let winnerPerBase: number | null = null;
     for (const p of prices) {
       if (!isBaseUnitVariant(p, itemUnitId)) continue;
-      const ars = comparableArs(p); if (ars == null) continue;
+      const ars = comparableArs(p, liveRate); if (ars == null) continue;
       const perBase = p.pack_quantity && p.pack_quantity > 1 ? ars / p.pack_quantity : ars;
       if (winnerPerBase == null || perBase < winnerPerBase) {
         winnerPerBase = perBase;

@@ -12,6 +12,7 @@
 import { randomUUID } from 'crypto';
 import { revalidatePath } from 'next/cache';
 import { getActionCtx } from '@/lib/auth/getActionCtx';
+import { getLiveUsdRate } from '@/lib/usdRateLive';
 import type { ActionResult } from '@/lib/types/actions';
 import type { CarrilVM, MessageVM } from './types';
 import type { ThreadAttachment } from '@/components/ui/ConsultaThread';
@@ -262,7 +263,10 @@ export async function fetchObraHistorialDetail(projectId: string): Promise<
       .in('id', spIds)
       .eq('organization_id', orgId);
     spRows = (data ?? []) as SupplierPriceFullRow[];
-    for (const [k, v] of buildPriceArsMap(spRows)) priceArsById.set(k, v);
+    // 058 — conversión USD con la tasa oficial viva (fallback snapshot por fila).
+    const live = await getLiveUsdRate(supabase, orgId);
+    const liveRate = live.available && live.rate && live.rate > 0 ? live.rate : null;
+    for (const [k, v] of buildPriceArsMap(spRows, liveRate)) priceArsById.set(k, v);
     for (const [k, v] of buildReferencedFullMap(spRows)) referencedFullById.set(k, v);
   }
   let officialCatRows: Array<{ id: string; designation: string; unit_id: string | null }> = [];

@@ -54,6 +54,8 @@ type Props = {
     replaces_revision_id?: string | null;
     replacement_reason?: string | null;
     replaces_revision_number?: number | null;
+    // 058 — dólar oficial capturado al enviar al cliente (snapshot comercial).
+    usd_rate_at_send?: number | null;
   };
   levels: LevelRow[];
   items: ManualItemRow[];
@@ -1025,6 +1027,20 @@ export default function RevisionWorkspace({
 
           {/* Chip de estado (tokenizado; Borrador = warn) */}
           <StatusChip status={revision.status} />
+
+          {/* 058 — dólar de referencia del snapshot comercial: visible sólo en
+              revisiones congeladas que capturaron tasa al enviarse. */}
+          {revLocked && revision.usd_rate_at_send != null && (
+            <span
+              className="hidden shrink-0 items-center gap-1 rounded-chip border border-line-2 bg-surface-2 px-2 py-0.5 text-ui-sm text-muted sm:inline-flex"
+              title="Cotización USD oficial capturada al enviar al cliente (los ítems USD quedaron congelados a este dólar)"
+            >
+              <span className="text-faint">DÓLAR REF.</span>
+              <span className="tabular-nums text-fg">
+                $ {Number(revision.usd_rate_at_send).toLocaleString('es-AR')}
+              </span>
+            </span>
+          )}
 
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {/* Los paneles son modales centrados: el botón ALTERNA (reabrir =

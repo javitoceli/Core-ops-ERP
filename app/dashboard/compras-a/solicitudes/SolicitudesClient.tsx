@@ -296,16 +296,23 @@ export default function SolicitudesClient({
   // "Actualizar precio": updateSupplierPrice ya sobrescribió el precio vivo; sólo
   // reflejamos el precio referenciado y re-derivamos la madurez (Proyectado/
   // Desactualizado → Actualizado al refrescar la fecha) y la referencia.
+  // 058 — madurez con moneda (USD: 2 estados) y ARS con la tasa oficial viva.
   const onPriceUpdated = useCallback((
     projectId: string, requestId: string, itemId: string, price: Price,
   ) => {
+    const liveRate = usdRateInfo.available ? usdRateInfo.rate : null;
     setActivas((prev) => mapCarril(prev, projectId, requestId, (c) => ({
       ...c,
       items: c.items.map((it) => (it.id === itemId
-        ? { ...it, referencedPrice: price, maturity: agedMaturity(price.source, price.price_date), referenceArs: comparableArs(price) }
+        ? {
+            ...it,
+            referencedPrice: price,
+            maturity: agedMaturity(price.source, price.price_date, undefined, undefined, price.currency),
+            referenceArs: comparableArs(price, liveRate),
+          }
         : it)),
     })));
-  }, []);
+  }, [usdRateInfo]);
 
   // Precio borrador (sub-tanda F): optimista en el ítem; NO toca stage ni buckets.
   const onSaveDraft = useCallback((
