@@ -7,7 +7,7 @@ import type {
   ItemRow, SectionRow, CategoryRow,
 } from './types';
 import type {
-  CaseRow as PurchaseCaseRow, QuoteOptionRow, SelectionRow,
+  CaseRow as PurchaseCaseRow, CaseLineRow, QuoteOptionRow, SelectionRow,
   ApprovedItemRow, SupplierLite,
 } from '@/app/dashboard/compras-b/types';
 import { fetchOfficialUsdRate } from '@/lib/usd-rate';
@@ -45,6 +45,7 @@ export default async function GerenciaPage() {
     { data: sectionsRaw },
     { data: categoriesRaw },
     { data: purchaseCasesRaw },
+    { data: caseLinesRaw },
     { data: quoteOptionsRaw },
     { data: selectionsRaw },
     { data: approvedRaw },
@@ -90,17 +91,23 @@ export default async function GerenciaPage() {
       .eq('organization_id', orgId),
     fetchAllRows(() =>
       supabase
+        .from('purchase_case_lines')
+        .select('id, case_id, catalog_item_id, designation, family_code, category_id, category_name, unit_symbol, brand, qty_total, ref_unit_price_ars, ref_maturity, ref_supplier_name, ref_currency, ref_unit_price_usd, ref_usd_rate, ref_price_date, is_component, display_order, notes')
+        .eq('organization_id', orgId),
+    ),
+    fetchAllRows(() =>
+      supabase
         .from('purchase_quote_options')
-        .select('id, case_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
+        .select('id, case_id, line_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
         .eq('organization_id', orgId),
     ),
     supabase
       .from('purchase_item_selections')
-      .select('id, case_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text')
+      .select('id, case_id, line_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text')
       .eq('organization_id', orgId),
     supabase
       .from('purchase_approved_items')
-      .select('id, case_id, budget_item_id, designation_snapshot, family_code_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, supplier_name_snapshot, brand_snapshot, currency, unit_price_approved, discount_pct_approved, net_price_ars_approved, usd_rate_used, lead_time_days_approved, approved_at, reason, reason_text, tracking_status, purchase_date, invoice_number, invoiced_price_ars, eta_date, tracking_notes, stage_label, purchase_kind')
+      .select('id, case_id, line_id, budget_item_id, designation_snapshot, family_code_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, supplier_name_snapshot, brand_snapshot, currency, unit_price_approved, discount_pct_approved, net_price_ars_approved, usd_rate_used, lead_time_days_approved, approved_at, reason, reason_text, tracking_status, purchase_kind')
       .eq('organization_id', orgId),
     supabase
       .from('suppliers')
@@ -125,6 +132,7 @@ export default async function GerenciaPage() {
       sections={(sectionsRaw ?? []) as SectionRow[]}
       categories={(categoriesRaw ?? []) as CategoryRow[]}
       purchaseCases={(purchaseCasesRaw ?? []) as PurchaseCaseRow[]}
+      caseLines={(caseLinesRaw ?? []) as CaseLineRow[]}
       quoteOptions={(quoteOptionsRaw ?? []) as QuoteOptionRow[]}
       selections={(selectionsRaw ?? []) as SelectionRow[]}
       approved={(approvedRaw ?? []) as ApprovedItemRow[]}

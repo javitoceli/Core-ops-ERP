@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type { EnrichedItem, SupplierLite, QuoteOptionRow, SelectionRow } from './types';
+import type { CaseLineRow, SupplierLite, QuoteOptionRow, SelectionRow } from './types';
 import {
   fmt, fmtUsd, pctStr, usdTag, netUsdUnit, effectiveNetArs, effectiveRate,
   rateSourceLabel, REASON_LABEL,
@@ -10,7 +10,7 @@ import {
 export function SlotEditor(props: {
   slot: number;
   option: QuoteOptionRow | undefined;
-  item: EnrichedItem;
+  line: CaseLineRow;
   suppliers: SupplierLite[];
   caseId: string;
   isSelected: boolean;
@@ -30,7 +30,7 @@ export function SlotEditor(props: {
   globalUsdRate: number | null;
   globalUsdMode: 'auto' | 'manual';
 }) {
-  const { slot, option, item, suppliers, isSelected, isPending, lockedCase, minNet, onSelect, onSave, onDelete, currentSelection, onClose, globalUsdRate, globalUsdMode } = props;
+  const { slot, option, line, suppliers, isSelected, isPending, lockedCase, minNet, onSelect, onSave, onDelete, currentSelection, onClose, globalUsdRate, globalUsdMode } = props;
 
   const [supplierId, setSupplierId] = useState(option?.supplier_id ?? '');
   const [supplierName, setSupplierName] = useState(option?.supplier_name_snapshot ?? '');
@@ -104,9 +104,9 @@ export function SlotEditor(props: {
     setReason(''); setReasonText('');
   }
 
-  const diffVsCotizado = option ? effectiveNetArs(option, globalUsdRate) - (item.unit_price ?? 0) : 0;
-  const diffPct = option && (item.unit_price ?? 0) > 0
-    ? (diffVsCotizado / (item.unit_price ?? 1)) * 100 : 0;
+  const diffVsCotizado = option ? effectiveNetArs(option, globalUsdRate) - (line.ref_unit_price_ars ?? 0) : 0;
+  const diffPct = option && (line.ref_unit_price_ars ?? 0) > 0
+    ? (diffVsCotizado / (line.ref_unit_price_ars ?? 1)) * 100 : 0;
 
   function handleCancelReason() {
     setShowReason(false);
@@ -125,8 +125,8 @@ export function SlotEditor(props: {
           <span className="text-[10px] font-semibold text-info shrink-0">
             ▸ Editando Proveedor {slot}
           </span>
-          <span className="text-[10px] text-muted truncate max-w-[400px]" title={item.free_description ?? ''}>
-            — {item.free_description ?? '—'}
+          <span className="text-[10px] text-muted truncate max-w-[400px]" title={line.designation}>
+            — {line.designation}
           </span>
           {option && minNet > 0 && effectiveNetArs(option, globalUsdRate) === minNet && (
             <span className="text-[9px] bg-accent-soft text-accent-ink rounded px-1 py-0.5 shrink-0">Menor</span>
@@ -216,11 +216,11 @@ export function SlotEditor(props: {
         </div>
         <div>
           <label className="text-[9px] text-faint block">
-            Marca {item.quoted_brand && <span className="text-muted">(cot.: {item.quoted_brand})</span>}
+            Marca {line.brand && <span className="text-muted">(cot.: {line.brand})</span>}
           </label>
           <input
             value={brand} onChange={(e) => setBrand(e.target.value)}
-            placeholder={item.quoted_brand ?? ''}
+            placeholder={line.brand ?? ''}
             className="w-full rounded border border-line px-1.5 py-1 text-[11px]"
           />
         </div>
@@ -228,7 +228,7 @@ export function SlotEditor(props: {
           <label className="text-[9px] text-faint block">Reemplazo</label>
           <input
             value={altBrand} onChange={(e) => setAltBrand(e.target.value)}
-            placeholder={item.quoted_brand ? `si ofrece otra marca` : ''}
+            placeholder={line.brand ? `si ofrece otra marca` : ''}
             className="w-full rounded border border-line px-1.5 py-1 text-[11px]"
           />
         </div>
@@ -316,7 +316,7 @@ export function SlotEditor(props: {
                   })()})
                 </span>
               )}
-              {(item.unit_price ?? 0) > 0 && (
+              {(line.ref_unit_price_ars ?? 0) > 0 && (
                 <span className={`ml-2 ${diffVsCotizado < 0 ? 'text-accent-ink' : diffVsCotizado > 0 ? 'text-neg' : ''}`}>
                   {diffVsCotizado > 0 ? '+' : ''}{fmt(diffVsCotizado)} ({pctStr(diffPct)} vs cot.)
                 </span>

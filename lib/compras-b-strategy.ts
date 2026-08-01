@@ -36,7 +36,8 @@ export function effectiveNetArs(opt: QuoteOptionRow, globalRate: number | null):
   return netUsdUnit(opt) * rate;
 }
 
-/** Pick the option for a given item according to the strategy.
+/** Pick the option for a given LINE (mig 059: la unidad es la línea de la
+ *  planilla congelada) according to the strategy.
  *  - Respects fixed_manually + reason (always wins).
  *  - 'proposal' uses the stored selection.
  *  - 'min_price' picks lowest effective ARS.
@@ -45,14 +46,14 @@ export function effectiveNetArs(opt: QuoteOptionRow, globalRate: number | null):
  *    else cheapest. Fallback: cheapest if data insufficient.
  */
 export function pickOptionForStrategy(
-  itemId: string,
+  lineId: string,
   strategy: StrategyKind,
   options: QuoteOptionRow[],
   selections: SelectionRow[],
   globalRate: number | null,
   thresholdDays: number,
 ): QuoteOptionRow | null {
-  const sel = selections.find((s) => s.budget_item_id === itemId);
+  const sel = selections.find((s) => s.line_id === lineId);
   // Fijado manual con motivo confirmado: siempre se respeta.
   if (sel?.fixed_manually && sel.reason && sel.selected_option_id) {
     return options.find((o) => o.id === sel.selected_option_id) ?? null;
@@ -62,7 +63,7 @@ export function pickOptionForStrategy(
       ? options.find((o) => o.id === sel.selected_option_id) ?? null
       : null;
   }
-  const opts = options.filter((o) => o.budget_item_id === itemId);
+  const opts = options.filter((o) => o.line_id === lineId);
   if (opts.length === 0) return null;
 
   const cheapest = opts.reduce((a, b) => {
@@ -101,9 +102,9 @@ export type StrategyAggregate = {
   picks: Map<string, QuoteOptionRow | null>;
 };
 
-/** Compute aggregate stats for a given strategy across all items.
- *  `cotizadoByItem` provides (applied_quantity, unit_price_cotizado) per item id,
- *  with multipliers already applied (Compras B already does this in EnrichedItem). */
+/** Compute aggregate stats for a given strategy across all lines.
+ *  `cotizadoByItem` provides (qty_total, ref_unit_price_ars) per line id —
+ *  multiplicadores ya aplicados y referencia congelada (purchase_case_lines). */
 export function computeStrategyAggregate(
   itemIds: string[],
   cotizadoByItem: Map<string, { appliedQty: number; unitPriceCotizado: number }>,
@@ -127,7 +128,7 @@ export function computeStrategyAggregate(
     const cotTotal = cot ? cot.appliedQty * cot.unitPriceCotizado : 0;
     totalCotizado += cotTotal;
 
-    const sel = selections.find((s) => s.budget_item_id === id);
+    const sel = selections.find((s) => s.line_id === id);
     const isFixed = !!(sel?.fixed_manually && sel.reason);
     if (isFixed) manualFixed++;
 

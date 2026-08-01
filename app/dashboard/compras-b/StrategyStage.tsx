@@ -2,7 +2,7 @@
 
 import { useMemo, useState, useContext } from 'react';
 import type {
-  CaseRow, EnrichedItem, QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
+  CaseRow, QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
 } from './types';
 import {
   applyAutoRule, reopenStrategy, createConsultation, updateConsultationStatus,
@@ -12,15 +12,16 @@ import {
   fmt, pctStr, usdTag, netUsdUnit, effectiveNetArs, REASON_LABEL,
   CaseMutateContext, type RunAction,
 } from './caseShared';
+import type { LineRow } from './PricingStage';
 
 // ── ETAPA 2: STRATEGY ────────────────────────────────────────────────────────
 
 export function StrategyStage(props: {
   purchaseCase: CaseRow;
   stats: { progressPct: number; pricedSubtotal: number; selectedTotal: number; diff: number; diffPct: number; manualFixCount: number; mandatoryBrandCount: number; overcostCount: number; savingCount: number; promoCount: number };
-  rows: (EnrichedItem & { categoryName: string; subtotal: number })[];
+  rows: LineRow[];
   options: QuoteOptionRow[];
-  selByItem: Map<string, SelectionRow>;
+  selByLine: Map<string, SelectionRow>;
   consultations: ConsultationRow[];
   isPending: boolean;
   onAction: RunAction;
@@ -33,13 +34,16 @@ export function StrategyStage(props: {
   approved: ApprovedItemRow[];
 }) {
   const {
-    purchaseCase, stats, rows, options, selByItem, consultations, isPending, onAction,
+    purchaseCase, stats, rows, options, selByLine, consultations, isPending, onAction,
     activeStrategy, onSetStrategy, globalUsdRate, equilibrioThreshold, onSetEquilibrioThreshold,
     isApproved, approved,
   } = props;
   const mut = useContext(CaseMutateContext);
 
-  const [consTarget, setConsTarget] = useState<'gerencia' | 'oficina_tecnica'>('gerencia');
+  // Tanda 1: el destino "Oficina Técnica" salió de este form — la consulta por
+  // ítem a OT llega como chat con adjuntos (Tanda 3). Este canal queda para
+  // Gerencia (se revisará al trabajar el área de Gerencia).
+  const consTarget = 'gerencia' as const;
   const [consType, setConsType] = useState('');
   const [consMessage, setConsMessage] = useState('');
   const [showReopen, setShowReopen] = useState(false);
@@ -52,8 +56,8 @@ export function StrategyStage(props: {
   // diferencias de plazo/precio relevantes para mostrar en la tabla.
   const itemReview = useMemo(() => {
     return rows.map((r) => {
-      const opts = options.filter((o) => o.budget_item_id === r.id);
-      const sel = selByItem.get(r.id);
+      const opts = options.filter((o) => o.line_id === r.id);
+      const sel = selByLine.get(r.id);
       const selOpt = sel?.selected_option_id
         ? opts.find((o) => o.id === sel.selected_option_id) ?? null
         : null;
@@ -75,7 +79,7 @@ export function StrategyStage(props: {
 
       const totalQuoted = r.subtotal;
       const selEffNet = selOpt ? effectiveNetArs(selOpt, globalUsdRate) : 0;
-      const totalChosen = selOpt ? r.applied_quantity * selEffNet : 0;
+      const totalChosen = selOpt ? r.qty_total * selEffNet : 0;
       const diff = totalChosen - totalQuoted;
       const diffPct = totalQuoted > 0 ? (diff / totalQuoted) * 100 : 0;
 
@@ -116,7 +120,7 @@ export function StrategyStage(props: {
         equiExplain,
       };
     });
-  }, [rows, options, selByItem, globalUsdRate, activeStrategy, equilibrioThreshold]);
+  }, [rows, options, selByLine, globalUsdRate, activeStrategy, equilibrioThreshold]);
 
   // Agrupar por categoría preservando orden por impacto (rows ya viene ordenado).
   const groupedReview = useMemo(() => {
@@ -139,14 +143,14 @@ export function StrategyStage(props: {
   const maxLeadDays = useMemo(() => {
     let max = 0;
     for (const r of rows) {
-      const sel = selByItem.get(r.id);
+      const sel = selByLine.get(r.id);
       if (sel?.selected_option_id) {
         const opt = options.find((o) => o.id === sel.selected_option_id);
         if (opt?.lead_time_days != null && opt.lead_time_days > max) max = opt.lead_time_days;
       }
     }
     return max || null;
-  }, [rows, selByItem, options]);
+  }, [rows, selByLine, options]);
 
   const itemsWithoutSelection = itemReview.filter((i) => !i.selOpt).length;
 
@@ -173,16 +177,16 @@ export function StrategyStage(props: {
       .slice()
       .sort((a, b) => b.diff - a.diff)
       .slice(0, 5)
-      .map((i) => ({ id: i.id, designation: i.free_description, diff: i.diff, diffPct: i.diffPct })),
+      .map((i) => ({ id: i.id, designation: i.designation, diff: i.diff, diffPct: i.diffPct })),
     criticalSavingsItems: itemReview
       .filter((i) => i.selOpt && i.diff < 0)
       .slice()
       .sort((a, b) => a.diff - b.diff)
       .slice(0, 5)
-      .map((i) => ({ id: i.id, designation: i.free_description, diff: i.diff, diffPct: i.diffPct })),
+      .map((i) => ({ id: i.id, designation: i.designation, diff: i.diff, diffPct: i.diffPct })),
     manualFixedItems: itemReview
       .filter((i) => i.sel?.fixed_manually && i.sel.reason)
-      .map((i) => ({ id: i.id, designation: i.free_description, reason: i.sel?.reason })),
+      .map((i) => ({ id: i.id, designation: i.designation, reason: i.sel?.reason })),
   }), [activeStrategy, equilibrioThreshold, stats, itemsWithChoice.length, itemsWithoutSelection, maxLeadDays, itemReview]);
   // Exposed in dev console for debugging hand-off; no real consumer yet.
   if (typeof window !== 'undefined') {
@@ -396,15 +400,15 @@ export function StrategyStage(props: {
                     return (
                       <tr key={r.id} className="border-t border-line hover:bg-row-hover">
                         <td className="px-2 py-1 sticky left-0 bg-surface-2 z-10">
-                          <div className="text-fg truncate max-w-[200px]" title={r.free_description ?? ''}>
-                            {r.free_description ?? '—'}
+                          <div className="text-fg truncate max-w-[200px]" title={r.designation}>
+                            {r.designation}
                           </div>
                         </td>
-                        <td className="px-1 py-1 text-right tabular-nums text-fg">{fmtQty(r.applied_quantity)}</td>
+                        <td className="px-1 py-1 text-right tabular-nums text-fg">{fmtQty(r.qty_total)}</td>
                         <td className="px-1 py-1 text-muted">{r.unit_symbol ?? ''}</td>
-                        <td className="px-1 py-1 text-faint truncate max-w-[80px] bg-inset" title={r.quoted_brand ?? ''}>{r.quoted_brand ?? '—'}</td>
-                        <td className="px-1 py-1 text-faint truncate max-w-[100px] bg-inset" title={r.quoted_supplier_name ?? ''}>{r.quoted_supplier_name ?? '—'}</td>
-                        <td className="px-1 py-1 text-right tabular-nums text-muted bg-inset">{r.unit_price != null ? fmt(r.unit_price) : '—'}</td>
+                        <td className="px-1 py-1 text-faint truncate max-w-[80px] bg-inset" title={r.brand ?? ''}>{r.brand ?? '—'}</td>
+                        <td className="px-1 py-1 text-faint truncate max-w-[100px] bg-inset" title={r.ref_supplier_name ?? ''}>{r.ref_supplier_name ?? '—'}</td>
+                        <td className="px-1 py-1 text-right tabular-nums text-muted bg-inset">{r.ref_unit_price_ars != null ? fmt(r.ref_unit_price_ars) : '—'}</td>
                         <td className="px-1 py-1 text-right tabular-nums text-muted italic bg-inset">{fmt(r.totalQuoted)}</td>
                         <td className="px-1 py-1 text-fg truncate max-w-[120px] border-l border-line bg-accent-soft" title={r.selOpt?.supplier_name_snapshot ?? ''}>
                           {r.selOpt ? (r.selOpt.supplier_name_snapshot ?? '—') : <span className="text-faint italic">—</span>}
@@ -476,12 +480,9 @@ export function StrategyStage(props: {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mb-2">
           <label className="block">
             <span className="text-[9px] text-faint block">Destinatario</span>
-            <select value={consTarget} onChange={(e) => setConsTarget(e.target.value as 'gerencia' | 'oficina_tecnica')}
-                    className="w-full rounded border border-line px-2 py-1 text-[11px]">
-              <option value="gerencia">Gerencia</option>
-              <option value="oficina_tecnica">Oficina Técnica</option>
-              {/* TODO: Compras A / Pañol cuando existan */}
-            </select>
+            <span className="block w-full rounded border border-line bg-inset px-2 py-1 text-[11px] text-fg">
+              Gerencia
+            </span>
           </label>
           <label className="block">
             <span className="text-[9px] text-faint block">Tipo</span>
@@ -573,19 +574,19 @@ function ApprovedSnapshotTable({
   rowsLive,
 }: {
   approved: ApprovedItemRow[];
-  rowsLive: (EnrichedItem & { categoryName: string; subtotal: number })[];
+  rowsLive: LineRow[];
 }) {
-  // Indexar item live por id para sacar cotizado de referencia (con multiplicadores)
+  // Indexar línea por id para sacar el cotizado congelado de referencia.
   const liveById = useMemo(() => new Map(rowsLive.map((r) => [r.id, r])), [rowsLive]);
 
   // Agrupar por categoría tomando del snapshot. Si no hay category_name_snapshot,
-  // caer al item live; si tampoco, "—".
+  // caer a la línea; si tampoco, "—".
   const grouped = useMemo(() => {
     const order: string[] = [];
     const map = new Map<string, ApprovedItemRow[]>();
     for (const a of approved) {
-      const live = a.budget_item_id ? liveById.get(a.budget_item_id) : undefined;
-      const cat = a.category_name_snapshot ?? live?.categoryName ?? '—';
+      const line = a.line_id ? liveById.get(a.line_id) : undefined;
+      const cat = a.category_name_snapshot ?? line?.categoryName ?? '—';
       if (!map.has(cat)) { order.push(cat); map.set(cat, []); }
       map.get(cat)!.push(a);
     }
@@ -593,8 +594,8 @@ function ApprovedSnapshotTable({
       const items = map.get(cat)!;
       const totalAprobado = items.reduce((s, a) => s + (a.net_price_ars_approved ?? 0) * (a.quantity_approved ?? 0), 0);
       const totalCotizado = items.reduce((s, a) => {
-        const live = a.budget_item_id ? liveById.get(a.budget_item_id) : undefined;
-        return s + (live ? live.subtotal : 0);
+        const line = a.line_id ? liveById.get(a.line_id) : undefined;
+        return s + (line ? line.subtotal : 0);
       }, 0);
       return { cat, items, totalAprobado, totalCotizado };
     });

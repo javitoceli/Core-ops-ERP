@@ -27,7 +27,9 @@ const COMPONENT_STATE_TO_MATURITY: Record<ComponentResolved['price_state'], Pric
 // Rank: mayor = peor (menos confiable). Define qué componente "gana" como
 // estado del compuesto. Competidores primero (oficial/proyectado), luego los que
 // NO compiten (desactualizado/manual_ot/sugerido), y sin_precio al final.
-const MATURITY_RANK: Record<PriceMaturity, number> = {
+// Exportado como fuente única del orden (§7) — lo consume también el congelado
+// de la planilla de Compras B (caseFreeze) para el "peor estado" consolidado.
+export const MATURITY_RANK: Record<PriceMaturity, number> = {
   oficial: 0, proyectado: 1, desactualizado: 2, manual_ot: 3, sugerido: 4, sin_precio: 5,
 };
 

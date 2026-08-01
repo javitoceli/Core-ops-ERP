@@ -1,58 +1,66 @@
 'use server';
 
-import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { getActionCtx } from '@/lib/auth/getActionCtx';
-import { classifyDiff } from './execution-constants';
 import { netPriceArs } from '@/lib/money';
+import { fetchAllRows } from '@/lib/supabaseHelpers';
+import { freezeCaseLines } from './caseFreeze';
 import type {
-  CaseRow, QuoteOptionRow, SelectionRow, ApprovedItemRow,
-  ConsultationRow, ExecutionBatchRow, ExecutionBatchItemRow,
+  CaseRow, CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
+  ApprovedItemRow, ConsultationRow,
 } from './types';
 
-// Tanda C — Optimistic UI: las mutaciones ya NO hacen revalidatePath global
-// (re-corría toda la página de Compras B, 16 tablas). El cliente refleja la
-// mutación de forma optimista y reconcilia con getCaseData() (reload acotado al
-// caso afectado), mismo criterio que Compras A (reloadView). La DB sigue siendo
-// la única fuente de verdad: el optimista refleja, getCaseData confirma.
+// Tanda C — Optimistic UI: las mutaciones NO hacen revalidatePath global.
+// El cliente refleja la mutación de forma optimista y reconcilia con
+// getCaseData() (reload acotado al caso afectado). La DB es la fuente de verdad.
+//
+// Tanda 1 (mig 059) — la unidad de trabajo del caso es la LÍNEA de la planilla
+// congelada (purchase_case_lines): opciones, selecciones y aprobados cuelgan de
+// line_id. La agrupación V1.3 por siblings desaparece (la consolidación es real).
 
 // ── Casos ────────────────────────────────────────────────────────────────────
 
-/** Crea o devuelve el caso de compra para una revisión adjudicada. */
+/** Crea (o devuelve) el caso de compra para una revisión aceptada y congela su
+ *  planilla (explosión de compuestos + consolidación + referencia cotizada). */
 export async function ensurePurchaseCase(projectId: string, revisionId: string) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
 
-  // Verificar revisión y estado autorizado para Compras B
   const { data: rev } = await supabase
     .from('budget_revisions')
     .select('id, project_id, status, organization_id')
     .eq('id', revisionId).eq('organization_id', orgId).maybeSingle();
   if (!rev) return { error: 'Revisión no encontrada' };
   if (rev.project_id !== projectId) return { error: 'Revisión no pertenece al proyecto' };
-  // Sólo aceptada_cliente habilita Compras B operativo.
-  // 'aceptado' legacy se acepta por compatibilidad con datos previos a 015.
   const ALLOWED = ['aceptada_cliente', 'aceptado'];
   if (!ALLOWED.includes(rev.status))
     return { error: 'La revisión no está habilitada para Compras B (sólo revisiones aceptadas por el cliente)' };
 
-  // ¿Existe ya?
+  let caseId: string;
   const { data: existing } = await supabase
     .from('purchase_cases').select('id').eq('revision_id', revisionId).maybeSingle();
-  if (existing) {    return { success: true, caseId: existing.id };
+  if (existing) {
+    caseId = existing.id;
+  } else {
+    const { data: created, error } = await supabase
+      .from('purchase_cases')
+      .insert({
+        organization_id: orgId,
+        project_id: projectId,
+        revision_id: revisionId,
+        status: 'pending_pricing',
+        created_by: user.id,
+      })
+      .select('id').single();
+    if (error) return { error: error.message };
+    caseId = created.id;
   }
 
-  const { data: created, error } = await supabase
-    .from('purchase_cases')
-    .insert({
-      organization_id: orgId,
-      project_id: projectId,
-      revision_id: revisionId,
-      status: 'pending_pricing',
-      created_by: user.id,
-    })
-    .select('id').single();
-  if (error) return { error: error.message };
-  return { success: true, caseId: created.id };
+  // Congelar la planilla si aún no existe (idempotente). Cubre también los
+  // casos creados antes de la mig 059.
+  const frozen = await freezeCaseLines(supabase, orgId, caseId, revisionId);
+  if (frozen.error) return { error: `No se pudo congelar la planilla: ${frozen.error}` };
+
+  return { success: true, caseId };
 }
 
 /** Autorización urgente: permite trabajar tracking sin OK Gerencia formal. */
@@ -81,11 +89,11 @@ export async function requestStrategyReview(caseId: string) {
   return { success: true };
 }
 
-// ── Opciones de proveedor (3 slots por ítem) ────────────────────────────────
+// ── Opciones de proveedor (3 slots por línea) ───────────────────────────────
 
 type SaveOptionInput = {
   caseId: string;
-  budgetItemId: string;
+  lineId: string;
   slot: number;
   supplierId?: string | null;
   supplierName?: string;
@@ -100,9 +108,6 @@ type SaveOptionInput = {
   availability?: string;
   notes?: string;
   priceDate?: string;  // ISO date
-  /** V1.3: ítems agrupados (mismo catálogo o manual idéntico). Se replica
-   *  la opción a esos budget_items para mantenerlos consistentes en DB. */
-  siblingItemIds?: string[];
 };
 
 export async function saveQuoteOption(input: SaveOptionInput) {
@@ -117,7 +122,7 @@ export async function saveQuoteOption(input: SaveOptionInput) {
   const payload = {
     organization_id: orgId,
     case_id: input.caseId,
-    budget_item_id: input.budgetItemId,
+    line_id: input.lineId,
     slot: input.slot,
     supplier_id: input.supplierId || null,
     supplier_name_snapshot: input.supplierName?.trim() || null,
@@ -135,60 +140,31 @@ export async function saveQuoteOption(input: SaveOptionInput) {
     price_date: input.priceDate ?? new Date().toISOString().slice(0, 10),
   };
 
-  // Upsert por (case, item, slot)
   const { error } = await supabase
     .from('purchase_quote_options')
-    .upsert(payload, { onConflict: 'case_id,budget_item_id,slot' });
+    .upsert(payload, { onConflict: 'case_id,line_id,slot' });
   if (error) return { error: error.message };
-
-  // V1.3: replicar a siblings (mismo catalog_item_id o manual idéntico).
-  // P10 — un solo upsert batcheado (mismo payload, distinto budget_item_id).
-  if (input.siblingItemIds && input.siblingItemIds.length > 0) {
-    await supabase
-      .from('purchase_quote_options')
-      .upsert(
-        input.siblingItemIds.map((sid) => ({ ...payload, budget_item_id: sid })),
-        { onConflict: 'case_id,budget_item_id,slot' },
-      );
-  }
   return { success: true };
 }
 
-export async function deleteQuoteOption(optionId: string, siblingItemIds?: string[]) {
+export async function deleteQuoteOption(optionId: string) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
-  // Primero leer para conocer case_id + slot (necesarios para borrar siblings)
-  const { data: opt } = await supabase
-    .from('purchase_quote_options')
-    .select('case_id, slot')
-    .eq('id', optionId).eq('organization_id', orgId)
-    .maybeSingle();
   const { error } = await supabase.from('purchase_quote_options')
     .delete().eq('id', optionId).eq('organization_id', orgId);
   if (error) return { error: error.message };
-  // V1.3: borrar el mismo slot en los siblings
-  if (opt && siblingItemIds && siblingItemIds.length > 0) {
-    await supabase.from('purchase_quote_options')
-      .delete()
-      .eq('organization_id', orgId)
-      .eq('case_id', opt.case_id)
-      .eq('slot', opt.slot)
-      .in('budget_item_id', siblingItemIds);
-  }
   return { success: true };
 }
 
-// ── Selección por ítem ──────────────────────────────────────────────────────
+// ── Selección por línea ─────────────────────────────────────────────────────
 
 export async function setItemSelection(input: {
   caseId: string;
-  budgetItemId: string;
+  lineId: string;
   optionId: string | null;
   fixedManually: boolean;
   reason?: string | null;
   reasonText?: string | null;
-  /** V1.3: replicar selección a siblings (mismo grupo de agrupación). */
-  siblingItemIds?: string[];
 }) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
@@ -202,7 +178,7 @@ export async function setItemSelection(input: {
   const payload = {
     organization_id: orgId,
     case_id: input.caseId,
-    budget_item_id: input.budgetItemId,
+    line_id: input.lineId,
     selected_option_id: input.optionId,
     fixed_manually: !!input.fixedManually,
     reason,
@@ -210,55 +186,12 @@ export async function setItemSelection(input: {
   };
   const { error } = await supabase
     .from('purchase_item_selections')
-    .upsert(payload, { onConflict: 'case_id,budget_item_id' });
+    .upsert(payload, { onConflict: 'case_id,line_id' });
   if (error) return { error: error.message };
-
-  // V1.3: replicar selección a siblings (cada uno apunta a su propia opción
-  // en el mismo slot). Si optionId es null, limpia selección de siblings.
-  if (input.siblingItemIds && input.siblingItemIds.length > 0) {
-    if (input.optionId) {
-      const { data: primaryOpt } = await supabase
-        .from('purchase_quote_options')
-        .select('slot')
-        .eq('id', input.optionId).eq('organization_id', orgId)
-        .maybeSingle();
-      if (primaryOpt) {
-        const { data: sibOpts } = await supabase
-          .from('purchase_quote_options')
-          .select('id, budget_item_id')
-          .eq('organization_id', orgId)
-          .eq('case_id', input.caseId)
-          .eq('slot', primaryOpt.slot)
-          .in('budget_item_id', input.siblingItemIds);
-        // P10 — un solo upsert: cada sibling apunta a su propia opción (so.id),
-        // pero todas las filas ya están resueltas en sibOpts antes del upsert.
-        const sibRows = (sibOpts ?? []).map((so) => ({
-          ...payload,
-          budget_item_id: so.budget_item_id,
-          selected_option_id: so.id,
-        }));
-        if (sibRows.length > 0) {
-          await supabase
-            .from('purchase_item_selections')
-            .upsert(sibRows, { onConflict: 'case_id,budget_item_id' });
-        }
-      }
-    } else {
-      // Limpiar selección en siblings — P10: un solo upsert batcheado.
-      await supabase.from('purchase_item_selections').upsert(
-        input.siblingItemIds.map((sid) => ({
-          ...payload,
-          budget_item_id: sid,
-          selected_option_id: null,
-        })),
-        { onConflict: 'case_id,budget_item_id' },
-      );
-    }
-  }
   return { success: true };
 }
 
-/** Aplica regla automática (menor precio o menor plazo) salvo ítems fijados.
+/** Aplica regla automática (menor precio o menor plazo) salvo líneas fijadas.
  *  V1.5: acepta globalUsdRate para recomputar net efectivo de slots USD que
  *  siguen al global (source='auto'); los override (source='manual') usan el
  *  rate stored. Si no se pasa globalUsdRate, cae al stored net_price_ars. */
@@ -272,20 +205,17 @@ export async function applyAutoRule(
 
   const { data: opts } = await supabase
     .from('purchase_quote_options')
-    .select('id, budget_item_id, net_price_ars, lead_time_days, currency, unit_price, discount_pct, usd_rate, usd_rate_source')
-    .eq('case_id', caseId).eq('organization_id', orgId);
+    .select('id, line_id, net_price_ars, lead_time_days, currency, unit_price, discount_pct, usd_rate, usd_rate_source')
+    .eq('case_id', caseId).eq('organization_id', orgId).not('line_id', 'is', null);
   const { data: sels } = await supabase
     .from('purchase_item_selections')
-    .select('budget_item_id, fixed_manually, reason')
+    .select('line_id, fixed_manually, reason')
     .eq('case_id', caseId).eq('organization_id', orgId);
 
-  // Sólo proteger ítems con fixed_manually=true Y un motivo confirmado.
-  // Si fixed_manually quedó true sin motivo (estado inconsistente), la regla
-  // automática igual lo pisa para auto-corregir.
   const fixed = new Set(
     (sels ?? [])
-      .filter((s) => s.fixed_manually && s.reason)
-      .map((s) => s.budget_item_id)
+      .filter((s) => s.fixed_manually && s.reason && s.line_id)
+      .map((s) => s.line_id as string)
   );
   function effNet(o: { currency: string; unit_price: number; discount_pct: number; net_price_ars: number; usd_rate: number | null; usd_rate_source: string | null }): number {
     if (o.currency !== 'USD') return o.net_price_ars ?? 0;
@@ -294,23 +224,21 @@ export async function applyAutoRule(
     // A12 — fuente única (§7): misma conversión USD que netPriceArs (redondea a centavos).
     return netPriceArs({ unitPrice: o.unit_price ?? 0, discountPct: o.discount_pct, currency: 'USD', usdRate: globalUsdRate });
   }
-  const byItem: Record<string, { id: string; net: number; lead: number | null }[]> = {};
+  const byLine: Record<string, { id: string; net: number; lead: number | null }[]> = {};
   for (const o of opts ?? []) {
-    if (!byItem[o.budget_item_id]) byItem[o.budget_item_id] = [];
-    byItem[o.budget_item_id].push({ id: o.id, net: effNet(o), lead: o.lead_time_days });
+    const key = o.line_id as string;
+    if (!byLine[key]) byLine[key] = [];
+    byLine[key].push({ id: o.id, net: effNet(o), lead: o.lead_time_days });
   }
 
-  // P9 — un solo upsert batcheado en vez de uno por ítem. Filas homogéneas
-  // (mismo onConflict); persiste idéntico en el caso feliz. Diferencia declarada:
-  // el batch es todo-o-nada (si falla, no persiste ninguna) vs el loop previo que
-  // persistía las que sí podían.
+  // P9 — un solo upsert batcheado (todo-o-nada, ver nota histórica).
   const rows: {
-    organization_id: string; case_id: string; budget_item_id: string;
+    organization_id: string; case_id: string; line_id: string;
     selected_option_id: string; fixed_manually: boolean;
     reason: null; reason_text: null;
   }[] = [];
-  for (const [itemId, list] of Object.entries(byItem)) {
-    if (fixed.has(itemId)) continue;
+  for (const [lineId, list] of Object.entries(byLine)) {
+    if (fixed.has(lineId)) continue;
     if (list.length === 0) continue;
     let pick = list[0];
     if (rule === 'min_price') {
@@ -325,7 +253,7 @@ export async function applyAutoRule(
     rows.push({
       organization_id: orgId,
       case_id: caseId,
-      budget_item_id: itemId,
+      line_id: lineId,
       selected_option_id: pick.id,
       fixed_manually: false,
       reason: null,
@@ -335,7 +263,7 @@ export async function applyAutoRule(
   if (rows.length > 0) {
     const { error } = await supabase
       .from('purchase_item_selections')
-      .upsert(rows, { onConflict: 'case_id,budget_item_id' });
+      .upsert(rows, { onConflict: 'case_id,line_id' });
     if (error) return { error: error.message };
   }
   return { success: true, updated: rows.length };
@@ -353,40 +281,39 @@ export async function applyEquilibrioRule(
 
   const { data: opts } = await supabase
     .from('purchase_quote_options')
-    .select('id, budget_item_id, net_price_ars, lead_time_days, currency, unit_price, discount_pct, usd_rate, usd_rate_source')
-    .eq('case_id', caseId).eq('organization_id', orgId);
+    .select('id, line_id, net_price_ars, lead_time_days, currency, unit_price, discount_pct, usd_rate, usd_rate_source')
+    .eq('case_id', caseId).eq('organization_id', orgId).not('line_id', 'is', null);
   const { data: sels } = await supabase
     .from('purchase_item_selections')
-    .select('budget_item_id, fixed_manually, reason')
+    .select('line_id, fixed_manually, reason')
     .eq('case_id', caseId).eq('organization_id', orgId);
 
   const fixed = new Set(
     (sels ?? [])
-      .filter((s) => s.fixed_manually && s.reason)
-      .map((s) => s.budget_item_id)
+      .filter((s) => s.fixed_manually && s.reason && s.line_id)
+      .map((s) => s.line_id as string)
   );
   function effNet(o: { currency: string; unit_price: number; discount_pct: number; net_price_ars: number; usd_rate: number | null; usd_rate_source: string | null }): number {
     if (o.currency !== 'USD') return o.net_price_ars ?? 0;
     if (o.usd_rate_source === 'manual') return o.net_price_ars ?? 0;
     if (globalUsdRate == null) return o.net_price_ars ?? 0;
-    // A12 — fuente única (§7): misma conversión USD que netPriceArs (redondea a centavos).
     return netPriceArs({ unitPrice: o.unit_price ?? 0, discountPct: o.discount_pct, currency: 'USD', usdRate: globalUsdRate });
   }
-  const byItem: Record<string, { id: string; net: number; lead: number | null }[]> = {};
+  const byLine: Record<string, { id: string; net: number; lead: number | null }[]> = {};
   for (const o of opts ?? []) {
-    if (!byItem[o.budget_item_id]) byItem[o.budget_item_id] = [];
-    byItem[o.budget_item_id].push({ id: o.id, net: effNet(o), lead: o.lead_time_days });
+    const key = o.line_id as string;
+    if (!byLine[key]) byLine[key] = [];
+    byLine[key].push({ id: o.id, net: effNet(o), lead: o.lead_time_days });
   }
 
   const thr = Math.max(0, thresholdDays | 0);
-  // P9 — un solo upsert batcheado (ver nota en applyAutoRule).
   const rows: {
-    organization_id: string; case_id: string; budget_item_id: string;
+    organization_id: string; case_id: string; line_id: string;
     selected_option_id: string; fixed_manually: boolean;
     reason: null; reason_text: null;
   }[] = [];
-  for (const [itemId, list] of Object.entries(byItem)) {
-    if (fixed.has(itemId)) continue;
+  for (const [lineId, list] of Object.entries(byLine)) {
+    if (fixed.has(lineId)) continue;
     if (list.length === 0) continue;
     const cheapest = list.reduce((a, b) => (b.net > 0 && (a.net <= 0 || b.net < a.net) ? b : a));
     const withLead = list.filter((x) => x.lead != null);
@@ -394,7 +321,6 @@ export async function applyEquilibrioRule(
       ? withLead.reduce((a, b) => ((b.lead as number) < (a.lead as number) ? b : a))
       : null;
     let pick = cheapest;
-    // Fallback: si no hay lead suficiente, queda en cheapest
     if (fastest && cheapest.lead != null && fastest.lead != null) {
       const daysSaved = (cheapest.lead as number) - (fastest.lead as number);
       if (daysSaved > thr) pick = fastest;
@@ -402,7 +328,7 @@ export async function applyEquilibrioRule(
     rows.push({
       organization_id: orgId,
       case_id: caseId,
-      budget_item_id: itemId,
+      line_id: lineId,
       selected_option_id: pick.id,
       fixed_manually: false,
       reason: null,
@@ -412,7 +338,7 @@ export async function applyEquilibrioRule(
   if (rows.length > 0) {
     const { error } = await supabase
       .from('purchase_item_selections')
-      .upsert(rows, { onConflict: 'case_id,budget_item_id' });
+      .upsert(rows, { onConflict: 'case_id,line_id' });
     if (error) return { error: error.message };
   }
   return { success: true, updated: rows.length };
@@ -420,16 +346,13 @@ export async function applyEquilibrioRule(
 
 // ── Aprobación → snapshot inmutable ────────────────────────────────────────
 
-/** Aprueba la estrategia y genera el snapshot inmutable.
- *  V1.6: acepta `globalUsdRate` para snapshotear el precio efectivo que el
- *  usuario ve en pantalla en este momento. Para slots USD con
- *  `usd_rate_source='auto'`, recalcula `net_price_ars` con el global vivo;
- *  para `'manual'` (override puntual) usa el rate stored. ARS sin cambios. */
+/** Aprueba la estrategia y genera el snapshot inmutable por LÍNEA.
+ *  La cantidad aprobada es qty_total de la línea (multiplicadores incluidos —
+ *  cierra la deuda histórica de quantity_base sin multiplicar). */
 export async function approveStrategy(caseId: string, globalUsdRate?: number | null) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
 
-  // Cargar caso + revisión + ítems con selección
   const { data: pc } = await supabase
     .from('purchase_cases')
     .select('id, project_id, revision_id, status')
@@ -441,44 +364,31 @@ export async function approveStrategy(caseId: string, globalUsdRate?: number | n
 
   const { data: sels } = await supabase
     .from('purchase_item_selections')
-    .select('budget_item_id, selected_option_id, reason, reason_text')
-    .eq('case_id', caseId).eq('organization_id', orgId);
-  const valid = (sels ?? []).filter((s) => s.selected_option_id);
-  if (valid.length === 0) return { error: 'No hay ítems seleccionados — cargá precios y elegí opciones primero' };
+    .select('line_id, selected_option_id, reason, reason_text')
+    .eq('case_id', caseId).eq('organization_id', orgId).not('line_id', 'is', null);
+  const valid = (sels ?? []).filter((s) => s.selected_option_id && s.line_id);
+  if (valid.length === 0) return { error: 'No hay líneas seleccionadas — cargá precios y elegí opciones primero' };
 
-  // Cargar todo lo necesario para snapshots
-  const optIds = valid.map((s) => s.selected_option_id!) as string[];
-  const itemIds = valid.map((s) => s.budget_item_id);
-  const { data: opts } = await supabase
-    .from('purchase_quote_options')
-    .select('id, supplier_id, supplier_name_snapshot, brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days')
-    .in('id', optIds);
-  const { data: items } = await supabase
-    .from('budget_items')
-    .select('id, free_description, family_code, unit_symbol, quantity_base, catalog_item_id, subcategory_key')
-    .in('id', itemIds);
-  const { data: cats } = await supabase
-    .from('budget_revision_compute_sections')
-    .select('catalog_category_id, catalog_categories(id, name)')
-    .eq('revision_id', pc.revision_id);
+  const optIds  = valid.map((s) => s.selected_option_id!) as string[];
+  const lineIds = valid.map((s) => s.line_id!) as string[];
+  const [{ data: opts }, { data: lines }] = await Promise.all([
+    supabase.from('purchase_quote_options')
+      .select('id, supplier_id, supplier_name_snapshot, brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days')
+      .in('id', optIds),
+    supabase.from('purchase_case_lines')
+      .select('id, catalog_item_id, designation, family_code, category_name, unit_symbol, qty_total')
+      .in('id', lineIds),
+  ]);
 
-  const optMap = new Map((opts ?? []).map((o) => [o.id, o]));
-  const itemMap = new Map((items ?? []).map((i) => [i.id, i]));
-  type CatRow = { catalog_category_id: string; catalog_categories: { id: string; name: string } | { id: string; name: string }[] | null };
-  const catMap = new Map<string, string>();
-  for (const c of (cats ?? []) as unknown as CatRow[]) {
-    const cc = Array.isArray(c.catalog_categories) ? c.catalog_categories[0] : c.catalog_categories;
-    if (cc) catMap.set(c.catalog_category_id, cc.name);
-  }
+  const optMap  = new Map((opts ?? []).map((o) => [o.id, o]));
+  const lineMap = new Map((lines ?? []).map((l) => [l.id, l]));
 
-  // V1.6: precio efectivo al momento de aprobar (no DB stale).
   const rows = valid.map((s) => {
     const o = optMap.get(s.selected_option_id!);
-    const it = itemMap.get(s.budget_item_id);
-    if (!o || !it) return null;
-    // Rate efectivo según semántica V1.5:
-    // - 'manual' = override puntual → usa rate stored
-    // - 'auto' (o null) = sigue al global vivo → usa globalUsdRate; fallback a stored
+    const ln = lineMap.get(s.line_id!);
+    if (!o || !ln) return null;
+    // Rate efectivo (semántica V1.5): 'manual' = override → rate stored;
+    // 'auto'/null = sigue al global vivo → globalUsdRate, fallback stored.
     let effectiveRate: number | null = null;
     let effectiveNetArs: number = o.net_price_ars ?? 0;
     if (o.currency === 'USD') {
@@ -490,9 +400,7 @@ export async function approveStrategy(caseId: string, globalUsdRate?: number | n
           : (o.usd_rate ?? null);
       }
       if (effectiveRate != null) {
-        // §7 — fuente única (lib/money). Misma fórmula y mismo redondeo a
-        // centavos que el resto de los paths de guardado; se reusa en vez de
-        // mantener la conversión duplicada inline. Resultado idéntico.
+        // §7 — fuente única (lib/money), mismo redondeo a centavos.
         effectiveNetArs = netPriceArs({
           unitPrice: o.unit_price ?? 0,
           discountPct: o.discount_pct,
@@ -504,13 +412,14 @@ export async function approveStrategy(caseId: string, globalUsdRate?: number | n
     return {
       organization_id: orgId,
       case_id: caseId,
-      budget_item_id: it.id,
-      catalog_item_id: it.catalog_item_id ?? null,
-      designation_snapshot: it.free_description ?? '—',
-      family_code_snapshot: it.family_code ?? null,
-      category_name_snapshot: it.subcategory_key ? (catMap.get(it.subcategory_key) ?? null) : null,
-      unit_symbol_snapshot: it.unit_symbol ?? null,
-      quantity_approved: it.quantity_base,
+      line_id: ln.id,
+      budget_item_id: null,
+      catalog_item_id: ln.catalog_item_id ?? null,
+      designation_snapshot: ln.designation,
+      family_code_snapshot: ln.family_code ?? null,
+      category_name_snapshot: ln.category_name ?? null,
+      unit_symbol_snapshot: ln.unit_symbol ?? null,
+      quantity_approved: ln.qty_total,
       supplier_id_snapshot: o.supplier_id ?? null,
       supplier_name_snapshot: o.supplier_name_snapshot ?? null,
       brand_snapshot: o.brand ?? null,
@@ -558,7 +467,6 @@ export async function returnToCompras(caseId: string, comment: string) {
     .eq('id', caseId).eq('organization_id', orgId).maybeSingle();
   if (!pc) return { error: 'Caso no encontrado' };
 
-  // Sólo se devuelve desde el flujo de revisión gerencial.
   if (pc.status !== 'strategy_review') {
     return { error: 'Sólo se puede devolver casos en revisión gerencial' };
   }
@@ -576,15 +484,7 @@ export async function returnToCompras(caseId: string, comment: string) {
 }
 
 /** V1.7: Reabre la estrategia aprobada. NO requiere OK Gerencia previo,
- *  pero exige motivo y deja trazabilidad en `purchase_cases.notes` (case-level
- *  durable) y opcionalmente eventos por approved_item.
- *
- *  - Conserva los `purchase_approved_items` actuales (histórico). Cuando se
- *    re-apruebe, el `approveStrategy` existente los borra y reinserta. La
- *    traza queda en `purchase_cases.notes`.
- *  - DEUDA: versionado real de aprobaciones (tabla approved_strategies con
- *    versión incremental) + tabla `purchase_case_events` propia.
- */
+ *  pero exige motivo y deja trazabilidad en `purchase_cases.notes`. */
 export async function reopenStrategy(caseId: string, reason: string) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
@@ -603,7 +503,6 @@ export async function reopenStrategy(caseId: string, reason: string) {
     return { error: 'Sólo se puede reabrir un caso aprobado/tracking/cerrado' };
   }
 
-  // Trazabilidad case-level — se preserva aunque luego se reaprueben/borren snapshots.
   const stamp = new Date().toISOString().replace('T', ' ').slice(0, 16);
   const traceLine = `[${stamp}] Reabierta (${pc.status} → strategy_review) por ${user.id}: ${trimmed}`;
   const newNotes = pc.notes ? `${pc.notes}\n${traceLine}` : traceLine;
@@ -613,15 +512,13 @@ export async function reopenStrategy(caseId: string, reason: string) {
     .update({
       status: 'strategy_review',
       notes: newNotes,
-      // Limpiar timestamps de aprobación para que la próxima sea fresh.
       approved_at: null,
       approved_by: null,
     })
     .eq('id', caseId).eq('organization_id', orgId);
   if (error) return { error: error.message };
 
-  // Best-effort: además registrar evento en cada approved_item por trazabilidad
-  // operativa. Si la FK lo permite, sobrevivirá hasta el próximo approveStrategy.
+  // Best-effort: evento por approved_item para trazabilidad operativa.
   const { data: items } = await supabase
     .from('purchase_approved_items')
     .select('id')
@@ -639,13 +536,12 @@ export async function reopenStrategy(caseId: string, reason: string) {
       notes: `Estrategia reabierta: ${trimmed}`,
       created_by: user.id,
     }));
-    // Ignorar error: la traza primaria está en case.notes
     await supabase.from('purchase_tracking_events').insert(events);
   }
   return { success: true, status: 'strategy_review' };
 }
 
-// ── Consultas ──────────────────────────────────────────────────────────────
+// ── Consultas (eje Gerencia↔Compras B; el hilo por ítem a OT llega en Tanda 3) ─
 
 export async function createConsultation(input: {
   caseId: string;
@@ -686,297 +582,18 @@ export async function updateConsultationStatus(id: string, status: 'abierta' | '
   return { success: true };
 }
 
-// ── V1.9 Ejecución (bloques) ───────────────────────────────────────────────
-
-/**
- * Genera bloques iniciales agrupados por proveedor aprobado a partir de
- * purchase_approved_items. No duplica si ya existen bloques para el caso.
- */
-export async function ensureExecutionBatches(caseId: string) {
-  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
-  const { supabase, user, orgId } = ctx;
-
-  // Caso debe estar aprobado/en tracking/cerrado
-  const { data: pc } = await supabase
-    .from('purchase_cases')
-    .select('id, status, organization_id')
-    .eq('id', caseId).eq('organization_id', orgId).maybeSingle();
-  if (!pc) return { error: 'Caso no encontrado' };
-  const allowed = ['strategy_approved', 'tracking', 'closed'];
-  if (!allowed.includes(pc.status)) {
-    return { error: 'La ejecución se habilita después de aprobar la estrategia.' };
-  }
-
-  // Si ya hay bloques, no hacer nada.
-  const { data: existing } = await supabase
-    .from('purchase_execution_batches')
-    .select('id').eq('purchase_case_id', caseId).limit(1);
-  if (existing && existing.length > 0) {
-    return { success: true, created: 0 };
-  }
-
-  // Cargar aprobados
-  const { data: approved } = await supabase
-    .from('purchase_approved_items')
-    .select('id, supplier_id_snapshot, supplier_name_snapshot, designation_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, net_price_ars_approved')
-    .eq('case_id', caseId)
-    .eq('organization_id', orgId);
-  if (!approved || approved.length === 0) {
-    return { error: 'No hay ítems aprobados para este caso.' };
-  }
-
-  // Agrupar por (supplier_id || supplier_name)
-  type Group = {
-    supplierId: string | null;
-    supplierName: string;
-    items: typeof approved;
-  };
-  const groups = new Map<string, Group>();
-  for (const a of approved) {
-    const sid = a.supplier_id_snapshot ?? null;
-    const sname = (a.supplier_name_snapshot ?? '').trim() || 'Sin proveedor';
-    const key = sid ? `id:${sid}` : `name:${sname.toLowerCase()}`;
-    if (!groups.has(key)) groups.set(key, { supplierId: sid, supplierName: sname, items: [] });
-    groups.get(key)!.items.push(a);
-  }
-
-  let created = 0;
-  for (const g of groups.values()) {
-    const planned = g.items.reduce((s, it) => s + (it.net_price_ars_approved * it.quantity_approved), 0);
-    const { data: batch, error: e1 } = await supabase
-      .from('purchase_execution_batches')
-      .insert({
-        organization_id: orgId,
-        purchase_case_id: caseId,
-        supplier_id: g.supplierId,
-        supplier_name: g.supplierName,
-        approved_supplier_name: g.supplierName,
-        title: `Compra — ${g.supplierName}`,
-        status: 'draft',
-        planned_total_ars: Math.round(planned * 100) / 100,
-        actual_total_ars: 0,
-        created_by: user.id,
-      })
-      .select('id').single();
-    if (e1) return { error: e1.message };
-
-    const itemRows = g.items.map((a) => ({
-      organization_id: orgId,
-      batch_id: batch.id,
-      purchase_case_id: caseId,
-      approved_item_id: a.id,
-      designation_snapshot: a.designation_snapshot,
-      category_snapshot: a.category_name_snapshot,
-      unit_snapshot: a.unit_symbol_snapshot,
-      supplier_snapshot: a.supplier_name_snapshot,
-      approved_quantity: a.quantity_approved,
-      approved_unit_price_ars: a.net_price_ars_approved,
-      approved_subtotal_ars: Math.round(a.net_price_ars_approved * a.quantity_approved * 100) / 100,
-      planned_quantity: a.quantity_approved,
-      purchased_quantity: 0,
-      status: 'pending' as const,
-    }));
-    const { error: e2 } = await supabase.from('purchase_execution_batch_items').insert(itemRows);
-    if (e2) return { error: e2.message };
-    created += 1;
-  }
-  return { success: true, created };
-}
-
-/** Crea un bloque vacío adicional (sin ítems). Útil para compras manuales fuera de la estrategia. */
-export async function createExecutionBatch(input: {
-  caseId: string;
-  supplierId?: string | null;
-  supplierName: string;
-  title?: string;
-}) {
-  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
-  const { supabase, user, orgId } = ctx;
-  const sname = input.supplierName.trim();
-  if (!sname) return { error: 'Proveedor requerido' };
-  const { error } = await supabase.from('purchase_execution_batches').insert({
-    organization_id: orgId,
-    purchase_case_id: input.caseId,
-    supplier_id: input.supplierId ?? null,
-    supplier_name: sname,
-    title: input.title?.trim() || `Compra — ${sname}`,
-    status: 'draft',
-    created_by: user.id,
-  });
-  if (error) return { error: error.message };
-  return { success: true };
-}
-
-/** Recalcula totales/diferencia/level/alert a partir de los items del bloque. */
-async function recomputeBatchTotals(supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>, batchId: string, orgId: string) {
-  const { data: items } = await supabase
-    .from('purchase_execution_batch_items')
-    .select('approved_subtotal_ars, real_subtotal_ars, status')
-    .eq('batch_id', batchId).eq('organization_id', orgId);
-  if (!items) return;
-  const planned = items.reduce((s, i) => s + Number(i.approved_subtotal_ars ?? 0), 0);
-  const actual  = items.reduce((s, i) => s + Number(i.real_subtotal_ars ?? 0), 0);
-  const { diff, pct, level } = classifyDiff(planned, actual);
-  const alert = level === 'major';
-
-  // Status agregado del bloque (heurística — no pisa cancelado/ordered explícito)
-  const allCancelled = items.every((i) => i.status === 'cancelled');
-  const allPurchased = items.length > 0 && items.every((i) => i.status === 'purchased' || i.status === 'cancelled');
-  const anyPurchased = items.some((i) => i.status === 'purchased' || i.status === 'partial');
-
-  const { data: cur } = await supabase
-    .from('purchase_execution_batches')
-    .select('status, difference_reason')
-    .eq('id', batchId).maybeSingle();
-  const curStatus = cur?.status ?? 'draft';
-  let newStatus = curStatus;
-  if (allCancelled)         newStatus = 'cancelled';
-  else if (allPurchased)    newStatus = 'purchased';
-  else if (anyPurchased)    newStatus = 'partially_purchased';
-  else if (curStatus === 'purchased' || curStatus === 'partially_purchased') newStatus = 'ordered';
-
-  await supabase
-    .from('purchase_execution_batches')
-    .update({
-      planned_total_ars: Math.round(planned * 100) / 100,
-      actual_total_ars:  Math.round(actual * 100) / 100,
-      difference_total_ars: diff,
-      difference_pct: pct,
-      difference_level: level,
-      gerencia_alert_required: alert,
-      status: newStatus,
-    })
-    .eq('id', batchId).eq('organization_id', orgId);
-}
-
-/** Edita metadata del bloque (proveedor, fechas, factura/remito, motivo, etc). */
-export async function updateExecutionBatch(input: {
-  batchId: string;
-  supplierId?: string | null;
-  supplierName?: string;
-  title?: string;
-  status?: 'draft' | 'ordered' | 'partially_purchased' | 'purchased' | 'cancelled';
-  purchaseDate?: string | null;
-  etaDate?: string | null;
-  invoiceNumber?: string | null;
-  remitoNumber?: string | null;
-  attachmentUrl?: string | null;
-  notes?: string | null;
-  differenceReason?: string | null;
-}) {
-  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
-  const { supabase, orgId } = ctx;
-
-  // Cargar para validar diff_level existente: si es medium/major, motivo obligatorio
-  const { data: cur } = await supabase
-    .from('purchase_execution_batches')
-    .select('id, difference_level, difference_reason')
-    .eq('id', input.batchId).eq('organization_id', orgId).maybeSingle();
-  if (!cur) return { error: 'Bloque no encontrado' };
-
-  const updates: Record<string, unknown> = {};
-  if (input.supplierId !== undefined) updates.supplier_id = input.supplierId;
-  if (input.supplierName !== undefined) updates.supplier_name = input.supplierName.trim() || 'Sin proveedor';
-  if (input.title !== undefined) updates.title = input.title.trim();
-  if (input.status !== undefined) updates.status = input.status;
-  if (input.purchaseDate !== undefined) updates.purchase_date = input.purchaseDate;
-  if (input.etaDate !== undefined) updates.eta_date = input.etaDate;
-  if (input.invoiceNumber !== undefined) updates.invoice_number = input.invoiceNumber;
-  if (input.remitoNumber !== undefined) updates.remito_number = input.remitoNumber;
-  if (input.attachmentUrl !== undefined) updates.attachment_url = input.attachmentUrl;
-  if (input.notes !== undefined) updates.notes = input.notes;
-  if (input.differenceReason !== undefined) updates.difference_reason = input.differenceReason;
-
-  // Si la diferencia es media/grande y no hay motivo cargado ahora ni antes → bloquear
-  const finalReason = input.differenceReason !== undefined
-    ? (input.differenceReason ?? '').trim()
-    : (cur.difference_reason ?? '').trim();
-  if ((cur.difference_level === 'medium' || cur.difference_level === 'major') && !finalReason) {
-    return { error: 'Motivo obligatorio para diferencias mayores al umbral menor.' };
-  }
-
-  const { error } = await supabase
-    .from('purchase_execution_batches')
-    .update(updates).eq('id', input.batchId).eq('organization_id', orgId);
-  if (error) return { error: error.message };
-  return { success: true };
-}
-
-/** Edita un ítem del bloque (cantidad real, precio real, estado, notas). Recalcula totales. */
-export async function updateExecutionBatchItem(input: {
-  itemId: string;
-  plannedQuantity?: number;
-  purchasedQuantity?: number;
-  realUnitPriceArs?: number | null;
-  status?: 'pending' | 'partial' | 'purchased' | 'cancelled';
-  notes?: string | null;
-}) {
-  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
-  const { supabase, orgId } = ctx;
-
-  const { data: cur } = await supabase
-    .from('purchase_execution_batch_items')
-    .select('id, batch_id, approved_quantity, approved_unit_price_ars, planned_quantity, purchased_quantity, real_unit_price_ars, status')
-    .eq('id', input.itemId).eq('organization_id', orgId).maybeSingle();
-  if (!cur) return { error: 'Ítem no encontrado' };
-
-  const planned = input.plannedQuantity   ?? Number(cur.planned_quantity);
-  const bought  = input.purchasedQuantity ?? Number(cur.purchased_quantity);
-  const realUp  = input.realUnitPriceArs !== undefined
-    ? input.realUnitPriceArs
-    : (cur.real_unit_price_ars != null ? Number(cur.real_unit_price_ars) : null);
-
-  // Status auto-derivado si no se manda explícito
-  let status = input.status ?? cur.status;
-  if (input.status == null) {
-    if (bought <= 0)                              status = 'pending';
-    else if (bought < Number(cur.approved_quantity)) status = 'partial';
-    else                                          status = 'purchased';
-  }
-
-  const realSubtotal = realUp != null ? Math.round(realUp * bought * 100) / 100 : null;
-
-  const updates: Record<string, unknown> = {
-    planned_quantity: planned,
-    purchased_quantity: bought,
-    real_unit_price_ars: realUp,
-    real_subtotal_ars: realSubtotal,
-    status,
-  };
-  if (input.notes !== undefined) updates.notes = input.notes;
-
-  const { error } = await supabase
-    .from('purchase_execution_batch_items')
-    .update(updates).eq('id', input.itemId).eq('organization_id', orgId);
-  if (error) return { error: error.message };
-
-  await recomputeBatchTotals(supabase, cur.batch_id, orgId);
-  return { success: true };
-}
-
-export async function deleteExecutionBatch(batchId: string) {
-  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
-  const { supabase, orgId } = ctx;
-  const { error } = await supabase
-    .from('purchase_execution_batches')
-    .delete().eq('id', batchId).eq('organization_id', orgId);
-  if (error) return { error: error.message };
-  return { success: true };
-}
-
 // ── Reload acotado del caso (Tanda C) ──────────────────────────────────────
 // Devuelve TODO lo scoped a un caso para que el cliente reconcilie su espejo
-// local tras una mutación, sin recargar la página completa (reemplaza al
-// revalidatePath global). Mismas columnas que page.tsx → las filas matchean los
-// tipos del cliente. Equivalente al reloadView() de Compras A.
+// local tras una mutación, sin recargar la página completa.
+
 export type CaseDataBundle = {
   case: CaseRow | null;
+  lines: CaseLineRow[];
+  origins: CaseLineOriginRow[];
   options: QuoteOptionRow[];
   selections: SelectionRow[];
   approved: ApprovedItemRow[];
   consultations: ConsultationRow[];
-  execBatches: ExecutionBatchRow[];
-  execBatchItems: ExecutionBatchItemRow[];
 };
 
 export async function getCaseData(
@@ -986,49 +603,50 @@ export async function getCaseData(
   if ('error' in ctx) return { error: ctx.error as string };
   const { supabase, orgId } = ctx;
 
+  // fetchAllRows en las colecciones que pueden superar el cap de 1000 filas de
+  // PostgREST (CLAUDE.md §13): lines/origins crecen con la explosión de compuestos.
   const [
     { data: caseRow },
+    { data: lines },
+    { data: origins },
     { data: options },
     { data: selections },
     { data: approved },
     { data: consultations },
-    { data: execBatches },
-    { data: execBatchItems },
   ] = await Promise.all([
     supabase.from('purchase_cases')
       .select('id, project_id, revision_id, status, urgent_authorization_at, urgent_authorization_note, approved_at, notes')
       .eq('id', caseId).eq('organization_id', orgId).maybeSingle(),
-    supabase.from('purchase_quote_options')
-      .select('id, case_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
-      .eq('organization_id', orgId).eq('case_id', caseId),
-    supabase.from('purchase_item_selections')
-      .select('id, case_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text')
-      .eq('organization_id', orgId).eq('case_id', caseId),
-    supabase.from('purchase_approved_items')
-      .select('id, case_id, budget_item_id, designation_snapshot, family_code_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, supplier_name_snapshot, brand_snapshot, currency, unit_price_approved, discount_pct_approved, net_price_ars_approved, usd_rate_used, lead_time_days_approved, approved_at, reason, reason_text, tracking_status, purchase_date, invoice_number, invoiced_price_ars, eta_date, tracking_notes, stage_label, purchase_kind')
+    fetchAllRows<CaseLineRow>(() => supabase.from('purchase_case_lines')
+      .select('id, case_id, catalog_item_id, designation, family_code, category_id, category_name, unit_symbol, brand, qty_total, ref_unit_price_ars, ref_maturity, ref_supplier_name, ref_currency, ref_unit_price_usd, ref_usd_rate, ref_price_date, is_component, display_order, notes')
+      .eq('organization_id', orgId).eq('case_id', caseId)),
+    fetchAllRows<CaseLineOriginRow>(() => supabase.from('purchase_case_line_origins')
+      .select('id, case_id, line_id, budget_item_id, origin_kind, composite_catalog_item_id, composite_designation, composite_qty, per_unit_qty, qty, ref_unit_price_ars')
+      .eq('organization_id', orgId).eq('case_id', caseId)),
+    fetchAllRows<QuoteOptionRow>(() => supabase.from('purchase_quote_options')
+      .select('id, case_id, line_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
+      .eq('organization_id', orgId).eq('case_id', caseId)),
+    fetchAllRows<SelectionRow>(() => supabase.from('purchase_item_selections')
+      .select('id, case_id, line_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text')
+      .eq('organization_id', orgId).eq('case_id', caseId)),
+    fetchAllRows<ApprovedItemRow>(() => supabase.from('purchase_approved_items')
+      .select('id, case_id, line_id, budget_item_id, designation_snapshot, family_code_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, supplier_name_snapshot, brand_snapshot, currency, unit_price_approved, discount_pct_approved, net_price_ars_approved, usd_rate_used, lead_time_days_approved, approved_at, reason, reason_text, tracking_status, purchase_kind')
       .eq('organization_id', orgId).eq('case_id', caseId)
-      .order('approved_at', { ascending: false }),
+      .order('approved_at', { ascending: false })),
     supabase.from('purchase_consultations')
       .select('id, case_id, target, consultation_type, message, budget_item_ids, status, response, created_at, resolved_at')
       .eq('organization_id', orgId).eq('case_id', caseId)
       .order('created_at', { ascending: false }),
-    supabase.from('purchase_execution_batches')
-      .select('id, organization_id, purchase_case_id, supplier_id, supplier_name, approved_supplier_name, title, status, planned_total_ars, actual_total_ars, difference_total_ars, difference_pct, difference_level, difference_reason, gerencia_alert_required, purchase_date, eta_date, invoice_number, remito_number, attachment_url, notes, created_at, updated_at')
-      .eq('organization_id', orgId).eq('purchase_case_id', caseId)
-      .order('created_at', { ascending: true }),
-    supabase.from('purchase_execution_batch_items')
-      .select('id, organization_id, batch_id, purchase_case_id, approved_item_id, designation_snapshot, category_snapshot, unit_snapshot, supplier_snapshot, approved_quantity, approved_unit_price_ars, approved_subtotal_ars, planned_quantity, purchased_quantity, real_unit_price_ars, real_subtotal_ars, status, notes, created_at, updated_at')
-      .eq('organization_id', orgId).eq('purchase_case_id', caseId),
   ]);
 
   const data: CaseDataBundle = {
     case: (caseRow ?? null) as CaseRow | null,
+    lines: (lines ?? []) as CaseLineRow[],
+    origins: (origins ?? []) as CaseLineOriginRow[],
     options: (options ?? []) as QuoteOptionRow[],
     selections: (selections ?? []) as SelectionRow[],
     approved: (approved ?? []) as ApprovedItemRow[],
     consultations: (consultations ?? []) as ConsultationRow[],
-    execBatches: (execBatches ?? []) as ExecutionBatchRow[],
-    execBatchItems: (execBatchItems ?? []) as ExecutionBatchItemRow[],
   };
   return { success: true as const, data };
 }

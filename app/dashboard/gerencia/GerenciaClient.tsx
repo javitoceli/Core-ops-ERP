@@ -10,7 +10,7 @@ import type {
   ItemRow, SectionRow, CategoryRow,
 } from './types';
 import type {
-  CaseRow as PurchaseCaseRow, QuoteOptionRow, SelectionRow,
+  CaseRow as PurchaseCaseRow, CaseLineRow, QuoteOptionRow, SelectionRow,
   ApprovedItemRow, SupplierLite,
 } from '@/app/dashboard/compras-b/types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
@@ -49,6 +49,7 @@ export default function GerenciaClient(props: {
   typologies: TypologyRow[]; items: ItemRow[];
   sections: SectionRow[]; categories: CategoryRow[];
   purchaseCases: PurchaseCaseRow[];
+  caseLines: CaseLineRow[];
   quoteOptions: QuoteOptionRow[];
   selections: SelectionRow[];
   approved: ApprovedItemRow[];
@@ -70,10 +71,12 @@ export default function GerenciaClient(props: {
   // reflejan al instante y reconcilian con getCaseData (reload acotado del caso),
   // sin revalidatePath global. Resync con props al navegar/revalidar.
   const [purchaseCases, setPurchaseCases] = useState(props.purchaseCases);
+  const [caseLines, setCaseLines]         = useState(props.caseLines);
   const [quoteOptions, setQuoteOptions]   = useState(props.quoteOptions);
   const [selections, setSelections]       = useState(props.selections);
   const [approved, setApproved]           = useState(props.approved);
   useEffect(() => { setPurchaseCases(props.purchaseCases); }, [props.purchaseCases]);
+  useEffect(() => { setCaseLines(props.caseLines); }, [props.caseLines]);
   useEffect(() => { setQuoteOptions(props.quoteOptions); }, [props.quoteOptions]);
   useEffect(() => { setSelections(props.selections); }, [props.selections]);
   useEffect(() => { setApproved(props.approved); }, [props.approved]);
@@ -98,6 +101,7 @@ export default function GerenciaClient(props: {
       setSyncError(null);
       const d = r.data;
       if (d.case) setPurchaseCases((prev) => prev.map((c) => (c.id === caseId ? d.case! : c)));
+      setCaseLines((prev) => [...prev.filter((l) => l.case_id !== caseId), ...d.lines]);
       setQuoteOptions((prev) => [...prev.filter((o) => o.case_id !== caseId), ...d.options]);
       setSelections((prev) => [...prev.filter((s) => s.case_id !== caseId), ...d.selections]);
       setApproved((prev) => [...prev.filter((a) => a.case_id !== caseId), ...d.approved]);
@@ -240,11 +244,7 @@ export default function GerenciaClient(props: {
               project={selectedProject}
               revision={selectedRevision}
               purchaseCase={selectedCase}
-              levels={levels}
-              typologies={typologies}
-              items={items}
-              sections={sections}
-              categories={categories}
+              lines={caseLines.filter((l) => l.case_id === selectedCase.id)}
               options={quoteOptions.filter((o) => o.case_id === selectedCase.id)}
               selections={selections.filter((s) => s.case_id === selectedCase.id)}
               approved={approved.filter((a) => a.case_id === selectedCase.id)}
@@ -405,11 +405,7 @@ export default function GerenciaClient(props: {
                   project={selectedProject}
                   revision={selectedRevision}
                   purchaseCase={selectedCase}
-                  levels={levels}
-                  typologies={typologies}
-                  items={items}
-                  sections={sections}
-                  categories={categories}
+                  lines={caseLines.filter((l) => l.case_id === selectedCase.id)}
                   options={quoteOptions.filter((o) => o.case_id === selectedCase.id)}
                   selections={selections.filter((s) => s.case_id === selectedCase.id)}
                   approved={approved.filter((a) => a.case_id === selectedCase.id)}

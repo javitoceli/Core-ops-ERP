@@ -17,12 +17,10 @@ import {
   effectiveNetArs,
 } from '@/lib/compras-b-strategy';
 import type {
-  CaseRow as PurchaseCaseRow, QuoteOptionRow, SelectionRow, ApprovedItemRow,
+  CaseRow as PurchaseCaseRow, CaseLineRow, QuoteOptionRow, SelectionRow, ApprovedItemRow,
 } from '@/app/dashboard/compras-b/types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
-import type {
-  ProjectRow, RevisionRow, LevelRow, TypologyRow, ItemRow, SectionRow, CategoryRow,
-} from './types';
+import type { ProjectRow, RevisionRow } from './types';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -44,11 +42,7 @@ type Props = {
   project: ProjectRow;
   revision: RevisionRow;
   purchaseCase: PurchaseCaseRow;
-  levels: LevelRow[];
-  typologies: TypologyRow[];
-  items: ItemRow[];
-  sections: SectionRow[];
-  categories: CategoryRow[];
+  lines: CaseLineRow[];          // planilla congelada del caso (mig 059)
   options: QuoteOptionRow[];     // sólo del caso activo
   selections: SelectionRow[];    // sólo del caso activo
   approved: ApprovedItemRow[];   // sólo del caso activo
@@ -61,8 +55,7 @@ type Props = {
 
 export default function ComprasBApprovalDashboard(props: Props) {
   const {
-    project, revision, purchaseCase,
-    levels, typologies, items, sections, categories,
+    project, revision, purchaseCase, lines,
     options, selections, approved, usdRateInfo, onPatchCase, onReloadCase,
   } = props;
 
@@ -86,39 +79,24 @@ export default function ComprasBApprovalDashboard(props: Props) {
   // Dólar global vivo (en Gerencia es de referencia; al aprobar se snapshotea).
   const globalUsdRate: number | null = usdRateInfo.rate;
 
-  // ── Multiplicadores y subtotal cotizado por ítem (replicando Compras B) ──
+  // ── Cotizado por LÍNEA de la planilla congelada (mig 059) ────────────────
+  // Multiplicadores ya aplicados y referencia congelada en purchase_case_lines;
+  // las líneas sin precio de referencia cotizan 0 (la brecha es visible).
   const itemAgg = useMemo(() => {
-    const lvlMul = new Map<string, number>();
-    for (const l of levels) lvlMul.set(l.id, Number(l.multiplier ?? 1));
-    const typoToRev = new Map<string, string>();
-    const typoMul   = new Map<string, number>();
-    for (const t of typologies) {
-      typoMul.set(t.id, Number(t.multiplier ?? 1) * (lvlMul.get(t.level_id) ?? 1));
-      const lvl = levels.find((l) => l.id === t.level_id);
-      if (lvl) typoToRev.set(t.id, lvl.revision_id);
-    }
-    // Map de sección → cost_type para excluir labor de la estrategia de compra.
-    const secCT = new Map<string, string>();
-    for (const s of sections) if (s.revision_id === revision.id) secCT.set(s.catalog_category_id, s.cost_type);
-
     const cotizado = new Map<string, { appliedQty: number; unitPriceCotizado: number }>();
-    const itemMeta = new Map<string, ItemRow & { categoryName: string }>();
-    const catNameById = new Map(categories.map((c) => [c.id, c.name]));
+    const itemMeta = new Map<string, { designation: string; unitSymbol: string; categoryName: string }>();
     const itemIds: string[] = [];
-    for (const it of items) {
-      const revId = typoToRev.get(it.typology_id);
-      if (revId !== revision.id) continue;
-      const ct = it.subcategory_key ? secCT.get(it.subcategory_key) : null;
-      if (ct === 'labor') continue;
-      const m = typoMul.get(it.typology_id) ?? 1;
-      const appliedQty = Number(it.quantity_base ?? 0) * m;
-      cotizado.set(it.id, { appliedQty, unitPriceCotizado: Number(it.unit_price ?? 0) });
-      const catName = it.subcategory_key ? (catNameById.get(it.subcategory_key) ?? '—') : '—';
-      itemMeta.set(it.id, { ...it, categoryName: catName });
-      itemIds.push(it.id);
+    for (const l of lines) {
+      cotizado.set(l.id, { appliedQty: Number(l.qty_total), unitPriceCotizado: Number(l.ref_unit_price_ars ?? 0) });
+      itemMeta.set(l.id, {
+        designation: l.designation,
+        unitSymbol: l.unit_symbol ?? '',
+        categoryName: l.category_name ?? '—',
+      });
+      itemIds.push(l.id);
     }
     return { cotizado, itemMeta, itemIds };
-  }, [levels, typologies, items, sections, categories, revision.id]);
+  }, [lines]);
 
   // ── Cómputo de las 4 estrategias (paralelo, para los cards comparativos) ──
   const aggregates = useMemo(() => {
@@ -148,7 +126,7 @@ export default function ComprasBApprovalDashboard(props: Props) {
     for (const a of approved) {
       const total = (a.net_price_ars_approved ?? 0) * (a.quantity_approved ?? 0);
       elegido += total;
-      const cot = a.budget_item_id ? itemAgg.cotizado.get(a.budget_item_id) : null;
+      const cot = a.line_id ? itemAgg.cotizado.get(a.line_id) : null;
       const cotTotal = cot ? cot.appliedQty * cot.unitPriceCotizado : 0;
       cotizado += cotTotal;
       if (cotTotal > 0 && total < cotTotal * 0.999) savings++;
@@ -222,13 +200,13 @@ export default function ComprasBApprovalDashboard(props: Props) {
       const elegido = pick ? cot.appliedQty * eff : 0;
       const diff = elegido - cotizado;
       const diffPct = cotizado > 0 ? (diff / cotizado) * 100 : 0;
-      const sel = selections.find((s) => s.budget_item_id === id);
+      const sel = selections.find((s) => s.line_id === id);
       out.push({
         catName: meta.categoryName,
         itemId: id,
-        designation: meta.free_description ?? '—',
+        designation: meta.designation,
         qty: cot.appliedQty,
-        unit: meta.unit_symbol ?? '',
+        unit: meta.unitSymbol,
         cotizado, elegido, diff, diffPct,
         lead: pick?.lead_time_days ?? null,
         manualFixed: !!(sel?.fixed_manually && sel.reason),

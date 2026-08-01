@@ -2,9 +2,8 @@
 
 import { useMemo, useState } from 'react';
 import type {
-  ProjectRow, RevisionRow, CaseRow, EnrichedItem, SupplierLite,
+  ProjectRow, RevisionRow, CaseRow, SupplierLite, CaseLineRow, CaseLineOriginRow,
   QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
-  ExecutionBatchRow, ExecutionBatchItemRow,
 } from './types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import {
@@ -12,9 +11,8 @@ import {
   CaseMutateContext, type RunAction, type CaseMutateApi,
 } from './caseShared';
 import { FlowPanel } from './FlowPanel';
-import { PricingStage } from './PricingStage';
+import { PricingStage, type LineRow } from './PricingStage';
 import { StrategyStage } from './StrategyStage';
-import { ExecutionStage } from './ExecutionStage';
 import { Tab } from '@/components/ui/Tabs';
 
 // Re-export para consumidores externos (ComprasBClient importa el tipo desde acá).
@@ -22,16 +20,15 @@ export type { CaseMutateApi, RunAction } from './caseShared';
 
 // ── Component ────────────────────────────────────────────────────────────────
 
-type Stage = 'pricing' | 'strategy' | 'tracking';
+type Stage = 'pricing' | 'strategy' | 'orders';
 
 type Props = {
   project: ProjectRow;
   revision: RevisionRow;
   purchaseCase: CaseRow;
   suppliers: SupplierLite[];
-  items: EnrichedItem[];                   // ya con cantidades aplicadas y referencia cotizada
-  sectionByCat: Map<string, string>;       // catalog_category_id → cost_type
-  catNameMap: Map<string, string>;         // catalog_category_id → name
+  lines: CaseLineRow[];                    // planilla congelada del caso (mig 059)
+  origins: CaseLineOriginRow[];            // trazabilidad (vista por compuesto)
   options: QuoteOptionRow[];
   selections: SelectionRow[];
   approved: ApprovedItemRow[];
@@ -39,33 +36,23 @@ type Props = {
   focusMode: boolean;
   onToggleFocus: () => void;
   usdRateInfo: UsdRateInfo;
-  execBatches: ExecutionBatchRow[];
-  execBatchItems: ExecutionBatchItemRow[];
   caseMutate: CaseMutateApi;
 };
 
 export default function CasePanel(props: Props) {
   const {
-    project, revision, purchaseCase, suppliers, items, sectionByCat, catNameMap,
+    project, revision, purchaseCase, suppliers, lines, origins,
     options, selections, approved, consultations, focusMode, onToggleFocus,
-    usdRateInfo, execBatches, execBatchItems, caseMutate,
+    usdRateInfo, caseMutate,
   } = props;
 
   const [stage, setStage] = useState<Stage>('pricing');
   const [error, setError] = useState<string | null>(null);
-  // Tanda C — Optimistic UI: ya no hay startTransition que congele el panel.
-  // Las mutaciones reflejan al instante y reconcilian con reloadCase. isPending
-  // queda en false (los bloqueos reales por estado del caso usan lockedCase/
-  // isApproved, no un pending transitorio).
   const isPending = false;
   const [activeStrategy, setActiveStrategy] = useState<'min_price' | 'min_lead' | 'equilibrio' | null>(null);
   const [equilibrioThreshold, setEquilibrioThreshold] = useState<number>(2);
 
   // ── USD rate global por caso ─────────────────────────────────────────────
-  // - Modo 'auto': usa el valor traído server-side (oficial venta, dolarapi).
-  // - Modo 'manual': el usuario fija un valor que aplica a todos los slots USD
-  //   sin override puntual.
-  // - Por defecto, si la fuente automática está disponible, arranca en 'auto'.
   const [usdMode, setUsdMode] = useState<'auto' | 'manual'>(usdRateInfo.available ? 'auto' : 'manual');
   const [manualRate, setManualRate] = useState<string>(
     usdRateInfo.rate != null ? String(usdRateInfo.rate) : ''
@@ -77,34 +64,15 @@ export default function CasePanel(props: Props) {
   const okGerencia = purchaseCase.status === 'strategy_approved'
                   || purchaseCase.status === 'tracking'
                   || purchaseCase.status === 'closed';
-  const urgentOk   = !!purchaseCase.urgent_authorization_at;
-  const trackingUnlocked = okGerencia || urgentOk;
-
-  // V1.7: modo aprobado/congelado → mostrar snapshot inmutable; no recalcular
-  // con globalUsdRate vivo, no permitir auto-rules ni edición.
   const isApproved = okGerencia;
 
-  // ── Items materiales ordenados por impacto económico ─────────────────────
-  // 1) excluir Mano de Obra
-  // 2) ordenar categorías por total decreciente, ítems dentro por subtotal decreciente
-
-  type ItemRow = EnrichedItem & { categoryName: string; categoryId: string | null; subtotal: number };
-
-  const rows: ItemRow[] = useMemo(() => {
-    const list: ItemRow[] = [];
-    for (const it of items) {
-      const ct = it.subcategory_key ? sectionByCat.get(it.subcategory_key) : null;
-      if (ct === 'labor') continue;  // no MdO
-      const catName = it.subcategory_key ? (catNameMap.get(it.subcategory_key) ?? '—') : '—';
-      list.push({
-        ...it,
-        categoryName: catName,
-        categoryId: it.subcategory_key,
-        // subtotal cotizado = cantidad APLICADA × precio cotizado (con multiplicadores)
-        subtotal: it.applied_subtotal,
-      });
-    }
-    // total por categoría
+  // ── Líneas ordenadas por impacto económico (categoría desc, línea desc) ──
+  const rows: LineRow[] = useMemo(() => {
+    const list: LineRow[] = lines.map((l) => ({
+      ...l,
+      categoryName: l.category_name ?? '—',
+      subtotal: l.ref_unit_price_ars != null ? l.qty_total * l.ref_unit_price_ars : 0,
+    }));
     const catTotal = new Map<string, number>();
     for (const r of list) catTotal.set(r.categoryName, (catTotal.get(r.categoryName) ?? 0) + r.subtotal);
     list.sort((a, b) => {
@@ -114,23 +82,29 @@ export default function CasePanel(props: Props) {
       return b.subtotal - a.subtotal;
     });
     return list;
-  }, [items, sectionByCat, catNameMap]);
+  }, [lines]);
 
+  // Total de referencia cubierto por precios + brecha visible (líneas sin precio).
   const totalMaterial = rows.reduce((s, r) => s + r.subtotal, 0);
+  const sinPrecio = rows.filter((r) => r.ref_unit_price_ars == null);
 
-  // selecciones por item
-  const selByItem = useMemo(() => new Map(selections.map((s) => [s.budget_item_id, s])), [selections]);
-  const optsByItem = useMemo(() => {
+  const selByLine = useMemo(() => {
+    const m = new Map<string, SelectionRow>();
+    for (const s of selections) if (s.line_id) m.set(s.line_id, s);
+    return m;
+  }, [selections]);
+  const optsByLine = useMemo(() => {
     const m = new Map<string, QuoteOptionRow[]>();
     for (const o of options) {
-      if (!m.has(o.budget_item_id)) m.set(o.budget_item_id, []);
-      m.get(o.budget_item_id)!.push(o);
+      if (!o.line_id) continue;
+      if (!m.has(o.line_id)) m.set(o.line_id, []);
+      m.get(o.line_id)!.push(o);
     }
     for (const arr of m.values()) arr.sort((a, b) => a.slot - b.slot);
     return m;
   }, [options]);
 
-  // Stats agregados
+  // Stats agregados vivos (pre-aprobación).
   const stats = useMemo(() => {
     let pricedSubtotal = 0;
     let selectedTotal  = 0;
@@ -140,22 +114,19 @@ export default function CasePanel(props: Props) {
     let savingCount = 0;
     let promoCount = 0;
     for (const r of rows) {
-      const sel = selByItem.get(r.id);
+      const sel = selByLine.get(r.id);
       if (sel?.selected_option_id) {
         const opt = options.find((o) => o.id === sel.selected_option_id);
         if (opt) {
           pricedSubtotal += r.subtotal;
-          // Total elegido = cantidad APLICADA × neto efectivo (USD live recalc)
           const effOpt = effectiveNetArs(opt, globalUsdRate);
-          const selSub = r.applied_quantity * effOpt;
+          const selSub = r.qty_total * effOpt;
           selectedTotal += selSub;
           if (sel.fixed_manually) manualFixCount++;
           if (sel.reason === 'marca_obligatoria') mandatoryBrandCount++;
           if (sel.reason === 'promo_valida' || sel.reason === 'urgencia') promoCount++;
-          // Ahorro vs cotizado
           if (selSub < r.subtotal * 0.999) savingCount++;
-          // Compara contra menor opción cargada para ese item (efectivo)
-          const opts = optsByItem.get(r.id) ?? [];
+          const opts = optsByLine.get(r.id) ?? [];
           const minNet = opts.reduce((m, o) => {
             const eff = effectiveNetArs(o, globalUsdRate);
             return eff > 0 && (m === 0 || eff < m) ? eff : m;
@@ -172,11 +143,9 @@ export default function CasePanel(props: Props) {
       diffPct: pricedSubtotal > 0 ? ((selectedTotal - pricedSubtotal) / pricedSubtotal) * 100 : 0,
       manualFixCount, mandatoryBrandCount, overcostCount, savingCount, promoCount,
     };
-  }, [rows, selByItem, options, optsByItem, totalMaterial, globalUsdRate]);
+  }, [rows, selByLine, options, optsByLine, totalMaterial, globalUsdRate]);
 
-  // V1.7 — estadísticas calculadas DESDE EL SNAPSHOT APROBADO. Se usan en lugar
-  // de `stats` cuando isApproved=true. No depende de globalUsdRate ni de
-  // selections/options live: una vez aprobado, los números están congelados.
+  // Estadísticas DESDE EL SNAPSHOT APROBADO (congeladas; sin dólar vivo).
   const approvedStats = useMemo(() => {
     if (!isApproved) return null;
     let cotizado = 0;
@@ -185,16 +154,12 @@ export default function CasePanel(props: Props) {
     let overcostCount = 0;
     let manualFixCount = 0;
     let maxLeadDays = 0;
-    const itemById = new Map(rows.map((r) => [r.id, r]));
+    const lineById = new Map(rows.map((r) => [r.id, r]));
     for (const a of approved) {
       const itemTotal = (a.net_price_ars_approved ?? 0) * (a.quantity_approved ?? 0);
       elegido += itemTotal;
-      // DEUDA: quantity_approved hoy es budget_items.quantity_base sin
-      // multiplicadores. Cotizado lo derivamos del item live (con multiplicadores)
-      // para mantener consistencia con la grilla. Mismatch posible si los
-      // multiplicadores != 1 hasta que approveStrategy guarde applied_quantity.
-      const live = itemById.get(a.budget_item_id ?? '');
-      const cot = live ? live.subtotal : 0;
+      const line = a.line_id ? lineById.get(a.line_id) : undefined;
+      const cot = line ? line.subtotal : 0;
       cotizado += cot;
       if (cot > 0 && itemTotal < cot * 0.999) savingCount++;
       if (cot > 0 && itemTotal > cot * 1.05)  overcostCount++;
@@ -213,7 +178,6 @@ export default function CasePanel(props: Props) {
     };
   }, [isApproved, approved, rows]);
 
-  // Stats efectivos: cuando aprobado, usa snapshot; si no, vive recálculo.
   const effStats = useMemo(() => {
     if (isApproved && approvedStats) {
       return {
@@ -231,19 +195,16 @@ export default function CasePanel(props: Props) {
     return stats;
   }, [isApproved, approvedStats, stats]);
 
-  // Críticos pendientes: top 5 ítems sin selección por subtotal — GLOBAL,
-  // no recortados a la categoría más pesada. (V1.3 fix)
+  // Críticos pendientes: top 5 líneas sin selección por impacto económico —
+  // orienta por dónde empezar a buscar precios en listas largas (conservado).
   const criticalPending = useMemo(() => {
     return rows
-      .filter((r) => !selByItem.get(r.id)?.selected_option_id)
+      .filter((r) => !selByLine.get(r.id)?.selected_option_id)
       .slice()
       .sort((a, b) => b.subtotal - a.subtotal)
       .slice(0, 5);
-  }, [rows, selByItem]);
+  }, [rows, selByLine]);
 
-  // runAction: optimismo inmediato + acción en background + reconciliación
-  // acotada al caso. Si la acción falla, reloadCase revierte a la verdad del
-  // server. Nunca congela la UI ni dispara refresh global.
   const runAction: RunAction = (fn, optimistic) => {
     setError(null);
     optimistic?.();
@@ -283,12 +244,19 @@ export default function CasePanel(props: Props) {
           <span className="text-ui-label text-accent-ink">Pestaña Estrategia → Reabrir estrategia para editar.</span>
         </div>
       )}
+
       {/* Breadcrumb + Focus toggle */}
       <div className="flex items-center justify-between gap-3 mb-3">
         <div className="text-ui-sm text-muted">
           <span className="text-faint">Compras B</span>
           <span className="mx-1.5 text-faint">/</span>
           <span className="text-fg font-medium">{project.name}</span>
+          {project.client && (
+            <>
+              <span className="mx-1.5 text-faint">·</span>
+              <span className="text-muted">{project.client}</span>
+            </>
+          )}
           <span className="mx-1.5 text-faint">/</span>
           <span className="text-fg tabular-nums">{fmtRev(revision.revision_number)}</span>
         </div>
@@ -309,9 +277,16 @@ export default function CasePanel(props: Props) {
         globalUsdRate={globalUsdRate}
       />
 
-      {/* Resumen banner — congelado cuando isApproved */}
+      {/* Banda de KPIs — sensación de avance (conservada; congelada si aprobado) */}
       <div className="mb-4 grid grid-cols-2 md:grid-cols-4 gap-3">
-        <Card label="Total cotizado material" value={fmt(totalMaterial)} sub={`${rows.length} ítem${rows.length === 1 ? '' : 's'} material`} />
+        <Card
+          label="Total cotizado material"
+          value={fmt(totalMaterial)}
+          sub={sinPrecio.length > 0
+            ? `${rows.length - sinPrecio.length} de ${rows.length} con referencia`
+            : `${rows.length} ítem${rows.length === 1 ? '' : 's'} material`}
+          warnSub={sinPrecio.length > 0 ? `${sinPrecio.length} sin precio — fuera del total` : undefined}
+        />
         {isApproved ? (
           <Card
             label="Avance"
@@ -323,8 +298,8 @@ export default function CasePanel(props: Props) {
           <ProgressCard
             pct={stats.progressPct}
             itemsTotal={rows.length}
-            itemsSelected={Array.from(selByItem.values()).filter((s) => s.selected_option_id).length}
-            itemsNoPrices={rows.filter((r) => (optsByItem.get(r.id) ?? []).length === 0).length}
+            itemsSelected={Array.from(selByLine.values()).filter((s) => s.selected_option_id).length}
+            itemsNoPrices={rows.filter((r) => (optsByLine.get(r.id) ?? []).length === 0).length}
             itemsFixed={stats.manualFixCount}
           />
         )}
@@ -344,7 +319,7 @@ export default function CasePanel(props: Props) {
       </div>
 
       {/* USD rate global — visible en pricing/strategy */}
-      {stage !== 'tracking' && (
+      {stage !== 'orders' && (
         <UsdRatePanel
           info={usdRateInfo}
           mode={usdMode}
@@ -357,11 +332,9 @@ export default function CasePanel(props: Props) {
 
       {/* Tabs */}
       <div className="mb-4 border-b border-line flex gap-1">
-        <Tab active={stage === 'pricing'}  onClick={() => setStage('pricing')}>1. Cargar precios</Tab>
+        <Tab active={stage === 'pricing'}  onClick={() => setStage('pricing')}>1. Planilla de compra</Tab>
         <Tab active={stage === 'strategy'} onClick={() => setStage('strategy')}>2. Estrategia</Tab>
-        <Tab active={stage === 'tracking'} onClick={() => setStage('tracking')} disabled={!trackingUnlocked}>
-          3. Ejecución / Seguimiento {!trackingUnlocked && '🔒'}
-        </Tab>
+        <Tab active={stage === 'orders'} onClick={() => setStage('orders')}>3. Órdenes de compra</Tab>
       </div>
 
       {error && (
@@ -371,15 +344,14 @@ export default function CasePanel(props: Props) {
       {stage === 'pricing'  && (
         <PricingStage
           rows={rows}
-          totalMaterial={totalMaterial}
+          origins={origins}
           purchaseCase={purchaseCase}
           suppliers={suppliers}
-          optsByItem={optsByItem}
-          selByItem={selByItem}
+          optsByLine={optsByLine}
+          selByLine={selByLine}
           isPending={isPending}
           onAction={runAction}
           criticalPending={criticalPending}
-          stats={stats}
           activeStrategy={activeStrategy}
           caseId={purchaseCase.id}
           globalUsdRate={globalUsdRate}
@@ -393,7 +365,7 @@ export default function CasePanel(props: Props) {
           stats={effStats}
           rows={rows}
           options={options}
-          selByItem={selByItem}
+          selByLine={selByLine}
           consultations={consultations}
           isPending={isPending}
           onAction={runAction}
@@ -406,16 +378,15 @@ export default function CasePanel(props: Props) {
           approved={approved}
         />
       )}
-      {stage === 'tracking' && (
-        <ExecutionStage
-          purchaseCase={purchaseCase}
-          approved={approved}
-          batches={execBatches}
-          batchItems={execBatchItems}
-          suppliers={suppliers}
-          isPending={isPending}
-          onAction={runAction}
-        />
+      {stage === 'orders' && (
+        <div className="rounded-lg border border-dashed border-line bg-surface-2 px-6 py-12 text-center">
+          <p className="text-ui-body font-medium text-fg">Órdenes de compra — próxima tanda</p>
+          <p className="mt-1.5 text-ui-base text-faint max-w-md mx-auto">
+            Desde la planilla aprobada vas a poder seleccionar ítems y cantidades (parciales o
+            totales), generar órdenes con seguimiento tipo tablero, adjuntar facturas y confirmar
+            llegadas que descuentan el pendiente. La ejecución por bloques anterior fue retirada.
+          </p>
+        </div>
       )}
     </div>
     </CaseMutateContext.Provider>
@@ -424,13 +395,16 @@ export default function CasePanel(props: Props) {
 
 // ── UI atoms ────────────────────────────────────────────────────────────────
 
-function Card({ label, value, sub, accent }: { label: string; value: string; sub?: string; accent?: 'green' | 'red' | 'gray' }) {
+function Card({ label, value, sub, warnSub, accent }: {
+  label: string; value: string; sub?: string; warnSub?: string; accent?: 'green' | 'red' | 'gray';
+}) {
   const cls = accent === 'green' ? 'text-accent-ink' : accent === 'red' ? 'text-neg' : 'text-fg';
   return (
     <div className="rounded-lg border border-line bg-surface-2 px-4 py-3">
       <p className="text-ui-label text-muted leading-none">{label}</p>
       <p className={`mt-1.5 text-base font-semibold tabular-nums ${cls}`}>{value}</p>
       {sub && <p className="mt-0.5 text-ui-label text-faint">{sub}</p>}
+      {warnSub && <p className="mt-0.5 text-ui-label font-medium text-warn">{warnSub}</p>}
     </div>
   );
 }
@@ -538,4 +512,3 @@ function ProgressCard({ pct, itemsTotal, itemsSelected, itemsNoPrices, itemsFixe
     </div>
   );
 }
-
