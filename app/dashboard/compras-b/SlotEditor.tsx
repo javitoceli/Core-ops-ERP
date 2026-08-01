@@ -122,7 +122,7 @@ export function SlotEditor(props: {
     ].join(' ')}>
       <div className="flex items-center justify-between mb-1.5 flex-wrap gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-[10px] font-semibold text-blue-700 shrink-0">
+          <span className="text-[10px] font-semibold text-info shrink-0">
             ▸ Editando Proveedor {slot}
           </span>
           <span className="text-[10px] text-muted truncate max-w-[400px]" title={item.free_description ?? ''}>
@@ -247,7 +247,7 @@ export function SlotEditor(props: {
           <input value={discount} onChange={(e) => setDiscount(e.target.value)} inputMode="decimal" className="w-full rounded border border-line px-1.5 py-1 text-[11px] text-right" />
         </div>
         {currency === 'USD' && (
-          <div className="col-span-2 md:col-span-3 rounded border border-blue-100 bg-blue-50/40 px-2 py-1.5">
+          <div className="col-span-2 md:col-span-3 rounded border border-info bg-info-soft px-2 py-1.5">
             {!usdOverride ? (
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] text-fg">
@@ -260,7 +260,7 @@ export function SlotEditor(props: {
                 <button
                   type="button"
                   onClick={() => setUsdOverride(true)}
-                  className="text-[10px] text-blue-700 hover:text-blue-900 underline"
+                  className="text-[10px] text-info hover:brightness-110 underline"
                 >
                   Usar dólar especial para este ítem
                 </button>

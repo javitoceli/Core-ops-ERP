@@ -451,9 +451,9 @@ export default function ComprasBClient(props: Props) {
                               <span className={[
                                 'rounded px-1 py-0.5 border text-[9px]',
                                 pc?.status === 'pending_pricing'   ? 'bg-warn-soft text-warn border-warn' :
-                                pc?.status === 'strategy_review'   ? 'bg-blue-50 text-blue-700 border-blue-200'    :
+                                pc?.status === 'strategy_review'   ? 'bg-info-soft text-info border-info'    :
                                 pc?.status === 'strategy_approved' ? 'bg-accent-soft text-accent-ink border-accent' :
-                                pc?.status === 'tracking'          ? 'bg-teal-50 text-teal-700 border-teal-200'   :
+                                pc?.status === 'tracking'          ? 'bg-accent-soft text-accent-ink border-accent'   :
                                 pc?.status === 'closed'            ? 'bg-raise text-muted border-line'  :
                                                                      'bg-inset text-muted border-line',
                               ].join(' ')}>

@@ -201,7 +201,7 @@ export function StrategyStage(props: {
         <div className="flex items-baseline justify-between">
           <h3 className="text-[12px] font-semibold text-fg">Resumen de estrategia</h3>
           {strategyLabel && (
-            <span className="text-[10px] font-medium rounded px-2 py-0.5 border bg-blue-50 text-blue-700 border-blue-200">
+            <span className="text-[10px] font-medium rounded px-2 py-0.5 border bg-info-soft text-info border-info">
               Estrategia activa: {strategyLabel}
             </span>
           )}
@@ -249,7 +249,7 @@ export function StrategyStage(props: {
             disabled={isPending || lockedFromCase}
             onClick={() => { onSetStrategy('min_lead'); onAction(() => applyAutoRule(purchaseCase.id, 'min_lead', globalUsdRate)); }}
             className={`rounded-md text-[11px] font-medium px-3 py-1.5 disabled:opacity-50 ${
-              activeStrategy === 'min_lead' ? 'bg-blue-700 text-white ring-2 ring-blue-300' : 'bg-blue-600 hover:bg-blue-700 text-white'
+              activeStrategy === 'min_lead' ? 'bg-info text-white ring-2 ring-info' : 'bg-info hover:brightness-110 text-white'
             }`}
           >
             ⏱ Aplicar menor plazo
@@ -262,7 +262,7 @@ export function StrategyStage(props: {
               onAction(() => applyEquilibrioRule(purchaseCase.id, equilibrioThreshold, globalUsdRate));
             }}
             className={`rounded-md text-[11px] font-medium px-3 py-1.5 disabled:opacity-50 ${
-              activeStrategy === 'equilibrio' ? 'bg-purple-700 text-white ring-2 ring-purple-300' : 'bg-purple-600 hover:bg-purple-700 text-white'
+              activeStrategy === 'equilibrio' ? 'bg-info-violet text-white ring-2 ring-info-violet' : 'bg-info-violet hover:brightness-110 text-white'
             }`}
             title="Elige menor precio salvo que la opción más rápida ahorre más días que el umbral"
           >
@@ -440,7 +440,7 @@ export function StrategyStage(props: {
                         <td className="px-1 py-1">
                           <div className="flex flex-col gap-0.5">
                             {isFixed ? (
-                              <span className="text-[9px] rounded px-1 py-0.5 border bg-purple-50 text-purple-700 border-purple-200 w-fit" title={REASON_LABEL[r.sel!.reason!]}>
+                              <span className="text-[9px] rounded px-1 py-0.5 border bg-info-violet-soft text-info-violet border-transparent w-fit" title={REASON_LABEL[r.sel!.reason!]}>
                                 Fijado
                               </span>
                             ) : !r.selOpt ? (
@@ -453,7 +453,7 @@ export function StrategyStage(props: {
                               <span className="text-[9px] text-faint">Igual</span>
                             )}
                             {r.equiExplain && (
-                              <span className="text-[8px] text-purple-600 truncate max-w-[120px]" title={r.equiExplain}>{r.equiExplain}</span>
+                              <span className="text-[8px] text-info-violet truncate max-w-[120px]" title={r.equiExplain}>{r.equiExplain}</span>
                             )}
                           </div>
                         </td>
@@ -538,7 +538,7 @@ export function StrategyStage(props: {
                     <span className={[
                       'ml-2 text-[9px] rounded px-1 py-0.5 border',
                       c.status === 'abierta'    ? 'bg-warn-soft text-warn border-warn' :
-                      c.status === 'respondida' ? 'bg-blue-50 text-blue-700 border-blue-200'    :
+                      c.status === 'respondida' ? 'bg-info-soft text-info border-info'    :
                                                   'bg-raise text-muted border-line',
                     ].join(' ')}>{c.status}</span>
                   </div>
@@ -546,7 +546,7 @@ export function StrategyStage(props: {
                     {c.status !== 'cerrada' && (
                       <>
                         {c.status === 'abierta' && (
-                          <button onClick={() => onAction(() => updateConsultationStatus(c.id, 'respondida'), () => mut.patchConsultation(c.id, { status: 'respondida' }))} className="text-[10px] text-blue-600 hover:underline">Marcar respondida</button>
+                          <button onClick={() => onAction(() => updateConsultationStatus(c.id, 'respondida'), () => mut.patchConsultation(c.id, { status: 'respondida' }))} className="text-[10px] text-info hover:underline">Marcar respondida</button>
                         )}
                         <button onClick={() => onAction(() => updateConsultationStatus(c.id, 'cerrada'), () => mut.patchConsultation(c.id, { status: 'cerrada' }))} className="text-[10px] text-muted hover:underline">Cerrar</button>
                       </>
@@ -665,7 +665,7 @@ function ApprovedSnapshotTable({
                   <td className="px-1 py-1 text-muted">{a.currency}</td>
                   <td className="px-1 py-1 text-muted truncate max-w-[160px]" title={a.reason_text ?? ''}>
                     {a.reason ? (
-                      <span className="text-[9px] rounded px-1 py-0.5 border bg-purple-50 text-purple-700 border-purple-200">
+                      <span className="text-[9px] rounded px-1 py-0.5 border bg-info-violet-soft text-info-violet border-transparent">
                         {REASON_LABEL[a.reason] ?? a.reason}
                       </span>
                     ) : <span className="text-faint">—</span>}

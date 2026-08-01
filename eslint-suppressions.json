@@ -1,42 +1,4 @@
 {
-  "app/dashboard/compras-b/CasePanel.tsx": {
-    "criterio/no-raw-color-classes": {
-      "count": 3
-    }
-  },
-  "app/dashboard/compras-b/ComprasBClient.tsx": {
-    "criterio/no-raw-color-classes": {
-      "count": 2
-    }
-  },
-  "app/dashboard/compras-b/ExecutionStage.tsx": {
-    "criterio/no-raw-color-classes": {
-      "count": 8
-    },
-    "no-alert": {
-      "count": 2
-    }
-  },
-  "app/dashboard/compras-b/ItemGridRow.tsx": {
-    "criterio/no-raw-color-classes": {
-      "count": 7
-    }
-  },
-  "app/dashboard/compras-b/PricingStage.tsx": {
-    "criterio/no-raw-color-classes": {
-      "count": 1
-    }
-  },
-  "app/dashboard/compras-b/SlotEditor.tsx": {
-    "criterio/no-raw-color-classes": {
-      "count": 3
-    }
-  },
-  "app/dashboard/compras-b/StrategyStage.tsx": {
-    "criterio/no-raw-color-classes": {
-      "count": 10
-    }
-  },
   "app/dashboard/gerencia/ComprasBApprovalDashboard.tsx": {
     "criterio/no-raw-color-classes": {
       "count": 9

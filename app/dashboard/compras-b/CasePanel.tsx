@@ -465,7 +465,7 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
           disabled={!info.available || isApproved}
           className={[
             'text-ui-label font-medium px-2 py-1 transition-theme disabled:opacity-40 disabled:cursor-not-allowed',
-            mode === 'auto' ? 'bg-blue-600 text-white' : 'bg-surface-2 text-muted hover:bg-row-hover',
+            mode === 'auto' ? 'bg-raise text-white' : 'bg-surface-2 text-muted hover:bg-row-hover',
           ].join(' ')}
           title={info.available ? `Auto: ${info.source}` : 'Fuente automática no disponible'}
         >
@@ -518,7 +518,7 @@ function ProgressCard({ pct, itemsTotal, itemsSelected, itemsNoPrices, itemsFixe
   pct: number; itemsTotal: number; itemsSelected: number; itemsNoPrices: number; itemsFixed: number;
 }) {
   const clamped = Math.max(0, Math.min(100, pct));
-  const barColor = pct >= 80 ? 'bg-pos' : pct >= 40 ? 'bg-blue-500' : 'bg-warn';
+  const barColor = pct >= 80 ? 'bg-pos' : pct >= 40 ? 'bg-info' : 'bg-warn';
   return (
     <div className="rounded-lg border border-line bg-surface-2 px-4 py-3">
       <div className="flex items-baseline justify-between">
@@ -533,7 +533,7 @@ function ProgressCard({ pct, itemsTotal, itemsSelected, itemsNoPrices, itemsFixe
       <div className="mt-1.5 flex items-center gap-2 text-ui-label text-muted flex-wrap">
         <span><strong className="tabular-nums text-fg">{itemsSelected}</strong> de {itemsTotal} con sel.</span>
         {itemsNoPrices > 0 && <span className="text-warn tabular-nums">· {itemsNoPrices} sin precios</span>}
-        {itemsFixed > 0 && <span className="text-purple-600 tabular-nums">· {itemsFixed} fijados</span>}
+        {itemsFixed > 0 && <span className="text-info-violet tabular-nums">· {itemsFixed} fijados</span>}
       </div>
     </div>
   );

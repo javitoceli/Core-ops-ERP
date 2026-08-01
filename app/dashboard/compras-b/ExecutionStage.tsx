@@ -13,6 +13,7 @@ import {
 } from './execution-constants';
 import { fmt, CaseMutateContext, type RunAction } from './caseShared';
 import { Button } from '@/components/ui/Button';
+import { useConfirmModal } from '@/components/ui/useConfirmModal';
 
 // ── ETAPA 3: EJECUCIÓN / SEGUIMIENTO (V1.9) ─────────────────────────────────
 // Ejecuta la estrategia aprobada en bloques de compra agrupados por proveedor.
@@ -99,10 +100,10 @@ export function ExecutionStage(props: {
   return (
     <div className="space-y-3">
       {noBatches && (
-        <div className="rounded-lg border border-blue-200 bg-blue-50/40 px-4 py-3 flex items-center justify-between gap-4">
+        <div className="rounded-lg border border-info bg-info-soft px-4 py-3 flex items-center justify-between gap-4">
           <div>
-            <p className="text-[12px] font-semibold text-blue-900">Generar bloques iniciales</p>
-            <p className="text-[10px] text-blue-700 mt-0.5">
+            <p className="text-[12px] font-semibold text-fg">Generar bloques iniciales</p>
+            <p className="text-[10px] text-muted mt-0.5">
               Se crearán bloques de compra agrupados por proveedor aprobado a partir del snapshot.
             </p>
           </div>
@@ -200,7 +201,7 @@ function PendingItemRow({ row }: { row: ApprovedItemRow & { pendingQty: number; 
         </div>
       </div>
       {row.purchasedQty > 0 && !row.completed && (
-        <div className="mt-1 text-[9px] text-blue-600 tabular-nums">
+        <div className="mt-1 text-[9px] text-info tabular-nums">
           Comprado parcial: {fmtQty(row.purchasedQty)}
         </div>
       )}
@@ -229,7 +230,7 @@ function NewBatchButton({ caseId, suppliers, isPending, onAction }: {
       <button
         type="button"
         onClick={() => setShow(true)}
-        className="text-[10px] text-blue-600 hover:text-blue-800 font-medium"
+        className="text-[10px] text-info hover:brightness-110 font-medium"
       >+ Nuevo bloque</button>
     );
   }
@@ -278,7 +279,7 @@ function NewBatchButton({ caseId, suppliers, isPending, onAction }: {
           );
           setShow(false); setSupId(''); setSupName('');
         }}
-        className="rounded bg-blue-600 text-white text-[10px] px-2 py-1 disabled:opacity-50"
+        className="rounded bg-raise text-white text-[10px] px-2 py-1 disabled:opacity-50"
       >Crear</button>
       <button
         type="button"
@@ -298,8 +299,10 @@ function BatchCard(props: {
 }) {
   const { batch, items, suppliers, isPending, onAction } = props;
   const mut = useContext(CaseMutateContext);
+  const { confirm, confirmModal } = useConfirmModal();
   const [open, setOpen] = useState(false);
   const [editMeta, setEditMeta] = useState(false);
+  const [metaError, setMetaError] = useState<string | null>(null);
 
   const [supplierName, setSupplierName] = useState(batch.supplier_name);
   const [purchaseDate, setPurchaseDate] = useState(batch.purchase_date ?? '');
@@ -318,9 +321,10 @@ function BatchCard(props: {
   function handleSaveMeta() {
     const reasonRequired = batch.difference_level === 'medium' || batch.difference_level === 'major';
     if (reasonRequired && !diffReason.trim()) {
-      alert('Motivo obligatorio para diferencias mayores al umbral menor.');
+      setMetaError('Motivo obligatorio para diferencias mayores al umbral menor.');
       return;
     }
+    setMetaError(null);
     onAction(() => updateExecutionBatch({
       batchId: batch.id,
       supplierName: supplierName.trim() || undefined,
@@ -362,7 +366,7 @@ function BatchCard(props: {
                 <span className={[
                   'rounded px-1.5 py-0.5 border text-[9px]',
                   batch.status === 'draft'                ? 'bg-raise text-muted border-line' :
-                  batch.status === 'ordered'              ? 'bg-blue-50 text-blue-700 border-blue-200' :
+                  batch.status === 'ordered'              ? 'bg-info-soft text-info border-info' :
                   batch.status === 'partially_purchased'  ? 'bg-warn-soft text-warn border-warn' :
                   batch.status === 'purchased'            ? 'bg-accent-soft text-accent-ink border-accent' :
                                                             'bg-neg-soft text-neg border-neg',
@@ -397,9 +401,15 @@ function BatchCard(props: {
             <button onClick={() => setEditMeta((v) => !v)} className="text-[10px] text-muted hover:text-fg">{editMeta ? 'Cancelar' : 'Editar'}</button>
             <button
               onClick={() => {
-                if (confirm(`Eliminar bloque "${batch.title}"? Los ítems aprobados quedan en pendientes.`)) {
-                  onAction(() => deleteExecutionBatch(batch.id), () => mut.removeBatch(batch.id));
-                }
+                void (async () => {
+                  const ok = await confirm({
+                    title: 'Eliminar bloque',
+                    message: `¿Eliminar el bloque "${batch.title}"? Los ítems aprobados quedan en pendientes.`,
+                    confirmLabel: 'Eliminar',
+                    danger: true,
+                  });
+                  if (ok) onAction(() => deleteExecutionBatch(batch.id), () => mut.removeBatch(batch.id));
+                })();
               }}
               className="text-[10px] text-neg hover:brightness-110"
             >Eliminar</button>
@@ -472,6 +482,9 @@ function BatchCard(props: {
               </div>
             )}
           </div>
+          {metaError && (
+            <p className="mt-2 rounded border border-neg bg-neg-soft px-2 py-1 text-[10px] text-neg">{metaError}</p>
+          )}
           <div className="mt-2 flex items-center justify-between text-[9px] text-faint">
             <span>
               Umbrales: menor ≤{DIFF_MINOR_PCT}% o ≤${DIFF_MINOR_ARS.toLocaleString('es-AR')} · grande &gt;{DIFF_MAJOR_PCT}% o &gt;${DIFF_MAJOR_ARS.toLocaleString('es-AR')}
@@ -514,6 +527,7 @@ function BatchCard(props: {
       {open && items.length === 0 && (
         <p className="px-4 py-3 text-[10px] text-faint italic">Bloque vacío. (Aún no soportamos agregar ítems manualmente al bloque — deuda V1.9)</p>
       )}
+      {confirmModal}
     </div>
   );
 }
@@ -560,7 +574,7 @@ function BatchItemRow({ item, isPending, onAction }: {
 
   if (editing) {
     return (
-      <tr className="bg-blue-50/40">
+      <tr className="bg-info-soft">
         <td className="px-2 py-1">
           <div className="text-[10px] font-medium text-fg truncate max-w-[260px]">{item.designation_snapshot}</div>
           <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="notas" className="mt-1 w-full rounded border border-line px-1 py-0.5 text-[9px]" />

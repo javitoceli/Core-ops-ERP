@@ -37,7 +37,7 @@ export function ItemGridRow(props: {
     const n = options.length;
     if (n === 0) return { label: '0 prov.', cls: 'bg-raise text-faint border-line' };
     if (n === 1) return { label: '1 prov.', cls: 'bg-warn-soft text-warn border-warn' };
-    if (n === 2) return { label: '2 prov.', cls: 'bg-blue-50 text-blue-600 border-blue-200' };
+    if (n === 2) return { label: '2 prov.', cls: 'bg-info-soft text-info border-info' };
     return { label: '3 prov.', cls: 'bg-accent-soft text-accent-ink border-accent' };
   })();
 
@@ -49,13 +49,13 @@ export function ItemGridRow(props: {
         : null;
     }
     if (selection.fixed_manually && selection.reason)
-      return { label: 'Fijado', cls: 'bg-purple-50 text-purple-700 border-purple-200' };
+      return { label: 'Fijado', cls: 'bg-info-violet-soft text-info-violet border-transparent' };
     const selEff = selOpt ? effectiveNetArs(selOpt, globalUsdRate) : 0;
     if (selOpt && minNet > 0 && selEff > minNet * 1.05)
       return { label: 'Sobrecosto', cls: 'bg-neg-soft text-neg border-neg' };
     if (selOpt && (item.unit_price ?? 0) > 0 && selEff < (item.unit_price ?? 0) * 0.999)
       return { label: 'Ahorro', cls: 'bg-accent-soft text-accent-ink border-accent' };
-    return { label: 'OK', cls: 'bg-blue-50 text-blue-700 border-blue-200' };
+    return { label: 'OK', cls: 'bg-info-soft text-info border-info' };
   })();
 
   const isEditing = editing !== null;
@@ -71,7 +71,7 @@ export function ItemGridRow(props: {
             {item.grouped_count && item.grouped_count > 1 && (
               <span
                 title={`Agrupado: ${item.grouped_count} ítems origen (mismo catálogo o manual idéntico). Cantidad sumada.`}
-                className="shrink-0 text-[8px] rounded px-1 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200 cursor-help tabular-nums"
+                className="shrink-0 text-[8px] rounded px-1 py-0.5 bg-raise text-muted border border-transparent cursor-help tabular-nums"
               >
                 ×{item.grouped_count}
               </span>
@@ -116,9 +116,9 @@ export function ItemGridRow(props: {
             <td
               key={slot}
               className={[
-                'px-2 py-1.5 border-l border-line cursor-pointer hover:bg-blue-50/40',
+                'px-2 py-1.5 border-l border-line cursor-pointer hover:bg-row-hover',
                 isSel ? 'bg-accent-soft' : '',
-                isEditingThis ? 'ring-2 ring-blue-400 ring-inset bg-blue-50/60' : '',
+                isEditingThis ? 'ring-2 ring-info ring-inset bg-info-soft' : '',
               ].join(' ')}
               onClick={() => !lockedCase && onEdit(slot)}
             >
@@ -165,7 +165,7 @@ export function ItemGridRow(props: {
                 </div>
               )}
               {selection?.fixed_manually && selection.reason && (
-                <div className="text-[9px] text-purple-700">Fijado: {REASON_LABEL[selection.reason]}</div>
+                <div className="text-[9px] text-info-violet">Fijado: {REASON_LABEL[selection.reason]}</div>
               )}
             </div>
           ) : (

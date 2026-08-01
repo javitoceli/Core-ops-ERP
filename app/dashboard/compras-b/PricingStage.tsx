@@ -138,7 +138,7 @@ function CategoryGrid(props: {
               <th className="text-left px-1.5 py-1.5 font-semibold text-faint bg-raise">Marca</th>
               <th className="text-center px-1 py-1.5 font-semibold text-faint bg-raise">Obs.</th>
               {[1, 2, 3].map((s) => (
-                <th key={s} className="text-left px-2 py-1.5 font-semibold border-l border-line bg-blue-50/30">
+                <th key={s} className="text-left px-2 py-1.5 font-semibold border-l border-line bg-info-soft">
                   Prov. {s}
                 </th>
               ))}
