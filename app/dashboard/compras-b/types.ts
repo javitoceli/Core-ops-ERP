@@ -130,6 +130,50 @@ export type ApprovedItemRow = {
   purchase_kind: string;
 };
 
+// ── Órdenes de compra (mig 061, Tanda 2) ────────────────────────────────────
+// El estado de la orden (pendiente/parcial/completa) es DERIVADO de llegadas
+// en la app (ordersShared.deriveOrderState) — no se persiste.
+
+export type OrderRow = {
+  id: string;
+  case_id: string;
+  order_number: number;
+  supplier_id: string | null;
+  supplier_name: string | null;
+  expected_date: string | null;   // opcional, nunca bloquea
+  notes: string | null;
+  real_total_ars: number | null;  // opcional: diferencia aprobado vs real simplificada
+  created_at: string;
+};
+
+export type OrderItemRow = {
+  id: string;
+  order_id: string;
+  approved_item_id: string;
+  line_id: string | null;
+  qty_ordered: number;
+};
+
+export type OrderArrivalRow = {
+  id: string;
+  order_item_id: string;
+  qty_arrived: number;
+  arrived_on: string;
+  note: string | null;
+  created_at: string;
+};
+
+export type OrderInvoiceRow = {
+  id: string;
+  order_id: string;
+  storage_path: string;
+  file_name: string;
+  mime_type: string;
+  size_bytes: number;
+  invoice_number: string | null;
+  created_at: string;
+};
+
 export type ConsultationRow = {
   id: string;
   case_id: string;

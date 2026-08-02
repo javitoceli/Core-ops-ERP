@@ -3,6 +3,7 @@
 import { createContext } from 'react';
 import type {
   CaseRow, QuoteOptionRow, SelectionRow, ConsultationRow,
+  OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow,
 } from './types';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -77,12 +78,23 @@ export type CaseMutateApi = {
   patchCase: (caseId: string, patch: Partial<CaseRow>) => void;
   addConsultation: (c: ConsultationRow) => void;
   patchConsultation: (id: string, patch: Partial<ConsultationRow>) => void;
+  // Órdenes de compra (Tanda 2) — reflejo optimista de orden/llegada/factura.
+  addOrder: (o: OrderRow, items: OrderItemRow[]) => void;
+  patchOrder: (id: string, patch: Partial<OrderRow>) => void;
+  removeOrder: (id: string) => void;
+  addArrival: (a: OrderArrivalRow) => void;
+  removeArrival: (id: string) => void;
+  addInvoices: (rows: OrderInvoiceRow[]) => void;
+  removeInvoice: (id: string) => void;
   reloadCase: (caseId: string) => Promise<void>;
 };
 
 const noopMutate: CaseMutateApi = {
   upsertSelections: () => {}, upsertOptions: () => {}, removeOptions: () => {},
   patchCase: () => {}, addConsultation: () => {}, patchConsultation: () => {},
+  addOrder: () => {}, patchOrder: () => {}, removeOrder: () => {},
+  addArrival: () => {}, removeArrival: () => {},
+  addInvoices: () => {}, removeInvoice: () => {},
   reloadCase: async () => {},
 };
 export const CaseMutateContext = createContext<CaseMutateApi>(noopMutate);

@@ -1,12 +1,18 @@
 'use server';
 
+import { randomUUID } from 'crypto';
 import { getActionCtx } from '@/lib/auth/getActionCtx';
 import { netPriceArs } from '@/lib/money';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
+import {
+  ORDER_INVOICE_BUCKET, ORDER_INVOICE_MIME, ORDER_INVOICE_MAX_BYTES,
+  ORDER_INVOICE_EXT_BY_MIME, signOrderInvoiceUrl,
+} from '@/lib/orderInvoices';
 import { freezeCaseLines } from './caseFreeze';
 import type {
   CaseRow, CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
-  ApprovedItemRow, ConsultationRow,
+  ApprovedItemRow, ConsultationRow, OrderRow, OrderItemRow, OrderArrivalRow,
+  OrderInvoiceRow,
 } from './types';
 
 // Tanda C — Optimistic UI: las mutaciones NO hacen revalidatePath global.
@@ -582,6 +588,291 @@ export async function updateConsultationStatus(id: string, status: 'abierta' | '
   return { success: true };
 }
 
+// ── Órdenes de compra (Tanda 2, mig 061) ────────────────────────────────────
+// Reglas: los campos opcionales NUNCA bloquean; las llegadas restan del
+// pendiente y son SIEMPRE reversibles (delete de la fila); el estado de la
+// orden es derivado en la app. La alerta de proveedor distinto al aprobado es
+// puro display (no se persiste).
+
+const ORDER_OPERATIVE_STATUSES = ['strategy_approved', 'tracking'];
+
+/** Crea una orden de compra con ítems (cantidades parciales o totales del
+ *  pendiente). Valida contra el pendiente real; el primer uso pasa el caso a
+ *  'tracking' (compra en curso). */
+export async function createPurchaseOrder(input: {
+  caseId: string;
+  supplierId?: string | null;
+  supplierName?: string;
+  expectedDate?: string | null;
+  notes?: string;
+  items: { approvedItemId: string; lineId?: string | null; qty: number }[];
+}) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, user, orgId } = ctx;
+
+  if (!input.items?.length) return { error: 'Elegí al menos un ítem para la orden' };
+  for (const it of input.items) {
+    if (!(it.qty > 0)) return { error: 'Las cantidades de la orden deben ser mayores a 0' };
+  }
+
+  const { data: pc } = await supabase
+    .from('purchase_cases')
+    .select('id, status')
+    .eq('id', input.caseId).eq('organization_id', orgId).maybeSingle();
+  if (!pc) return { error: 'Caso no encontrado' };
+  if (!ORDER_OPERATIVE_STATUSES.includes(pc.status)) {
+    return { error: 'Las órdenes se generan sobre una estrategia aprobada' };
+  }
+
+  // Pendiente real por ítem aprobado (aprobado − ya ordenado en otras órdenes).
+  const approvedIds = input.items.map((i) => i.approvedItemId);
+  const [{ data: approvedRows }, { data: existingItems }] = await Promise.all([
+    supabase.from('purchase_approved_items')
+      .select('id, line_id, quantity_approved, designation_snapshot')
+      .in('id', approvedIds).eq('case_id', input.caseId).eq('organization_id', orgId),
+    supabase.from('purchase_order_items')
+      .select('approved_item_id, qty_ordered')
+      .in('approved_item_id', approvedIds).eq('organization_id', orgId),
+  ]);
+  const approvedMap = new Map((approvedRows ?? []).map((a) => [a.id, a]));
+  const ordered = new Map<string, number>();
+  for (const e of existingItems ?? []) {
+    ordered.set(e.approved_item_id, (ordered.get(e.approved_item_id) ?? 0) + Number(e.qty_ordered));
+  }
+  for (const it of input.items) {
+    const a = approvedMap.get(it.approvedItemId);
+    if (!a) return { error: 'Ítem aprobado no encontrado en el caso' };
+    const pending = Number(a.quantity_approved) - (ordered.get(it.approvedItemId) ?? 0);
+    if (it.qty > pending + 1e-9) {
+      return { error: `"${a.designation_snapshot}": la cantidad supera el pendiente (${pending})` };
+    }
+  }
+
+  // Nº secuencial por caso.
+  const { data: last } = await supabase
+    .from('purchase_orders')
+    .select('order_number')
+    .eq('case_id', input.caseId).eq('organization_id', orgId)
+    .order('order_number', { ascending: false })
+    .limit(1).maybeSingle();
+  const orderNumber = (last?.order_number ?? 0) + 1;
+
+  const { data: order, error: ordErr } = await supabase
+    .from('purchase_orders')
+    .insert({
+      organization_id: orgId,
+      case_id: input.caseId,
+      order_number: orderNumber,
+      supplier_id: input.supplierId || null,
+      supplier_name: input.supplierName?.trim() || null,
+      expected_date: input.expectedDate || null,
+      notes: input.notes?.trim() || null,
+      created_by: user.id,
+    })
+    .select('id, case_id, order_number, supplier_id, supplier_name, expected_date, notes, real_total_ars, created_at')
+    .single();
+  if (ordErr) return { error: ordErr.message };
+
+  const itemRows = input.items.map((it) => ({
+    organization_id: orgId,
+    order_id: order.id,
+    approved_item_id: it.approvedItemId,
+    line_id: it.lineId ?? approvedMap.get(it.approvedItemId)?.line_id ?? null,
+    qty_ordered: it.qty,
+  }));
+  const { error: itErr } = await supabase.from('purchase_order_items').insert(itemRows);
+  if (itErr) {
+    // No dejar la orden vacía colgada.
+    await supabase.from('purchase_orders').delete().eq('id', order.id);
+    return { error: itErr.message };
+  }
+
+  if (pc.status === 'strategy_approved') {
+    await supabase.from('purchase_cases')
+      .update({ status: 'tracking' })
+      .eq('id', input.caseId).eq('organization_id', orgId);
+  }
+  return { success: true, order: order as OrderRow };
+}
+
+/** Edita los campos opcionales de la orden (fecha esperada, notas, total real
+ *  facturado). Nunca bloquean; total real vacío = null (sin diferencia). */
+export async function updateOrderMeta(orderId: string, patch: {
+  expectedDate?: string | null;
+  notes?: string | null;
+  realTotalArs?: number | null;
+}) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+  const updates: Record<string, unknown> = {};
+  if ('expectedDate' in patch) updates.expected_date = patch.expectedDate || null;
+  if ('notes' in patch) updates.notes = patch.notes?.trim() || null;
+  if ('realTotalArs' in patch) {
+    updates.real_total_ars = (patch.realTotalArs != null && Number.isFinite(patch.realTotalArs))
+      ? patch.realTotalArs : null;
+  }
+  if (Object.keys(updates).length === 0) return { success: true };
+  const { error } = await supabase.from('purchase_orders')
+    .update(updates).eq('id', orderId).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  return { success: true };
+}
+
+/** Elimina una orden completa: sus ítems vuelven al pendiente (cascade borra
+ *  ítems/llegadas/facturas; los archivos del bucket se limpian primero). */
+export async function deletePurchaseOrder(orderId: string) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+
+  const { data: invoices } = await supabase
+    .from('purchase_order_invoices')
+    .select('storage_path')
+    .eq('order_id', orderId).eq('organization_id', orgId);
+  const paths = (invoices ?? []).map((i) => i.storage_path).filter(Boolean);
+  if (paths.length > 0) {
+    await supabase.storage.from(ORDER_INVOICE_BUCKET).remove(paths);
+  }
+
+  const { error } = await supabase.from('purchase_orders')
+    .delete().eq('id', orderId).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  return { success: true };
+}
+
+/** Registra una llegada (resta del pendiente del ítem de orden). Valida contra
+ *  lo que falta llegar; la fecha es opcional (default hoy). */
+export async function addOrderArrival(input: {
+  orderItemId: string;
+  qty: number;
+  arrivedOn?: string | null;
+  note?: string;
+}) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, user, orgId } = ctx;
+  if (!(input.qty > 0)) return { error: 'La cantidad llegada debe ser mayor a 0' };
+
+  const [{ data: item }, { data: arrivals }] = await Promise.all([
+    supabase.from('purchase_order_items')
+      .select('id, qty_ordered')
+      .eq('id', input.orderItemId).eq('organization_id', orgId).maybeSingle(),
+    supabase.from('purchase_order_arrivals')
+      .select('qty_arrived')
+      .eq('order_item_id', input.orderItemId).eq('organization_id', orgId),
+  ]);
+  if (!item) return { error: 'Ítem de orden no encontrado' };
+  const got = (arrivals ?? []).reduce((s, a) => s + Number(a.qty_arrived), 0);
+  const missing = Number(item.qty_ordered) - got;
+  if (input.qty > missing + 1e-9) {
+    return { error: `La llegada supera lo pendiente de la orden (${missing})` };
+  }
+
+  const { data: row, error } = await supabase
+    .from('purchase_order_arrivals')
+    .insert({
+      organization_id: orgId,
+      order_item_id: input.orderItemId,
+      qty_arrived: input.qty,
+      arrived_on: input.arrivedOn || new Date().toISOString().slice(0, 10),
+      note: input.note?.trim() || null,
+      created_by: user.id,
+    })
+    .select('id, order_item_id, qty_arrived, arrived_on, note, created_at')
+    .single();
+  if (error) return { error: error.message };
+  return { success: true, arrival: row as OrderArrivalRow };
+}
+
+/** Deshace una llegada (SIEMPRE reversible): el pendiente se restituye. */
+export async function deleteOrderArrival(arrivalId: string) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+  const { error } = await supabase.from('purchase_order_arrivals')
+    .delete().eq('id', arrivalId).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  return { success: true };
+}
+
+/** Adjunta una o más facturas (imagen/PDF ≤ 8 MB) a una orden. El número de
+ *  factura es opcional y aplica a los archivos de esta subida. */
+export async function uploadOrderInvoice(formData: FormData): Promise<
+  { error: string } | { success: true; invoices: OrderInvoiceRow[] }
+> {
+  const ctx = await getActionCtx(); if ('error' in ctx) return { error: ctx.error as string };
+  const { supabase, user, orgId } = ctx;
+
+  const orderId = String(formData.get('orderId') ?? '');
+  if (!orderId) return { error: 'Falta la orden' };
+  const invoiceNumber = String(formData.get('invoiceNumber') ?? '').trim() || null;
+  const files = formData.getAll('files').filter((f): f is File => typeof f !== 'string' && f.size > 0);
+  if (files.length === 0) return { error: 'Adjuntá al menos un archivo' };
+  for (const f of files) {
+    if (!ORDER_INVOICE_MIME.has(f.type)) return { error: `Tipo no permitido: ${f.name} (sólo imagen o PDF)` };
+    if (f.size > ORDER_INVOICE_MAX_BYTES) return { error: `"${f.name}" supera el máximo de 8 MB` };
+  }
+
+  const { data: order } = await supabase
+    .from('purchase_orders')
+    .select('id')
+    .eq('id', orderId).eq('organization_id', orgId).maybeSingle();
+  if (!order) return { error: 'Orden no encontrada' };
+
+  const inserted: OrderInvoiceRow[] = [];
+  for (const f of files) {
+    const ext = ORDER_INVOICE_EXT_BY_MIME[f.type] ?? 'bin';
+    const path = `${orgId}/${orderId}/${randomUUID()}.${ext}`;
+    const { error: upErr } = await supabase.storage
+      .from(ORDER_INVOICE_BUCKET)
+      .upload(path, f, { contentType: f.type, upsert: false });
+    if (upErr) return { error: `No se pudo subir ${f.name}: ${upErr.message}` };
+    const { data: row, error: rowErr } = await supabase
+      .from('purchase_order_invoices')
+      .insert({
+        organization_id: orgId, order_id: orderId, storage_path: path,
+        file_name: f.name, mime_type: f.type, size_bytes: f.size,
+        invoice_number: invoiceNumber, created_by: user.id,
+      })
+      .select('id, order_id, storage_path, file_name, mime_type, size_bytes, invoice_number, created_at')
+      .single();
+    if (rowErr) return { error: rowErr.message };
+    inserted.push(row as OrderInvoiceRow);
+  }
+  return { success: true, invoices: inserted };
+}
+
+/** Quita una factura adjunta (fila + archivo del bucket). */
+export async function deleteOrderInvoice(invoiceId: string) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+  const { data: inv } = await supabase
+    .from('purchase_order_invoices')
+    .select('id, storage_path')
+    .eq('id', invoiceId).eq('organization_id', orgId).maybeSingle();
+  if (!inv) return { error: 'Factura no encontrada' };
+  if (inv.storage_path) {
+    await supabase.storage.from(ORDER_INVOICE_BUCKET).remove([inv.storage_path]);
+  }
+  const { error } = await supabase.from('purchase_order_invoices')
+    .delete().eq('id', invoiceId).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  return { success: true };
+}
+
+/** URL firmada (1 h) de una factura — carga perezosa al tocar el chip. */
+export async function getOrderInvoiceUrl(invoiceId: string): Promise<
+  { error: string } | { success: true; url: string }
+> {
+  const ctx = await getActionCtx(); if ('error' in ctx) return { error: ctx.error as string };
+  const { supabase, orgId } = ctx;
+  const { data: inv } = await supabase
+    .from('purchase_order_invoices')
+    .select('storage_path')
+    .eq('id', invoiceId).eq('organization_id', orgId).maybeSingle();
+  if (!inv) return { error: 'Factura no encontrada' };
+  const url = await signOrderInvoiceUrl(supabase, inv.storage_path);
+  if (!url) return { error: 'No se pudo firmar la URL de la factura' };
+  return { success: true, url };
+}
+
 // ── Reload acotado del caso (Tanda C) ──────────────────────────────────────
 // Devuelve TODO lo scoped a un caso para que el cliente reconcilie su espejo
 // local tras una mutación, sin recargar la página completa.
@@ -594,6 +885,10 @@ export type CaseDataBundle = {
   selections: SelectionRow[];
   approved: ApprovedItemRow[];
   consultations: ConsultationRow[];
+  orders: OrderRow[];
+  orderItems: OrderItemRow[];
+  orderArrivals: OrderArrivalRow[];
+  orderInvoices: OrderInvoiceRow[];
 };
 
 export async function getCaseData(
@@ -639,6 +934,34 @@ export async function getCaseData(
       .order('created_at', { ascending: false }),
   ]);
 
+  // Órdenes (Tanda 2): llegadas/facturas se scopean vía los ids de las órdenes
+  // del caso (no llevan case_id propio).
+  const { data: orders } = await supabase.from('purchase_orders')
+    .select('id, case_id, order_number, supplier_id, supplier_name, expected_date, notes, real_total_ars, created_at')
+    .eq('organization_id', orgId).eq('case_id', caseId)
+    .order('order_number', { ascending: true });
+  const orderIds = (orders ?? []).map((o) => o.id);
+  const { data: orderItems } = orderIds.length
+    ? await supabase.from('purchase_order_items')
+        .select('id, order_id, approved_item_id, line_id, qty_ordered')
+        .eq('organization_id', orgId).in('order_id', orderIds)
+    : { data: [] as OrderItemRow[] };
+  const orderItemIds = (orderItems ?? []).map((i) => i.id);
+  const [{ data: orderArrivals }, { data: orderInvoices }] = await Promise.all([
+    orderItemIds.length
+      ? supabase.from('purchase_order_arrivals')
+          .select('id, order_item_id, qty_arrived, arrived_on, note, created_at')
+          .eq('organization_id', orgId).in('order_item_id', orderItemIds)
+          .order('created_at', { ascending: true })
+      : Promise.resolve({ data: [] as OrderArrivalRow[] }),
+    orderIds.length
+      ? supabase.from('purchase_order_invoices')
+          .select('id, order_id, storage_path, file_name, mime_type, size_bytes, invoice_number, created_at')
+          .eq('organization_id', orgId).in('order_id', orderIds)
+          .order('created_at', { ascending: true })
+      : Promise.resolve({ data: [] as OrderInvoiceRow[] }),
+  ]);
+
   const data: CaseDataBundle = {
     case: (caseRow ?? null) as CaseRow | null,
     lines: (lines ?? []) as CaseLineRow[],
@@ -647,6 +970,10 @@ export async function getCaseData(
     selections: (selections ?? []) as SelectionRow[],
     approved: (approved ?? []) as ApprovedItemRow[],
     consultations: (consultations ?? []) as ConsultationRow[],
+    orders: (orders ?? []) as OrderRow[],
+    orderItems: (orderItems ?? []) as OrderItemRow[],
+    orderArrivals: (orderArrivals ?? []) as OrderArrivalRow[],
+    orderInvoices: (orderInvoices ?? []) as OrderInvoiceRow[],
   };
   return { success: true as const, data };
 }

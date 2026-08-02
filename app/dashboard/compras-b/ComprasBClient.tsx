@@ -12,6 +12,7 @@ import { usePathname } from 'next/navigation';
 import type {
   ProjectRow, RevisionRow, CaseRow, SupplierLite, CaseLineRow, CaseLineOriginRow,
   QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
+  OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow,
 } from './types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import { effectiveNetArs } from '@/lib/compras-b-strategy';
@@ -31,6 +32,10 @@ type Props = {
   selections: SelectionRow[];
   approved: ApprovedItemRow[];
   consultations: ConsultationRow[];
+  orders: OrderRow[];
+  orderItems: OrderItemRow[];
+  orderArrivals: OrderArrivalRow[];
+  orderInvoices: OrderInvoiceRow[];
   usdRateInfo: UsdRateInfo;
 };
 
@@ -61,6 +66,10 @@ export default function ComprasBClient(props: Props) {
   const [selections, setSelections]       = useState(props.selections);
   const [approved, setApproved]           = useState(props.approved);
   const [consultations, setConsultations] = useState(props.consultations);
+  const [orders, setOrders]               = useState(props.orders);
+  const [orderItems, setOrderItems]       = useState(props.orderItems);
+  const [orderArrivals, setOrderArrivals] = useState(props.orderArrivals);
+  const [orderInvoices, setOrderInvoices] = useState(props.orderInvoices);
   useEffect(() => { setCases(props.cases); }, [props.cases]);
   useEffect(() => { setLines(props.lines); }, [props.lines]);
   useEffect(() => { setOrigins(props.origins); }, [props.origins]);
@@ -68,6 +77,17 @@ export default function ComprasBClient(props: Props) {
   useEffect(() => { setSelections(props.selections); }, [props.selections]);
   useEffect(() => { setApproved(props.approved); }, [props.approved]);
   useEffect(() => { setConsultations(props.consultations); }, [props.consultations]);
+  useEffect(() => { setOrders(props.orders); }, [props.orders]);
+  useEffect(() => { setOrderItems(props.orderItems); }, [props.orderItems]);
+  useEffect(() => { setOrderArrivals(props.orderArrivals); }, [props.orderArrivals]);
+  useEffect(() => { setOrderInvoices(props.orderInvoices); }, [props.orderInvoices]);
+
+  // Refs espejo para que reloadCase (callback estable) scopee órdenes/ítems del
+  // caso sin leer estado stale ni anidar setStates.
+  const ordersRef = useRef(orders);
+  useEffect(() => { ordersRef.current = orders; }, [orders]);
+  const orderItemsRef = useRef(orderItems);
+  useEffect(() => { orderItemsRef.current = orderItems; }, [orderItems]);
 
   // ── Lookups ───────────────────────────────────────────────────────────────
   const projMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
@@ -152,6 +172,24 @@ export default function ComprasBClient(props: Props) {
   const activeProject = activeRev ? projMap.get(activeRev.project_id) ?? null : null;
   const activeLines = activeCase ? (linesByCase.get(activeCase.id) ?? []) : [];
 
+  // Colecciones de órdenes scoped al caso activo (llegadas/facturas vía ids).
+  const caseOrders = useMemo(
+    () => (activeCase ? orders.filter((o) => o.case_id === activeCase.id) : []),
+    [orders, activeCase],
+  );
+  const caseOrderItems = useMemo(() => {
+    const ids = new Set(caseOrders.map((o) => o.id));
+    return orderItems.filter((i) => ids.has(i.order_id));
+  }, [orderItems, caseOrders]);
+  const caseOrderArrivals = useMemo(() => {
+    const ids = new Set(caseOrderItems.map((i) => i.id));
+    return orderArrivals.filter((a) => ids.has(a.order_item_id));
+  }, [orderArrivals, caseOrderItems]);
+  const caseOrderInvoices = useMemo(() => {
+    const ids = new Set(caseOrders.map((o) => o.id));
+    return orderInvoices.filter((v) => ids.has(v.order_id));
+  }, [orderInvoices, caseOrders]);
+
   // Reload acotado: trae del server TODO lo scoped al caso y reemplaza su slice
   // en cada colección local (reconcilia el optimista con la verdad de la DB).
   const reloadCase = useCallback(async (caseId: string) => {
@@ -165,6 +203,19 @@ export default function ComprasBClient(props: Props) {
     setSelections((prev) => [...prev.filter((s) => s.case_id !== caseId), ...d.selections]);
     setApproved((prev) => [...prev.filter((a) => a.case_id !== caseId), ...d.approved]);
     setConsultations((prev) => [...prev.filter((c) => c.case_id !== caseId), ...d.consultations]);
+    // Órdenes: llegadas/facturas no llevan case_id — se scopean con los ids de
+    // las órdenes/ítems del caso (viejos, leídos del ref espejo + recién
+    // llegados). Updaters puros, sin setState anidado.
+    const oldOrderIds = new Set(ordersRef.current.filter((o) => o.case_id === caseId).map((o) => o.id));
+    const newOrderIds = new Set(d.orders.map((o) => o.id));
+    const inCase = (id: string) => oldOrderIds.has(id) || newOrderIds.has(id);
+    const oldItemIds = new Set(orderItemsRef.current.filter((i) => inCase(i.order_id)).map((i) => i.id));
+    const newItemIds = new Set(d.orderItems.map((i) => i.id));
+    const itemInCase = (id: string) => oldItemIds.has(id) || newItemIds.has(id);
+    setOrders((prev) => [...prev.filter((o) => o.case_id !== caseId), ...d.orders]);
+    setOrderItems((prev) => [...prev.filter((i) => !inCase(i.order_id)), ...d.orderItems]);
+    setOrderArrivals((prev) => [...prev.filter((a) => !itemInCase(a.order_item_id)), ...d.orderArrivals]);
+    setOrderInvoices((prev) => [...prev.filter((v) => !inCase(v.order_id)), ...d.orderInvoices]);
   }, []);
 
   // API de mutación optimista que consume CasePanel (vía contexto).
@@ -181,6 +232,27 @@ export default function ComprasBClient(props: Props) {
     patchCase: (caseId, patch) => setCases((prev) => prev.map((c) => (c.id === caseId ? { ...c, ...patch } : c))),
     addConsultation: (c) => setConsultations((prev) => [c, ...prev]),
     patchConsultation: (id, patch) => setConsultations((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c))),
+    addOrder: (o, items) => {
+      setOrders((prev) => [...prev.filter((x) => x.id !== o.id), o]);
+      setOrderItems((prev) => [...prev.filter((i) => i.order_id !== o.id), ...items]);
+    },
+    patchOrder: (id, patch) => setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, ...patch } : o))),
+    removeOrder: (id) => {
+      setOrderItems((prevItems) => {
+        const itemIds = new Set(prevItems.filter((i) => i.order_id === id).map((i) => i.id));
+        setOrderArrivals((prev) => prev.filter((a) => !itemIds.has(a.order_item_id)));
+        return prevItems.filter((i) => i.order_id !== id);
+      });
+      setOrderInvoices((prev) => prev.filter((v) => v.order_id !== id));
+      setOrders((prev) => prev.filter((o) => o.id !== id));
+    },
+    addArrival: (a) => setOrderArrivals((prev) => [...prev.filter((x) => x.id !== a.id), a]),
+    removeArrival: (id) => setOrderArrivals((prev) => prev.filter((a) => a.id !== id)),
+    addInvoices: (rows) => setOrderInvoices((prev) => {
+      const ids = new Set(rows.map((r) => r.id));
+      return [...prev.filter((v) => !ids.has(v.id)), ...rows];
+    }),
+    removeInvoice: (id) => setOrderInvoices((prev) => prev.filter((v) => v.id !== id)),
     reloadCase,
   }), [reloadCase]);
 
@@ -273,6 +345,10 @@ export default function ComprasBClient(props: Props) {
             selections={selections.filter((s) => s.case_id === activeCase.id)}
             approved={approved.filter((a) => a.case_id === activeCase.id)}
             consultations={consultations.filter((c) => c.case_id === activeCase.id)}
+            orders={caseOrders}
+            orderItems={caseOrderItems}
+            orderArrivals={caseOrderArrivals}
+            orderInvoices={caseOrderInvoices}
             focusMode={focusMode}
             onToggleFocus={() => setFocusMode((v) => !v)}
             usdRateInfo={usdRateInfo}

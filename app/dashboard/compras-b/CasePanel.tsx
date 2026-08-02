@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import type {
   ProjectRow, RevisionRow, CaseRow, SupplierLite, CaseLineRow, CaseLineOriginRow,
   QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
+  OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow,
 } from './types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import {
@@ -13,6 +14,7 @@ import {
 import { FlowPanel } from './FlowPanel';
 import { PricingStage, type LineRow } from './PricingStage';
 import { StrategyStage } from './StrategyStage';
+import { OrdersStage } from './OrdersStage';
 import { Tab } from '@/components/ui/Tabs';
 
 // Re-export para consumidores externos (ComprasBClient importa el tipo desde acá).
@@ -33,6 +35,10 @@ type Props = {
   selections: SelectionRow[];
   approved: ApprovedItemRow[];
   consultations: ConsultationRow[];
+  orders: OrderRow[];
+  orderItems: OrderItemRow[];
+  orderArrivals: OrderArrivalRow[];
+  orderInvoices: OrderInvoiceRow[];
   focusMode: boolean;
   onToggleFocus: () => void;
   usdRateInfo: UsdRateInfo;
@@ -42,8 +48,9 @@ type Props = {
 export default function CasePanel(props: Props) {
   const {
     project, revision, purchaseCase, suppliers, lines, origins,
-    options, selections, approved, consultations, focusMode, onToggleFocus,
-    usdRateInfo, caseMutate,
+    options, selections, approved, consultations,
+    orders, orderItems, orderArrivals, orderInvoices,
+    focusMode, onToggleFocus, usdRateInfo, caseMutate,
   } = props;
 
   const [stage, setStage] = useState<Stage>('pricing');
@@ -378,14 +385,17 @@ export default function CasePanel(props: Props) {
         />
       )}
       {stage === 'orders' && (
-        <div className="rounded-lg border border-dashed border-line bg-surface-2 px-6 py-12 text-center">
-          <p className="text-ui-body font-medium text-fg">Órdenes de compra — próxima tanda</p>
-          <p className="mt-1.5 text-ui-base text-faint max-w-md mx-auto">
-            Desde la planilla aprobada vas a poder seleccionar ítems y cantidades (parciales o
-            totales), generar órdenes con seguimiento tipo tablero, adjuntar facturas y confirmar
-            llegadas que descuentan el pendiente. La ejecución por bloques anterior fue retirada.
-          </p>
-        </div>
+        <OrdersStage
+          purchaseCase={purchaseCase}
+          approved={approved}
+          orders={orders}
+          orderItems={orderItems}
+          arrivals={orderArrivals}
+          invoices={orderInvoices}
+          suppliers={suppliers}
+          isPending={isPending}
+          onAction={runAction}
+        />
       )}
     </div>
     </CaseMutateContext.Provider>

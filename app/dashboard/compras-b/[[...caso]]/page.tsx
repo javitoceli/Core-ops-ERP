@@ -7,6 +7,7 @@ import { fetchAllRows } from '@/lib/supabaseHelpers';
 import { perfStart } from '@/lib/perf';
 import type {
   CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
+  OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow,
 } from '../types';
 
 // Compras B operativo: sólo revisiones aceptada_cliente (+ legacy 'aceptado').
@@ -122,10 +123,46 @@ export default async function ComprasBPage({ params }: {
       .eq('organization_id', orgId)
       .order('created_at', { ascending: false }),
   ]);
+  // Órdenes de compra (Tanda 2, mig 061): llegadas/facturas scoped vía ids.
+  const { data: orders } = caseIds.length
+    ? await supabase
+        .from('purchase_orders')
+        .select('id, case_id, order_number, supplier_id, supplier_name, expected_date, notes, real_total_ars, created_at')
+        .eq('organization_id', orgId)
+        .in('case_id', caseIds)
+        .order('order_number', { ascending: true })
+    : { data: [] as OrderRow[] };
+  const orderIds = ((orders ?? []) as OrderRow[]).map((o) => o.id);
+  const { data: orderItems } = orderIds.length
+    ? await supabase
+        .from('purchase_order_items')
+        .select('id, order_id, approved_item_id, line_id, qty_ordered')
+        .eq('organization_id', orgId)
+        .in('order_id', orderIds)
+    : { data: [] as OrderItemRow[] };
+  const orderItemIds = ((orderItems ?? []) as OrderItemRow[]).map((i) => i.id);
+  const [{ data: orderArrivals }, { data: orderInvoices }] = await Promise.all([
+    orderItemIds.length
+      ? supabase
+          .from('purchase_order_arrivals')
+          .select('id, order_item_id, qty_arrived, arrived_on, note, created_at')
+          .eq('organization_id', orgId)
+          .in('order_item_id', orderItemIds)
+          .order('created_at', { ascending: true })
+      : Promise.resolve({ data: [] as OrderArrivalRow[] }),
+    orderIds.length
+      ? supabase
+          .from('purchase_order_invoices')
+          .select('id, order_id, storage_path, file_name, mime_type, size_bytes, invoice_number, created_at')
+          .eq('organization_id', orgId)
+          .in('order_id', orderIds)
+          .order('created_at', { ascending: true })
+      : Promise.resolve({ data: [] as OrderInvoiceRow[] }),
+  ]);
   t.end(
     `revs=${revisions?.length ?? 0} cases=${cases?.length ?? 0} ` +
       `lines=${lines?.length ?? 0} options=${options?.length ?? 0} ` +
-      `approved=${approved?.length ?? 0}`,
+      `approved=${approved?.length ?? 0} orders=${orders?.length ?? 0}`,
   );
 
   return (
@@ -141,6 +178,10 @@ export default async function ComprasBPage({ params }: {
       selections={selections ?? []}
       approved={approved ?? []}
       consultations={consultations ?? []}
+      orders={orders ?? []}
+      orderItems={orderItems ?? []}
+      orderArrivals={orderArrivals ?? []}
+      orderInvoices={orderInvoices ?? []}
       usdRateInfo={usdRateInfo}
     />
   );
