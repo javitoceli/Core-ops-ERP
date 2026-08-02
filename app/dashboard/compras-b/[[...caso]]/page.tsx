@@ -124,39 +124,49 @@ export default async function ComprasBPage({ params }: {
       .order('created_at', { ascending: false }),
   ]);
   // Órdenes de compra (Tanda 2, mig 061): llegadas/facturas scoped vía ids.
+  // fetchAllRows en las 4 colecciones (§13): son acumulativas (las órdenes y
+  // llegadas de todos los casos no se borran) y pueden superar el cap de 1000.
   const { data: orders } = caseIds.length
-    ? await supabase
-        .from('purchase_orders')
-        .select('id, case_id, order_number, supplier_id, supplier_name, expected_date, notes, real_total_ars, created_at')
-        .eq('organization_id', orgId)
-        .in('case_id', caseIds)
-        .order('order_number', { ascending: true })
+    ? await fetchAllRows<OrderRow>(() =>
+        supabase
+          .from('purchase_orders')
+          .select('id, case_id, order_number, supplier_id, supplier_name, expected_date, notes, real_total_ars, created_at')
+          .eq('organization_id', orgId)
+          .in('case_id', caseIds)
+          .order('order_number', { ascending: true }),
+      )
     : { data: [] as OrderRow[] };
   const orderIds = ((orders ?? []) as OrderRow[]).map((o) => o.id);
   const { data: orderItems } = orderIds.length
-    ? await supabase
-        .from('purchase_order_items')
-        .select('id, order_id, approved_item_id, line_id, qty_ordered')
-        .eq('organization_id', orgId)
-        .in('order_id', orderIds)
+    ? await fetchAllRows<OrderItemRow>(() =>
+        supabase
+          .from('purchase_order_items')
+          .select('id, order_id, approved_item_id, line_id, qty_ordered')
+          .eq('organization_id', orgId)
+          .in('order_id', orderIds),
+      )
     : { data: [] as OrderItemRow[] };
   const orderItemIds = ((orderItems ?? []) as OrderItemRow[]).map((i) => i.id);
   const [{ data: orderArrivals }, { data: orderInvoices }] = await Promise.all([
     orderItemIds.length
-      ? supabase
-          .from('purchase_order_arrivals')
-          .select('id, order_item_id, qty_arrived, arrived_on, note, created_at')
-          .eq('organization_id', orgId)
-          .in('order_item_id', orderItemIds)
-          .order('created_at', { ascending: true })
+      ? fetchAllRows<OrderArrivalRow>(() =>
+          supabase
+            .from('purchase_order_arrivals')
+            .select('id, order_item_id, qty_arrived, arrived_on, note, created_at')
+            .eq('organization_id', orgId)
+            .in('order_item_id', orderItemIds)
+            .order('created_at', { ascending: true }),
+        )
       : Promise.resolve({ data: [] as OrderArrivalRow[] }),
     orderIds.length
-      ? supabase
-          .from('purchase_order_invoices')
-          .select('id, order_id, storage_path, file_name, mime_type, size_bytes, invoice_number, created_at')
-          .eq('organization_id', orgId)
-          .in('order_id', orderIds)
-          .order('created_at', { ascending: true })
+      ? fetchAllRows<OrderInvoiceRow>(() =>
+          supabase
+            .from('purchase_order_invoices')
+            .select('id, order_id, storage_path, file_name, mime_type, size_bytes, invoice_number, created_at')
+            .eq('organization_id', orgId)
+            .in('order_id', orderIds)
+            .order('created_at', { ascending: true }),
+        )
       : Promise.resolve({ data: [] as OrderInvoiceRow[] }),
   ]);
   // Hilo por línea Compras B ↔ OT (Tanda 3, mig 062).

@@ -18,7 +18,7 @@ import {
 import { fmt, CaseMutateContext, type RunAction } from './caseShared';
 import {
   orderedQtyByApproved, arrivedQtyByOrderItem, pendingToOrder, deriveOrderState,
-  orderApprovedTotal, fmtOrderNumber, fmtDateAr, fmtQty, type OrderDerivedState,
+  orderApprovedTotal, fmtOrderNumber, fmtDateAr, fmtQty, ORDER_STATE_STYLE,
 } from './ordersShared';
 import { Button } from '@/components/ui/Button';
 import { useConfirmModal } from '@/components/ui/useConfirmModal';
@@ -34,12 +34,6 @@ import { useConfirmModal } from '@/components/ui/useConfirmModal';
 // reemplazo de marca).
 
 const IN_S = 'rounded-input border border-line-2 bg-inset px-1.5 py-1 text-[11px] text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent';
-
-const STATE_STYLE: Record<OrderDerivedState, { label: string; cls: string }> = {
-  pendiente: { label: 'Pendiente',  cls: 'bg-raise text-muted border-line' },
-  parcial:   { label: 'Parcial',    cls: 'bg-info-soft text-info border-info' },
-  completa:  { label: 'Completa',   cls: 'bg-accent-soft text-accent-ink border-accent' },
-};
 
 export function OrdersStage(props: {
   purchaseCase: CaseRow;
@@ -431,7 +425,7 @@ function OrderCard(props: {
   const mut = useContext(CaseMutateContext);
 
   const state = deriveOrderState(items, arrivedByItem);
-  const stateStyle = STATE_STYLE[state];
+  const stateStyle = ORDER_STATE_STYLE[state];
   const approvedTotal = orderApprovedTotal(items, approvedById);
   const mismatch = items.filter((it) => {
     const a = approvedById.get(it.approved_item_id);
@@ -474,9 +468,15 @@ function OrderCard(props: {
     for (const f of Array.from(files)) fd.append('files', f);
     setUploading(true);
     onAction(async () => {
-      const r = await uploadOrderInvoice(fd);
-      setUploading(false);
-      return r;
+      // try/finally: aunque la subida falle (red), el botón no queda colgado
+      // en "Subiendo…" — runAction muestra el error inline y reconcilia.
+      try {
+        const r = await uploadOrderInvoice(fd);
+        if ('invoices' in r && r.invoices) mut.addInvoices(r.invoices);
+        return r;
+      } finally {
+        setUploading(false);
+      }
     });
     if (fileRef.current) fileRef.current.value = '';
   }

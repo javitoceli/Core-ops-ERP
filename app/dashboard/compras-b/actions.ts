@@ -878,7 +878,8 @@ export async function getOrderInvoiceUrl(invoiceId: string): Promise<
 // pestaña espejo de la revisión. Texto solo (los adjuntos del hilo 052 se
 // suman si el uso lo pide). Realtime publicado — el otro lado lo ve en vivo.
 
-/** Compras B escribe un mensaje en el hilo de una línea. */
+/** Compras B escribe un mensaje en el hilo de una línea. El case_id se deriva
+ *  de la línea (no se confía el par del cliente — mismo criterio que el lado OT). */
 export async function postCaseLineMessage(caseId: string, lineId: string, body: string): Promise<
   { error: string } | { success: true; message: LineMessageRow }
 > {
@@ -887,10 +888,17 @@ export async function postCaseLineMessage(caseId: string, lineId: string, body: 
   const text = body.trim();
   if (!text) return { error: 'Escribí un mensaje' };
 
+  const { data: line } = await supabase
+    .from('purchase_case_lines')
+    .select('id, case_id')
+    .eq('id', lineId).eq('organization_id', orgId).maybeSingle();
+  if (!line) return { error: 'Línea no encontrada' };
+  if (line.case_id !== caseId) return { error: 'La línea no pertenece al caso' };
+
   const { data: row, error } = await supabase
     .from('purchase_line_messages')
     .insert({
-      organization_id: orgId, case_id: caseId, line_id: lineId,
+      organization_id: orgId, case_id: line.case_id, line_id: lineId,
       author_role: 'compras_b', author_id: user.id, body: text,
     })
     .select('id, case_id, line_id, author_role, body, created_at')
@@ -987,30 +995,35 @@ export async function getCaseData(
       .order('created_at', { ascending: true }));
 
   // Órdenes (Tanda 2): llegadas/facturas se scopean vía los ids de las órdenes
-  // del caso (no llevan case_id propio).
-  const { data: orders } = await supabase.from('purchase_orders')
-    .select('id, case_id, order_number, supplier_id, supplier_name, expected_date, notes, real_total_ars, created_at')
-    .eq('organization_id', orgId).eq('case_id', caseId)
-    .order('order_number', { ascending: true });
+  // del caso (no llevan case_id propio). fetchAllRows (§13): las colecciones
+  // por caso son acumulativas (órdenes/llegadas no se borran al completarse).
+  const { data: orders } = await fetchAllRows<OrderRow>(() =>
+    supabase.from('purchase_orders')
+      .select('id, case_id, order_number, supplier_id, supplier_name, expected_date, notes, real_total_ars, created_at')
+      .eq('organization_id', orgId).eq('case_id', caseId)
+      .order('order_number', { ascending: true }));
   const orderIds = (orders ?? []).map((o) => o.id);
   const { data: orderItems } = orderIds.length
-    ? await supabase.from('purchase_order_items')
-        .select('id, order_id, approved_item_id, line_id, qty_ordered')
-        .eq('organization_id', orgId).in('order_id', orderIds)
+    ? await fetchAllRows<OrderItemRow>(() =>
+        supabase.from('purchase_order_items')
+          .select('id, order_id, approved_item_id, line_id, qty_ordered')
+          .eq('organization_id', orgId).in('order_id', orderIds))
     : { data: [] as OrderItemRow[] };
   const orderItemIds = (orderItems ?? []).map((i) => i.id);
   const [{ data: orderArrivals }, { data: orderInvoices }] = await Promise.all([
     orderItemIds.length
-      ? supabase.from('purchase_order_arrivals')
-          .select('id, order_item_id, qty_arrived, arrived_on, note, created_at')
-          .eq('organization_id', orgId).in('order_item_id', orderItemIds)
-          .order('created_at', { ascending: true })
+      ? fetchAllRows<OrderArrivalRow>(() =>
+          supabase.from('purchase_order_arrivals')
+            .select('id, order_item_id, qty_arrived, arrived_on, note, created_at')
+            .eq('organization_id', orgId).in('order_item_id', orderItemIds)
+            .order('created_at', { ascending: true }))
       : Promise.resolve({ data: [] as OrderArrivalRow[] }),
     orderIds.length
-      ? supabase.from('purchase_order_invoices')
-          .select('id, order_id, storage_path, file_name, mime_type, size_bytes, invoice_number, created_at')
-          .eq('organization_id', orgId).in('order_id', orderIds)
-          .order('created_at', { ascending: true })
+      ? fetchAllRows<OrderInvoiceRow>(() =>
+          supabase.from('purchase_order_invoices')
+            .select('id, order_id, storage_path, file_name, mime_type, size_bytes, invoice_number, created_at')
+            .eq('organization_id', orgId).in('order_id', orderIds)
+            .order('created_at', { ascending: true }))
       : Promise.resolve({ data: [] as OrderInvoiceRow[] }),
   ]);
 

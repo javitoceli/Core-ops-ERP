@@ -326,7 +326,7 @@ export default function ComprasBClient(props: Props) {
         const orderIds = ordersRef.current.filter((o) => o.case_id === activeCaseId).map((o) => o.id);
         const orderItemIds = orderItemsRef.current
           .filter((i) => orderIds.includes(i.order_id)).map((i) => i.id);
-        const [msgs, ords, arrs] = await Promise.all([
+        const [msgs, ords, arrs, invs] = await Promise.all([
           supabaseBrowser
             .from('purchase_line_messages')
             .select('id')
@@ -344,9 +344,16 @@ export default function ComprasBClient(props: Props) {
                 .in('order_item_id', orderItemIds)
                 .order('id')
             : Promise.resolve({ data: [], error: null }),
+          orderIds.length > 0
+            ? supabaseBrowser
+                .from('purchase_order_invoices')
+                .select('id')
+                .in('order_id', orderIds)
+                .order('id')
+            : Promise.resolve({ data: [], error: null }),
         ]);
-        if (msgs.error || ords.error || arrs.error) return null;
-        return stableSignature([msgs.data ?? [], ords.data ?? [], arrs.data ?? []]);
+        if (msgs.error || ords.error || arrs.error || invs.error) return null;
+        return stableSignature([msgs.data ?? [], ords.data ?? [], arrs.data ?? [], invs.data ?? []]);
       },
       onChange: () => { void reloadCase(activeCaseId); },
     });

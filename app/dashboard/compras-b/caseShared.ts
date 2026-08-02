@@ -8,7 +8,9 @@ import type {
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-export function fmt(n: number): string { return '$ ' + Math.round(n).toLocaleString('es-AR'); }
+// §7 fuente única de formato: el monto ARS de display es el mismo del export
+// (lib/comprasExport.printMoney) — una sola definición, dos nombres.
+export { printMoney as fmt } from '@/lib/comprasExport';
 export function fmtRev(n: number): string { return `Rev. ${String(n).padStart(2, '0')}`; }
 export function pctStr(n: number): string {
   const r = Math.round(n * 10) / 10;

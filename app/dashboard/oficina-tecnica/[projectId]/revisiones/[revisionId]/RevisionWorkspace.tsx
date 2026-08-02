@@ -203,7 +203,7 @@ export default function RevisionWorkspace({
     const recipeIds = Array.from(recipeIdsSet);
     const fallbackPoller = createFallbackPoller({
       fetchSignature: async () => {
-        const [prices, comps, recs] = await Promise.all([
+        const [prices, comps, recs, cbMsgs] = await Promise.all([
           itemIds.length > 0
             ? supabaseBrowser
                 .from('supplier_prices')
@@ -226,9 +226,18 @@ export default function RevisionWorkspace({
                 .in('id', recipeIds)
                 .order('id')
             : Promise.resolve({ data: [], error: null }),
+          // Tanda 3 Compras B: el chat por línea también entra en la firma —
+          // con el canal caído, la consulta nueva de Compras B llega igual.
+          comprasBCaseId
+            ? supabaseBrowser
+                .from('purchase_line_messages')
+                .select('id')
+                .eq('case_id', comprasBCaseId)
+                .order('id')
+            : Promise.resolve({ data: [], error: null }),
         ]);
-        if (prices.error || comps.error || recs.error) return null;
-        return stableSignature([prices.data ?? [], comps.data ?? [], recs.data ?? []]);
+        if (prices.error || comps.error || recs.error || cbMsgs.error) return null;
+        return stableSignature([prices.data ?? [], comps.data ?? [], recs.data ?? [], cbMsgs.data ?? []]);
       },
       onChange: () => router.refresh(),
     });

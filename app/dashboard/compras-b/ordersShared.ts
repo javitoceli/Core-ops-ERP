@@ -30,6 +30,15 @@ export function pendingToOrder(a: ApprovedItemRow, ordered: Map<string, number>)
 
 export type OrderDerivedState = 'pendiente' | 'parcial' | 'completa';
 
+// Vocabulario canónico del estado DERIVADO de la orden (capa derivada, mismo
+// espíritu que REQUEST_STATUS_STYLE): etiqueta + tono por token, fuente única
+// para la UI y cualquier futuro consumidor (export, Gerencia).
+export const ORDER_STATE_STYLE: Record<OrderDerivedState, { label: string; cls: string }> = {
+  pendiente: { label: 'Pendiente', cls: 'bg-raise text-muted border-line' },
+  parcial:   { label: 'Parcial',   cls: 'bg-info-soft text-info border-info' },
+  completa:  { label: 'Completa',  cls: 'bg-accent-soft text-accent-ink border-accent' },
+};
+
 /** Estado derivado de la orden: sin llegadas → pendiente; todo llegado →
  *  completa; algo llegado → parcial. */
 export function deriveOrderState(
@@ -66,15 +75,6 @@ export function fmtOrderNumber(o: OrderRow): string {
   return `OC-${String(o.order_number).padStart(2, '0')}`;
 }
 
-/** Fecha date-only (YYYY-MM-DD) o timestamp → DD/MM/YY sin sorpresas de TZ. */
-export function fmtDateAr(iso: string | null): string {
-  if (!iso) return '—';
-  const d = iso.slice(0, 10).split('-');
-  if (d.length !== 3) return '—';
-  return `${d[2]}/${d[1]}/${d[0].slice(2)}`;
-}
-
-/** Cantidad con formato es-AR (enteros sin decimales). */
-export function fmtQty(q: number): string {
-  return Number.isInteger(q) ? q.toLocaleString('es-AR') : q.toFixed(2).replace('.', ',');
-}
+// §7 fuente única de formato: fecha y cantidad de display son las mismas del
+// export (lib/comprasExport) — una sola definición, dos nombres.
+export { printDate as fmtDateAr, printQty as fmtQty } from '@/lib/comprasExport';

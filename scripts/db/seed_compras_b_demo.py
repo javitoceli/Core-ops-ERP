@@ -117,6 +117,8 @@ def main() -> None:
 
     def insert_opt(line_id, slot, sup, currency, unit, disc, rate, rate_src,
                    lead, avail, alt_brand=None, brand=None, notes=None):
+        # Réplica de lib/money.netPriceArs (neto = unit×(1−desc), USD × rate,
+        # redondeo a centavos). Si la fórmula canónica cambia, actualizar acá.
         net = round2(unit * (1 - disc / 100.0))
         if currency == "USD":
             net = round2(net * (rate or usd_rate))
