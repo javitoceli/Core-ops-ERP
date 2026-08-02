@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ChevronLeft, Calculator, FileText, Focus } from 'lucide-react';
+import { ChevronLeft, Calculator, FileText, Focus, MessagesSquare } from 'lucide-react';
 import IconRail from '@/components/layout/IconRail';
 import { ThemeToggle } from '@/components/theme/ThemeToggle';
 import { supabase as supabaseBrowser } from '@/lib/supabase/client';
@@ -15,6 +15,10 @@ import InsightGadget from './InsightGadget';
 import TypologyComputeBlock from './TypologyComputeBlock';
 import PriceRequestPanel, { type OtRequestRow, type OtRequestItemRow, type OtRequestMessageRow } from './PriceRequestPanel';
 import RevisionSummaryPanel, { type SummaryLevel } from './RevisionSummaryPanel';
+import ComprasBThreadsPanel, {
+  otUnreadByLine, type ComprasBLineLite, type ComprasBLineMessageRow,
+} from './ComprasBThreadsPanel';
+import { markComprasBLinesRead } from './actions';
 import type {
   ManualItemRow,
   CatalogData,
@@ -68,6 +72,11 @@ type Props = {
   /** Fase 2.B — IDs relevantes para suscripción Realtime acotada. */
   realtimeCatalogItemIds?: string[];
   realtimeRecipeIds?: string[];
+  /** Tanda 3 Compras B (mig 062) — hilos por línea de la planilla del caso de
+   *  compra de esta revisión (pestaña espejo). null = sin caso todavía. */
+  comprasBCaseId?: string | null;
+  comprasBLines?: ComprasBLineLite[];
+  comprasBMessages?: ComprasBLineMessageRow[];
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -97,6 +106,9 @@ export default function RevisionWorkspace({
   existingRequestMessages,
   realtimeCatalogItemIds = [],
   realtimeRecipeIds = [],
+  comprasBCaseId = null,
+  comprasBLines = [],
+  comprasBMessages = [],
 }: Props) {
   // null = sin selección explícita; la derivación usa el primer elemento disponible
   const [selectedLevelId, setSelectedLevelId] = useState<string | null>(null);
@@ -110,6 +122,21 @@ export default function RevisionWorkspace({
   const [showSummary, setShowSummary] = useState(false);
   const [showPriceRequest, setShowPriceRequest] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
+  // Tanda 3 Compras B — pestaña espejo del chat por línea + read-state optimista
+  // (el sello real lo escribe markComprasBLinesRead; el override apaga el badge
+  // al instante, patrón 056).
+  const [showComprasB, setShowComprasB] = useState(false);
+  const [otReadOverride, setOtReadOverride] = useState<Record<string, string>>({});
+  const comprasBUnreadTotal = useMemo(() => {
+    if (!comprasBCaseId) return 0;
+    let t = 0;
+    for (const n of otUnreadByLine(comprasBLines, comprasBMessages, otReadOverride).values()) t += n;
+    return t;
+  }, [comprasBCaseId, comprasBLines, comprasBMessages, otReadOverride]);
+  const handleComprasBMarkRead = useCallback((lineId: string) => {
+    setOtReadOverride((prev) => ({ ...prev, [lineId]: new Date().toISOString() }));
+    void markComprasBLinesRead([lineId]);
+  }, []);
 
   // ── Estado lifted: items y secciones ───────────────────────────────────────
   // Antes los hijos llamaban router.refresh() después de cada mutación → re-fetch
@@ -236,6 +263,14 @@ export default function RevisionWorkspace({
           pickStr(payload.new, 'request_item_id') ??
           pickStr(payload.old, 'request_item_id');
         if (itemId && requestItemIdsSet.has(itemId)) refresh.trigger();
+      })
+      // Tanda 3 Compras B (mig 062): chat por línea de la planilla del caso de
+      // compra de esta revisión — el mensaje del otro lado entra sin F5.
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_line_messages' }, (payload) => {
+        const caseId =
+          pickStr(payload.new, 'case_id') ??
+          pickStr(payload.old, 'case_id');
+        if (caseId && caseId === comprasBCaseId) refresh.trigger();
       });
 
     channel.subscribe((status) => {
@@ -254,7 +289,7 @@ export default function RevisionWorkspace({
       fallbackPoller.dispose();
       void supabaseBrowser.removeChannel(channel);
     };
-  }, [revisionId, itemIdsSet, recipeIdsSet, requestItemIdsSet, router]);
+  }, [revisionId, itemIdsSet, recipeIdsSet, requestItemIdsSet, comprasBCaseId, router]);
 
   // ── catalog_items creados en sesión vía promoción a Varios family ──────────
   // Al cargar un ítem manual, createBudgetItem puede devolver un catalog_item
@@ -1060,6 +1095,21 @@ export default function RevisionWorkspace({
             >
               <FileText size={16} strokeWidth={2} aria-hidden /> Resumen
             </button>
+            {comprasBCaseId && (
+              <button
+                type="button"
+                onClick={() => { setShowComprasB((p) => !p); setShowPriceRequest(false); setShowSummary(false); }}
+                className="relative inline-flex items-center gap-1.5 rounded-input px-2.5 py-1 text-ui-base text-muted transition-theme hover:bg-raise hover:text-fg"
+                title="Consultas de Compras B por ítem de la planilla de compra"
+              >
+                <MessagesSquare size={16} strokeWidth={2} aria-hidden /> Compras B
+                {comprasBUnreadTotal > 0 && (
+                  <span className="inline-flex items-center rounded-chip bg-info-soft border border-info px-1.5 py-0.5 text-[9px] font-semibold tabular-nums text-info motion-safe:animate-pulse">
+                    {comprasBUnreadTotal}
+                  </span>
+                )}
+              </button>
+            )}
             <ThemeToggle />
             <button
               type="button"
@@ -1195,6 +1245,19 @@ export default function RevisionWorkspace({
         existingRequestItems={existingRequestItems}
         existingRequestMessages={existingRequestMessages}
       />
+
+      {/* ── Consultas de Compras B (pestaña espejo del chat por línea, mig 062) ── */}
+      {comprasBCaseId && (
+        <ComprasBThreadsPanel
+          open={showComprasB}
+          onClose={() => setShowComprasB(false)}
+          revisionLabel={`${fmtRev(revision.revision_number)}${revision.name ? ` · ${revision.name}` : ''}`}
+          lines={comprasBLines}
+          messages={comprasBMessages}
+          readOverride={otReadOverride}
+          onMarkRead={handleComprasBMarkRead}
+        />
+      )}
 
       {/* ── Resumen del cómputo (panel hi-fi, 3 capas) ───────────────────────── */}
       <RevisionSummaryPanel

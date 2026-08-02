@@ -54,6 +54,21 @@ export type CaseLineRow = {
   is_component: boolean;
   display_order: number;
   notes: string | null;
+  /** Read-state del hilo por línea (mig 062): sello de última lectura de cada
+   *  lado; no-leído = mensajes del otro lado posteriores al sello. */
+  last_read_compras_b_at: string | null;
+  last_read_ot_at: string | null;
+};
+
+// ── Hilo por línea Compras B ↔ OT (mig 062, Tanda 3) ────────────────────────
+
+export type LineMessageRow = {
+  id: string;
+  case_id: string;
+  line_id: string;
+  author_role: 'compras_b' | 'ot';
+  body: string;
+  created_at: string;
 };
 
 export type CaseLineOriginRow = {

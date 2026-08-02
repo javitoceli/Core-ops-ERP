@@ -12,6 +12,7 @@ import type { PriceSource } from '@/types';
 import RevisionWorkspace from './RevisionWorkspace';
 import type { ManualItemRow, CatalogData } from './SubcategoryComputeSection';
 import type { OtRequestRow, OtRequestItemRow, OtRequestMessageRow } from './PriceRequestPanel';
+import type { ComprasBLineLite, ComprasBLineMessageRow } from './ComprasBThreadsPanel';
 
 // ── Tipos locales (shape esperada de Supabase) ────────────────────────────────
 
@@ -248,6 +249,43 @@ export default async function RevisionComputePage({
     }
   }
   t.lap(`budget_items(${items.length})`);
+
+  // ── Tanda 3 Compras B (mig 062) — pestaña espejo del chat por línea ────────
+  // Si la revisión tiene caso de compra (aceptada y abierta en Compras B), se
+  // traen sus líneas + hilos para que OT lea/responda sin salir de la revisión.
+  let comprasBCaseId: string | null = null;
+  let comprasBLines: ComprasBLineLite[] = [];
+  let comprasBMessages: ComprasBLineMessageRow[] = [];
+  {
+    const { data: pcCase } = await supabase
+      .from('purchase_cases')
+      .select('id')
+      .eq('revision_id', revisionId)
+      .eq('organization_id', orgId)
+      .maybeSingle();
+    if (pcCase) {
+      comprasBCaseId = pcCase.id;
+      const [{ data: pcLines }, { data: pcMsgs }] = await Promise.all([
+        fetchAllRows<ComprasBLineLite & { case_id: string }>(() =>
+          supabase
+            .from('purchase_case_lines')
+            .select('id, case_id, designation, category_name, qty_total, unit_symbol, brand, last_read_ot_at')
+            .eq('organization_id', orgId)
+            .eq('case_id', pcCase.id),
+        ),
+        fetchAllRows<ComprasBLineMessageRow>(() =>
+          supabase
+            .from('purchase_line_messages')
+            .select('id, line_id, author_role, body, created_at')
+            .eq('organization_id', orgId)
+            .eq('case_id', pcCase.id)
+            .order('created_at', { ascending: true }),
+        ),
+      ]);
+      comprasBLines = (pcLines ?? []) as ComprasBLineLite[];
+      comprasBMessages = (pcMsgs ?? []) as ComprasBLineMessageRow[];
+    }
+  }
 
   // ── Build ComputeSections ────────────────────────────────────────────────────
   // Reglas (ADR-016):
@@ -664,6 +702,9 @@ export default async function RevisionComputePage({
       existingRequestMessages={existingRequestMessages}
       realtimeCatalogItemIds={realtimeCatalogItemIds}
       realtimeRecipeIds={realtimeRecipeIds}
+      comprasBCaseId={comprasBCaseId}
+      comprasBLines={comprasBLines}
+      comprasBMessages={comprasBMessages}
     />
   );
 }

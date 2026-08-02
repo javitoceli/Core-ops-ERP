@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type {
   CaseRow, SupplierLite, CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
+  LineMessageRow,
 } from './types';
 import { applyAutoRule, applyEquilibrioRule } from './actions';
 import { fmt, type RunAction } from './caseShared';
@@ -58,14 +59,25 @@ export function PricingStage(props: {
   globalUsdRate: number | null;
   globalUsdMode: 'auto' | 'manual';
   equilibrioThreshold: number;
+  lineMessages: LineMessageRow[];
 }) {
   const {
     rows, origins, purchaseCase, suppliers, optsByLine, selByLine, isPending,
     onAction, criticalPending, activeStrategy, caseId, globalUsdRate,
-    globalUsdMode, equilibrioThreshold,
+    globalUsdMode, equilibrioThreshold, lineMessages,
   } = props;
 
   const [view, setView] = useState<ViewKey>('categoria');
+
+  // Hilo por línea (Tanda 3): mensajes agrupados por line_id.
+  const msgsByLine = useMemo(() => {
+    const m = new Map<string, LineMessageRow[]>();
+    for (const msg of lineMessages) {
+      if (!m.has(msg.line_id)) m.set(msg.line_id, []);
+      m.get(msg.line_id)!.push(msg);
+    }
+    return m;
+  }, [lineMessages]);
 
   const covered = rows.filter((r) => r.ref_unit_price_ars != null);
   const sinPrecio = rows.filter((r) => r.ref_unit_price_ars == null);
@@ -175,6 +187,7 @@ export function PricingStage(props: {
           rawOnAction={onAction}
           globalUsdRate={globalUsdRate}
           globalUsdMode={globalUsdMode}
+          msgsByLine={msgsByLine}
         />
       ))}
     </div>
@@ -214,12 +227,15 @@ function PlanillaGrid(props: {
   rawOnAction: RunAction;
   globalUsdRate: number | null;
   globalUsdMode: 'auto' | 'manual';
+  msgsByLine: Map<string, LineMessageRow[]>;
 }) {
   const {
     label, items, optsByLine, selByLine, suppliers, purchaseCase, isPending,
-    onAction, rawOnAction, globalUsdRate, globalUsdMode,
+    onAction, rawOnAction, globalUsdRate, globalUsdMode, msgsByLine,
   } = props;
   const [editing, setEditing] = useState<{ lineId: string; slot: number } | null>(null);
+  // Hilo por línea abierto (uno por grupo; el ícono de la fila alterna).
+  const [threadOpen, setThreadOpen] = useState<string | null>(null);
 
   const groupTotal = items.reduce((s, i) => s + i.subtotal, 0);
   const lockedCase = purchaseCase.status === 'closed' || purchaseCase.status === 'strategy_approved' || purchaseCase.status === 'tracking' || (purchaseCase.status as string) === 'superseded';
@@ -272,6 +288,9 @@ function PlanillaGrid(props: {
                   onSaveOrDelete={onAction}
                   globalUsdRate={globalUsdRate}
                   globalUsdMode={globalUsdMode}
+                  messages={msgsByLine.get(line.id) ?? []}
+                  threadOpen={threadOpen === line.id}
+                  onToggleThread={() => setThreadOpen((prev) => (prev === line.id ? null : line.id))}
                 />
               );
             })}

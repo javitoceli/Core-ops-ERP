@@ -1,15 +1,16 @@
 'use client';
 
 import { useContext } from 'react';
-import { Lock } from 'lucide-react';
+import { Lock, MessageSquare } from 'lucide-react';
 import { netPriceArs } from '@/lib/money';
-import type { CaseRow, SupplierLite, CaseLineRow, QuoteOptionRow, SelectionRow } from './types';
-import { setItemSelection, saveQuoteOption, deleteQuoteOption } from './actions';
+import type { CaseRow, SupplierLite, CaseLineRow, QuoteOptionRow, SelectionRow, LineMessageRow } from './types';
+import { setItemSelection, saveQuoteOption, deleteQuoteOption, postCaseLineMessage, markLineReadComprasB } from './actions';
 import {
   fmt, fmtUsd, usdTag, netUsdUnit, effectiveNetArs, effectiveRate, rateSourceLabel,
   isOverCotizado, isUnderCotizado, REASON_LABEL, CaseMutateContext, type RunAction,
 } from './caseShared';
 import { SlotEditor } from './SlotEditor';
+import { ConsultaThread, type ThreadMessage } from '@/components/ui/ConsultaThread';
 
 // ── ItemGridRow — una LÍNEA de la planilla congelada ────────────────────────
 // Bloque de referencia compacto (índice de consulta): Cant+Un juntas, P. cot.
@@ -34,9 +35,29 @@ export function ItemGridRow(props: {
   onSaveOrDelete: <T>(fn: () => Promise<T & { error?: string }>, optimistic?: () => void) => void;
   globalUsdRate: number | null;
   globalUsdMode: 'auto' | 'manual';
+  /** Hilo por línea Compras B ↔ OT (Tanda 3, mig 062). */
+  messages: LineMessageRow[];
+  threadOpen: boolean;
+  onToggleThread: () => void;
 }) {
-  const { line, options, selOpt, selection, editing, onEdit, onCloseEdit, suppliers, purchaseCase, isPending, lockedCase, onAction, onSaveOrDelete, globalUsdRate, globalUsdMode } = props;
+  const { line, options, selOpt, selection, editing, onEdit, onCloseEdit, suppliers, purchaseCase, isPending, lockedCase, onAction, onSaveOrDelete, globalUsdRate, globalUsdMode, messages, threadOpen, onToggleThread } = props;
   const mut = useContext(CaseMutateContext);
+
+  // No-leído = mensajes de OT posteriores al sello de lectura de Compras B.
+  const unreadCount = messages.filter((m) =>
+    m.author_role === 'ot'
+    && (!line.last_read_compras_b_at || m.created_at > line.last_read_compras_b_at)
+  ).length;
+
+  function handleToggleThread() {
+    if (!threadOpen && unreadCount > 0) {
+      // Leer apaga la señal al instante (optimista); el server sella en
+      // background. Sin reload: leer no cambia datos para otros (patrón 056).
+      mut.patchLine(line.id, { last_read_compras_b_at: new Date().toISOString() });
+      void markLineReadComprasB([line.id]);
+    }
+    onToggleThread();
+  }
 
   // Menor neto efectivo entre slots — PISTA (★) y gate del motivo de fijación,
   // nunca etiqueta de alarma (el sobrecosto se mide contra el P. cotizado).
@@ -96,6 +117,32 @@ export function ItemGridRow(props: {
                 comp.
               </span>
             )}
+            {/* Consulta a OT por línea: gris-apagado sin hilo; con hilo, visible;
+                no-leído respira en color novedad + contador (patrón Solicitudes). */}
+            <button
+              type="button"
+              onClick={handleToggleThread}
+              title={unreadCount > 0
+                ? `Consulta con Oficina Técnica — ${unreadCount} mensaje${unreadCount !== 1 ? 's' : ''} sin leer`
+                : messages.length > 0
+                  ? 'Consulta con Oficina Técnica — abrir hilo'
+                  : 'Consultar a Oficina Técnica sobre este ítem'}
+              className={[
+                'shrink-0 inline-flex items-center gap-0.5 transition-theme',
+                threadOpen
+                  ? 'text-info'
+                  : unreadCount > 0
+                    ? 'text-info motion-safe:animate-pulse'
+                    : messages.length > 0
+                      ? 'text-muted hover:text-info'
+                      : 'text-faint hover:text-info',
+              ].join(' ')}
+            >
+              <MessageSquare className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+              {unreadCount > 0 && (
+                <span className="text-[9px] font-semibold tabular-nums">{unreadCount}</span>
+              )}
+            </button>
           </div>
         </td>
         <td className="px-1.5 py-1.5 text-right tabular-nums text-fg whitespace-nowrap">
@@ -327,6 +374,43 @@ export function ItemGridRow(props: {
               globalUsdRate={globalUsdRate}
               globalUsdMode={globalUsdMode}
             />
+          </td>
+        </tr>
+      )}
+      {threadOpen && (
+        <tr>
+          <td colSpan={9} className="bg-inset px-4 py-3 border-t border-line">
+            <div className="max-w-2xl">
+              <p className="text-[10px] font-semibold text-info mb-0.5">
+                Consulta a Oficina Técnica — {line.designation}
+              </p>
+              <ConsultaThread
+                messages={messages.map((m): ThreadMessage => ({
+                  id: m.id,
+                  // Display compartido del hilo: compras_b se pinta como 'compras'.
+                  authorRole: m.author_role === 'compras_b' ? 'compras' : 'ot',
+                  body: m.body,
+                  createdAt: m.created_at,
+                }))}
+                canPost
+                onSend={(body) => {
+                  const tmp: LineMessageRow = {
+                    id: `tmp-msg-${Math.random().toString(36).slice(2)}`,
+                    case_id: purchaseCase.id,
+                    line_id: line.id,
+                    author_role: 'compras_b',
+                    body,
+                    created_at: new Date().toISOString(),
+                  };
+                  onAction(
+                    () => postCaseLineMessage(purchaseCase.id, line.id, body),
+                    () => mut.addLineMessage(tmp),
+                  );
+                }}
+                error={null}
+                placeholder="Preguntale a Oficina Técnica sobre este ítem…"
+              />
+            </div>
           </td>
         </tr>
       )}

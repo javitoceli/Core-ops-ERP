@@ -9,10 +9,12 @@
 
 import { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import { usePathname } from 'next/navigation';
+import { supabase as supabaseBrowser } from '@/lib/supabase/client';
+import { createFallbackPoller, stableSignature, pickStr, createDebouncer } from '@/lib/realtimeFallback';
 import type {
   ProjectRow, RevisionRow, CaseRow, SupplierLite, CaseLineRow, CaseLineOriginRow,
   QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
-  OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow,
+  OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
 } from './types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import { effectiveNetArs } from '@/lib/compras-b-strategy';
@@ -36,6 +38,7 @@ type Props = {
   orderItems: OrderItemRow[];
   orderArrivals: OrderArrivalRow[];
   orderInvoices: OrderInvoiceRow[];
+  lineMessages: LineMessageRow[];
   usdRateInfo: UsdRateInfo;
 };
 
@@ -70,6 +73,7 @@ export default function ComprasBClient(props: Props) {
   const [orderItems, setOrderItems]       = useState(props.orderItems);
   const [orderArrivals, setOrderArrivals] = useState(props.orderArrivals);
   const [orderInvoices, setOrderInvoices] = useState(props.orderInvoices);
+  const [lineMessages, setLineMessages]   = useState(props.lineMessages);
   useEffect(() => { setCases(props.cases); }, [props.cases]);
   useEffect(() => { setLines(props.lines); }, [props.lines]);
   useEffect(() => { setOrigins(props.origins); }, [props.origins]);
@@ -81,6 +85,7 @@ export default function ComprasBClient(props: Props) {
   useEffect(() => { setOrderItems(props.orderItems); }, [props.orderItems]);
   useEffect(() => { setOrderArrivals(props.orderArrivals); }, [props.orderArrivals]);
   useEffect(() => { setOrderInvoices(props.orderInvoices); }, [props.orderInvoices]);
+  useEffect(() => { setLineMessages(props.lineMessages); }, [props.lineMessages]);
 
   // Refs espejo para que reloadCase (callback estable) scopee órdenes/ítems del
   // caso sin leer estado stale ni anidar setStates.
@@ -189,6 +194,10 @@ export default function ComprasBClient(props: Props) {
     const ids = new Set(caseOrders.map((o) => o.id));
     return orderInvoices.filter((v) => ids.has(v.order_id));
   }, [orderInvoices, caseOrders]);
+  const caseLineMessages = useMemo(
+    () => (activeCase ? lineMessages.filter((m) => m.case_id === activeCase.id) : []),
+    [lineMessages, activeCase],
+  );
 
   // Reload acotado: trae del server TODO lo scoped al caso y reemplaza su slice
   // en cada colección local (reconcilia el optimista con la verdad de la DB).
@@ -216,6 +225,7 @@ export default function ComprasBClient(props: Props) {
     setOrderItems((prev) => [...prev.filter((i) => !inCase(i.order_id)), ...d.orderItems]);
     setOrderArrivals((prev) => [...prev.filter((a) => !itemInCase(a.order_item_id)), ...d.orderArrivals]);
     setOrderInvoices((prev) => [...prev.filter((v) => !inCase(v.order_id)), ...d.orderInvoices]);
+    setLineMessages((prev) => [...prev.filter((m) => m.case_id !== caseId), ...d.lineMessages]);
   }, []);
 
   // API de mutación optimista que consume CasePanel (vía contexto).
@@ -253,6 +263,8 @@ export default function ComprasBClient(props: Props) {
       return [...prev.filter((v) => !ids.has(v.id)), ...rows];
     }),
     removeInvoice: (id) => setOrderInvoices((prev) => prev.filter((v) => v.id !== id)),
+    addLineMessage: (m) => setLineMessages((prev) => [...prev.filter((x) => x.id !== m.id), m]),
+    patchLine: (lineId, patch) => setLines((prev) => prev.map((l) => (l.id === lineId ? { ...l, ...patch } : l))),
     reloadCase,
   }), [reloadCase]);
 
@@ -298,6 +310,86 @@ export default function ComprasBClient(props: Props) {
     bootRef.current = true;
     if (initialRevId) handleOpenCase(initialRevId);
   }, [initialRevId, handleOpenCase]);
+
+  // ── Tiempo real del caso activo (ley §11) ────────────────────────────────
+  // Chat por línea (mig 062) + estado de órdenes/llegadas/facturas (mig 061):
+  // canal postgres_changes scoped al caso → debounce → reloadCase (reload
+  // acotado, no refresh global). Si el canal se cae, fallback de firma barata
+  // (patrón RevisionWorkspace). Los montos de referencia NO van por realtime.
+  const activeCaseId = activeCase?.id ?? null;
+  useEffect(() => {
+    if (!activeCaseId) return;
+    const refresh = createDebouncer(() => { void reloadCase(activeCaseId); }, 400);
+
+    const fallbackPoller = createFallbackPoller({
+      fetchSignature: async () => {
+        const orderIds = ordersRef.current.filter((o) => o.case_id === activeCaseId).map((o) => o.id);
+        const orderItemIds = orderItemsRef.current
+          .filter((i) => orderIds.includes(i.order_id)).map((i) => i.id);
+        const [msgs, ords, arrs] = await Promise.all([
+          supabaseBrowser
+            .from('purchase_line_messages')
+            .select('id')
+            .eq('case_id', activeCaseId)
+            .order('id'),
+          supabaseBrowser
+            .from('purchase_orders')
+            .select('id, order_number, real_total_ars, expected_date, supplier_name')
+            .eq('case_id', activeCaseId)
+            .order('id'),
+          orderItemIds.length > 0
+            ? supabaseBrowser
+                .from('purchase_order_arrivals')
+                .select('id, order_item_id, qty_arrived')
+                .in('order_item_id', orderItemIds)
+                .order('id')
+            : Promise.resolve({ data: [], error: null }),
+        ]);
+        if (msgs.error || ords.error || arrs.error) return null;
+        return stableSignature([msgs.data ?? [], ords.data ?? [], arrs.data ?? []]);
+      },
+      onChange: () => { void reloadCase(activeCaseId); },
+    });
+
+    const touchesCase = (payload: { new: unknown; old: unknown }, key: string) => {
+      const v = pickStr(payload.new, key) ?? pickStr(payload.old, key);
+      return v === activeCaseId;
+    };
+    const channel = supabaseBrowser
+      .channel(`compras-b-case-${activeCaseId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_line_messages' }, (payload) => {
+        if (touchesCase(payload, 'case_id')) refresh.trigger();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_orders' }, (payload) => {
+        if (touchesCase(payload, 'case_id')) refresh.trigger();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_order_items' }, (payload) => {
+        const orderId = pickStr(payload.new, 'order_id') ?? pickStr(payload.old, 'order_id');
+        if (orderId && ordersRef.current.some((o) => o.id === orderId && o.case_id === activeCaseId)) refresh.trigger();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_order_arrivals' }, (payload) => {
+        const itemId = pickStr(payload.new, 'order_item_id') ?? pickStr(payload.old, 'order_item_id');
+        if (itemId && orderItemsRef.current.some((i) => i.id === itemId)) refresh.trigger();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_order_invoices' }, (payload) => {
+        const orderId = pickStr(payload.new, 'order_id') ?? pickStr(payload.old, 'order_id');
+        if (orderId && ordersRef.current.some((o) => o.id === orderId && o.case_id === activeCaseId)) refresh.trigger();
+      });
+
+    channel.subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        fallbackPoller.stop();
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        fallbackPoller.start();
+      }
+    });
+
+    return () => {
+      refresh.cancel();
+      fallbackPoller.dispose();
+      void supabaseBrowser.removeChannel(channel);
+    };
+  }, [activeCaseId, reloadCase]);
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
@@ -349,6 +441,7 @@ export default function ComprasBClient(props: Props) {
             orderItems={caseOrderItems}
             orderArrivals={caseOrderArrivals}
             orderInvoices={caseOrderInvoices}
+            lineMessages={caseLineMessages}
             focusMode={focusMode}
             onToggleFocus={() => setFocusMode((v) => !v)}
             usdRateInfo={usdRateInfo}

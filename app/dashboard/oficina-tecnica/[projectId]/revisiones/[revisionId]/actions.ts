@@ -266,6 +266,67 @@ export async function postRevisionItemMessage(
   };
 }
 
+// ── Hilo por línea de Compras B (Tanda 3 Compras B, mig 062) ────────────────
+// OT responde desde la pestaña espejo de la revisión las consultas que Compras B
+// hace parado en una línea de su planilla congelada. Realtime publicado.
+
+export async function postComprasBLineMessage(
+  lineId: string,
+  body: string,
+): Promise<
+  | { error: string }
+  | { success: true; message: { id: string; caseId: string; lineId: string; authorRole: 'ot'; body: string; createdAt: string } }
+> {
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: ctx.error };
+  const { supabase, user, orgId } = ctx;
+  const text = body.trim();
+  if (!text) return { error: 'El mensaje está vacío' };
+
+  const { data: line } = await supabase
+    .from('purchase_case_lines')
+    .select('id, case_id')
+    .eq('id', lineId).eq('organization_id', orgId).maybeSingle();
+  if (!line) return { error: 'Línea de Compras B no encontrada' };
+
+  const { data, error } = await supabase
+    .from('purchase_line_messages')
+    .insert({
+      organization_id: orgId,
+      case_id: line.case_id,
+      line_id: lineId,
+      author_role: 'ot',
+      author_id: user.id,
+      body: text,
+    })
+    .select('id, created_at')
+    .single();
+  if (error) return { error: error.message };
+  // Escribir sella la lectura propia del lado OT.
+  await supabase.from('purchase_case_lines')
+    .update({ last_read_ot_at: new Date().toISOString() })
+    .eq('id', lineId).eq('organization_id', orgId);
+  return {
+    success: true,
+    message: { id: data.id, caseId: line.case_id, lineId, authorRole: 'ot', body: text, createdAt: data.created_at },
+  };
+}
+
+/** OT leyó el hilo de una línea de Compras B: sella la lectura (contador a 0).
+ *  Sin revalidate: leer no cambia datos para otros; el cliente apaga optimista. */
+export async function markComprasBLinesRead(lineIds: string[]): Promise<{ error: string } | { success: true }> {
+  const ctx = await getActionCtx();
+  if ('error' in ctx) return { error: ctx.error };
+  const { supabase, orgId } = ctx;
+  if (lineIds.length === 0) return { success: true };
+  const { error } = await supabase
+    .from('purchase_case_lines')
+    .update({ last_read_ot_at: new Date().toISOString() })
+    .in('id', lineIds).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  return { success: true };
+}
+
 // ── updateBudgetItemRecipe (Fase 2.B) ────────────────────────────────────────
 // Cambia el pin de receta de un budget_item compuesto. Validaciones:
 //   · el budget_item debe pertenecer a la org y a la revisión.

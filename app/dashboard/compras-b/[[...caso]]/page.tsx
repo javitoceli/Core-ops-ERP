@@ -7,7 +7,7 @@ import { fetchAllRows } from '@/lib/supabaseHelpers';
 import { perfStart } from '@/lib/perf';
 import type {
   CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
-  OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow,
+  OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
 } from '../types';
 
 // Compras B operativo: sólo revisiones aceptada_cliente (+ legacy 'aceptado').
@@ -80,7 +80,7 @@ export default async function ComprasBPage({ params }: {
       ? fetchAllRows<CaseLineRow>(() =>
           supabase
             .from('purchase_case_lines')
-            .select('id, case_id, catalog_item_id, designation, family_code, category_id, category_name, unit_symbol, brand, brand_locked, qty_total, ref_unit_price_ars, ref_maturity, ref_supplier_name, ref_currency, ref_unit_price_usd, ref_usd_rate, ref_price_date, is_component, display_order, notes')
+            .select('id, case_id, catalog_item_id, designation, family_code, category_id, category_name, unit_symbol, brand, brand_locked, qty_total, ref_unit_price_ars, ref_maturity, ref_supplier_name, ref_currency, ref_unit_price_usd, ref_usd_rate, ref_price_date, is_component, display_order, notes, last_read_compras_b_at, last_read_ot_at')
             .eq('organization_id', orgId)
             .in('case_id', caseIds),
         )
@@ -159,6 +159,17 @@ export default async function ComprasBPage({ params }: {
           .order('created_at', { ascending: true })
       : Promise.resolve({ data: [] as OrderInvoiceRow[] }),
   ]);
+  // Hilo por línea Compras B ↔ OT (Tanda 3, mig 062).
+  const { data: lineMessages } = caseIds.length
+    ? await fetchAllRows<LineMessageRow>(() =>
+        supabase
+          .from('purchase_line_messages')
+          .select('id, case_id, line_id, author_role, body, created_at')
+          .eq('organization_id', orgId)
+          .in('case_id', caseIds)
+          .order('created_at', { ascending: true }),
+      )
+    : { data: [] as LineMessageRow[] };
   t.end(
     `revs=${revisions?.length ?? 0} cases=${cases?.length ?? 0} ` +
       `lines=${lines?.length ?? 0} options=${options?.length ?? 0} ` +
@@ -182,6 +193,7 @@ export default async function ComprasBPage({ params }: {
       orderItems={orderItems ?? []}
       orderArrivals={orderArrivals ?? []}
       orderInvoices={orderInvoices ?? []}
+      lineMessages={lineMessages ?? []}
       usdRateInfo={usdRateInfo}
     />
   );

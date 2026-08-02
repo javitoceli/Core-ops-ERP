@@ -12,7 +12,7 @@ import { freezeCaseLines } from './caseFreeze';
 import type {
   CaseRow, CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
   ApprovedItemRow, ConsultationRow, OrderRow, OrderItemRow, OrderArrivalRow,
-  OrderInvoiceRow,
+  OrderInvoiceRow, LineMessageRow,
 } from './types';
 
 // Tanda C — Optimistic UI: las mutaciones NO hacen revalidatePath global.
@@ -873,6 +873,50 @@ export async function getOrderInvoiceUrl(invoiceId: string): Promise<
   return { success: true, url };
 }
 
+// ── Hilo por línea Compras B ↔ OT (Tanda 3, mig 062) ────────────────────────
+// Compras B pregunta parado en la línea de la planilla; OT responde desde la
+// pestaña espejo de la revisión. Texto solo (los adjuntos del hilo 052 se
+// suman si el uso lo pide). Realtime publicado — el otro lado lo ve en vivo.
+
+/** Compras B escribe un mensaje en el hilo de una línea. */
+export async function postCaseLineMessage(caseId: string, lineId: string, body: string): Promise<
+  { error: string } | { success: true; message: LineMessageRow }
+> {
+  const ctx = await getActionCtx(); if ('error' in ctx) return { error: ctx.error as string };
+  const { supabase, user, orgId } = ctx;
+  const text = body.trim();
+  if (!text) return { error: 'Escribí un mensaje' };
+
+  const { data: row, error } = await supabase
+    .from('purchase_line_messages')
+    .insert({
+      organization_id: orgId, case_id: caseId, line_id: lineId,
+      author_role: 'compras_b', author_id: user.id, body: text,
+    })
+    .select('id, case_id, line_id, author_role, body, created_at')
+    .single();
+  if (error) return { error: error.message };
+  // Escribir también sella la lectura propia (lo propio nunca cuenta como no-leído).
+  await supabase.from('purchase_case_lines')
+    .update({ last_read_compras_b_at: new Date().toISOString() })
+    .eq('id', lineId).eq('organization_id', orgId);
+  return { success: true, message: row as LineMessageRow };
+}
+
+/** Compras B leyó el hilo de una línea: sella la lectura (contador a 0).
+ *  Sin revalidate: leer no cambia datos para otros; el cliente apaga optimista. */
+export async function markLineReadComprasB(lineIds: string[]) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+  if (lineIds.length === 0) return { success: true };
+  const { error } = await supabase
+    .from('purchase_case_lines')
+    .update({ last_read_compras_b_at: new Date().toISOString() })
+    .in('id', lineIds).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  return { success: true };
+}
+
 // ── Reload acotado del caso (Tanda C) ──────────────────────────────────────
 // Devuelve TODO lo scoped a un caso para que el cliente reconcilie su espejo
 // local tras una mutación, sin recargar la página completa.
@@ -889,6 +933,7 @@ export type CaseDataBundle = {
   orderItems: OrderItemRow[];
   orderArrivals: OrderArrivalRow[];
   orderInvoices: OrderInvoiceRow[];
+  lineMessages: LineMessageRow[];
 };
 
 export async function getCaseData(
@@ -913,7 +958,7 @@ export async function getCaseData(
       .select('id, project_id, revision_id, status, urgent_authorization_at, urgent_authorization_note, approved_at, notes')
       .eq('id', caseId).eq('organization_id', orgId).maybeSingle(),
     fetchAllRows<CaseLineRow>(() => supabase.from('purchase_case_lines')
-      .select('id, case_id, catalog_item_id, designation, family_code, category_id, category_name, unit_symbol, brand, brand_locked, qty_total, ref_unit_price_ars, ref_maturity, ref_supplier_name, ref_currency, ref_unit_price_usd, ref_usd_rate, ref_price_date, is_component, display_order, notes')
+      .select('id, case_id, catalog_item_id, designation, family_code, category_id, category_name, unit_symbol, brand, brand_locked, qty_total, ref_unit_price_ars, ref_maturity, ref_supplier_name, ref_currency, ref_unit_price_usd, ref_usd_rate, ref_price_date, is_component, display_order, notes, last_read_compras_b_at, last_read_ot_at')
       .eq('organization_id', orgId).eq('case_id', caseId)),
     fetchAllRows<CaseLineOriginRow>(() => supabase.from('purchase_case_line_origins')
       .select('id, case_id, line_id, budget_item_id, origin_kind, composite_catalog_item_id, composite_designation, composite_qty, per_unit_qty, qty, ref_unit_price_ars')
@@ -933,6 +978,13 @@ export async function getCaseData(
       .eq('organization_id', orgId).eq('case_id', caseId)
       .order('created_at', { ascending: false }),
   ]);
+
+  // Hilo por línea (Tanda 3, mig 062).
+  const { data: lineMessages } = await fetchAllRows<LineMessageRow>(() =>
+    supabase.from('purchase_line_messages')
+      .select('id, case_id, line_id, author_role, body, created_at')
+      .eq('organization_id', orgId).eq('case_id', caseId)
+      .order('created_at', { ascending: true }));
 
   // Órdenes (Tanda 2): llegadas/facturas se scopean vía los ids de las órdenes
   // del caso (no llevan case_id propio).
@@ -974,6 +1026,7 @@ export async function getCaseData(
     orderItems: (orderItems ?? []) as OrderItemRow[],
     orderArrivals: (orderArrivals ?? []) as OrderArrivalRow[],
     orderInvoices: (orderInvoices ?? []) as OrderInvoiceRow[],
+    lineMessages: (lineMessages ?? []) as LineMessageRow[],
   };
   return { success: true as const, data };
 }

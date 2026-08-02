@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import type {
   ProjectRow, RevisionRow, CaseRow, SupplierLite, CaseLineRow, CaseLineOriginRow,
   QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
-  OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow,
+  OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
 } from './types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import {
@@ -39,6 +39,7 @@ type Props = {
   orderItems: OrderItemRow[];
   orderArrivals: OrderArrivalRow[];
   orderInvoices: OrderInvoiceRow[];
+  lineMessages: LineMessageRow[];
   focusMode: boolean;
   onToggleFocus: () => void;
   usdRateInfo: UsdRateInfo;
@@ -49,7 +50,7 @@ export default function CasePanel(props: Props) {
   const {
     project, revision, purchaseCase, suppliers, lines, origins,
     options, selections, approved, consultations,
-    orders, orderItems, orderArrivals, orderInvoices,
+    orders, orderItems, orderArrivals, orderInvoices, lineMessages,
     focusMode, onToggleFocus, usdRateInfo, caseMutate,
   } = props;
 
@@ -363,6 +364,7 @@ export default function CasePanel(props: Props) {
           globalUsdRate={globalUsdRate}
           globalUsdMode={usdMode}
           equilibrioThreshold={equilibrioThreshold}
+          lineMessages={lineMessages}
         />
       )}
       {stage === 'strategy' && (

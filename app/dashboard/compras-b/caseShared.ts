@@ -2,8 +2,8 @@
 
 import { createContext } from 'react';
 import type {
-  CaseRow, QuoteOptionRow, SelectionRow, ConsultationRow,
-  OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow,
+  CaseRow, CaseLineRow, QuoteOptionRow, SelectionRow, ConsultationRow,
+  OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
 } from './types';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -86,6 +86,9 @@ export type CaseMutateApi = {
   removeArrival: (id: string) => void;
   addInvoices: (rows: OrderInvoiceRow[]) => void;
   removeInvoice: (id: string) => void;
+  // Hilo por línea Compras B ↔ OT (Tanda 3) — mensaje optimista + read-state.
+  addLineMessage: (m: LineMessageRow) => void;
+  patchLine: (lineId: string, patch: Partial<CaseLineRow>) => void;
   reloadCase: (caseId: string) => Promise<void>;
 };
 
@@ -95,6 +98,7 @@ const noopMutate: CaseMutateApi = {
   addOrder: () => {}, patchOrder: () => {}, removeOrder: () => {},
   addArrival: () => {}, removeArrival: () => {},
   addInvoices: () => {}, removeInvoice: () => {},
+  addLineMessage: () => {}, patchLine: () => {},
   reloadCase: async () => {},
 };
 export const CaseMutateContext = createContext<CaseMutateApi>(noopMutate);
