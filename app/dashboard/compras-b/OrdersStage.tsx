@@ -3,7 +3,9 @@
 import { useMemo, useState, useRef, useContext } from 'react';
 import {
   Package, Truck, Paperclip, Trash2, Undo2, AlertTriangle, ChevronDown, ChevronRight, FileText,
+  Printer,
 } from 'lucide-react';
+import { openPrintWindow, escapeHtml, printMoney, printQty, printDate } from '@/lib/comprasExport';
 import type {
   CaseRow, SupplierLite, ApprovedItemRow, OrderRow, OrderItemRow,
   OrderArrivalRow, OrderInvoiceRow,
@@ -49,10 +51,14 @@ export function OrdersStage(props: {
   suppliers: SupplierLite[];
   isPending: boolean;
   onAction: RunAction;
+  /** Encabezado del PDF de la orden (Tanda 4). */
+  projectName: string;
+  projectClient: string | null;
+  revisionLabel: string;
 }) {
   const {
     purchaseCase, approved, orders, orderItems, arrivals, invoices,
-    suppliers, isPending, onAction,
+    suppliers, isPending, onAction, projectName, projectClient, revisionLabel,
   } = props;
   const mut = useContext(CaseMutateContext);
   const { confirm, confirmModal } = useConfirmModal();
@@ -319,6 +325,7 @@ export function OrdersStage(props: {
               readOnly={readOnly}
               onAction={onAction}
               confirm={confirm}
+              printHeader={{ projectName, projectClient, revisionLabel }}
             />
           ))}
         </div>
@@ -415,10 +422,11 @@ function OrderCard(props: {
   readOnly: boolean;
   onAction: RunAction;
   confirm: (opts: { title?: string; message: string; confirmLabel?: string; danger?: boolean }) => Promise<boolean>;
+  printHeader: { projectName: string; projectClient: string | null; revisionLabel: string };
 }) {
   const {
     order, items, approvedById, arrivedByItem, arrivalsByItem, invoices,
-    isPending, readOnly, onAction, confirm,
+    isPending, readOnly, onAction, confirm, printHeader,
   } = props;
   const mut = useContext(CaseMutateContext);
 
@@ -480,6 +488,45 @@ function OrderCard(props: {
     })();
   }
 
+  // PDF de la orden (Tanda 4, opción a): documento imprimible para mandar al
+  // proveedor o archivar. La columna "Llegado" sólo aparece si hubo llegadas.
+  function handlePrintOrder() {
+    const title = `Orden de compra ${fmtOrderNumber(order)} — ${order.supplier_name ?? 'sin proveedor'}`;
+    const hasArrivals = items.some((it) => (arrivedByItem.get(it.id) ?? 0) > 0);
+    const body = `
+<h1>${escapeHtml(title)}</h1>
+<p class="meta">${escapeHtml(printHeader.projectName)}${printHeader.projectClient ? ' · ' + escapeHtml(printHeader.projectClient) : ''} · ${escapeHtml(printHeader.revisionLabel)}</p>
+<p class="meta">Emitida: ${printDate(order.created_at)}${order.expected_date ? ` · Entrega esperada: ${printDate(order.expected_date)}` : ''}</p>
+${order.notes ? `<p class="meta">Notas: ${escapeHtml(order.notes)}</p>` : ''}
+<table>
+<thead><tr>
+<th>Designación</th><th>Marca</th><th class="num">Cant.</th><th>Un.</th>
+<th class="num">Precio unit. (ARS)</th><th class="num">Subtotal (ARS)</th>${hasArrivals ? '<th class="num">Llegado</th>' : ''}
+</tr></thead>
+<tbody>
+${items.map((it) => {
+  const a = approvedById.get(it.approved_item_id);
+  const unit = a?.net_price_ars_approved ?? 0;
+  const got = arrivedByItem.get(it.id) ?? 0;
+  return `<tr>
+<td>${escapeHtml(a?.designation_snapshot ?? '—')}</td>
+<td>${escapeHtml(a?.brand_snapshot ?? '')}</td>
+<td class="num">${printQty(Number(it.qty_ordered))}</td>
+<td>${escapeHtml(a?.unit_symbol_snapshot ?? '')}</td>
+<td class="num">${printMoney(unit)}</td>
+<td class="num">${printMoney(unit * Number(it.qty_ordered))}</td>${hasArrivals ? `<td class="num">${printQty(got)}</td>` : ''}
+</tr>`;
+}).join('')}
+<tr class="total">
+<td colspan="5">Total</td>
+<td class="num">${printMoney(approvedTotal)}</td>${hasArrivals ? '<td></td>' : ''}
+</tr>
+</tbody>
+</table>
+${realTotal != null ? `<p class="meta">Total real facturado: ${printMoney(realTotal)} (${diff != null && diff !== 0 ? (diff > 0 ? '+' : '−') + printMoney(Math.abs(diff)) + ' vs aprobado' : 'sin diferencia'})</p>` : ''}`;
+    openPrintWindow(title, body);
+  }
+
   return (
     <div className="rounded-lg border border-line bg-surface-2 overflow-hidden flex flex-col">
       {/* Header del globo */}
@@ -497,6 +544,14 @@ function OrderCard(props: {
           </span>
         )}
         <span className="ml-auto text-[10px] text-faint tabular-nums">{fmtDateAr(order.created_at)}</span>
+        <button
+          type="button"
+          onClick={handlePrintOrder}
+          className="text-faint hover:text-fg transition-theme"
+          title="Imprimir / guardar como PDF esta orden"
+        >
+          <Printer className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+        </button>
         {!readOnly && (
           <button
             type="button"

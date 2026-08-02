@@ -1,6 +1,11 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { FileDown, FileSpreadsheet } from 'lucide-react';
+import {
+  downloadCsv, openPrintWindow, escapeHtml, printMoney, printQty, printDate,
+  type CsvCell,
+} from '@/lib/comprasExport';
 import type {
   ProjectRow, RevisionRow, CaseRow, SupplierLite, CaseLineRow, CaseLineOriginRow,
   QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
@@ -227,6 +232,119 @@ export default function CasePanel(props: Props) {
   const isSuperseded = (purchaseCase.status as string) === 'superseded';
   const isReplacement = !!revision.replaces_revision_id;
 
+  // ── Export de la planilla (Tanda 4, opción a: CSV + impresión→PDF) ────────
+  // Una fila por línea de la planilla congelada: referencia cotizada + elección
+  // (viva con dólar global, o del snapshot inmutable si el caso está aprobado).
+  type ExportRow = {
+    categoria: string; designacion: string; marca: string; cant: number;
+    unidad: string; precioCot: number | null; subtotalCot: number;
+    provSel: string; precioSel: number | null; subtotalSel: number | null;
+    diff: number | null; estado: string;
+  };
+  function buildExportRows(): ExportRow[] {
+    const approvedByLine = new Map(approved.filter((a) => a.line_id).map((a) => [a.line_id!, a]));
+    return rows.map((r) => {
+      const base = {
+        categoria: r.categoryName,
+        designacion: r.designation,
+        marca: r.brand ? (r.brand_locked ? `${r.brand} (exigida)` : r.brand) : '',
+        cant: r.qty_total,
+        unidad: r.unit_symbol ?? '',
+        precioCot: r.ref_unit_price_ars,
+        subtotalCot: r.subtotal,
+      };
+      if (isApproved) {
+        const a = approvedByLine.get(r.id);
+        if (!a) return { ...base, provSel: '', precioSel: null, subtotalSel: null, diff: null, estado: 'Sin aprobar' };
+        const sub = (a.net_price_ars_approved ?? 0) * (a.quantity_approved ?? 0);
+        return {
+          ...base,
+          provSel: a.supplier_name_snapshot ?? '',
+          precioSel: a.net_price_ars_approved,
+          subtotalSel: sub,
+          diff: sub - r.subtotal,
+          estado: a.reason ? 'Fijado' : 'Aprobado',
+        };
+      }
+      const sel = selByLine.get(r.id);
+      const opt = sel?.selected_option_id
+        ? (optsByLine.get(r.id) ?? []).find((o) => o.id === sel.selected_option_id) ?? null
+        : null;
+      if (!opt) {
+        const nOpts = (optsByLine.get(r.id) ?? []).length;
+        return { ...base, provSel: '', precioSel: null, subtotalSel: null, diff: null, estado: nOpts > 0 ? 'Sin selección' : 'Sin precios' };
+      }
+      const eff = effectiveNetArs(opt, globalUsdRate);
+      const sub = eff * r.qty_total;
+      const estado = sel?.fixed_manually && sel.reason
+        ? 'Fijado'
+        : isOverCotizado(sub, r.subtotal) ? 'Sobrecosto'
+        : isUnderCotizado(sub, r.subtotal) ? 'Ahorro' : 'OK';
+      return {
+        ...base,
+        provSel: opt.supplier_name_snapshot ?? '',
+        precioSel: eff,
+        subtotalSel: sub,
+        diff: sub - r.subtotal,
+        estado,
+      };
+    });
+  }
+  const exportBaseName = `planilla-compra-${project.name.replace(/[^\w\-]+/g, '-').toLowerCase()}-rev${String(revision.revision_number).padStart(2, '0')}`;
+  const exportTitle = `Planilla de compra — ${project.name} · ${fmtRev(revision.revision_number)}`;
+
+  function handleExportCsv() {
+    const data = buildExportRows();
+    const rowsCsv: CsvCell[][] = [
+      ['Categoría', 'Designación', 'Marca', 'Cant.', 'Unidad', 'Precio cot. unit. (ARS)', 'Subtotal cotizado (ARS)', 'Proveedor elegido', 'Precio elegido unit. (ARS)', 'Subtotal elegido (ARS)', 'Diferencia (ARS)', 'Estado'],
+      ...data.map((d): CsvCell[] => [
+        d.categoria, d.designacion, d.marca, d.cant, d.unidad,
+        d.precioCot, d.subtotalCot, d.provSel, d.precioSel, d.subtotalSel, d.diff, d.estado,
+      ]),
+      [],
+      ['Totales', '', '', '', '', '', effStats.pricedSubtotal, '', '', effStats.selectedTotal, effStats.diff, isApproved ? 'Snapshot aprobado' : `Avance ${Math.round(effStats.progressPct)}%`],
+    ];
+    downloadCsv(`${exportBaseName}.csv`, rowsCsv);
+  }
+
+  function handleExportPdf() {
+    const data = buildExportRows();
+    const today = new Date();
+    const cell = (v: number | null) => v != null ? printMoney(v) : '—';
+    const body = `
+<h1>${escapeHtml(exportTitle)}</h1>
+<p class="meta">${project.client ? escapeHtml(project.client) + ' · ' : ''}Emitido: ${printDate(today.toISOString())} · ${isApproved ? 'Estrategia APROBADA (snapshot inmutable)' : `En curso — avance ${Math.round(effStats.progressPct)}%`}</p>
+<table>
+<thead><tr>
+<th>Categoría</th><th>Designación</th><th>Marca</th><th class="num">Cant.</th><th>Un.</th>
+<th class="num">Precio cot.</th><th class="num">Subt. cotizado</th>
+<th>Proveedor elegido</th><th class="num">Precio elegido</th><th class="num">Subt. elegido</th>
+<th class="num">Diferencia</th><th>Estado</th>
+</tr></thead>
+<tbody>
+${data.map((d) => `<tr>
+<td>${escapeHtml(d.categoria)}</td><td>${escapeHtml(d.designacion)}</td><td>${escapeHtml(d.marca)}</td>
+<td class="num">${printQty(d.cant)}</td><td>${escapeHtml(d.unidad)}</td>
+<td class="num">${cell(d.precioCot)}</td><td class="num">${cell(d.subtotalCot)}</td>
+<td>${escapeHtml(d.provSel) || '<span class="muted">—</span>'}</td>
+<td class="num">${cell(d.precioSel)}</td><td class="num">${cell(d.subtotalSel)}</td>
+<td class="num">${d.diff != null ? (d.diff > 0 ? '+' : '') + printMoney(d.diff) : '—'}</td>
+<td>${escapeHtml(d.estado)}</td>
+</tr>`).join('')}
+<tr class="total">
+<td colspan="6">Totales</td>
+<td class="num">${printMoney(effStats.pricedSubtotal)}</td>
+<td></td><td></td>
+<td class="num">${printMoney(effStats.selectedTotal)}</td>
+<td class="num">${(effStats.diff > 0 ? '+' : '') + printMoney(effStats.diff)}</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.length !== 1 ? 's' : ''} sin precio de referencia — fuera del total cotizado.</p>` : ''}`;
+    openPrintWindow(exportTitle, body);
+  }
+
   return (
     <CaseMutateContext.Provider value={caseMutate}>
     <div className="px-6 py-5">
@@ -265,13 +383,35 @@ export default function CasePanel(props: Props) {
           <span className="mx-1.5 text-faint">/</span>
           <span className="text-fg tabular-nums">{fmtRev(revision.revision_number)}</span>
         </div>
-        <button
-          type="button"
-          onClick={onToggleFocus}
-          className="text-ui-sm text-muted hover:text-fg border border-line rounded px-2 py-1"
-        >
-          {focusMode ? '‹‹ Salir de foco' : '›› Modo foco'}
-        </button>
+        <div className="flex items-center gap-1.5">
+          {/* Export planilla (Tanda 4, opción a): CSV Excel-friendly + PDF vía
+              impresión del navegador. Exporta cotizado vs elegido por línea. */}
+          <button
+            type="button"
+            onClick={handleExportPdf}
+            className="inline-flex items-center gap-1 text-ui-sm text-muted hover:text-fg border border-line rounded px-2 py-1 transition-theme"
+            title="Exportar la planilla como PDF (diálogo de impresión → Guardar como PDF)"
+          >
+            <FileDown className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+            PDF
+          </button>
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1 text-ui-sm text-muted hover:text-fg border border-line rounded px-2 py-1 transition-theme"
+            title="Exportar la planilla como Excel (CSV con separador ; y acentos)"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+            Excel
+          </button>
+          <button
+            type="button"
+            onClick={onToggleFocus}
+            className="text-ui-sm text-muted hover:text-fg border border-line rounded px-2 py-1"
+          >
+            {focusMode ? '‹‹ Salir de foco' : '›› Modo foco'}
+          </button>
+        </div>
       </div>
 
       {/* Flujo de revisión — panel superior consolidado */}
@@ -397,6 +537,9 @@ export default function CasePanel(props: Props) {
           suppliers={suppliers}
           isPending={isPending}
           onAction={runAction}
+          projectName={project.name}
+          projectClient={project.client}
+          revisionLabel={fmtRev(revision.revision_number)}
         />
       )}
     </div>
