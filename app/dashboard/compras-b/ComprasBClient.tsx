@@ -7,7 +7,8 @@
 // Estado local ESPEJO de props (resync por useEffect) + Optimistic UI en toda
 // mutación + reload acotado por caso (getCaseData), sin refresh global.
 
-import { useMemo, useState, useEffect, useCallback } from 'react';
+import { useMemo, useState, useEffect, useCallback, useRef } from 'react';
+import { usePathname } from 'next/navigation';
 import type {
   ProjectRow, RevisionRow, CaseRow, SupplierLite, CaseLineRow, CaseLineOriginRow,
   QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
@@ -19,6 +20,7 @@ import CasePanel, { type CaseMutateApi } from './CasePanel';
 import { ObrasPanelB, type ObraEntry, type ObraStats } from './ObrasPanelB';
 
 type Props = {
+  initialRevId: string | null;
   revisions: RevisionRow[];
   projects: ProjectRow[];
   cases: CaseRow[];
@@ -33,12 +35,23 @@ type Props = {
 };
 
 export default function ComprasBClient(props: Props) {
-  const { revisions, projects, suppliers, usdRateInfo } = props;
+  const { initialRevId, revisions, projects, suppliers, usdRateInfo } = props;
 
-  const [activeRevId, setActiveRevId] = useState<string | null>(null);
+  const pathname = usePathname();
+  const [activeRevId, setActiveRevId] = useState<string | null>(initialRevId);
   const [error, setError]             = useState<string | null>(null);
   const [focusMode, setFocusMode]     = useState(false);
   const [opening, setOpening]         = useState(false);
+
+  // URL profunda del caso (/dashboard/compras-b/caso/<revId>): el Sidebar
+  // compartido colapsa al rail al salir del landing (igual que OT/Compras A).
+  // pushState nativo = shallow (Next 15 lo integra con usePathname), sin
+  // re-fetch del server. Back/forward del navegador reconcilian acá.
+  useEffect(() => {
+    const m = pathname.match(/\/compras-b\/caso\/([^/]+)/);
+    const urlRev = m?.[1] ?? null;
+    setActiveRevId((prev) => (prev === urlRev ? prev : urlRev));
+  }, [pathname]);
 
   // Espejo local de las colecciones scoped al caso (Optimistic UI, Tanda C).
   const [cases, setCases]                 = useState(props.cases);
@@ -174,6 +187,9 @@ export default function ComprasBClient(props: Props) {
   const handleOpenCase = useCallback((revId: string) => {
     setActiveRevId(revId);
     setError(null);
+    if (typeof window !== 'undefined' && !window.location.pathname.endsWith(`/caso/${revId}`)) {
+      window.history.pushState(null, '', `/dashboard/compras-b/caso/${revId}`);
+    }
     const rev = revisions.find((r) => r.id === revId);
     if (!rev) return;
     const pc = caseByRevision.get(revId);
@@ -201,6 +217,15 @@ export default function ComprasBClient(props: Props) {
       setOpening(false);
     })();
   }, [revisions, caseByRevision, linesByCase, reloadCase]);
+
+  // Deep link (/caso/<revId> por URL directa): si el caso aún no existe o no
+  // está congelado, abrirlo igual que un click en la card. Corre UNA vez.
+  const bootRef = useRef(false);
+  useEffect(() => {
+    if (bootRef.current) return;
+    bootRef.current = true;
+    if (initialRevId) handleOpenCase(initialRevId);
+  }, [initialRevId, handleOpenCase]);
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (

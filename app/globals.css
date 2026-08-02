@@ -49,6 +49,9 @@
     --ease: cubic-bezier(.4, 0, .2, 1);
 
     /* ───────── TEMA OSCURO (default) ───────── */
+    /* Widgets nativos (popup de <select>, scrollbars) rinden en el esquema del
+       tema — sin esto, Windows pinta el desplegable claro con texto claro. */
+    color-scheme: dark;
     --bg: #0d0f0e;
     --surface: #15181a;
     --surface-2: #181c1e;
@@ -101,6 +104,7 @@
 
   [data-theme="grey"] {
     /* ───────── TEMA GREY (grafito intermedio, contraste suave) ───────── */
+    color-scheme: dark;
     --bg: #272d2c;
     --surface: #2d3433;
     --surface-2: #313938;
@@ -145,6 +149,7 @@
 
   [data-theme="light"] {
     /* ───────── TEMA CLARO (neutro cálido universal) ───────── */
+    color-scheme: light;
     --bg: #edeeea;
     --surface: #fbfbf9;
     --surface-2: #fdfdfb;

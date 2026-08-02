@@ -618,7 +618,7 @@ export async function getCaseData(
       .select('id, project_id, revision_id, status, urgent_authorization_at, urgent_authorization_note, approved_at, notes')
       .eq('id', caseId).eq('organization_id', orgId).maybeSingle(),
     fetchAllRows<CaseLineRow>(() => supabase.from('purchase_case_lines')
-      .select('id, case_id, catalog_item_id, designation, family_code, category_id, category_name, unit_symbol, brand, qty_total, ref_unit_price_ars, ref_maturity, ref_supplier_name, ref_currency, ref_unit_price_usd, ref_usd_rate, ref_price_date, is_component, display_order, notes')
+      .select('id, case_id, catalog_item_id, designation, family_code, category_id, category_name, unit_symbol, brand, brand_locked, qty_total, ref_unit_price_ars, ref_maturity, ref_supplier_name, ref_currency, ref_unit_price_usd, ref_usd_rate, ref_price_date, is_component, display_order, notes')
       .eq('organization_id', orgId).eq('case_id', caseId)),
     fetchAllRows<CaseLineOriginRow>(() => supabase.from('purchase_case_line_origins')
       .select('id, case_id, line_id, budget_item_id, origin_kind, composite_catalog_item_id, composite_designation, composite_qty, per_unit_qty, qty, ref_unit_price_ars')

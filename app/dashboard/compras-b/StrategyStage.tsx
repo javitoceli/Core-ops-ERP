@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState, useContext } from 'react';
+import { Lock } from 'lucide-react';
 import type {
   CaseRow, QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
 } from './types';
@@ -9,7 +10,7 @@ import {
   applyEquilibrioRule,
 } from './actions';
 import {
-  fmt, pctStr, usdTag, netUsdUnit, effectiveNetArs, REASON_LABEL,
+  fmt, pctStr, usdTag, netUsdUnit, effectiveNetArs, isOverCotizado, REASON_LABEL,
   CaseMutateContext, type RunAction,
 } from './caseShared';
 import type { LineRow } from './PricingStage';
@@ -212,7 +213,7 @@ export function StrategyStage(props: {
         </div>
         <dl className="grid grid-cols-2 md:grid-cols-4 gap-3 text-[11px]">
           <Stat label="Total cotizado material" value={fmt(stats.pricedSubtotal)} />
-          <Stat label="Total compra elegido"    value={fmt(stats.selectedTotal)} />
+          <Stat label="Total estrategia de compra elegida" value={fmt(stats.selectedTotal)} />
           <Stat
             label={stats.diff < 0 ? 'Ahorro' : 'Sobrecosto'}
             value={`${stats.diff < 0 ? '−' : '+'}${fmt(Math.abs(stats.diff))}`}
@@ -221,7 +222,7 @@ export function StrategyStage(props: {
           />
           <Stat label="Plazo máximo elegido"     value={maxLeadDays != null ? `${maxLeadDays} días` : '—'} />
           <Stat label="Ítems con ahorro"         value={String(stats.savingCount)} sub="vs cotizado" color="green" />
-          <Stat label="Ítems con sobrecosto"     value={String(stats.overcostCount)} sub="> 5% vs menor" color={stats.overcostCount > 0 ? 'red' : 'gray'} />
+          <Stat label="Ítems con sobrecosto"     value={String(stats.overcostCount)} sub="vs cotizado" color={stats.overcostCount > 0 ? 'red' : 'gray'} />
           <Stat label="Ítems sin selección"      value={String(itemsWithoutSelection)} color={itemsWithoutSelection > 0 ? 'red' : 'gray'} />
           <Stat label="Ítems fijados manualmente" value={String(stats.manualFixCount)} />
         </dl>
@@ -278,7 +279,7 @@ export function StrategyStage(props: {
               type="number" min={0} max={365}
               value={equilibrioThreshold}
               onChange={(e) => onSetEquilibrioThreshold(Math.max(0, parseInt(e.target.value, 10) || 0))}
-              className="w-12 rounded border border-line px-1.5 py-0.5 text-[11px] text-right tabular-nums"
+              className="w-12 rounded-input border border-line-2 bg-inset px-1.5 py-0.5 text-[11px] text-right tabular-nums text-fg transition-theme focus:outline-none focus:border-accent"
             />
             días
           </label>
@@ -311,7 +312,7 @@ export function StrategyStage(props: {
               onChange={(e) => setReopenReason(e.target.value)}
               rows={2}
               placeholder="Motivo (obligatorio): ej. cambio acordado por teléfono con Gerencia / proveedor sin stock / decisión de último momento / ajuste de plazo."
-              className="w-full rounded border border-warn px-2 py-1 text-[11px] mb-2"
+              className="w-full rounded-input border border-warn bg-inset px-2 py-1 text-[11px] text-fg placeholder:text-faint transition-theme focus:outline-none mb-2"
             />
             <div className="flex justify-end gap-2">
               <button
@@ -397,16 +398,28 @@ export function StrategyStage(props: {
                   {g.items.map((r) => {
                     const isFixed = r.sel?.fixed_manually && r.sel.reason;
                     const fmtQty = (q: number) => Number.isInteger(q) ? String(q) : q.toFixed(2);
+                    // Selección por encima de lo cotizado → fila señalizada en
+                    // rojo suave (lo que mejora no se marca, §19 Tanda 1.1).
+                    const overCot = !!r.selOpt && isOverCotizado(r.totalChosen, r.totalQuoted);
                     return (
-                      <tr key={r.id} className="border-t border-line hover:bg-row-hover">
-                        <td className="px-2 py-1 sticky left-0 bg-surface-2 z-10">
+                      <tr key={r.id} className={`border-t border-line hover:bg-row-hover ${overCot ? 'bg-neg-soft' : ''}`}>
+                        <td className={`px-2 py-1 sticky left-0 bg-surface-2 z-10 border-l-2 ${overCot ? 'border-l-neg' : 'border-l-transparent'}`}>
                           <div className="text-fg truncate max-w-[200px]" title={r.designation}>
                             {r.designation}
                           </div>
                         </td>
                         <td className="px-1 py-1 text-right tabular-nums text-fg">{fmtQty(r.qty_total)}</td>
                         <td className="px-1 py-1 text-muted">{r.unit_symbol ?? ''}</td>
-                        <td className="px-1 py-1 text-faint truncate max-w-[80px] bg-inset" title={r.brand ?? ''}>{r.brand ?? '—'}</td>
+                        <td className="px-1 py-1 truncate max-w-[80px] bg-inset" title={r.brand_locked ? `Marca exigida: ${r.brand ?? ''}` : (r.brand ?? '')}>
+                          {r.brand ? (
+                            r.brand_locked ? (
+                              <span className="inline-flex min-w-0 items-center gap-0.5 text-info-violet">
+                                <Lock className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
+                                <span className="truncate">{r.brand}</span>
+                              </span>
+                            ) : <span className="text-faint">{r.brand}</span>
+                          ) : <span className="text-faint">—</span>}
+                        </td>
                         <td className="px-1 py-1 text-faint truncate max-w-[100px] bg-inset" title={r.ref_supplier_name ?? ''}>{r.ref_supplier_name ?? '—'}</td>
                         <td className="px-1 py-1 text-right tabular-nums text-muted bg-inset">{r.ref_unit_price_ars != null ? fmt(r.ref_unit_price_ars) : '—'}</td>
                         <td className="px-1 py-1 text-right tabular-nums text-muted italic bg-inset">{fmt(r.totalQuoted)}</td>
@@ -416,7 +429,7 @@ export function StrategyStage(props: {
                         <td className="px-1 py-1 text-fg truncate max-w-[80px] bg-accent-soft">
                           {r.selOpt
                             ? (r.selOpt.alt_brand
-                                ? <span className="text-warn">↻ {r.selOpt.alt_brand}</span>
+                                ? <span className="text-warn" title={r.brand_locked ? `Reemplaza la marca exigida (${r.brand})` : 'Marca de reemplazo'}>Marca: {r.selOpt.alt_brand}</span>
                                 : (r.selOpt.brand ?? '—'))
                             : '—'}
                         </td>
@@ -488,7 +501,7 @@ export function StrategyStage(props: {
             <span className="text-[9px] text-faint block">Tipo</span>
             <input value={consType} onChange={(e) => setConsType(e.target.value)}
                    placeholder="pliego / plazo / urgencia / cambio…"
-                   className="w-full rounded border border-line px-2 py-1 text-[11px]" />
+                   className="w-full rounded-input border border-line-2 bg-inset px-2 py-1 text-[11px] text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent" />
           </label>
           <label className="block">
             <span className="text-[9px] text-faint block">Acción</span>
@@ -513,7 +526,7 @@ export function StrategyStage(props: {
                 created_at: new Date().toISOString(),
                 resolved_at: null,
               }))}
-              className="w-full rounded bg-raise hover:brightness-110 text-white text-[11px] font-medium px-2.5 py-1 disabled:opacity-50"
+              className="w-full rounded-btn border border-cta-border bg-cta-bg hover:brightness-110 text-white text-[11px] font-medium px-2.5 py-1 disabled:opacity-50"
             >
               Enviar consulta
             </button>
@@ -521,7 +534,7 @@ export function StrategyStage(props: {
         </div>
         <textarea value={consMessage} onChange={(e) => setConsMessage(e.target.value)} rows={2}
                   placeholder="Mensaje breve (1-2 párrafos máximo)"
-                  className="w-full rounded border border-line px-2 py-1 text-[11px] mb-1" />
+                  className="w-full rounded-input border border-line-2 bg-inset px-2 py-1 text-[11px] text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent mb-1" />
         <p className="text-[9px] text-faint mb-3">
           Deuda: asociar ítems específicos en próxima versión (V1.2).
         </p>

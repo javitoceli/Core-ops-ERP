@@ -7,7 +7,7 @@ import type {
 } from './types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import {
-  fmt, fmtRev, pctStr, effectiveNetArs,
+  fmt, fmtRev, pctStr, effectiveNetArs, isOverCotizado, isUnderCotizado,
   CaseMutateContext, type RunAction, type CaseMutateApi,
 } from './caseShared';
 import { FlowPanel } from './FlowPanel';
@@ -125,13 +125,10 @@ export default function CasePanel(props: Props) {
           if (sel.fixed_manually) manualFixCount++;
           if (sel.reason === 'marca_obligatoria') mandatoryBrandCount++;
           if (sel.reason === 'promo_valida' || sel.reason === 'urgencia') promoCount++;
-          if (selSub < r.subtotal * 0.999) savingCount++;
-          const opts = optsByLine.get(r.id) ?? [];
-          const minNet = opts.reduce((m, o) => {
-            const eff = effectiveNetArs(o, globalUsdRate);
-            return eff > 0 && (m === 0 || eff < m) ? eff : m;
-          }, 0);
-          if (minNet > 0 && effOpt > minNet * 1.05) overcostCount++;
+          // Sobrecosto/ahorro SIEMPRE vs el P. cotizado de referencia de la
+          // línea — la comparación entre slots no lleva etiqueta de alarma.
+          if (isUnderCotizado(selSub, r.subtotal)) savingCount++;
+          if (isOverCotizado(selSub, r.subtotal)) overcostCount++;
         }
       }
     }
@@ -143,7 +140,7 @@ export default function CasePanel(props: Props) {
       diffPct: pricedSubtotal > 0 ? ((selectedTotal - pricedSubtotal) / pricedSubtotal) * 100 : 0,
       manualFixCount, mandatoryBrandCount, overcostCount, savingCount, promoCount,
     };
-  }, [rows, selByLine, options, optsByLine, totalMaterial, globalUsdRate]);
+  }, [rows, selByLine, options, totalMaterial, globalUsdRate]);
 
   // Estadísticas DESDE EL SNAPSHOT APROBADO (congeladas; sin dólar vivo).
   const approvedStats = useMemo(() => {
@@ -161,8 +158,8 @@ export default function CasePanel(props: Props) {
       const line = a.line_id ? lineById.get(a.line_id) : undefined;
       const cot = line ? line.subtotal : 0;
       cotizado += cot;
-      if (cot > 0 && itemTotal < cot * 0.999) savingCount++;
-      if (cot > 0 && itemTotal > cot * 1.05)  overcostCount++;
+      if (isUnderCotizado(itemTotal, cot)) savingCount++;
+      if (isOverCotizado(itemTotal, cot)) overcostCount++;
       if (a.reason) manualFixCount++;
       if (a.lead_time_days_approved != null && a.lead_time_days_approved > maxLeadDays) {
         maxLeadDays = a.lead_time_days_approved;
@@ -304,17 +301,17 @@ export default function CasePanel(props: Props) {
           />
         )}
         <Card
-          label={isApproved ? 'Total compra aprobado' : 'Total compra elegido'}
+          label={isApproved ? 'Total compra aprobado' : 'Total estrategia de compra elegida'}
           value={fmt(effStats.selectedTotal)}
           sub={isApproved ? 'snapshot inmutable' : pctStr(stats.progressPct) + ' avance'}
         />
-        <Card
-          label={isApproved
-            ? (effStats.diff < 0 ? 'Ahorro aprobado' : 'Sobrecosto aprobado')
-            : (effStats.diff < 0 ? 'Ahorro estimado' : 'Sobrecosto estimado')}
-          value={`${effStats.diff < 0 ? '−' : '+'}${fmt(Math.abs(effStats.diff))}`}
-          accent={effStats.diff < 0 ? 'green' : effStats.diff > 0 ? 'red' : 'gray'}
-          sub={pctStr(Math.abs(effStats.diffPct)) + ' vs cotizado'}
+        <DiffCard
+          diff={effStats.diff}
+          diffPct={effStats.diffPct}
+          isApproved={isApproved}
+          hasChoice={isApproved
+            ? approved.length > 0
+            : Array.from(selByLine.values()).some((s) => s.selected_option_id)}
         />
       </div>
 
@@ -330,9 +327,10 @@ export default function CasePanel(props: Props) {
         />
       )}
 
-      {/* Tabs */}
+      {/* Tabs — "Planilla de compra" queda reservado para la etapa
+          post-aprobación (Tanda 2); acá se cargan y eligen precios. */}
       <div className="mb-4 border-b border-line flex gap-1">
-        <Tab active={stage === 'pricing'}  onClick={() => setStage('pricing')}>1. Planilla de compra</Tab>
+        <Tab active={stage === 'pricing'}  onClick={() => setStage('pricing')}>1. Carga de precios</Tab>
         <Tab active={stage === 'strategy'} onClick={() => setStage('strategy')}>2. Estrategia</Tab>
         <Tab active={stage === 'orders'} onClick={() => setStage('orders')}>3. Órdenes de compra</Tab>
       </div>
@@ -409,6 +407,48 @@ function Card({ label, value, sub, warnSub, accent }: {
   );
 }
 
+// Diferencia vs cotizado — psicología invertida: monto grande + porcentaje.
+// Mejora = verde silencioso; empeora = rojo y el card respira (alerta viva).
+// Neutro cuando no hay selección. Congelado si el caso está aprobado.
+function DiffCard({ diff, diffPct, isApproved, hasChoice }: {
+  diff: number; diffPct: number; isApproved: boolean; hasChoice: boolean;
+}) {
+  const improves = hasChoice && diff < 0;
+  const worse    = hasChoice && diff > 0;
+  const label = !hasChoice
+    ? 'Diferencia vs cotizado'
+    : isApproved
+      ? (improves ? 'Ahorro aprobado' : worse ? 'Sobrecosto aprobado' : 'Diferencia aprobada')
+      : (improves ? 'Ahorro estimado' : worse ? 'Sobrecosto estimado' : 'Diferencia vs cotizado');
+  const valueCls = improves ? 'text-accent-ink' : worse ? 'text-neg' : 'text-fg';
+  return (
+    <div className={[
+      'rounded-lg border px-4 py-3 transition-theme',
+      worse
+        ? 'border-neg bg-surface-2 motion-safe:animate-breathe-urgent'
+        : 'border-line bg-surface-2',
+    ].join(' ')}>
+      <p className="text-ui-label text-muted leading-none">{label}</p>
+      <p className={`mt-1.5 text-lg font-semibold tabular-nums leading-none ${valueCls}`}>
+        {hasChoice ? `${diff < 0 ? '−' : diff > 0 ? '+' : ''}${fmt(Math.abs(diff))}` : '—'}
+      </p>
+      {!hasChoice ? (
+        <p className="mt-1 text-ui-label text-faint">Sin selecciones todavía</p>
+      ) : improves ? (
+        <p className="mt-1 text-ui-label font-medium text-accent-ink">
+          mejora del {pctStr(Math.abs(diffPct))} sobre lo cotizado
+        </p>
+      ) : worse ? (
+        <p className="mt-1 text-ui-label font-medium text-neg">
+          sobrecosto del {pctStr(Math.abs(diffPct))} sobre lo cotizado
+        </p>
+      ) : (
+        <p className="mt-1 text-ui-label text-faint">igual a lo cotizado</p>
+      )}
+    </div>
+  );
+}
+
 function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate, isApproved }: {
   info: UsdRateInfo;
   mode: 'auto' | 'manual';
@@ -439,7 +479,7 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
           disabled={!info.available || isApproved}
           className={[
             'text-ui-label font-medium px-2 py-1 transition-theme disabled:opacity-40 disabled:cursor-not-allowed',
-            mode === 'auto' ? 'bg-raise text-white' : 'bg-surface-2 text-muted hover:bg-row-hover',
+            mode === 'auto' ? 'bg-raise text-fg' : 'bg-surface-2 text-muted hover:bg-row-hover',
           ].join(' ')}
           title={info.available ? `Auto: ${info.source}` : 'Fuente automática no disponible'}
         >
@@ -451,7 +491,7 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
           disabled={isApproved}
           className={[
             'text-ui-label font-medium px-2 py-1 transition-theme disabled:opacity-50 disabled:cursor-not-allowed',
-            mode === 'manual' ? 'bg-raise text-white' : 'bg-surface-2 text-muted hover:bg-row-hover',
+            mode === 'manual' ? 'bg-raise text-fg' : 'bg-surface-2 text-muted hover:bg-row-hover',
           ].join(' ')}
         >
           Manual
@@ -465,7 +505,7 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
           onChange={(e) => onChangeManualRate(e.target.value)}
           placeholder="rate"
           disabled={isApproved}
-          className="w-24 rounded border border-line px-2 py-1 text-ui-sm text-right tabular-nums disabled:bg-inset disabled:text-muted"
+          className="w-24 rounded-input border border-line-2 bg-inset px-2 py-1 text-ui-sm text-right tabular-nums text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent disabled:text-muted disabled:opacity-70"
         />
       ) : (
         <span className="text-[12px] font-semibold tabular-nums text-fg">

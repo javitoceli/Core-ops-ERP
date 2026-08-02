@@ -1,11 +1,18 @@
 'use client';
 
 import { useState } from 'react';
+import { Lock } from 'lucide-react';
 import type { CaseLineRow, SupplierLite, QuoteOptionRow, SelectionRow } from './types';
 import {
   fmt, fmtUsd, pctStr, usdTag, netUsdUnit, effectiveNetArs, effectiveRate,
   rateSourceLabel, REASON_LABEL,
 } from './caseShared';
+
+// Variante compacta de IN/SEL (lib/ui-classes) para el form denso del slot:
+// superficie hundida + texto del tema en los 3 temas (nunca inputs sin fondo,
+// que en oscuro rinden globo claro con texto claro ilegible).
+const IN_S = 'w-full rounded-input border border-line-2 bg-inset px-1.5 py-1 text-[11px] text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent';
+const SEL_S = 'w-full rounded-input border border-line-2 bg-inset px-1.5 py-1 text-[11px] text-fg transition-theme focus:outline-none focus:border-accent';
 
 export function SlotEditor(props: {
   slot: number;
@@ -128,6 +135,15 @@ export function SlotEditor(props: {
           <span className="text-[10px] text-muted truncate max-w-[400px]" title={line.designation}>
             — {line.designation}
           </span>
+          {line.brand_locked && line.brand && (
+            <span
+              className="inline-flex shrink-0 items-center gap-1 rounded-chip bg-info-violet-soft px-1.5 py-0.5 text-[9px] font-medium text-info-violet"
+              title="La cotización exige esta marca — cargar un reemplazo es una acción consciente"
+            >
+              <Lock className="h-3 w-3" strokeWidth={2} aria-hidden />
+              Marca exigida: {line.brand}
+            </span>
+          )}
           {option && minNet > 0 && effectiveNetArs(option, globalUsdRate) === minNet && (
             <span className="text-[9px] bg-accent-soft text-accent-ink rounded px-1 py-0.5 shrink-0">Menor</span>
           )}
@@ -176,7 +192,7 @@ export function SlotEditor(props: {
           <select
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            className="w-full rounded border border-line bg-surface-2 px-1.5 py-1 text-[11px] mb-1.5"
+            className={`${SEL_S} mb-1.5`}
           >
             <option value="">— elegí motivo —</option>
             {Object.entries(REASON_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -185,7 +201,7 @@ export function SlotEditor(props: {
             type="text" value={reasonText}
             onChange={(e) => setReasonText(e.target.value)}
             placeholder="Detalle (opcional)"
-            className="w-full rounded border border-line bg-surface-2 px-1.5 py-1 text-[11px] mb-1.5"
+            className={`${IN_S} mb-1.5`}
           />
           <div className="flex gap-2">
             <button onClick={confirmReason} disabled={!reason} className="rounded bg-warn hover:brightness-110 disabled:opacity-50 text-white text-[10px] font-medium px-2 py-0.5">Confirmar fijación</button>
@@ -201,7 +217,7 @@ export function SlotEditor(props: {
           <select
             value={supplierId}
             onChange={(e) => { setSupplierId(e.target.value); const s = suppliers.find((x) => x.id === e.target.value); if (s) setSupplierName(s.name); }}
-            className="w-full rounded border border-line px-1.5 py-1 text-[11px]"
+            className={SEL_S}
           >
             <option value="">— libre —</option>
             {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -210,41 +226,48 @@ export function SlotEditor(props: {
             <input
               type="text" value={supplierName} onChange={(e) => setSupplierName(e.target.value)}
               placeholder="Proveedor (texto libre)"
-              className="w-full mt-0.5 rounded border border-line px-1.5 py-1 text-[11px]"
+              className={`${IN_S} mt-0.5`}
             />
           )}
         </div>
         <div>
           <label className="text-[9px] text-faint block">
-            Marca {line.brand && <span className="text-muted">(cot.: {line.brand})</span>}
+            Marca {line.brand && (
+              <span className={line.brand_locked ? 'text-info-violet' : 'text-muted'}>
+                ({line.brand_locked ? 'exigida' : 'cot.'}: {line.brand})
+              </span>
+            )}
           </label>
           <input
             value={brand} onChange={(e) => setBrand(e.target.value)}
             placeholder={line.brand ?? ''}
-            className="w-full rounded border border-line px-1.5 py-1 text-[11px]"
+            className={IN_S}
           />
         </div>
         <div>
-          <label className="text-[9px] text-faint block">Reemplazo</label>
+          <label className={`text-[9px] block ${line.brand_locked ? 'text-warn' : 'text-faint'}`}>
+            Reemplazo{line.brand_locked ? ' (marca exigida)' : ''}
+          </label>
           <input
             value={altBrand} onChange={(e) => setAltBrand(e.target.value)}
             placeholder={line.brand ? `si ofrece otra marca` : ''}
-            className="w-full rounded border border-line px-1.5 py-1 text-[11px]"
+            title={line.brand_locked ? 'Reemplaza una marca exigida por cotización — queda señalizado en la planilla' : undefined}
+            className={line.brand_locked && altBrand.trim() ? `${IN_S} border-warn` : IN_S}
           />
         </div>
         <div>
           <label className="text-[9px] text-faint block">Moneda</label>
-          <select value={currency} onChange={(e) => setCurrency(e.target.value as 'ARS' | 'USD')} className="w-full rounded border border-line px-1.5 py-1 text-[11px]">
+          <select value={currency} onChange={(e) => setCurrency(e.target.value as 'ARS' | 'USD')} className={SEL_S}>
             <option value="ARS">ARS</option><option value="USD">USD</option>
           </select>
         </div>
         <div>
           <label className="text-[9px] text-faint block">Precio unit.</label>
-          <input value={unitPrice} onChange={(e) => setUnitPrice(e.target.value)} inputMode="decimal" className="w-full rounded border border-line px-1.5 py-1 text-[11px] text-right" />
+          <input value={unitPrice} onChange={(e) => setUnitPrice(e.target.value)} inputMode="decimal" className={`${IN_S} text-right`} />
         </div>
         <div>
           <label className="text-[9px] text-faint block">Desc. %</label>
-          <input value={discount} onChange={(e) => setDiscount(e.target.value)} inputMode="decimal" className="w-full rounded border border-line px-1.5 py-1 text-[11px] text-right" />
+          <input value={discount} onChange={(e) => setDiscount(e.target.value)} inputMode="decimal" className={`${IN_S} text-right`} />
         </div>
         {currency === 'USD' && (
           <div className="col-span-2 md:col-span-3 rounded border border-info bg-info-soft px-2 py-1.5">
@@ -273,7 +296,7 @@ export function SlotEditor(props: {
                   onChange={(e) => setUsdRate(e.target.value)}
                   inputMode="decimal"
                   placeholder="rate puntual"
-                  className="w-24 rounded border border-warn bg-surface-2 px-1.5 py-1 text-[11px] text-right tabular-nums"
+                  className="w-24 rounded-input border border-warn bg-inset px-1.5 py-1 text-[11px] text-right tabular-nums text-fg placeholder:text-faint transition-theme focus:outline-none"
                 />
                 <button
                   type="button"
@@ -288,15 +311,15 @@ export function SlotEditor(props: {
         )}
         <div>
           <label className="text-[9px] text-faint block">Plazo (días)</label>
-          <input value={leadDays} onChange={(e) => setLeadDays(e.target.value)} inputMode="numeric" className="w-full rounded border border-line px-1.5 py-1 text-[11px] text-right" />
+          <input value={leadDays} onChange={(e) => setLeadDays(e.target.value)} inputMode="numeric" className={`${IN_S} text-right`} />
         </div>
         <div>
           <label className="text-[9px] text-faint block">Disponibilidad</label>
-          <input value={availability} onChange={(e) => setAvailability(e.target.value)} placeholder="stock / fab." className="w-full rounded border border-line px-1.5 py-1 text-[11px]" />
+          <input value={availability} onChange={(e) => setAvailability(e.target.value)} placeholder="stock / fab." className={IN_S} />
         </div>
         <div className="col-span-2 md:col-span-3">
           <label className="text-[9px] text-faint block">Observación</label>
-          <input value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full rounded border border-line px-1.5 py-1 text-[11px]" />
+          <input value={notes} onChange={(e) => setNotes(e.target.value)} className={IN_S} />
         </div>
       </div>
 
@@ -328,7 +351,7 @@ export function SlotEditor(props: {
           type="button"
           disabled={isPending || lockedCase}
           onClick={handleSave}
-          className="rounded bg-raise hover:brightness-110 disabled:opacity-50 text-white text-[10px] font-medium px-2 py-0.5"
+          className="rounded-btn border border-cta-border bg-cta-bg hover:brightness-110 disabled:opacity-50 text-white text-[10px] font-medium px-2.5 py-0.5"
         >
           {option ? 'Guardar cambios' : 'Cargar opción'}
         </button>

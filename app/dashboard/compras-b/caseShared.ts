@@ -36,6 +36,18 @@ export function rateSourceLabel(opt: QuoteOptionRow, globalMode: 'auto' | 'manua
   return globalMode === 'auto' ? 'global/auto' : 'global/manual';
 }
 
+// ── Criterio sobrecosto/ahorro (§7 fuente única, Tanda 1.1) ─────────────────
+// La selección se compara SIEMPRE contra el P. cotizado de referencia de la
+// línea (nunca contra el slot más barato — eso es pista ★, no alarma).
+// Tolerancia 0,1% para no marcar diferencias de redondeo.
+export const OVERCOST_TOL = 0.001;
+/** true si `value` supera lo cotizado más allá de la tolerancia. */
+export const isOverCotizado = (value: number, cotizado: number): boolean =>
+  cotizado > 0 && value > cotizado * (1 + OVERCOST_TOL);
+/** true si `value` mejora lo cotizado más allá de la tolerancia. */
+export const isUnderCotizado = (value: number, cotizado: number): boolean =>
+  cotizado > 0 && value < cotizado * (1 - OVERCOST_TOL);
+
 export const REASON_LABEL: Record<string, string> = {
   marca_obligatoria:   'Marca obligatoria',
   mejor_plazo:         'Mejor plazo',

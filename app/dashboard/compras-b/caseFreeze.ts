@@ -72,6 +72,7 @@ type Occurrence = {
   catalogItemId: string | null;
   designation: string;
   brand: string | null;
+  brandLocked: boolean;
   unitSymbol: string | null;
   categoryId: string | null;
   familyCode: string | null;
@@ -406,6 +407,7 @@ export async function freezeCaseLines(
           catalogItemId: ci.id,
           designation: ci.designation,
           brand,
+          brandLocked: leaf.component.brand_locked && !!brand,
           unitSymbol: null,
           categoryId: ci.category_id,
           familyCode: null,
@@ -475,6 +477,7 @@ export async function freezeCaseLines(
       catalogItemId: it.catalog_item_id,
       designation: it.free_description ?? (it.catalog_item_id ? catalogById.get(it.catalog_item_id)?.designation ?? '—' : '—'),
       brand: it.brand?.trim() || null,
+      brandLocked: false,
       unitSymbol: it.unit_symbol,
       categoryId: it.subcategory_key,
       familyCode: it.family_code,
@@ -563,6 +566,8 @@ export async function freezeCaseLines(
       category_name: dominant.categoryId ? (catName.get(dominant.categoryId) ?? null) : null,
       unit_symbol: dominant.unitSymbol,
       brand: dominant.brand,
+      // Marca exigida si CUALQUIER origen de la línea la exige (mig 060).
+      brand_locked: group.some((o) => o.brandLocked),
       qty_total: Math.round(qtyTotal * 10000) / 10000,
       ref_unit_price_ars: refUnit,
       ref_maturity: maturity,

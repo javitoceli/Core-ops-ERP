@@ -40,6 +40,9 @@ export type CaseLineRow = {
   category_name: string | null;
   unit_symbol: string | null;
   brand: string | null;
+  /** true = la marca viene exigida desde la cotización (brand_locked de receta,
+   *  mig 060). El reemplazo se permite pero queda señalizado (candado + tono). */
+  brand_locked: boolean;
   qty_total: number;
   ref_unit_price_ars: number | null;   // null = sin precio (no aporta al total)
   ref_maturity: CaseLineMaturity;

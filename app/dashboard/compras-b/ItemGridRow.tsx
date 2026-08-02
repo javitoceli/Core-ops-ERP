@@ -1,18 +1,20 @@
 'use client';
 
 import { useContext } from 'react';
+import { Lock } from 'lucide-react';
 import { netPriceArs } from '@/lib/money';
 import type { CaseRow, SupplierLite, CaseLineRow, QuoteOptionRow, SelectionRow } from './types';
 import { setItemSelection, saveQuoteOption, deleteQuoteOption } from './actions';
 import {
   fmt, fmtUsd, usdTag, netUsdUnit, effectiveNetArs, effectiveRate, rateSourceLabel,
-  REASON_LABEL, CaseMutateContext, type RunAction,
+  isOverCotizado, isUnderCotizado, REASON_LABEL, CaseMutateContext, type RunAction,
 } from './caseShared';
 import { SlotEditor } from './SlotEditor';
-import { Badge } from '@/components/ui/Badge';
-import { maturityLabel, maturityTone, type PriceMaturity } from '@/lib/priceMaturity';
 
 // ── ItemGridRow — una LÍNEA de la planilla congelada ────────────────────────
+// Bloque de referencia compacto (índice de consulta): Cant+Un juntas, P. cot.
+// con total apilado, Referencia = prov + marca (+candado si exigida) + obs.
+// El ancho de cada columna lo fija el colgroup compartido de PlanillaGrid.
 
 type Line = CaseLineRow & { categoryName: string; subtotal: number };
 
@@ -21,7 +23,6 @@ export function ItemGridRow(props: {
   options: QuoteOptionRow[];
   selOpt: QuoteOptionRow | null;
   selection: SelectionRow | undefined;
-  minNet: number;
   editing: number | null;
   onEdit: (slot: number) => void;
   onCloseEdit: () => void;
@@ -34,8 +35,21 @@ export function ItemGridRow(props: {
   globalUsdRate: number | null;
   globalUsdMode: 'auto' | 'manual';
 }) {
-  const { line, options, selOpt, selection, minNet, editing, onEdit, onCloseEdit, suppliers, purchaseCase, isPending, lockedCase, onAction, onSaveOrDelete, globalUsdRate, globalUsdMode } = props;
+  const { line, options, selOpt, selection, editing, onEdit, onCloseEdit, suppliers, purchaseCase, isPending, lockedCase, onAction, onSaveOrDelete, globalUsdRate, globalUsdMode } = props;
   const mut = useContext(CaseMutateContext);
+
+  // Menor neto efectivo entre slots — PISTA (★) y gate del motivo de fijación,
+  // nunca etiqueta de alarma (el sobrecosto se mide contra el P. cotizado).
+  const minNet = options.reduce((m, o) => {
+    const eff = effectiveNetArs(o, globalUsdRate);
+    return eff > 0 && (m === 0 || eff < m) ? eff : m;
+  }, 0);
+
+  const selEff = selOpt ? effectiveNetArs(selOpt, globalUsdRate) : 0;
+  const refUnit = line.ref_unit_price_ars;
+  // Selección por encima de lo cotizado → fila señalizada (rojo suave). Lo que
+  // mejora no se marca: el estado bueno es silencioso.
+  const overCotizado = !!selOpt && isOverCotizado(selEff, refUnit ?? 0);
 
   // Badge 1: prices count (independent of selection)
   const priceBadge = (() => {
@@ -46,7 +60,8 @@ export function ItemGridRow(props: {
     return { label: '3 prov.', cls: 'bg-accent-soft text-accent-ink border-accent' };
   })();
 
-  // Badge 2: selection mode — usa neto efectivo (USD live recalc)
+  // Badge 2: modo de selección — sobrecosto/ahorro SIEMPRE vs P. cotizado de la
+  // línea (la comparación entre slots no lleva alarma).
   const selBadge = (() => {
     if (!selection?.selected_option_id) {
       return options.length > 0
@@ -55,22 +70,22 @@ export function ItemGridRow(props: {
     }
     if (selection.fixed_manually && selection.reason)
       return { label: 'Fijado', cls: 'bg-info-violet-soft text-info-violet border-transparent' };
-    const selEff = selOpt ? effectiveNetArs(selOpt, globalUsdRate) : 0;
-    if (selOpt && minNet > 0 && selEff > minNet * 1.05)
+    if (overCotizado)
       return { label: 'Sobrecosto', cls: 'bg-neg-soft text-neg border-neg' };
-    if (selOpt && (line.ref_unit_price_ars ?? 0) > 0 && selEff < (line.ref_unit_price_ars ?? 0) * 0.999)
+    if (selOpt && isUnderCotizado(selEff, refUnit ?? 0))
       return { label: 'Ahorro', cls: 'bg-accent-soft text-accent-ink border-accent' };
     return { label: 'OK', cls: 'bg-info-soft text-info border-info' };
   })();
 
   const isEditing = editing !== null;
+  const fmtQty = (q: number) => Number.isInteger(q) ? q.toLocaleString('es-AR') : q.toFixed(2).replace('.', ',');
 
   return (
     <>
-      <tr className="border-t border-line hover:bg-row-hover">
-        <td className="px-2 py-1.5 sticky left-0 bg-surface-2 z-10">
+      <tr className={`border-t border-line hover:bg-row-hover ${overCotizado ? 'bg-neg-soft' : ''}`}>
+        <td className={`px-2 py-1.5 sticky left-0 bg-surface-2 z-10 border-l-2 ${overCotizado ? 'border-l-neg' : 'border-l-transparent'}`}>
           <div className="flex items-center gap-1.5">
-            <div className="font-medium text-fg truncate max-w-[220px]" title={line.designation}>
+            <div className="font-medium text-fg truncate" title={line.designation}>
               {line.designation}
             </div>
             {line.is_component && (
@@ -83,42 +98,51 @@ export function ItemGridRow(props: {
             )}
           </div>
         </td>
-        <td className="px-1.5 py-1.5 text-right tabular-nums text-fg">
-          {Number.isInteger(line.qty_total) ? line.qty_total.toLocaleString('es-AR') : line.qty_total.toFixed(2)}
+        <td className="px-1.5 py-1.5 text-right tabular-nums text-fg whitespace-nowrap">
+          {fmtQty(line.qty_total)}
+          {line.unit_symbol && <span className="ml-1 text-[10px] text-muted">{line.unit_symbol}</span>}
         </td>
-        <td className="px-1 py-1.5 text-muted">{line.unit_symbol ?? ''}</td>
-        {/* Zona referencia congelada — madurez REAL, sin maquillar */}
-        <td className="px-1.5 py-1.5 bg-inset">
-          <Badge tone={maturityTone(line.ref_maturity as PriceMaturity)}>
-            {maturityLabel(line.ref_maturity as PriceMaturity)}
-          </Badge>
-        </td>
-        <td className="px-1.5 py-1.5 text-right tabular-nums text-fg font-medium bg-inset">
-          {line.ref_unit_price_ars != null ? fmt(line.ref_unit_price_ars) : <span className="text-faint">—</span>}
-          {line.ref_currency === 'USD' && line.ref_unit_price_usd != null && (
-            <div className="text-[8px] text-faint">({usdTag(line.ref_unit_price_usd)})</div>
-          )}
-        </td>
-        <td className="px-1.5 py-1.5 text-right tabular-nums text-faint bg-inset italic">
-          {line.ref_unit_price_ars != null ? fmt(line.subtotal) : '—'}
-        </td>
-        <td className="px-1.5 py-1.5 text-faint truncate max-w-[90px] bg-inset" title={line.ref_supplier_name ?? ''}>
-          {line.ref_supplier_name ?? <span className="text-faint">—</span>}
-        </td>
-        <td className="px-1.5 py-1.5 text-faint truncate max-w-[70px] bg-inset" title={line.brand ?? ''}>
-          {line.brand ?? '—'}
-        </td>
-        <td className="px-1 py-1.5 text-center bg-inset">
-          {line.notes ? (
-            <span
-              title={line.notes}
-              className="inline-block text-[8px] rounded px-1 py-0.5 bg-warn-soft text-warn border border-warn cursor-help"
-            >
-              Obs.
-            </span>
+        {/* Zona referencia congelada — índice compacto, no zona de trabajo */}
+        <td className="px-1.5 py-1.5 text-right tabular-nums border-l border-line">
+          {line.ref_unit_price_ars != null ? (
+            <>
+              <div className="text-fg font-medium">{fmt(line.ref_unit_price_ars)}</div>
+              <div className="text-[9px] text-faint italic">{fmt(line.subtotal)}</div>
+              {line.ref_currency === 'USD' && line.ref_unit_price_usd != null && (
+                <div className="text-[8px] text-faint">({usdTag(line.ref_unit_price_usd)})</div>
+              )}
+            </>
           ) : (
             <span className="text-faint">—</span>
           )}
+        </td>
+        <td className="px-1.5 py-1.5">
+          <div className="text-[10px] text-faint truncate" title={line.ref_supplier_name ?? ''}>
+            {line.ref_supplier_name ?? '—'}
+          </div>
+          <div className="flex items-center gap-1 min-w-0">
+            {line.brand ? (
+              line.brand_locked ? (
+                <span
+                  className="inline-flex min-w-0 items-center gap-0.5 text-[10px] text-info-violet"
+                  title="Marca exigida por cotización — cargar un reemplazo es una acción consciente"
+                >
+                  <Lock className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
+                  <span className="truncate">{line.brand}</span>
+                </span>
+              ) : (
+                <span className="min-w-0 truncate text-[10px] text-faint" title={line.brand}>{line.brand}</span>
+              )
+            ) : null}
+            {line.notes && (
+              <span
+                title={line.notes}
+                className="shrink-0 text-[8px] rounded px-1 py-0.5 bg-warn-soft text-warn border border-warn cursor-help"
+              >
+                Obs.
+              </span>
+            )}
+          </div>
         </td>
         {[1, 2, 3].map((slot) => {
           const opt = options.find((o) => o.slot === slot);
@@ -139,10 +163,12 @@ export function ItemGridRow(props: {
             >
               {opt ? (
                 <div className="space-y-0.5">
-                  <div className="font-medium text-fg truncate max-w-[120px]">{opt.supplier_name_snapshot ?? '—'}</div>
+                  <div className="font-medium text-fg truncate">{opt.supplier_name_snapshot ?? '—'}</div>
                   {(opt.alt_brand || opt.brand) && (
-                    <div className="text-[9px] text-muted truncate max-w-[120px]">
-                      {opt.alt_brand ? <span className="text-warn">↻ {opt.alt_brand}</span> : opt.brand}
+                    <div className="text-[9px] text-muted truncate">
+                      {opt.alt_brand
+                        ? <span className="text-warn" title={line.brand_locked ? `Reemplaza la marca exigida (${line.brand})` : 'Marca de reemplazo'}>Marca: {opt.alt_brand}</span>
+                        : opt.brand}
                     </div>
                   )}
                   <div className="text-[10px] tabular-nums text-fg font-medium">
@@ -170,9 +196,9 @@ export function ItemGridRow(props: {
         <td className="px-2 py-1.5 border-l border-line bg-accent-soft">
           {selOpt ? (
             <div className="space-y-0.5">
-              <div className="font-medium text-fg truncate max-w-[140px]">{selOpt.supplier_name_snapshot ?? '—'}</div>
+              <div className="font-medium text-fg truncate">{selOpt.supplier_name_snapshot ?? '—'}</div>
               <div className="text-[10px] tabular-nums text-fg">
-                {fmt(effectiveNetArs(selOpt, globalUsdRate) * line.qty_total)}
+                {fmt(selEff * line.qty_total)}
               </div>
               {selOpt.currency === 'USD' && (
                 <div className="text-[9px] tabular-nums text-faint">
@@ -216,7 +242,7 @@ export function ItemGridRow(props: {
       </tr>
       {isEditing && editing != null && (
         <tr>
-          <td colSpan={14} className="bg-inset px-4 py-3 border-t border-line">
+          <td colSpan={9} className="bg-inset px-4 py-3 border-t border-line">
             <SlotEditor
               key={`${line.id}-slot-${editing}`}
               slot={editing}

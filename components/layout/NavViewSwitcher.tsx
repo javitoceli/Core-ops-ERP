@@ -43,7 +43,7 @@ export default function NavViewSwitcher() {
 
   return (
     <label
-      className="fixed bottom-4 left-4 z-40 hidden items-center gap-2 rounded-btn border border-line-2 bg-surface-2/95 px-2 py-1.5 shadow-pop backdrop-blur-sm transition-theme sm:flex"
+      className="fixed bottom-16 left-4 z-40 hidden items-center gap-2 rounded-btn border border-line-2 bg-surface-2/95 px-2 py-1.5 shadow-pop backdrop-blur-sm transition-theme sm:flex"
       title="Previsualización de navegación · sólo desarrollo"
     >
       <span className="inline-flex items-center gap-1 text-ui-label uppercase tracking-label text-faint">

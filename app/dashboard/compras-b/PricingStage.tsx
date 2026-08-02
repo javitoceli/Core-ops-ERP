@@ -6,22 +6,42 @@ import type {
   CaseRow, SupplierLite, CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
 } from './types';
 import { applyAutoRule, applyEquilibrioRule } from './actions';
-import { fmt, effectiveNetArs, type RunAction } from './caseShared';
+import { fmt, type RunAction } from './caseShared';
 import { ItemGridRow } from './ItemGridRow';
-import { Badge } from '@/components/ui/Badge';
-import { maturityLabel, maturityTone, type PriceMaturity } from '@/lib/priceMaturity';
 
-// ── ETAPA 1: PLANILLA DE COMPRA ─────────────────────────────────────────────
-// Planilla congelada del caso con TRES vistas sobre el mismo dato:
-//   · Por categoría (default) — la vista de compra: se cotiza y se compra acá.
-//   · Por proveedor — agrupa por el proveedor ELEGIDO (grupos de compra).
-//   · Por compuesto — trazabilidad de origen: qué aporta cada compuesto
-//     (desplegable con totales exactos por compuesto). Sólo lectura.
+// ── ETAPA 1: CARGA DE PRECIOS ───────────────────────────────────────────────
+// Planilla congelada del caso con DOS vistas sobre el mismo dato:
+//   · Por categoría (default) — la vista de trabajo: acá se cargan precios.
+//   · Por compuesto — SOLO LECTURA: trazabilidad de origen (qué compuestos
+//     vinieron y qué aporta cada uno), sin carga a nivel compuesto.
+// "Por proveedor" salió de esta pestaña: reaparece donde tiene sentido
+// (estrategia con selecciones; planilla de compras de la Tanda 2).
 // La brecha referencia-cubierta vs sin-precio se muestra arriba (no se maquilla).
 
 export type LineRow = CaseLineRow & { categoryName: string; subtotal: number };
 
-type ViewKey = 'categoria' | 'proveedor' | 'compuesto';
+type ViewKey = 'categoria' | 'compuesto';
+
+// Anchos de columna COMPARTIDOS por TODAS las tablas de categoría: colgroup
+// idéntico + table-fixed → la alineación vertical entre globos es imposible de
+// romper por construcción (patrón OT · PriceRequestPanel). Designación =
+// flexible (col sin width). OJO: <colgroup> sólo admite <col> como hijos —
+// sin espacios ni comentarios (hydration error de React).
+function colGroup() {
+  return (
+    <colgroup>
+      <col />
+      <col style={{ width: 76 }} />
+      <col style={{ width: 100 }} />
+      <col style={{ width: 130 }} />
+      <col style={{ width: 158 }} />
+      <col style={{ width: 158 }} />
+      <col style={{ width: 158 }} />
+      <col style={{ width: 168 }} />
+      <col style={{ width: 104 }} />
+    </colgroup>
+  );
+}
 
 export function PricingStage(props: {
   rows: LineRow[];
@@ -55,32 +75,8 @@ export function PricingStage(props: {
     [origins],
   );
 
-  // Grupos editables según vista (categoría / proveedor elegido).
+  // Grupos por categoría (rows ya viene ordenado por impacto económico).
   const grouped = useMemo(() => {
-    if (view === 'proveedor') {
-      const map = new Map<string, LineRow[]>();
-      for (const r of rows) {
-        const sel = selByLine.get(r.id);
-        const opt = sel?.selected_option_id
-          ? (optsByLine.get(r.id) ?? []).find((o) => o.id === sel.selected_option_id)
-          : undefined;
-        const label = opt ? (opt.supplier_name_snapshot ?? 'Sin proveedor') : 'Sin selección';
-        if (!map.has(label)) map.set(label, []);
-        map.get(label)!.push(r);
-      }
-      const groups = Array.from(map.entries()).map(([label, items]) => ({
-        label,
-        items,
-        total: items.reduce((s, i) => s + i.subtotal, 0),
-      }));
-      groups.sort((a, b) => {
-        if (a.label === 'Sin selección') return 1;
-        if (b.label === 'Sin selección') return -1;
-        return b.total - a.total;
-      });
-      return groups.map(({ label, items }) => ({ label, items }));
-    }
-    // categoría (rows ya viene ordenado por impacto)
     const order: string[] = [];
     const map = new Map<string, LineRow[]>();
     for (const r of rows) {
@@ -88,7 +84,7 @@ export function PricingStage(props: {
       map.get(r.categoryName)!.push(r);
     }
     return order.map((label) => ({ label, items: map.get(label)! }));
-  }, [view, rows, selByLine, optsByLine]);
+  }, [rows]);
 
   return (
     <div className="space-y-4">
@@ -107,37 +103,55 @@ export function PricingStage(props: {
           <span className="text-ui-sm text-accent-ink">Referencia completa</span>
         )}
         {/* Selector de vista */}
-        <div className="ml-auto flex items-center gap-1 rounded border border-line overflow-hidden">
-          {([
-            ['categoria', 'Por categoría'],
-            ['proveedor', 'Por proveedor'],
-            ...(hasComposites ? [['compuesto', 'Por compuesto'] as [ViewKey, string]] : []),
-          ] as [ViewKey, string][]).map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setView(k)}
-              aria-pressed={view === k}
-              className={[
-                'text-ui-sm font-medium px-2.5 py-1 transition-theme',
-                view === k ? 'bg-raise text-fg' : 'bg-surface-2 text-muted hover:text-fg',
-              ].join(' ')}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="ml-auto flex items-center gap-2">
+          {view === 'compuesto' && (
+            <span className="text-ui-label text-faint">Sólo lectura — los precios se cargan en “Por categoría”.</span>
+          )}
+          <div className="flex items-center gap-1 rounded border border-line overflow-hidden">
+            {([
+              ['categoria', 'Por categoría'],
+              ...(hasComposites ? [['compuesto', 'Por compuesto'] as [ViewKey, string]] : []),
+            ] as [ViewKey, string][]).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setView(k)}
+                aria-pressed={view === k}
+                className={[
+                  'text-ui-sm font-medium px-2.5 py-1 transition-theme',
+                  view === k ? 'bg-raise text-fg' : 'bg-surface-2 text-muted hover:text-fg',
+                ].join(' ')}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* Críticos pendientes — top por impacto (conservado) */}
-      {criticalPending.length > 0 && view !== 'compuesto' && (
-        <div className="rounded-md border border-warn bg-warn-soft px-3 py-2 text-[11px]">
-          <p className="font-semibold text-warn mb-1">Críticos pendientes — top {criticalPending.length} por impacto</p>
-          <ul className="space-y-0.5 text-warn">
-            {criticalPending.map((r) => (
-              <li key={r.id}>· {r.categoryName} — {r.designation} <span className="tabular-nums">{fmt(r.subtotal)}</span></li>
+      {/* Top por impacto pendiente — ranking sobrio, integrado (no caja de
+          alerta): jerarquía tipográfica + señal discreta. Sale al cargar precio. */}
+      {criticalPending.length > 0 && view === 'categoria' && (
+        <div className="rounded-lg border border-line bg-surface-2 px-4 py-2.5">
+          <div className="flex items-baseline justify-between gap-3">
+            <h3 className="text-ui-label font-semibold uppercase tracking-label text-muted">
+              Top {criticalPending.length} por impacto pendiente
+            </h3>
+            <span className="text-ui-label text-faint">sin selección — salen al elegir precio</span>
+          </div>
+          <ol className="mt-1 divide-y divide-line">
+            {criticalPending.map((r, i) => (
+              <li key={r.id} className="flex items-center gap-3 py-1">
+                <span className="w-4 shrink-0 text-right text-ui-body font-semibold tabular-nums text-faint">{i + 1}</span>
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn" aria-hidden />
+                <span className="min-w-0 flex-1 truncate text-ui-base text-fg" title={r.designation}>
+                  {r.designation}
+                  <span className="ml-2 text-ui-sm text-faint">{r.categoryName}</span>
+                </span>
+                <span className="shrink-0 text-ui-base font-medium tabular-nums text-fg">{fmt(r.subtotal)}</span>
+              </li>
             ))}
-          </ul>
+          </ol>
         </div>
       )}
 
@@ -182,7 +196,11 @@ export function PricingStage(props: {
   }
 }
 
-// ── Grilla editable (vista por categoría / por proveedor) ───────────────────
+// ── Grilla editable (vista por categoría) ───────────────────────────────────
+// Bloque de referencia COMPACTO (índice de consulta, no zona de trabajo):
+// Cant+Un juntas, P. cot. con total apilado, Ref. = prov+marca+obs apilados.
+// El espacio se prioriza para Prov. 1/2/3 (donde se trabaja); las filas pueden
+// crecer en alto si los slots lo necesitan.
 
 function PlanillaGrid(props: {
   label: string;
@@ -213,25 +231,21 @@ function PlanillaGrid(props: {
         <span className="text-ui-sm text-muted tabular-nums">{fmt(groupTotal)} · {items.length} ítem{items.length !== 1 ? 's' : ''}</span>
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full text-[11px] border-collapse min-w-[1320px]">
+        <table className="w-full table-fixed text-[11px] border-collapse min-w-[1280px]">
+          {colGroup()}
           <thead>
             <tr className="bg-inset text-ui-label uppercase tracking-label text-muted">
               <th className="text-left px-2 py-1.5 font-semibold sticky left-0 bg-inset z-10">Designación</th>
               <th className="text-right px-1.5 py-1.5 font-semibold">Cant.</th>
-              <th className="text-left px-1 py-1.5 font-semibold">Un.</th>
-              {/* Zona referencia congelada */}
-              <th className="text-left px-1.5 py-1.5 font-semibold bg-raise">Estado ref.</th>
-              <th className="text-right px-1.5 py-1.5 font-semibold bg-raise">P. cot.</th>
-              <th className="text-right px-1.5 py-1.5 font-semibold bg-raise">Total</th>
-              <th className="text-left px-1.5 py-1.5 font-semibold bg-raise">Prov. ref.</th>
-              <th className="text-left px-1.5 py-1.5 font-semibold bg-raise">Marca</th>
-              <th className="text-center px-1 py-1.5 font-semibold bg-raise">Obs.</th>
+              {/* Zona referencia congelada (índice compacto) */}
+              <th className="text-right px-1.5 py-1.5 font-semibold border-l border-line">P. cot.</th>
+              <th className="text-left px-1.5 py-1.5 font-semibold">Referencia</th>
               {[1, 2, 3].map((s) => (
-                <th key={s} className="text-left px-2 py-1.5 font-semibold border-l border-line bg-info-soft">
+                <th key={s} className="text-left px-2 py-1.5 font-semibold border-l border-line bg-info-soft text-info">
                   Prov. {s}
                 </th>
               ))}
-              <th className="text-left px-2 py-1.5 font-semibold border-l border-line bg-accent-soft">Selección</th>
+              <th className="text-left px-2 py-1.5 font-semibold border-l border-line bg-accent-soft text-accent-ink">Selección</th>
               <th className="text-left px-1.5 py-1.5 font-semibold">Estado</th>
             </tr>
           </thead>
@@ -240,10 +254,6 @@ function PlanillaGrid(props: {
               const opts = optsByLine.get(line.id) ?? [];
               const sel = selByLine.get(line.id);
               const selOpt = opts.find((o) => o.id === sel?.selected_option_id);
-              const minNet = opts.reduce((m, o) => {
-                const eff = effectiveNetArs(o, globalUsdRate);
-                return eff > 0 && (m === 0 || eff < m) ? eff : m;
-              }, 0);
               return (
                 <ItemGridRow
                   key={line.id}
@@ -251,7 +261,6 @@ function PlanillaGrid(props: {
                   options={opts}
                   selOpt={selOpt ?? null}
                   selection={sel}
-                  minNet={minNet}
                   editing={editing && editing.lineId === line.id ? editing.slot : null}
                   onEdit={(slot) => setEditing({ lineId: line.id, slot })}
                   onCloseEdit={() => setEditing(null)}
@@ -274,6 +283,21 @@ function PlanillaGrid(props: {
 }
 
 // ── Vista por compuesto (trazabilidad de origen, sólo lectura) ──────────────
+
+// Grilla compartida de las tablas de compuestos (misma regla que arriba).
+function colGroupComposite() {
+  return (
+    <colgroup>
+      <col />
+      <col style={{ width: 90 }} />
+      <col style={{ width: 110 }} />
+      <col style={{ width: 56 }} />
+      <col style={{ width: 100 }} />
+      <col style={{ width: 120 }} />
+      <col style={{ width: 110 }} />
+    </colgroup>
+  );
+}
 
 function CompositeView({ rows, origins }: { rows: LineRow[]; origins: CaseLineOriginRow[] }) {
   const lineById = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
@@ -342,7 +366,7 @@ function CompositeView({ rows, origins }: { rows: LineRow[]; origins: CaseLineOr
             <h3 className="text-ui-base font-semibold text-fg">Ítems directos (sin compuesto)</h3>
             <span className="text-ui-sm text-muted tabular-nums">{groups.directRows.length} aporte{groups.directRows.length !== 1 ? 's' : ''}</span>
           </div>
-          <CompositeTable rows={groups.directRows} showPerUnit={false} />
+          <CompositeTable rows={groups.directRows} />
         </div>
       )}
     </div>
@@ -379,25 +403,24 @@ function CompositeGroup({ group }: {
           {group.rows.length} componente{group.rows.length !== 1 ? 's' : ''} · {fmt(group.total)}
         </span>
       </button>
-      {open && <CompositeTable rows={group.rows} showPerUnit />}
+      {open && <CompositeTable rows={group.rows} />}
     </div>
   );
 }
 
-function CompositeTable({ rows, showPerUnit }: {
+function CompositeTable({ rows }: {
   rows: { line: LineRow; qty: number; perUnit: number | null; refUnit: number | null }[];
-  showPerUnit: boolean;
 }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-[11px] border-collapse min-w-[860px]">
+      <table className="w-full table-fixed text-[11px] border-collapse min-w-[860px]">
+        {colGroupComposite()}
         <thead>
           <tr className="bg-inset text-ui-label uppercase tracking-label text-muted">
             <th className="text-left px-3 py-1.5 font-semibold">Componente</th>
-            {showPerUnit && <th className="text-right px-2 py-1.5 font-semibold">Por unidad</th>}
+            <th className="text-right px-2 py-1.5 font-semibold">Por unidad</th>
             <th className="text-right px-2 py-1.5 font-semibold">Cant. aportada</th>
             <th className="text-left px-1.5 py-1.5 font-semibold">Un.</th>
-            <th className="text-left px-2 py-1.5 font-semibold">Estado ref.</th>
             <th className="text-right px-2 py-1.5 font-semibold">P. ref.</th>
             <th className="text-right px-2 py-1.5 font-semibold">Subtotal aporte</th>
             <th className="text-right px-2 py-1.5 font-semibold">Total línea</th>
@@ -409,22 +432,15 @@ function CompositeTable({ rows, showPerUnit }: {
             const fmtQty = (q: number) => Number.isInteger(q) ? q.toLocaleString('es-AR') : q.toFixed(2).replace('.', ',');
             return (
               <tr key={r.line.id + '|' + i} className="border-t border-line hover:bg-row-hover">
-                <td className="px-3 py-1.5">
+                <td className="px-3 py-1.5 truncate" title={r.line.designation}>
                   <span className="text-fg">{r.line.designation}</span>
                   {r.line.brand && <span className="ml-1.5 text-ui-sm text-muted">{r.line.brand}</span>}
                 </td>
-                {showPerUnit && (
-                  <td className="px-2 py-1.5 text-right tabular-nums text-muted">
-                    {r.perUnit != null ? fmtQty(r.perUnit) : '—'}
-                  </td>
-                )}
+                <td className="px-2 py-1.5 text-right tabular-nums text-muted">
+                  {r.perUnit != null ? fmtQty(r.perUnit) : '—'}
+                </td>
                 <td className="px-2 py-1.5 text-right tabular-nums text-fg font-medium">{fmtQty(r.qty)}</td>
                 <td className="px-1.5 py-1.5 text-muted">{r.line.unit_symbol ?? ''}</td>
-                <td className="px-2 py-1.5">
-                  <Badge tone={maturityTone(r.line.ref_maturity as PriceMaturity)}>
-                    {maturityLabel(r.line.ref_maturity as PriceMaturity)}
-                  </Badge>
-                </td>
                 <td className="px-2 py-1.5 text-right tabular-nums text-fg">
                   {r.refUnit != null ? fmt(r.refUnit) : <span className="text-faint">—</span>}
                 </td>

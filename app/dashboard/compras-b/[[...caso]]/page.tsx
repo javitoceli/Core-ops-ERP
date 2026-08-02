@@ -1,19 +1,28 @@
 import { redirect } from 'next/navigation';
 import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
-import ComprasBClient from './ComprasBClient';
+import ComprasBClient from '../ComprasBClient';
 import { COMPRAS_B_ENABLED_STATUSES } from '@/lib/constants';
 import { fetchOfficialUsdRate } from '@/lib/usd-rate';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
 import { perfStart } from '@/lib/perf';
 import type {
   CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
-} from './types';
+} from '../types';
 
 // Compras B operativo: sólo revisiones aceptada_cliente (+ legacy 'aceptado').
 const VISIBLE_REV_STATUSES = [...COMPRAS_B_ENABLED_STATUSES];
 
-export default async function ComprasBPage() {
+// Segmento opcional [[...caso]]: la MISMA página sirve el landing
+// (/dashboard/compras-b) y el caso abierto (/dashboard/compras-b/caso/<revId>).
+// La ruta profunda hace colapsar el Sidebar compartido al rail de íconos
+// (expanded = pathname === landing) igual que en OT y Compras A; la transición
+// in-app es shallow (history.pushState en ComprasBClient), sin re-fetch.
+export default async function ComprasBPage({ params }: {
+  params: Promise<{ caso?: string[] }>;
+}) {
   const t = perfStart('compras-b:page');
+  const { caso } = await params;
+  const initialRevId = caso && caso[0] === 'caso' && caso[1] ? caso[1] : null;
   const { user, orgId } = await getCurrentUserOrg();
   if (!user) redirect('/login');
   if (!orgId) redirect('/setup');
@@ -70,7 +79,7 @@ export default async function ComprasBPage() {
       ? fetchAllRows<CaseLineRow>(() =>
           supabase
             .from('purchase_case_lines')
-            .select('id, case_id, catalog_item_id, designation, family_code, category_id, category_name, unit_symbol, brand, qty_total, ref_unit_price_ars, ref_maturity, ref_supplier_name, ref_currency, ref_unit_price_usd, ref_usd_rate, ref_price_date, is_component, display_order, notes')
+            .select('id, case_id, catalog_item_id, designation, family_code, category_id, category_name, unit_symbol, brand, brand_locked, qty_total, ref_unit_price_ars, ref_maturity, ref_supplier_name, ref_currency, ref_unit_price_usd, ref_usd_rate, ref_price_date, is_component, display_order, notes')
             .eq('organization_id', orgId)
             .in('case_id', caseIds),
         )
@@ -121,6 +130,7 @@ export default async function ComprasBPage() {
 
   return (
     <ComprasBClient
+      initialRevId={initialRevId}
       revisions={revisions ?? []}
       projects={projects ?? []}
       cases={cases ?? []}
