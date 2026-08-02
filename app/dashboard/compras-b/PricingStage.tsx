@@ -238,7 +238,7 @@ function PlanillaGrid(props: {
               <th className="text-left px-2 py-1.5 font-semibold sticky left-0 bg-inset z-10">Designación</th>
               <th className="text-right px-1.5 py-1.5 font-semibold">Cant.</th>
               {/* Zona referencia congelada (índice compacto) */}
-              <th className="text-right px-1.5 py-1.5 font-semibold border-l border-line">P. cot.</th>
+              <th className="text-right px-1.5 py-1.5 font-semibold border-l border-line">Precio cot.</th>
               <th className="text-left px-1.5 py-1.5 font-semibold">Referencia</th>
               {[1, 2, 3].map((s) => (
                 <th key={s} className="text-left px-2 py-1.5 font-semibold border-l border-line bg-info-soft text-info">
@@ -421,7 +421,7 @@ function CompositeTable({ rows }: {
             <th className="text-right px-2 py-1.5 font-semibold">Por unidad</th>
             <th className="text-right px-2 py-1.5 font-semibold">Cant. aportada</th>
             <th className="text-left px-1.5 py-1.5 font-semibold">Un.</th>
-            <th className="text-right px-2 py-1.5 font-semibold">P. ref.</th>
+            <th className="text-right px-2 py-1.5 font-semibold">Precio ref.</th>
             <th className="text-right px-2 py-1.5 font-semibold">Subtotal aporte</th>
             <th className="text-right px-2 py-1.5 font-semibold">Total línea</th>
           </tr>

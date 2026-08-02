@@ -312,6 +312,7 @@ export default function CasePanel(props: Props) {
           hasChoice={isApproved
             ? approved.length > 0
             : Array.from(selByLine.values()).some((s) => s.selected_option_id)}
+          progressPct={effStats.progressPct}
         />
       </div>
 
@@ -410,11 +411,15 @@ function Card({ label, value, sub, warnSub, accent }: {
 // Diferencia vs cotizado — psicología invertida: monto grande + porcentaje.
 // Mejora = verde silencioso; empeora = rojo y el card respira (alerta viva).
 // Neutro cuando no hay selección. Congelado si el caso está aprobado.
-function DiffCard({ diff, diffPct, isApproved, hasChoice }: {
-  diff: number; diffPct: number; isApproved: boolean; hasChoice: boolean;
+// Con carga incompleta, una leyenda secundaria recuerda cuánto falta cargar
+// para que el ahorro/sobrecosto parcial no se lea como resultado final.
+function DiffCard({ diff, diffPct, isApproved, hasChoice, progressPct }: {
+  diff: number; diffPct: number; isApproved: boolean; hasChoice: boolean; progressPct: number;
 }) {
   const improves = hasChoice && diff < 0;
   const worse    = hasChoice && diff > 0;
+  const missingPct = Math.max(0, 100 - progressPct);
+  const incomplete = hasChoice && missingPct > 0.05;
   const label = !hasChoice
     ? 'Diferencia vs cotizado'
     : isApproved
@@ -444,6 +449,11 @@ function DiffCard({ diff, diffPct, isApproved, hasChoice }: {
         </p>
       ) : (
         <p className="mt-1 text-ui-label text-faint">igual a lo cotizado</p>
+      )}
+      {incomplete && (
+        <p className="mt-0.5 text-ui-label text-faint">
+          parcial — falta cargar el {pctStr(missingPct)}
+        </p>
       )}
     </div>
   );

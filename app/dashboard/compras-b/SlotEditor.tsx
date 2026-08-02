@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Lock } from 'lucide-react';
+import { Switch } from '@/components/ui/Switch';
 import type { CaseLineRow, SupplierLite, QuoteOptionRow, SelectionRow } from './types';
 import {
   fmt, fmtUsd, pctStr, usdTag, netUsdUnit, effectiveNetArs, effectiveRate,
@@ -56,7 +57,13 @@ export function SlotEditor(props: {
     String((initialOverride ? option?.usd_rate : globalUsdRate) ?? '')
   );
   const [leadDays, setLeadDays] = useState(String(option?.lead_time_days ?? ''));
-  const [availability, setAvailability] = useState(option?.availability ?? '');
+  // Disponibilidad = SWITCH "Stock" (un click, sin tipeo): ON = hay stock (el
+  // plazo dice en cuánto lo entregan; 0 = mismo día); OFF + plazo = sin stock
+  // inmediato (fabricación/espera). Persiste en la columna text existente
+  // ('stock' | null) — compat con datos viejos de texto libre.
+  const [hasStock, setHasStock] = useState(
+    (option?.availability ?? '').trim().toLowerCase().startsWith('stock')
+  );
   const [notes, setNotes] = useState(option?.notes ?? '');
 
   const [showReason, setShowReason] = useState(false);
@@ -90,7 +97,8 @@ export function SlotEditor(props: {
       usdRate: savedRate,
       usdRateSource: savedSource,
       leadTimeDays: leadDays ? parseInt(leadDays, 10) : null,
-      availability, notes,
+      availability: hasStock ? 'stock' : '',
+      notes,
     });
   }
 
@@ -314,8 +322,17 @@ export function SlotEditor(props: {
           <input value={leadDays} onChange={(e) => setLeadDays(e.target.value)} inputMode="numeric" className={`${IN_S} text-right`} />
         </div>
         <div>
-          <label className="text-[9px] text-faint block">Disponibilidad</label>
-          <input value={availability} onChange={(e) => setAvailability(e.target.value)} placeholder="stock / fab." className={IN_S} />
+          <label className="text-[9px] text-faint block">Stock</label>
+          <div className="flex items-center h-[26px]">
+            <Switch
+              checked={hasStock}
+              onChange={setHasStock}
+              label={hasStock ? 'hay stock' : 'sin stock'}
+              title={hasStock
+                ? 'Hay stock — el plazo indica en cuánto lo entregan (0 = mismo día)'
+                : 'Sin stock inmediato — el plazo indica la espera (fabricación/pedido)'}
+            />
+          </div>
         </div>
         <div className="col-span-2 md:col-span-3">
           <label className="text-[9px] text-faint block">Observación</label>

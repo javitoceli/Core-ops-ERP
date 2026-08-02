@@ -102,36 +102,49 @@ export function ItemGridRow(props: {
           {fmtQty(line.qty_total)}
           {line.unit_symbol && <span className="ml-1 text-[10px] text-muted">{line.unit_symbol}</span>}
         </td>
-        {/* Zona referencia congelada — índice compacto, no zona de trabajo */}
+        {/* Zona referencia congelada — índice compacto, no zona de trabajo.
+            Orden: unitario (destacado) → USD si aplica → total. Rótulos suaves
+            a la izquierda ("uni:"/"tot:"), valores alineados a la derecha. */}
         <td className="px-1.5 py-1.5 text-right tabular-nums border-l border-line">
           {line.ref_unit_price_ars != null ? (
             <>
-              <div className="text-fg font-medium">{fmt(line.ref_unit_price_ars)}</div>
-              <div className="text-[9px] text-faint italic">{fmt(line.subtotal)}</div>
+              <div className="flex items-baseline justify-between gap-1">
+                <span className="shrink-0 text-[8px] text-faint">uni:</span>
+                <span className="text-fg font-medium">{fmt(line.ref_unit_price_ars)}</span>
+              </div>
               {line.ref_currency === 'USD' && line.ref_unit_price_usd != null && (
                 <div className="text-[8px] text-faint">({usdTag(line.ref_unit_price_usd)})</div>
               )}
+              <div className="flex items-baseline justify-between gap-1">
+                <span className="shrink-0 text-[8px] text-faint">tot:</span>
+                <span className="text-[9px] text-faint italic">{fmt(line.subtotal)}</span>
+              </div>
             </>
           ) : (
             <span className="text-faint">—</span>
           )}
         </td>
+        {/* Referencia: PROVEEDOR arriba, MARCA abajo — el tooltip identifica
+            cuál es cuál en el apilado. */}
         <td className="px-1.5 py-1.5">
-          <div className="text-[10px] text-faint truncate" title={line.ref_supplier_name ?? ''}>
+          <div
+            className="text-[10px] text-faint truncate cursor-help"
+            title={line.ref_supplier_name ? `Proveedor: ${line.ref_supplier_name}` : 'Proveedor: —'}
+          >
             {line.ref_supplier_name ?? '—'}
           </div>
           <div className="flex items-center gap-1 min-w-0">
             {line.brand ? (
               line.brand_locked ? (
                 <span
-                  className="inline-flex min-w-0 items-center gap-0.5 text-[10px] text-info-violet"
-                  title="Marca exigida por cotización — cargar un reemplazo es una acción consciente"
+                  className="inline-flex min-w-0 cursor-help items-center gap-0.5 text-[10px] text-info-violet"
+                  title={`Marca: ${line.brand} — exigida por cotización; cargar un reemplazo es una acción consciente`}
                 >
                   <Lock className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
                   <span className="truncate">{line.brand}</span>
                 </span>
               ) : (
-                <span className="min-w-0 truncate text-[10px] text-faint" title={line.brand}>{line.brand}</span>
+                <span className="min-w-0 truncate cursor-help text-[10px] text-faint" title={`Marca: ${line.brand}`}>{line.brand}</span>
               )
             ) : null}
             {line.notes && (
