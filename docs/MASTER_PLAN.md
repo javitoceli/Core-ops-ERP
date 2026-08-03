@@ -181,17 +181,27 @@ real, el ítem transiciona a "Actualizado" sin conservar rastro de la combinaci�
 tiene **SÓLO 3 estados posibles**, decididos a partir de la madurez de **TODOS**
 sus componentes (recursivo en anidados):
 
-- **Actualizado** → TODOS los componentes **compiten** por menor precio, es decir
-  están en "Actualizado" (oficial) **o** "Proyectado". Sin ninguna excepción.
+- **Actualizado** → TODOS los componentes están en "Actualizado" (oficial VIVO,
+  con la caducidad por antigüedad aplicada en el momento de mirar). Sin ninguna
+  excepción. *(Corrección 2026-08-02: antes bastaba con que todos COMPITIERAN
+  —Actualizado o Proyectado—; el usuario lo corrigió: que un precio compita no
+  significa que esté al día, y el compuesto no puede mostrarse más fresco que
+  sus componentes. Un compuesto con algún componente Proyectado es Incompleto.)*
 - **Sin precio** → TODOS los componentes están en "Sin precio".
 - **Incompleto** → **CUALQUIER OTRO CASO** (toda mezcla). Incluye explícitamente:
-  algunos con precio y otros sin precio; todos sin precio salvo uno; y —caso
-  clave— **todos los componentes con precio pero alguno NO compite**
-  (Desactualizado/Manual OT/Sugerido) ⇒ "Incompleto", **no** "Actualizado".
+  algunos con precio y otros sin precio; todos sin precio salvo uno; **algún
+  componente Proyectado** (aunque compita); y **todos los componentes con precio
+  pero alguno NO compite** (Desactualizado/Manual OT/Sugerido) ⇒ "Incompleto",
+  **no** "Actualizado".
 
-La única forma de NO ser "Incompleto" es la **homogeneidad**: o todos compiten
-(Actualizado/Proyectado), o todos sin precio. "Incompleto" no es un bucket de
-madurez propio sino la cara visible de un compuesto heterogéneo.
+La única forma de NO ser "Incompleto" es la **homogeneidad**: o todos
+Actualizados vivos, o todos sin precio. "Incompleto" no es un bucket de madurez
+propio sino la cara visible de un compuesto que no está ni todo-al-día ni
+todo-vacío. **La derivación es EN VIVO** (espejo del ítem vivo): la madurez de
+cada componente se resuelve con el aging canónico al momento de mirar (mig 054 +
+063; el estado del anidado propaga el peor estado real de su sub-árbol, nunca un
+"oficial" hardcodeado), sin snapshots ni caches intermedios — la única excepción
+son las revisiones congeladas, que leen su snapshot declarado.
 
 Corolarios:
 - Esta regla rige en **TODAS** las vistas sin excepción: panel de Análisis de OT,
@@ -204,7 +214,7 @@ Corolarios:
   componentes para los buckets de madurez).
 - Implementación: helper único `compositeState(componentMaturities[])` en
   `lib/priceMaturity.ts` (devuelve `'actualizado' | 'incompleto' | 'sin_precio'`;
-  "actualizado" = todos los componentes compiten), con `compositeLabel`/
+  "actualizado" = todos los componentes Actualizados vivos), con `compositeLabel`/
   `compositeTone` derivando etiqueta y tono desde ese estado. La derivación de
   madurez por antigüedad + el predicado de competencia viven en `lib/priceAging.ts`
   (fuente única de T1/T2/coeficiente y de `agedMaturity`/`competesForBestPrice`).

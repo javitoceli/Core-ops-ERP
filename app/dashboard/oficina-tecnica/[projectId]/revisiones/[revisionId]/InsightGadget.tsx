@@ -134,10 +134,11 @@ export default function InsightGadget({
       <div className="border-b border-line px-4 py-3 transition-theme">
         <p className="mb-2.5 text-ui-label font-semibold uppercase tracking-label text-faint">M.O. vs Material</p>
         <div className="flex items-center gap-3.5">
-          <GaugeSemi size={120} value={total > 0 ? matl / total : 0} centerLabel={`${pct(matl, total)}%`} />
+          {/* Par canónico app-wide: Material = acento (lima) · M.O. = teal --mdo (espejo del Resumen). */}
+          <GaugeSemi size={120} value={total > 0 ? matl / total : 0} color="var(--accent)" track="var(--mdo)" centerLabel={`${pct(matl, total)}%`} />
           <div className="flex flex-1 flex-col gap-1.5 text-ui-sm">
             <div className="flex items-center gap-2"><span className="h-2 w-2 shrink-0 rounded-sm bg-accent" /><span className="text-muted">Material</span><span className="ml-auto whitespace-nowrap font-semibold tabular-nums text-fg">{fmtMoneyArs(matl)}</span></div>
-            <div className="flex items-center gap-2"><span className="h-2 w-2 shrink-0 rounded-sm bg-muted" /><span className="text-muted">M.O.</span><span className="ml-auto whitespace-nowrap font-semibold tabular-nums text-fg">{fmtMoneyArs(labor)}</span></div>
+            <div className="flex items-center gap-2"><span className="h-2 w-2 shrink-0 rounded-sm bg-mdo" /><span className="text-muted">M.O.</span><span className="ml-auto whitespace-nowrap font-semibold tabular-nums text-fg">{fmtMoneyArs(labor)}</span></div>
           </div>
         </div>
       </div>

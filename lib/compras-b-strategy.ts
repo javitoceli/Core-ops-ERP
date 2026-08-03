@@ -13,7 +13,9 @@ import type { QuoteOptionRow, SelectionRow } from '@/app/dashboard/compras-b/typ
 
 export type StrategyKind = 'proposal' | 'min_price' | 'min_lead' | 'equilibrio';
 
-export function netUsdUnit(opt: QuoteOptionRow): number {
+// Firma ampliada a Pick<> para poder reusar la MISMA fórmula con valores vivos
+// de un form (Á3.5, data-box del SlotEditor) sin duplicarla inline (§7).
+export function netUsdUnit(opt: Pick<QuoteOptionRow, 'unit_price' | 'discount_pct'>): number {
   const gross = opt.unit_price ?? 0;
   const disc = opt.discount_pct ?? 0;
   return gross * (1 - disc / 100);

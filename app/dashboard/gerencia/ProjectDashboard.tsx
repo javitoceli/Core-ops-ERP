@@ -12,8 +12,10 @@ import type {
 type Pastel = { bg: string; border: string; chip: string; fill: string; label: string };
 
 const PALETTE: Record<string, Pastel> = {
-  materials:    { bg: 'bg-slate-50',    border: 'border-slate-200',    chip: 'bg-slate-300',    fill: '#cbd5e1', label: 'text-slate-700'    },
-  labor:        { bg: 'bg-stone-50',    border: 'border-stone-200',    chip: 'bg-stone-300',    fill: '#d6d3d1', label: 'text-stone-700'    },
+  // Par canónico app-wide: Material = acento (lima) · M.O. = teal --mdo. El resto
+  // de la card conserva la piel pastel legacy hasta el re-skin del área.
+  materials:    { bg: 'bg-slate-50',    border: 'border-slate-200',    chip: 'bg-accent',       fill: 'var(--accent)', label: 'text-slate-700' },
+  labor:        { bg: 'bg-stone-50',    border: 'border-stone-200',    chip: 'bg-mdo',          fill: 'var(--mdo)',    label: 'text-stone-700' },
   benMat:       { bg: 'bg-emerald-50',  border: 'border-emerald-200',  chip: 'bg-emerald-300',  fill: '#6ee7b7', label: 'text-emerald-800'  },
   benGen:       { bg: 'bg-sky-50',      border: 'border-sky-200',      chip: 'bg-sky-300',      fill: '#7dd3fc', label: 'text-sky-800'      },
 };

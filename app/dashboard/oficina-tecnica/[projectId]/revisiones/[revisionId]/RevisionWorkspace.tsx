@@ -377,6 +377,8 @@ export default function RevisionWorkspace({
     if (patch.supplier_price_id !== undefined) {
       fd.set('supplier_price_id', patch.supplier_price_id ?? '');
     }
+    // Á2.1 — re-link explícito a otro catalog_item (selector de ítem por fila).
+    if (patch.catalog_item_id) fd.set('relink_catalog_item_id', patch.catalog_item_id);
     return fd;
   };
 

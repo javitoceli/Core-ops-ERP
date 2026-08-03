@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Lock } from 'lucide-react';
 import { Switch } from '@/components/ui/Switch';
+import { netPriceArs } from '@/lib/money';
 import type { CaseLineRow, SupplierLite, QuoteOptionRow, SelectionRow } from './types';
 import {
   fmt, fmtUsd, pctStr, usdTag, netUsdUnit, effectiveNetArs, effectiveRate,
@@ -42,8 +43,13 @@ export function SlotEditor(props: {
 
   const [supplierId, setSupplierId] = useState(option?.supplier_id ?? '');
   const [supplierName, setSupplierName] = useState(option?.supplier_name_snapshot ?? '');
-  const [brand, setBrand] = useState(option?.brand ?? '');
+  // Á3.5 — marca patrón Compras A: sin candado hay UN solo campo, prellenado
+  // con la marca cotizada (cambiarla es normal, sin señal). Con candado el
+  // campo queda BLOQUEADO en la exigida y el reemplazo se habilita explícito.
+  const lockedBrand = !!(line.brand_locked && line.brand);
+  const [brand, setBrand] = useState(option?.brand ?? (line.brand ?? ''));
   const [altBrand, setAltBrand] = useState(option?.alt_brand ?? '');
+  const [useReplacement, setUseReplacement] = useState(!!option?.alt_brand);
   const [currency, setCurrency] = useState<'ARS' | 'USD'>(option?.currency ?? 'ARS');
   const [unitPrice, setUnitPrice] = useState(String(option?.unit_price ?? ''));
   const [discount, setDiscount] = useState(String(option?.discount_pct ?? '0'));
@@ -92,7 +98,12 @@ export function SlotEditor(props: {
     onSave({
       supplierId: supplierId || null,
       supplierName: supplierId ? suppliers.find((s) => s.id === supplierId)?.name : supplierName,
-      brand, altBrand, currency,
+      // Á3.5 — con marca exigida el campo va bloqueado (no se puede tipear
+      // encima y guardar sin señal): brand = la exigida; el reemplazo sólo
+      // existe si el checkbox lo habilitó. Sin candado: un solo campo, sin alt.
+      brand: lockedBrand ? (line.brand ?? '') : brand,
+      altBrand: lockedBrand && useReplacement ? altBrand : '',
+      currency,
       unitPrice: up, discountPct: dc,
       usdRate: savedRate,
       usdRateSource: savedSource,
@@ -122,6 +133,19 @@ export function SlotEditor(props: {
   const diffVsCotizado = option ? effectiveNetArs(option, globalUsdRate) - (line.ref_unit_price_ars ?? 0) : 0;
   const diffPct = option && (line.ref_unit_price_ars ?? 0) > 0
     ? (diffVsCotizado / (line.ref_unit_price_ars ?? 1)) * 100 : 0;
+
+  // Á3.5 — neto c/descuento EN VIVO desde el estado del form (no la opción
+  // guardada): en la moneda cargada (misma fórmula única netUsdUnit, §7) + ARS
+  // derivado por lib/money.
+  const liveUp = parseFloat(unitPrice) || 0;
+  const liveDc = parseFloat(discount) || 0;
+  const liveNetOrig = netUsdUnit({ unit_price: liveUp, discount_pct: liveDc });
+  const liveRateForm = currency === 'USD'
+    ? (usdOverride ? (parseFloat(usdRate) || null) : globalUsdRate)
+    : null;
+  const liveNetArs: number | null = currency === 'USD' && liveRateForm == null
+    ? null
+    : netPriceArs({ unitPrice: liveUp, discountPct: liveDc, currency, usdRate: liveRateForm });
 
   function handleCancelReason() {
     setShowReason(false);
@@ -238,31 +262,53 @@ export function SlotEditor(props: {
             />
           )}
         </div>
-        <div>
-          <label className="text-[9px] text-faint block">
-            Marca {line.brand && (
-              <span className={line.brand_locked ? 'text-info-violet' : 'text-muted'}>
-                ({line.brand_locked ? 'exigida' : 'cot.'}: {line.brand})
-              </span>
+        {lockedBrand ? (
+          <>
+            {/* Á3.5 — marca exigida: campo BLOQUEADO (no se puede tipear encima)
+                + checkbox explícito para habilitar un reemplazo. */}
+            <div>
+              <label className="text-[9px] block text-info-violet">Marca (exigida)</label>
+              <input
+                value={line.brand ?? ''} readOnly
+                title="Marca exigida por la cotización"
+                className={`${IN_S} cursor-not-allowed bg-raise text-muted`}
+              />
+              <label className="mt-0.5 flex cursor-pointer items-center gap-1 text-[9px] text-warn">
+                <input
+                  type="checkbox"
+                  checked={useReplacement}
+                  onChange={(e) => { setUseReplacement(e.target.checked); if (!e.target.checked) setAltBrand(''); }}
+                  className="h-3 w-3 accent-warn"
+                />
+                Usar otra marca de reemplazo
+              </label>
+            </div>
+            {useReplacement && (
+              <div>
+                <label className="text-[9px] block text-warn">Marca de reemplazo</label>
+                <input
+                  value={altBrand} onChange={(e) => setAltBrand(e.target.value)}
+                  autoFocus placeholder="marca nueva"
+                  title="Reemplaza una marca exigida por cotización — queda señalizado en la planilla"
+                  className={`${IN_S} border-warn`}
+                />
+              </div>
             )}
-          </label>
-          <input
-            value={brand} onChange={(e) => setBrand(e.target.value)}
-            placeholder={line.brand ?? ''}
-            className={IN_S}
-          />
-        </div>
-        <div>
-          <label className={`text-[9px] block ${line.brand_locked ? 'text-warn' : 'text-faint'}`}>
-            Reemplazo{line.brand_locked ? ' (marca exigida)' : ''}
-          </label>
-          <input
-            value={altBrand} onChange={(e) => setAltBrand(e.target.value)}
-            placeholder={line.brand ? `si ofrece otra marca` : ''}
-            title={line.brand_locked ? 'Reemplaza una marca exigida por cotización — queda señalizado en la planilla' : undefined}
-            className={line.brand_locked && altBrand.trim() ? `${IN_S} border-warn` : IN_S}
-          />
-        </div>
+          </>
+        ) : (
+          // Á3.5 — sin candado: UN solo campo, prellenado con la cotizada y
+          // editable directamente (cambiar la marca es normal: sin chip ni señal).
+          <div>
+            <label className="text-[9px] text-faint block">
+              Marca{line.brand && <span className="text-muted"> (cot.: {line.brand})</span>}
+            </label>
+            <input
+              value={brand} onChange={(e) => setBrand(e.target.value)}
+              placeholder={line.brand ? `(cot.: ${line.brand})` : ''}
+              className={IN_S}
+            />
+          </div>
+        )}
         <div>
           <label className="text-[9px] text-faint block">Moneda</label>
           <select value={currency} onChange={(e) => setCurrency(e.target.value as 'ARS' | 'USD')} className={SEL_S}>
@@ -277,41 +323,62 @@ export function SlotEditor(props: {
           <label className="text-[9px] text-faint block">Desc. %</label>
           <input value={discount} onChange={(e) => setDiscount(e.target.value)} inputMode="decimal" className={`${IN_S} text-right`} />
         </div>
-        {currency === 'USD' && (
-          <div className="col-span-2 md:col-span-3 rounded border border-info bg-info-soft px-2 py-1.5">
-            {!usdOverride ? (
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] text-fg">
-                  Usa dólar global:{' '}
-                  <span className="font-semibold tabular-nums">
-                    ${globalUsdRate != null ? globalUsdRate.toLocaleString('es-AR') : '—'}
-                  </span>{' '}
-                  <span className="text-faint">({globalUsdMode})</span>
+        {/* Á3.5 — DATA-BOX no editable: neto c/descuento EN VIVO desde el form
+            (moneda cargada + ARS derivado por lib/money). */}
+        <div>
+          <label className="text-[9px] text-faint block">Neto c/desc.</label>
+          <div
+            className="rounded-input border border-line-2 bg-raise px-1.5 py-1 text-right text-[11px] tabular-nums text-fg"
+            title="Precio unitario neto con el descuento aplicado"
+          >
+            {currency === 'USD' ? (
+              <>
+                <span className="font-medium">{usdTag(liveNetOrig)}</span>
+                <span className="ml-1 text-[9px] text-faint">
+                  {liveNetArs != null ? `≈ ${fmt(liveNetArs)}` : '≈ —'}
                 </span>
+              </>
+            ) : (
+              <span className="font-medium">{fmt(liveNetArs ?? 0)}</span>
+            )}
+          </div>
+        </div>
+        {currency === 'USD' && (
+          // Á3.5 — aviso de dólar COMPACTO (una línea chica al lado del data-box);
+          // el override "especial" se abre acá mismo sin ocupar un banner.
+          <div className="col-span-2 md:col-span-2 flex items-end">
+            {!usdOverride ? (
+              <p className="pb-1 text-[9px] leading-tight text-muted">
+                dólar global{' '}
+                <span className="font-semibold tabular-nums text-fg">
+                  ${globalUsdRate != null ? globalUsdRate.toLocaleString('es-AR') : '—'}
+                </span>{' '}
+                <span className="text-faint">({globalUsdMode})</span>
+                {' · '}
                 <button
                   type="button"
                   onClick={() => setUsdOverride(true)}
-                  className="text-[10px] text-info hover:brightness-110 underline"
+                  className="text-info underline hover:brightness-110"
                 >
-                  Usar dólar especial para este ítem
+                  usar especial
                 </button>
-              </div>
+              </p>
             ) : (
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[10px] font-semibold text-warn shrink-0">USD especial</span>
+              <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
+                <span className="shrink-0 text-[9px] font-semibold text-warn">USD especial</span>
                 <input
                   value={usdRate}
                   onChange={(e) => setUsdRate(e.target.value)}
                   inputMode="decimal"
                   placeholder="rate puntual"
-                  className="w-24 rounded-input border border-warn bg-inset px-1.5 py-1 text-[11px] text-right tabular-nums text-fg placeholder:text-faint transition-theme focus:outline-none"
+                  className="w-20 rounded-input border border-warn bg-inset px-1.5 py-0.5 text-right text-[11px] tabular-nums text-fg placeholder:text-faint transition-theme focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => { setUsdOverride(false); setUsdRate(String(globalUsdRate ?? '')); }}
-                  className="text-[10px] text-muted hover:text-fg underline"
+                  className="text-[9px] text-muted underline hover:text-fg"
                 >
-                  Volver al global (${globalUsdRate != null ? globalUsdRate.toLocaleString('es-AR') : '—'})
+                  volver al global (${globalUsdRate != null ? globalUsdRate.toLocaleString('es-AR') : '—'})
                 </button>
               </div>
             )}

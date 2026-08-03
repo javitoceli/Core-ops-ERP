@@ -11,7 +11,7 @@
   },
   "app/dashboard/gerencia/ProjectDashboard.tsx": {
     "criterio/no-raw-color-classes": {
-      "count": 43
+      "count": 41
     }
   },
   "lib/constants.ts": {

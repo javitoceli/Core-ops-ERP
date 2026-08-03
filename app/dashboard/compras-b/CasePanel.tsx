@@ -583,11 +583,21 @@ function DiffCard({ diff, diffPct, isApproved, hasChoice, progressPct }: {
   const valueCls = improves ? 'text-accent-ink' : worse ? 'text-neg' : 'text-fg';
   return (
     <div className={[
-      'rounded-lg border px-4 py-3 transition-theme',
+      'relative overflow-hidden rounded-lg border px-4 py-3 transition-theme',
       worse
         ? 'border-neg bg-surface-2 motion-safe:animate-breathe-urgent'
         : 'border-line bg-surface-2',
     ].join(' ')}>
+      {worse && (
+        // Á3.8 — reflejo (sheen) periódico que recorre el card: hace la alerta
+        // claramente visible sin estridencia. Sólo transform (anti-bug de
+        // theming); el tinte sale del token --neg → funciona en los 3 temas.
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 left-0 w-1/2 motion-safe:animate-kpi-sheen"
+          style={{ background: 'linear-gradient(105deg, transparent 0%, color-mix(in srgb, var(--neg) 14%, transparent) 50%, transparent 100%)' }}
+        />
+      )}
       <p className="text-ui-label text-muted leading-none">{label}</p>
       <p className={`mt-1.5 text-lg font-semibold tabular-nums leading-none ${valueCls}`}>
         {hasChoice ? `${diff < 0 ? '−' : diff > 0 ? '+' : ''}${fmt(Math.abs(diff))}` : '—'}

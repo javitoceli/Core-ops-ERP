@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, useTransition } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronUp, TriangleAlert, StickyNote } from 'lucide-react';
+import { ChevronDown, ChevronUp, TriangleAlert, StickyNote, Folder } from 'lucide-react';
 import { updateSectionVariosPct } from './actions';
 import { matchesQuery } from '@/lib/textSearch';
 import { comparableArs as comparableArsBase } from '@/lib/priceCompare';
@@ -11,6 +11,8 @@ import { maturityLabel, type PriceMaturity } from '@/lib/priceMaturity';
 // compartido para reuso en el panel Solicitud de precio.
 import { Stack2Icon, CompositeDesignationCell } from './CompositeTooltip';
 import { useConfirmModal } from '@/components/ui/useConfirmModal';
+import { HoverTooltip } from '@/components/ui/HoverTooltip';
+import AnchoredPopover from '@/components/ui/AnchoredPopover';
 
 // ── Types exported for parent components ─────────────────────────────────────
 
@@ -231,6 +233,12 @@ export type EditItemPatch = {
   //   · string     → pinear a ese supplier_price (oficial pick válido).
   //   · null       → limpiar pin (modo manual → derivar si critical changed).
   supplier_price_id?: string | null;
+  // Á2.1 — re-link explícito a OTRO catalog_item (selector de ítem por fila).
+  //   · undefined → no cambiar el vínculo (comportamiento legacy).
+  //   · string    → re-vincular el budget_item a ese catalog_item SIMPLE,
+  //                 conservando cantidad; el server valida y limpia
+  //                 derived_from_* (elegir un ítem real NO es derivación).
+  catalog_item_id?: string;
 };
 
 // V2.3 — Formato/unidad de venta: derivado del pack_unit_id de las opciones
@@ -737,6 +745,7 @@ function RecipeSelectorInline({
 
 const TABLE_HEADERS = [
   '#',
+  'Fam.',
   'Designación',
   'Cantidad',
   'Unidad',
@@ -748,9 +757,10 @@ const TABLE_HEADERS = [
 ];
 
 // '#' va a la izquierda (pegado al borde): la numeración 01/02/03 arranca el
-// renglón sin espacio muerto antes de la Designación.
+// renglón sin espacio muerto antes de la Designación. 'Fam.' es una columna
+// mínima de ícono: la familia completa vive en el tooltip; click → cambiar.
 const RIGHT_ALIGN = new Set(['Cantidad', 'Precio unit.', 'Total base']);
-const CENTER_ALIGN = new Set(['Obs.']);
+const CENTER_ALIGN = new Set(['Obs.', 'Fam.']);
 
 function fmtNum(n: number | null | undefined) {
   if (n == null || Number.isNaN(n)) return '—';
@@ -863,6 +873,36 @@ export default function SubcategoryComputeSection({
       quantity_base: n,
       unit_price: item.unit_price,
       notes: item.notes,
+      // supplier_price_id omitido (undefined) → server preserva el pin actual.
+    });
+  }
+
+  // ── Á2.1 — interacción directa sobre la fila (sin tipeo) ──────────────────
+  // · Ícono "Fam." → popover para cambiar la familia (queda PENDIENTE como
+  //   filtro del selector de ítems; la familia real cambia al elegir ítem).
+  // · Click en la designación → popover con los ítems de la familia activa.
+  // · Click en la celda Obs. → editor inline de la observación.
+  // Un solo anchor compartido: el elemento clickeado (AnchoredPopover, portal).
+  const [popAnchor, setPopAnchor] = useState<HTMLElement | null>(null);
+  const [famPickerRowId, setFamPickerRowId] = useState<string | null>(null);
+  const [pendingFamilyByRow, setPendingFamilyByRow] = useState<Record<string, string>>({});
+  const [itemPickerRowId, setItemPickerRowId] = useState<string | null>(null);
+  const [itemPickerFilter, setItemPickerFilter] = useState('');
+  const [editingNotesId, setEditingNotesId] = useState<string | null>(null);
+  const [notesDraft, setNotesDraft] = useState('');
+
+  function commitNotesInline(item: ManualItemRow) {
+    const next = notesDraft.trim() || null;
+    setEditingNotesId(null);
+    if (next === (item.notes ?? null)) return;
+    onItemEdit(item.id, {
+      free_description: item.free_description ?? '',
+      family_code: item.family_code,
+      brand: item.brand,
+      unit_symbol: item.unit_symbol,
+      quantity_base: item.quantity_base,
+      unit_price: item.unit_price,
+      notes: next,
       // supplier_price_id omitido (undefined) → server preserva el pin actual.
     });
   }
@@ -1189,6 +1229,71 @@ export default function SubcategoryComputeSection({
     setRowLastOfficialPickId(cheap.id);
   }
 
+  // ── Á2.1 — helpers de los popovers de fila ─────────────────────────────────
+
+  // Familia REAL de la fila: catalog_item → family_id; manuales por el nombre
+  // guardado en family_code (si matchea una familia del catálogo).
+  function realFamilyId(item: ManualItemRow): string | null {
+    const ci = item.catalog_item_id
+      ? catalogData?.items.find((c) => c.id === item.catalog_item_id)
+      : null;
+    if (ci?.family_id) return ci.family_id;
+    if (item.family_code) {
+      return catalogData?.families.find((f) => f.name === item.family_code)?.id ?? null;
+    }
+    return null;
+  }
+  // Familia EFECTIVA para el selector de ítems: la pendiente (ícono Fam.) o la real.
+  function rowFamilyId(item: ManualItemRow): string | null {
+    return pendingFamilyByRow[item.id] ?? realFamilyId(item);
+  }
+
+  // Elegir OTRO ítem del catálogo para una fila existente: conserva la cantidad
+  // cargada y precarga unidad/marca/precio del nuevo ítem (misma precarga que
+  // la fila de carga). Re-link explícito: el server valida y limpia
+  // derived_from_* (elegir un ítem real del catálogo NO es derivación).
+  function applyRowItemPick(row: ManualItemRow, targetId: string) {
+    const target = catalogData?.items.find((i) => i.id === targetId);
+    if (!target) return;
+    const baseSym = target.unit_id ? (catalogData?.unitMap[target.unit_id] ?? '') : '';
+    const options = catalogData?.officialOptionsByCatalogId?.[targetId] ?? [];
+    let brand: string | null = null;
+    let price: number | null = null;
+    let pin: string | null = null;
+    if (options.length > 0) {
+      const cheapest = options[0];
+      brand = cheapest.brand ?? null;
+      price = Math.round(priceForRowUnit(cheapest, baseSym, baseSym || null));
+      pin = cheapest.id;
+    } else {
+      const bp = catalogData?.bestPrices[targetId];
+      const ars = comparableArs(bp, catalogData?.liveUsdRate);
+      brand = bp?.brand ?? null;
+      price = ars != null ? Math.round(ars) : null;
+    }
+    const famName = target.family_id
+      ? (catalogData?.families.find((f) => f.id === target.family_id)?.name ?? null)
+      : null;
+    onItemEdit(row.id, {
+      free_description: target.designation,
+      family_code: famName ?? row.family_code,
+      brand,
+      unit_symbol: baseSym || null,
+      quantity_base: row.quantity_base, // conserva la cantidad cargada
+      unit_price: price,
+      notes: row.notes,
+      supplier_price_id: pin,
+      catalog_item_id: targetId,
+    });
+    setPendingFamilyByRow((prev) => {
+      if (!(row.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[row.id];
+      return next;
+    });
+    setItemPickerRowId(null);
+  }
+
   const totalMultiplier = levelMultiplier * typologyMultiplier;
 
   const totalBase = items.reduce(
@@ -1361,6 +1466,23 @@ export default function SubcategoryComputeSection({
                     const qtyTotal = item.quantity_base * totalMultiplier;
                     const itemBase = item.quantity_base * (item.unit_price ?? 0);
 
+                    // Detección de composite + familia viva — compartida entre
+                    // modo edición y modo vista (Á2.1: la columna Fam. existe en ambos).
+                    const catalogItemForRow = item.catalog_item_id
+                      ? catalogData?.items.find((ci) => ci.id === item.catalog_item_id)
+                      : null;
+                    const isComposite = catalogItemForRow?.kind === 'composite';
+                    // §8 (campos vivos) — family_code en vivo para ítems vinculados
+                    // al catálogo: catalog_item_id → family_id → families.name. La
+                    // copia en budget_items.family_code queda solo como fallback
+                    // para ítems libres (sin catalog_item_id). Coherente con
+                    // buildAnalysisRows / panel de Análisis.
+                    const liveFamilyName = catalogItemForRow?.family_id
+                      ? (catalogData?.families.find((f) => f.id === catalogItemForRow.family_id)?.name ?? null)
+                      : null;
+                    const displayFamilyCode = liveFamilyName ?? item.family_code;
+                    const isTempItem = item.id.startsWith('temp-');
+
                     // ── Modo edición ──────────────────────────────────────────
                     if (editingId === item.id) {
                       // Para items composite, los campos designación, marca,
@@ -1373,18 +1495,20 @@ export default function SubcategoryComputeSection({
                       // Para cambiar de composición, el RecipeSelectorInline
                       // en la celda Marca de la fila normal es el único
                       // punto válido.
-                      const editCatalogItemRow = item.catalog_item_id
-                        ? catalogData?.items.find((ci) => ci.id === item.catalog_item_id)
-                        : null;
-                      const editIsComposite = editCatalogItemRow?.kind === 'composite';
-
-                      if (editIsComposite) {
+                      if (isComposite) {
                         return (
                           <tr key={item.id} className="border-t border-line bg-warn-soft">
-                            {/* family_code: read-only + hidden input para preservar el valor */}
-                            <td className="px-3 py-2 text-fg whitespace-nowrap">
-                              {item.family_code || '—'}
+                            <td className="px-3 py-2 text-left tabular-nums text-faint whitespace-nowrap">
+                              {String(idx + 1).padStart(2, '0')}
+                            </td>
+                            {/* Fam.: ícono con tooltip (Á2.1) + hidden que preserva el valor */}
+                            <td className="px-1.5 py-2 text-center">
                               <input form={editFormId} name="family_code" type="hidden" value={item.family_code ?? ''} />
+                              <HoverTooltip label={displayFamilyCode ?? 'Sin familia'}>
+                                <span className="inline-flex" aria-label={`Familia: ${displayFamilyCode ?? '—'}`}>
+                                  <Folder size={15} strokeWidth={2} className="text-faint" aria-hidden />
+                                </span>
+                              </HoverTooltip>
                             </td>
                             {/* Designación: read-only + hidden + nota */}
                             <td className="px-3 py-2 text-fg">
@@ -1439,17 +1563,25 @@ export default function SubcategoryComputeSection({
                       }
                       return (
                         <tr key={item.id} className="border-t border-line bg-warn-soft">
-                          <td className="px-2 py-1.5">
-                            <input form={editFormId} name="family_code" type="text" maxLength={50}
-                              aria-label="Código / Familia"
-                              defaultValue={item.family_code ?? ''}
-                              className="w-full rounded border border-line-2 bg-surface-2 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-accent" />
+                          <td className="px-3 py-2 text-left tabular-nums text-faint whitespace-nowrap">
+                            {String(idx + 1).padStart(2, '0')}
                           </td>
-                          <td className="px-2 py-1.5">
-                            <input form={editFormId} name="free_description" type="text" required maxLength={300}
-                              aria-label="Designación"
-                              defaultValue={item.free_description ?? ''}
-                              className="w-full rounded border border-line-2 bg-surface-2 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-accent" />
+                          {/* Á2.1 — familia y designación NO tipeables: hidden que
+                              preservan el valor. Se cambian desde la fila en modo
+                              vista (ícono Fam. / click en designación), no acá. */}
+                          <td className="px-1.5 py-2 text-center">
+                            <input form={editFormId} name="family_code" type="hidden" value={item.family_code ?? ''} />
+                            <HoverTooltip label={displayFamilyCode ?? 'Sin familia'}>
+                              <span className="inline-flex" aria-label={`Familia: ${displayFamilyCode ?? '—'}`}>
+                                <Folder size={15} strokeWidth={2} className="text-faint" aria-hidden />
+                              </span>
+                            </HoverTooltip>
+                          </td>
+                          <td className="px-3 py-2 text-fg">
+                            <input form={editFormId} name="free_description" type="hidden" value={item.free_description ?? ''} />
+                            <div className="max-w-[22rem] truncate" title={item.free_description ?? '—'}>
+                              {item.free_description || '—'}
+                            </div>
                           </td>
                           <td className="px-2 py-1.5 text-right">
                             <input form={editFormId} name="quantity_base" type="text" inputMode="decimal"
@@ -1478,6 +1610,12 @@ export default function SubcategoryComputeSection({
                                   onManualChange={(v) => {
                                     setEditUnit(v);
                                     if (editSupplierPriceId) setEditSupplierPriceId(null);
+                                    // Á2.1 — cambiar la unidad invalida el precio (el
+                                    // precio pertenecía a la otra unidad): se limpia y
+                                    // el ítem queda para nueva solicitud de precio.
+                                    if (v.trim().toLowerCase() !== (item.unit_symbol ?? '').trim().toLowerCase()) {
+                                      setEditPrice('');
+                                    }
                                   }}
                                   formats={editFormats}
                                   onPickFormat={(f) => {
@@ -1491,6 +1629,11 @@ export default function SubcategoryComputeSection({
                                       setEditSupplierPriceId(cheap.id);
                                     } else {
                                       setEditSupplierPriceId(null);
+                                      // Á2.1 — formato sin opciones oficiales: el precio
+                                      // previo pertenecía a otra unidad → se limpia.
+                                      if (f.unitSymbol.trim().toLowerCase() !== (item.unit_symbol ?? '').trim().toLowerCase()) {
+                                        setEditPrice('');
+                                      }
                                     }
                                   }}
                                   form={editFormId}
@@ -1571,18 +1714,13 @@ export default function SubcategoryComputeSection({
                     //  · failed → row con tinte rojo + reintentar/descartar.
                     const isDraftSaving = item.__draftStatus === 'saving';
                     const isDraftFailed = item.__draftStatus === 'failed';
-                    const isTempItem    = item.id.startsWith('temp-');
                     const rowCls = isDraftFailed
                       ? 'border-t border-neg bg-neg-soft'
                       : isDraftSaving
                       ? 'border-t border-line opacity-60'
                       : 'border-t border-line';
 
-                    // Fase 2.B — detección de composite y datos derivados.
-                    const catalogItemForRow = item.catalog_item_id
-                      ? catalogData?.items.find((ci) => ci.id === item.catalog_item_id)
-                      : null;
-                    const isComposite = catalogItemForRow?.kind === 'composite';
+                    // Fase 2.B — datos derivados del composite.
                     const compositeRecipes = isComposite && item.catalog_item_id
                       ? (catalogData?.recipesByComposite?.[item.catalog_item_id] ?? [])
                       : [];
@@ -1596,21 +1734,47 @@ export default function SubcategoryComputeSection({
                     const snapshotAt = item.recipe_id
                       ? catalogData?.snapshotMetaByRecipe?.[item.recipe_id]?.snapshotted_at ?? null
                       : null;
-                    // §8 (campos vivos) — family_code en vivo para ítems vinculados
-                    // al catálogo: catalog_item_id → family_id → families.name. La
-                    // copia en budget_items.family_code queda solo como fallback para
-                    // ítems libres (sin catalog_item_id). Coherente con
-                    // buildAnalysisRows / panel de Análisis.
-                    const liveFamilyName = catalogItemForRow?.family_id
-                      ? (catalogData?.families.find((f) => f.id === catalogItemForRow.family_id)?.name ?? null)
+                    // Á2.1 — gadgets de fila: sólo filas reales, desbloqueadas y
+                    // simples (los compuestos cambian por selector de receta o
+                    // alta/baja; su designación conserva el tooltip de cascada).
+                    const canPickRow = !locked && !isComposite && !isTempItem && !isDraftSaving && !!catalogData;
+                    const pendingFamId = pendingFamilyByRow[item.id] ?? null;
+                    const pendingFamName = pendingFamId
+                      ? (catalogData?.families.find((f) => f.id === pendingFamId)?.name ?? null)
                       : null;
-                    const displayFamilyCode = liveFamilyName ?? item.family_code;
+                    const famTooltip = pendingFamName && pendingFamName !== displayFamilyCode
+                      ? `${displayFamilyCode ?? '—'} → ${pendingFamName} (elegí ítem)`
+                      : (displayFamilyCode ?? 'Sin familia');
                     return (
                       <tr key={item.id} className={rowCls}>
-                        {/* # de ítem (reemplaza Código/Familia; la familia pasa al
-                            tooltip de la designación). Pegado a la izquierda. */}
+                        {/* # de ítem. Pegado a la izquierda. */}
                         <td className="px-3 py-1.5 text-left tabular-nums text-faint whitespace-nowrap">
                           {String(idx + 1).padStart(2, '0')}
+                        </td>
+                        {/* Á2.1 — Fam.: columna mínima de ícono. Tooltip = nombre
+                            completo de la familia; click → dropdown para cambiarla. */}
+                        <td className="px-1.5 py-1.5 text-center">
+                          <HoverTooltip label={famTooltip}>
+                            <button
+                              type="button"
+                              disabled={!canPickRow}
+                              onClick={(e) => {
+                                setPopAnchor(e.currentTarget);
+                                setItemPickerRowId(null);
+                                setEditingNotesId(null);
+                                setFamPickerRowId(item.id);
+                              }}
+                              aria-label={`Familia: ${famTooltip}`}
+                              className="inline-flex rounded p-0.5 transition-theme enabled:hover:bg-raise disabled:cursor-default"
+                            >
+                              <Folder
+                                size={15}
+                                strokeWidth={2}
+                                className={pendingFamName ? 'text-accent-ink' : 'text-faint'}
+                                aria-hidden
+                              />
+                            </button>
+                          </HoverTooltip>
                         </td>
                         <td className="px-3 py-1.5 text-fg">
                           {isComposite ? (
@@ -1622,13 +1786,23 @@ export default function SubcategoryComputeSection({
                               snapshotAt={snapshotAt}
                             />
                           ) : (
-                            // Ancho limitado + "…"; al pasar el mouse: nombre completo + (familia).
-                            <div
-                              className="max-w-[22rem] truncate"
+                            // Á2.1 — designación NO tipeable: click → dropdown con
+                            // los ítems de la familia activa (conserva la cantidad).
+                            <button
+                              type="button"
+                              disabled={!canPickRow}
+                              onClick={(e) => {
+                                setPopAnchor(e.currentTarget);
+                                setFamPickerRowId(null);
+                                setEditingNotesId(null);
+                                setItemPickerFilter('');
+                                setItemPickerRowId(item.id);
+                              }}
                               title={`${item.free_description ?? '—'}${displayFamilyCode ? ` (${displayFamilyCode})` : ''}`}
+                              className="block w-full max-w-[22rem] truncate text-left transition-theme enabled:hover:text-accent-ink disabled:cursor-default"
                             >
                               {item.free_description || '—'}
-                            </div>
+                            </button>
                           )}
                           {isDraftFailed && item.__draftError && (
                             <div className="text-[10px] text-neg mt-0.5">
@@ -1741,15 +1915,30 @@ export default function SubcategoryComputeSection({
                         <td className="px-3 py-1.5 text-right font-medium text-fg whitespace-nowrap">
                           {item.unit_price == null ? '—' : fmtPesos(itemBase)}
                         </td>
-                        {/* Observación = ícono (no estira la fila); el texto al hover. */}
+                        {/* Observación = ícono (no estira la fila); el texto al hover.
+                            Á2.1 — click directo sobre la celda → editor inline. */}
                         <td className="px-3 py-1.5 text-center">
-                          {item.notes ? (
-                            <span title={item.notes} className="inline-flex">
-                              <StickyNote size={15} strokeWidth={2} className="text-accent-ink" aria-label="Tiene observación" />
-                            </span>
-                          ) : (
-                            <span className="text-faint">—</span>
-                          )}
+                          <button
+                            type="button"
+                            disabled={locked || isTempItem || isDraftSaving}
+                            onClick={(e) => {
+                              setPopAnchor(e.currentTarget);
+                              setFamPickerRowId(null);
+                              setItemPickerRowId(null);
+                              setNotesDraft(item.notes ?? '');
+                              setEditingNotesId(item.id);
+                            }}
+                            title={item.notes ?? 'Agregar observación'}
+                            aria-label={item.notes ? 'Editar observación' : 'Agregar observación'}
+                            className="inline-flex rounded p-0.5 transition-theme enabled:hover:bg-raise disabled:cursor-default"
+                          >
+                            <StickyNote
+                              size={15}
+                              strokeWidth={2}
+                              className={item.notes ? 'text-accent-ink' : 'text-faint/40'}
+                              aria-hidden
+                            />
+                          </button>
                         </td>
                         <td className="px-3 py-1.5 whitespace-nowrap">
                           {isDraftSaving ? (
@@ -1810,6 +1999,7 @@ export default function SubcategoryComputeSection({
                 {showVarios && (
                   <tr className="border-t border-line">
                     <td className="px-3 py-1.5 text-muted italic whitespace-nowrap">—</td>
+                    <td className="px-1.5 py-1.5 text-center text-faint">—</td>
                     <td className="px-3 py-1.5 text-fg">
                       Varios
                     </td>
@@ -1849,10 +2039,10 @@ export default function SubcategoryComputeSection({
                 {!locked && (
                   <tr className="border-t border-line-2 bg-surface-2">
 
-                    {/* Código / Familia — selector compacto (angosto): no infla la
-                        columna # de los renglones; la Designación arranca en el mismo
+                    {/* Código / Familia — selector compacto (angosto). Abarca las
+                        columnas # + Fam. (Á2.1): la Designación arranca en el mismo
                         x que en las filas de ítem. */}
-                    <td className="px-2 py-1.5">
+                    <td className="px-2 py-1.5" colSpan={2}>
                       {catalogData ? (
                         <>
                           <select
@@ -2119,6 +2309,158 @@ export default function SubcategoryComputeSection({
               </tbody>
             </table>
           </div>
+
+          {/* ── Á2.1 — popovers de fila (portal): familia / ítem / observación ── */}
+          <AnchoredPopover
+            anchorEl={popAnchor}
+            open={famPickerRowId != null}
+            onClose={() => setFamPickerRowId(null)}
+            minWidth={230}
+          >
+            {(() => {
+              const row = items.find((i) => i.id === famPickerRowId);
+              if (!row) return null;
+              const activeFamId = rowFamilyId(row);
+              return (
+                <>
+                  <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-faint border-b border-line bg-inset">
+                    Familia de la fila · {famOptions.length}
+                  </div>
+                  {famOptions.map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setFamPickerRowId(null);
+                        setPendingFamilyByRow((prev) => {
+                          const next = { ...prev };
+                          if (f.id === realFamilyId(row)) delete next[row.id];
+                          else next[row.id] = f.id;
+                          return next;
+                        });
+                        // Encadenar: elegida la familia, abrir el selector de ítems.
+                        setItemPickerFilter('');
+                        setItemPickerRowId(row.id);
+                      }}
+                      className={`w-full text-left px-3 py-1.5 text-xs hover:bg-accent-soft border-b border-line last:border-0 ${
+                        f.id === activeFamId ? 'bg-row-hover' : ''
+                      }`}
+                    >
+                      <span className="text-fg">{f.name}</span>
+                      {f.id === activeFamId && (
+                        <span className="ml-1 text-[9px] text-accent-ink">(actual)</span>
+                      )}
+                    </button>
+                  ))}
+                </>
+              );
+            })()}
+          </AnchoredPopover>
+
+          <AnchoredPopover
+            anchorEl={popAnchor}
+            open={itemPickerRowId != null}
+            onClose={() => setItemPickerRowId(null)}
+            minWidth={340}
+            desiredHeight={280}
+          >
+            {(() => {
+              const row = items.find((i) => i.id === itemPickerRowId);
+              if (!row) return null;
+              const famId = rowFamilyId(row);
+              const famName = famId
+                ? (catalogData?.families.find((f) => f.id === famId)?.name ?? null)
+                : null;
+              // Sólo ítems SIMPLES: cambiar a un compuesto se hace por la fila
+              // de carga (requiere pin de receta).
+              const pool = (famId
+                ? (catalogData?.items.filter((i) => i.family_id === famId) ?? [])
+                : catalogCategoryId
+                  ? (catalogData?.items.filter((i) => i.category_id === catalogCategoryId) ?? [])
+                  : (catalogData?.items ?? []))
+                .filter((i) => i.kind !== 'composite');
+              const filtered = itemPickerFilter.trim()
+                ? pool.filter((i) => matchesQuery(i.designation, itemPickerFilter))
+                : pool;
+              return (
+                <>
+                  <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-faint border-b border-line bg-inset">
+                    Ítems de {famName ?? 'la categoría'} · {filtered.length}
+                  </div>
+                  <div className="border-b border-line bg-inset p-1.5">
+                    <input
+                      autoFocus
+                      value={itemPickerFilter}
+                      onChange={(e) => setItemPickerFilter(e.target.value)}
+                      placeholder="Filtrar…"
+                      aria-label="Filtrar ítems"
+                      className={IN_S}
+                    />
+                  </div>
+                  {filtered.length === 0 ? (
+                    <div className="px-3 py-2 text-[11px] text-faint italic">Sin coincidencias</div>
+                  ) : (
+                    filtered.map((i) => (
+                      <button
+                        key={i.id}
+                        type="button"
+                        title={i.designation}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          applyRowItemPick(row, i.id);
+                        }}
+                        className={`w-full truncate text-left px-3 py-1.5 text-xs hover:bg-accent-soft border-b border-line last:border-0 ${
+                          i.id === row.catalog_item_id ? 'bg-row-hover' : ''
+                        }`}
+                      >
+                        <span className="text-fg">{i.designation}</span>
+                        {i.id === row.catalog_item_id && (
+                          <span className="ml-1 text-[9px] text-accent-ink">(actual)</span>
+                        )}
+                      </button>
+                    ))
+                  )}
+                </>
+              );
+            })()}
+          </AnchoredPopover>
+
+          <AnchoredPopover
+            anchorEl={popAnchor}
+            open={editingNotesId != null}
+            onClose={() => {
+              const row = items.find((i) => i.id === editingNotesId);
+              if (row) commitNotesInline(row);
+              else setEditingNotesId(null);
+            }}
+            minWidth={280}
+            desiredHeight={110}
+            closeOnEscape={false}
+          >
+            {(() => {
+              const row = items.find((i) => i.id === editingNotesId);
+              if (!row) return null;
+              return (
+                <div className="p-2">
+                  <input
+                    autoFocus
+                    value={notesDraft}
+                    onChange={(e) => setNotesDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') commitNotesInline(row);
+                      if (e.key === 'Escape') setEditingNotesId(null);
+                    }}
+                    maxLength={300}
+                    placeholder="Observación…"
+                    aria-label="Observación"
+                    className={IN_S}
+                  />
+                  <p className="mt-1 text-[9px] text-faint">Enter o click afuera guarda · Escape cancela</p>
+                </div>
+              );
+            })()}
+          </AnchoredPopover>
 
           {error && (
             <p className="px-3 py-1.5 text-[10px] text-neg border-t border-line">{error}</p>

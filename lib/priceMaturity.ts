@@ -92,21 +92,24 @@ export function maturityTone(m: PriceMaturity): MaturityTone {
 
 /** §5 — madurez CANÓNICA de un COMPUESTO: SÓLO 3 estados, según los estados de
  *  TODOS sus componentes (recursivo en anidados):
- *   · 'actualizado' → TODOS los componentes COMPITEN por menor precio: Actualizado
- *      (oficial) o Proyectado. (Antes exigía todos oficiales; con la regla nueva
- *      Proyectado también compite, así que un compuesto todo-Actualizado/Proyectado
- *      es Actualizado.)
+ *   · 'actualizado' → TODOS los componentes están Actualizado (oficial VIVO,
+ *      con aging aplicado). Espejo del ítem vivo: si un componente pasa a
+ *      Proyectado por antigüedad, el compuesto DEJA de decir Actualizado.
+ *      (Corrección 2026-08: antes un todo-Actualizado/Proyectado se rotulaba
+ *      Actualizado porque ambos compiten; que un precio compita no significa
+ *      que esté al día — el compuesto no puede verse más fresco que sus
+ *      componentes.)
  *   · 'sin_precio'  → TODOS los componentes están Sin precio.
- *   · 'incompleto'  → CUALQUIER OTRO CASO (toda mezcla; incluye "todos con
- *      precio pero alguno NO compite": Desactualizado/Manual OT/Sugerido). La
- *      única forma de NO ser incompleto es que los componentes sean homogéneos
- *      (todos compiten, o todos sin precio). */
+ *   · 'incompleto'  → CUALQUIER OTRO CASO (toda mezcla; incluye "algún
+ *      componente Proyectado/Desactualizado/Manual OT/Sugerido"). La única
+ *      forma de NO ser incompleto es la homogeneidad: todos Actualizados, o
+ *      todos sin precio. */
 export type CompositeState = 'actualizado' | 'incompleto' | 'sin_precio';
 /** Decide el estado de un compuesto a partir de la madurez de sus componentes
  *  (hojas, ya resueltas recursivamente). Sin componentes → 'sin_precio'. */
 export function compositeState(componentMaturities: PriceMaturity[]): CompositeState {
   if (componentMaturities.length === 0) return 'sin_precio';
-  if (componentMaturities.every((m) => m === 'oficial' || m === 'proyectado')) return 'actualizado';
+  if (componentMaturities.every((m) => m === 'oficial')) return 'actualizado';
   if (componentMaturities.every((m) => m === 'sin_precio')) return 'sin_precio';
   return 'incompleto';
 }

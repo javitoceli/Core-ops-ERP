@@ -350,6 +350,28 @@ export async function applyEquilibrioRule(
   return { success: true, updated: rows.length };
 }
 
+/** Á3.9 — limpia las selecciones del caso. respectFixed=true conserva los
+ *  ítems fijados manualmente con motivo confirmado (misma definición de
+ *  "fijado" que las reglas automáticas); false limpia todo, incluidos fijados. */
+export async function clearCaseSelections(caseId: string, respectFixed: boolean) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+
+  let q = supabase
+    .from('purchase_item_selections')
+    .update({ selected_option_id: null, fixed_manually: false, reason: null, reason_text: null })
+    .eq('case_id', caseId)
+    .eq('organization_id', orgId);
+  if (respectFixed) {
+    // Fijado = fixed_manually && reason (igual que applyAutoRule): se limpia
+    // sólo lo NO fijado.
+    q = q.or('fixed_manually.eq.false,reason.is.null');
+  }
+  const { error } = await q;
+  if (error) return { error: error.message };
+  return { success: true };
+}
+
 // ── Aprobación → snapshot inmutable ────────────────────────────────────────
 
 /** Aprueba la estrategia y genera el snapshot inmutable por LÍNEA.

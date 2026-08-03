@@ -8,6 +8,7 @@ import {
   compositeLabel, compositeTone,
   type PriceMaturity, type CompositeState,
 } from '@/lib/priceMaturity';
+import { agedMaturity, DEFAULT_PRICE_AGING } from '@/lib/priceAging';
 import {
   duplicateRecipeForPricing, selectComponentPrice, getRecipeCascade,
 } from './actions';
@@ -75,7 +76,15 @@ function nodeDisplay(
     const netArs = price ? comparableArs(price, liveRate) : null;
     if (price == null || netArs == null) return { ars: null, state: 'empty' };
     const perBase = price.pack_quantity && price.pack_quantity > 0 ? netArs / price.pack_quantity : netArs;
-    return { ars: perBase, state: node.isOfficial ? 'official' : 'incomplete' };
+    // Á1 — 'official' = Actualizado VIVO del precio resuelto (aging canónico de
+    // lib/priceAging), no el EXISTS pre-madurez `node.isOfficial` del SQL (que
+    // sólo mira que haya ALGÚN oficial activo, sin fecha). Así el badge del
+    // anidado es espejo de las hojas que muestra abajo.
+    const aged = agedMaturity(
+      price.source ?? (node.isOfficial ? 'oficial' : 'manual_ot'),
+      price.price_date, DEFAULT_PRICE_AGING, new Date(), price.currency,
+    );
+    return { ars: perBase, state: aged === 'oficial' ? 'official' : 'incomplete' };
   }
   const children = node.children ?? [];
   if (children.length === 0) return { ars: null, state: 'empty' };
@@ -279,11 +288,15 @@ function CascadeNode({
   // el indicador USD cuando corresponde, también para "más barato vigente".
   const shown = resolvedLeafPrice(node, pricesByItem, liveRate);
   // Tanda B (Q2) — la etiqueta de la hoja deriva del SOURCE real del precio
-  // resuelto (no un genérico "Cargado"): oficial→"Actualizado", manual_ot→
-  // "Manual OT", proyectado→"Proyectado", sugerido→"Sugerido". Sin precio →
-  // "Sin precio". Fallback por node.isOfficial si el precio no trae source.
+  // resuelto (no un genérico "Cargado"). Á1 — el source se ENVEJECE con el
+  // aging canónico (lib/priceAging): un oficial añejado se rotula Proyectado/
+  // Desactualizado acá igual que en su fila del catálogo (espejo del ítem
+  // vivo). Fallback por node.isOfficial si el precio no trae source.
   const leafMaturity: PriceMaturity = shown
-    ? (shown.source ?? (node.isOfficial ? 'oficial' : 'manual_ot'))
+    ? agedMaturity(
+        shown.source ?? (node.isOfficial ? 'oficial' : 'manual_ot'),
+        shown.price_date, DEFAULT_PRICE_AGING, new Date(), shown.currency,
+      )
     : 'sin_precio';
   return (
     <div data-testid="cascade-leaf">

@@ -254,7 +254,9 @@ export default function RevisionSummaryPanel({
   }, [summaryLevels]);
 
   const canSend = SENDABLE_REVISION_STATUSES.includes(status);
-  const sectionCount = sections.filter((s) => s.value > 0).length;
+  // Total de niveles CONTANDO repeticiones (Σ multiplicadores de nivel):
+  // ej. Planta Baja ×1 + Nivel 3-8 ×6 = 7 niveles.
+  const levelUnits = summaryLevels.reduce((s, lvl) => s + lvl.multiplier, 0);
 
   if (!open) return null;
 
@@ -323,12 +325,10 @@ export default function RevisionSummaryPanel({
               </p>
               <div className="mt-3 flex gap-2">
                 <span className="inline-flex h-6 items-center gap-1.5 rounded-full border border-line-2 bg-surface-2 px-2.5 text-ui-sm font-semibold text-muted">
-                  <b className="tabular-nums text-fg">{summaryLevels.length}</b>
-                  nivel{summaryLevels.length !== 1 ? 'es' : ''}
-                </span>
-                <span className="inline-flex h-6 items-center gap-1.5 rounded-full border border-line-2 bg-surface-2 px-2.5 text-ui-sm font-semibold text-muted">
-                  <b className="tabular-nums text-fg">{sectionCount}</b>
-                  sección{sectionCount !== 1 ? 'es' : ''}
+                  <b className="tabular-nums text-fg">
+                    {Number.isInteger(levelUnits) ? levelUnits : levelUnits.toLocaleString('es-AR', { maximumFractionDigits: 2 })}
+                  </b>
+                  nivel{levelUnits !== 1 ? 'es' : ''}
                 </span>
               </div>
             </div>

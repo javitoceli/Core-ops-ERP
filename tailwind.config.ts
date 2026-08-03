@@ -134,6 +134,13 @@ const config: Config = {
           from: { opacity: "0" },
           to: { opacity: "1" },
         },
+        // Á3.8 — sheen periódico del KPI de sobrecosto: franja que recorre el
+        // card y pausa entre pasadas. Sólo transform (anti-bug de theming).
+        "kpi-sheen": {
+          "0%": { transform: "translateX(-110%)" },
+          "38%": { transform: "translateX(320%)" },
+          "100%": { transform: "translateX(320%)" },
+        },
       },
 
       animation: {
@@ -144,6 +151,7 @@ const config: Config = {
         "panel-in": "panel-in 250ms cubic-bezier(.4, 0, .2, 1)",
         "modal-in": "modal-in 200ms cubic-bezier(.4, 0, .2, 1)",
         "fade-in": "fade-in 150ms ease-out",
+        "kpi-sheen": "kpi-sheen 3.8s cubic-bezier(.4, 0, .2, 1) infinite",
       },
 
       // Escala tipográfica UI canónica (FD3). 5 pasos semánticos que reemplazan

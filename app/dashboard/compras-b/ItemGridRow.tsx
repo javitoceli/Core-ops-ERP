@@ -1,8 +1,10 @@
 'use client';
 
 import { useContext } from 'react';
-import { Lock, MessageSquare } from 'lucide-react';
+import { Lock, MessageSquare, Mail, StickyNote, ArrowLeftRight } from 'lucide-react';
 import { netPriceArs } from '@/lib/money';
+import { HoverTooltip } from '@/components/ui/HoverTooltip';
+import { Switch } from '@/components/ui/Switch';
 import type { CaseRow, SupplierLite, CaseLineRow, QuoteOptionRow, SelectionRow, LineMessageRow } from './types';
 import { setItemSelection, saveQuoteOption, deleteQuoteOption, postCaseLineMessage, markLineReadComprasB } from './actions';
 import {
@@ -101,9 +103,30 @@ export function ItemGridRow(props: {
   const isEditing = editing !== null;
   const fmtQty = (q: number) => Number.isInteger(q) ? q.toLocaleString('es-AR') : q.toFixed(2).replace('.', ',');
 
+  // Á3.5 — selección rápida desde el slot: un click selecciona ese proveedor
+  // para la línea sin abrir el form (optimista; cambiar de slot mueve la
+  // selección; apagar el toggle activo la limpia). No fija: el motivo/fijación
+  // sigue viviendo en el "Seleccionar" del form (vía secundaria).
+  function quickSelect(optId: string, next: boolean) {
+    onAction(() => setItemSelection({
+      caseId: purchaseCase.id, lineId: line.id,
+      optionId: next ? optId : null,
+      fixedManually: false, reason: null, reasonText: null,
+    }), () => {
+      mut.upsertSelections([{
+        id: selection?.id ?? `tmp-${line.id}`,
+        case_id: purchaseCase.id, line_id: line.id, budget_item_id: null,
+        selected_option_id: next ? optId : null, fixed_manually: false,
+        reason: null, reason_text: null,
+      }]);
+    });
+  }
+
   return (
     <>
-      <tr className={`border-t border-line hover:bg-row-hover ${overCotizado ? 'bg-neg-soft' : ''}`}>
+      {/* Á3.6 — el tinte de sobrecosto se mantiene también en hover: la fila en
+          rojo no recibe hover gris que lo pise. */}
+      <tr className={`border-t border-line ${overCotizado ? 'bg-neg-soft' : 'hover:bg-row-hover'}`}>
         <td className={`px-2 py-1.5 sticky left-0 bg-surface-2 z-10 border-l-2 ${overCotizado ? 'border-l-neg' : 'border-l-transparent'}`}>
           <div className="flex items-center gap-1.5">
             <div className="font-medium text-fg truncate" title={line.designation}>
@@ -117,32 +140,6 @@ export function ItemGridRow(props: {
                 comp.
               </span>
             )}
-            {/* Consulta a OT por línea: gris-apagado sin hilo; con hilo, visible;
-                no-leído respira en color novedad + contador (patrón Solicitudes). */}
-            <button
-              type="button"
-              onClick={handleToggleThread}
-              title={unreadCount > 0
-                ? `Consulta con Oficina Técnica — ${unreadCount} mensaje${unreadCount !== 1 ? 's' : ''} sin leer`
-                : messages.length > 0
-                  ? 'Consulta con Oficina Técnica — abrir hilo'
-                  : 'Consultar a Oficina Técnica sobre este ítem'}
-              className={[
-                'shrink-0 inline-flex items-center gap-0.5 transition-theme',
-                threadOpen
-                  ? 'text-info'
-                  : unreadCount > 0
-                    ? 'text-info motion-safe:animate-pulse'
-                    : messages.length > 0
-                      ? 'text-muted hover:text-info'
-                      : 'text-faint hover:text-info',
-              ].join(' ')}
-            >
-              <MessageSquare className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-              {unreadCount > 0 && (
-                <span className="text-[9px] font-semibold tabular-nums">{unreadCount}</span>
-              )}
-            </button>
           </div>
         </td>
         <td className="px-1.5 py-1.5 text-right tabular-nums text-fg whitespace-nowrap">
@@ -172,36 +169,81 @@ export function ItemGridRow(props: {
           )}
         </td>
         {/* Referencia: PROVEEDOR arriba, MARCA abajo — el tooltip identifica
-            cuál es cuál en el apilado. */}
+            cuál es cuál en el apilado. A la derecha, en columna fija alineada
+            entre filas: NOTA (observación heredada, leer) + GLOBO (chat,
+            conversar) — Á3.1/Á3.3. */}
         <td className="px-1.5 py-1.5">
-          <div
-            className="text-[10px] text-faint truncate cursor-help"
-            title={line.ref_supplier_name ? `Proveedor: ${line.ref_supplier_name}` : 'Proveedor: —'}
-          >
-            {line.ref_supplier_name ?? '—'}
-          </div>
-          <div className="flex items-center gap-1 min-w-0">
-            {line.brand ? (
-              line.brand_locked ? (
-                <span
-                  className="inline-flex min-w-0 cursor-help items-center gap-0.5 text-[10px] text-info-violet"
-                  title={`Marca: ${line.brand} — exigida por cotización; cargar un reemplazo es una acción consciente`}
-                >
-                  <Lock className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
-                  <span className="truncate">{line.brand}</span>
-                </span>
-              ) : (
-                <span className="min-w-0 truncate cursor-help text-[10px] text-faint" title={`Marca: ${line.brand}`}>{line.brand}</span>
-              )
-            ) : null}
-            {line.notes && (
-              <span
-                title={line.notes}
-                className="shrink-0 text-[8px] rounded px-1 py-0.5 bg-warn-soft text-warn border border-warn cursor-help"
+          <div className="flex items-center gap-1.5">
+            <div className="min-w-0 flex-1">
+              <div
+                className="text-[10px] text-faint truncate cursor-help"
+                title={line.ref_supplier_name ? `Proveedor: ${line.ref_supplier_name}` : 'Proveedor: —'}
               >
-                Obs.
-              </span>
-            )}
+                {line.ref_supplier_name ?? '—'}
+              </div>
+              <div className="min-w-0">
+                {line.brand ? (
+                  line.brand_locked ? (
+                    <span
+                      className="inline-flex max-w-full min-w-0 cursor-help items-center gap-0.5 text-[10px] text-info-violet"
+                      title={`Marca: ${line.brand} — exigida por cotización; cargar un reemplazo es una acción consciente`}
+                    >
+                      <Lock className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
+                      <span className="truncate">{line.brand}</span>
+                    </span>
+                  ) : (
+                    <span className="block min-w-0 truncate cursor-help text-[10px] text-faint" title={`Marca: ${line.brand}`}>{line.brand}</span>
+                  )
+                ) : null}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {/* Nota (sólo lectura): apagada sin observación; ámbar si la línea
+                  trae observación heredada (patrón NoteIcon de Compras A). */}
+              {line.notes ? (
+                <HoverTooltip label={line.notes}>
+                  <StickyNote
+                    className="h-4 w-4 shrink-0 cursor-help text-warn [filter:drop-shadow(0_0_4px_color-mix(in_srgb,var(--warn)_50%,transparent))]"
+                    strokeWidth={2}
+                    aria-label="Observación del ítem"
+                  />
+                </HoverTooltip>
+              ) : (
+                <StickyNote className="h-4 w-4 shrink-0 text-faint/30" strokeWidth={2} aria-label="Sin observación" />
+              )}
+              {/* Chat por ítem — patrón ConsultIconButton de Compras A: botón con
+                  borde; no-leído = novedad por token --info con respiración
+                  (breathe-novelty, resuelve por tema) + contador flotante. */}
+              <button
+                type="button"
+                onClick={handleToggleThread}
+                title={unreadCount > 0
+                  ? `Consulta con Oficina Técnica — ${unreadCount} mensaje${unreadCount !== 1 ? 's' : ''} sin leer`
+                  : messages.length > 0
+                    ? 'Consulta con Oficina Técnica — abrir hilo'
+                    : 'Consultar a Oficina Técnica sobre este ítem'}
+                className={[
+                  'relative grid h-7 w-7 shrink-0 place-items-center rounded-input border transition-theme',
+                  unreadCount > 0
+                    ? 'border-info bg-info-soft text-info motion-safe:animate-breathe-novelty'
+                    : threadOpen || messages.length > 0
+                      ? 'border-accent bg-accent-soft text-accent-ink'
+                      : 'border-line-2 bg-surface-2 text-faint hover:text-fg',
+                ].join(' ')}
+              >
+                {messages.length > 0
+                  ? <Mail className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+                  : <MessageSquare className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />}
+                {messages.length > 0 && (
+                  <span className={[
+                    'absolute -right-1 -top-1 grid h-3.5 min-w-3.5 place-items-center rounded-full px-0.5 text-[8px] font-bold tabular-nums text-bg',
+                    unreadCount > 0 ? 'bg-info' : 'bg-accent',
+                  ].join(' ')}>
+                    {unreadCount > 0 ? unreadCount : messages.length}
+                  </span>
+                )}
+              </button>
+            </div>
           </div>
         </td>
         {[1, 2, 3].map((slot) => {
@@ -222,30 +264,57 @@ export function ItemGridRow(props: {
               onClick={() => !lockedCase && onEdit(slot)}
             >
               {opt ? (
+                // Á3.4 — layout de filas FIJAS (idéntico entre los 3 slots y entre
+                // filas): proveedor / marca / precio ARS / plazo. Las líneas sin
+                // dato pintan "—" para no desalinear. El detalle USD completo
+                // (bruto, desc., neto, tasa y su origen) vive en el tooltip.
                 <div className="space-y-0.5">
-                  <div className="font-medium text-fg truncate">{opt.supplier_name_snapshot ?? '—'}</div>
-                  {(opt.alt_brand || opt.brand) && (
-                    <div className="text-[9px] text-muted truncate">
-                      {opt.alt_brand
-                        ? <span className="text-warn" title={line.brand_locked ? `Reemplaza la marca exigida (${line.brand})` : 'Marca de reemplazo'}>Marca: {opt.alt_brand}</span>
-                        : opt.brand}
-                    </div>
-                  )}
+                  <div className="flex items-center gap-1">
+                    <div className="min-w-0 flex-1 truncate font-medium text-fg">{opt.supplier_name_snapshot ?? '—'}</div>
+                    {/* Á3.5 — toggle de selección directa (sin abrir el form). */}
+                    <span onClick={(e) => e.stopPropagation()} className="shrink-0">
+                      <Switch
+                        checked={!!isSel}
+                        disabled={isPending || lockedCase}
+                        onChange={(next) => quickSelect(opt.id, next)}
+                        title={isSel ? 'Seleccionado — click para quitar la selección' : 'Seleccionar este proveedor para la línea'}
+                      />
+                    </span>
+                  </div>
+                  <div className="min-h-[14px] text-[9px] text-muted truncate">
+                    {opt.alt_brand ? (
+                      line.brand_locked ? (
+                        // Chip naranja SOLO para reemplazo sobre marca exigida (Á3.5).
+                        <span
+                          className="inline-flex max-w-full items-center gap-0.5 rounded-chip border border-warn bg-warn-soft px-1 text-warn"
+                          title={`Reemplaza la marca exigida (${line.brand})`}
+                        >
+                          <ArrowLeftRight className="h-2.5 w-2.5 shrink-0" strokeWidth={2} aria-hidden />
+                          <span className="truncate">Marca: {opt.alt_brand}</span>
+                        </span>
+                      ) : (
+                        <span className="truncate">{opt.alt_brand}</span>
+                      )
+                    ) : (
+                      opt.brand || '—'
+                    )}
+                  </div>
                   <div className="text-[10px] tabular-nums text-fg font-medium">
                     {fmt(eff)}
                     {isMin && <span className="ml-1 text-accent-ink">★</span>}
+                    {opt.currency === 'USD' && (
+                      <HoverTooltip
+                        label={`Bruto: USD ${fmtUsd(opt.unit_price)} · Desc: ${opt.discount_pct ?? 0}% · Neto: USD ${fmtUsd(netUsdUnit(opt))} · Tasa: $${effRate != null ? effRate.toLocaleString('es-AR') : '—'} (${rateSourceLabel(opt, globalUsdMode)})`}
+                      >
+                        <span className="ml-1 cursor-help text-[9px] font-normal tabular-nums text-faint">
+                          {usdTag(netUsdUnit(opt))}
+                        </span>
+                      </HoverTooltip>
+                    )}
                   </div>
-                  {opt.currency === 'USD' && (
-                    <div
-                      className="text-[9px] tabular-nums text-faint"
-                      title={`Bruto: ${fmtUsd(opt.unit_price)} USD · Desc: ${opt.discount_pct ?? 0}% · Neto: ${fmtUsd(netUsdUnit(opt))} USD`}
-                    >
-                      ({usdTag(netUsdUnit(opt))}{effRate != null ? ` @ ${effRate} ${rateSourceLabel(opt, globalUsdMode)}` : ''})
-                    </div>
-                  )}
-                  {opt.lead_time_days != null && (
-                    <div className="text-[9px] text-faint">{opt.lead_time_days}d</div>
-                  )}
+                  <div className="min-h-[13px] text-[9px] text-faint">
+                    {opt.lead_time_days != null ? `${opt.lead_time_days}d` : '—'}
+                  </div>
                 </div>
               ) : (
                 <span className="text-[10px] text-faint italic">+ cargar</span>

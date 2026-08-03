@@ -16,6 +16,21 @@ tema" — no "usar `amber-700`".
 
 ## Criterios aprobados reutilizables (UI / cálculo)
 
+### 2026-08-02 — Compuesto "Actualizado" SÓLO si TODOS sus componentes están Actualizados VIVOS
+
+**Criterio (corrección del usuario, post-smoke):** el estado de un compuesto es
+**espejo del ítem vivo**: "Actualizado" exige TODOS los componentes en oficial
+VIGENTE (aging aplicado al momento de mirar). Que un componente COMPITA
+(Proyectado) no alcanza — el compuesto no puede verse más fresco que sus
+componentes: con algún Proyectado/Desactualizado/Manual OT se muestra
+**"Incompleto"** (la regla de 3 estados sigue intacta). La derivación es EN VIVO
+y por la fuente canónica (`lib/priceMaturity.compositeState` +
+`lib/priceAging.agedMaturity`; en SQL, `_compute_recipe_impl` propaga el peor
+estado REAL del sub-árbol de un anidado — mig 063; antes hardcodeaba
+`'oficial'`). **Nunca** derivar estado de compuesto con criterio pre-madurez
+(EXISTS de oficial sin mirar fecha, `source` crudo sin envejecer): esas vías
+producen "Actualizado" con componentes Proyectados en su fila real.
+
 ### 2026-06-28 — La solicitud consolida por identidad como Análisis, pero la clave OMITE `source`
 
 **Criterio:** los ítems de una solicitud de precio se muestran CONSOLIDADOS por

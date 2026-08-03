@@ -891,8 +891,32 @@ export async function updateBudgetItem(
     newSupplierPriceId = v || null;
   }
 
+  // Á2.1 — re-link explícito: el selector de ítem por fila cambia el vínculo
+  // del budget_item a OTRO catalog_item (conservando cantidad). NO es una
+  // derivación: el usuario eligió un ítem real del catálogo; se limpia el
+  // rastro derived_from_* y el pin pasa a validarse contra el ítem nuevo.
+  const relinkRaw = formData.get('relink_catalog_item_id');
+  let relinkCatalogItemId: string | null = null;
+  if (relinkRaw != null && String(relinkRaw).trim()) {
+    const rid = String(relinkRaw).trim();
+    if (rid !== linkedCatalogItemId) {
+      const { data: target } = await supabase
+        .from('catalog_items')
+        .select('id, kind')
+        .eq('id', rid)
+        .eq('organization_id', orgId)
+        .maybeSingle();
+      if (!target) return { error: 'Ítem de catálogo no encontrado' };
+      if ((target as { kind?: string | null }).kind === 'composite') {
+        return { error: 'Para cambiar a un ítem compuesto, usá la fila de carga' };
+      }
+      relinkCatalogItemId = rid;
+    }
+  }
+  const pinTargetCatalogItemId = relinkCatalogItemId ?? linkedCatalogItemId;
+
   let validOfficialPick = false;
-  if (newSupplierPriceId && linkedCatalogItemId) {
+  if (newSupplierPriceId && pinTargetCatalogItemId) {
     const { data: sp } = await supabase
       .from('supplier_prices')
       .select('id, catalog_item_id, source, active')
@@ -900,20 +924,28 @@ export async function updateBudgetItem(
       .eq('organization_id', orgId)
       .maybeSingle();
     validOfficialPick = !!sp
-      && sp.catalog_item_id === linkedCatalogItemId
+      && sp.catalog_item_id === pinTargetCatalogItemId
       && sp.source === 'oficial'
       && sp.active === true;
   }
 
   // V1.2.4 — solo derivar si el cambio crítico NO se apoya en una opción
   // oficial válida del mismo catalog_item. Elegir otra marca oficial = no
-  // es oficial modificado.
-  const shouldDerive = isOfficialKind && criticalChanged && !validOfficialPick;
+  // es oficial modificado. Un re-link explícito tampoco deriva jamás.
+  const shouldDerive = !relinkCatalogItemId && isOfficialKind && criticalChanged && !validOfficialPick;
 
   const updatePayload: Record<string, unknown> = {
     free_description, family_code, brand, unit_symbol, notes, quantity_base, unit_price,
   };
-  if (shouldDerive) {
+  if (relinkCatalogItemId) {
+    // Re-link: vincular al ítem nuevo, limpiar derivación y receta; el pin
+    // viejo pertenecía al ítem anterior → sólo se conserva el declarado ahora.
+    updatePayload.catalog_item_id = relinkCatalogItemId;
+    updatePayload.derived_from_catalog_item_id = null;
+    updatePayload.derived_from_supplier_price_id = null;
+    updatePayload.recipe_id = null;
+    updatePayload.supplier_price_id = newSupplierPriceId !== undefined ? newSupplierPriceId : null;
+  } else if (shouldDerive) {
     updatePayload.catalog_item_id = null;
     updatePayload.derived_from_catalog_item_id = linkedCatalogItemId;
     updatePayload.derived_from_supplier_price_id = itemTyped.supplier_price_id;
@@ -939,7 +971,8 @@ export async function updateBudgetItem(
 
   // Si convertimos a derivada, el linked oficial original ya NO se toca. La
   // rama de Varios sigue funcionando para los manuales que ya estaban en Varios.
-  if (linkedCatalogItemId && !shouldDerive) {
+  // Á2.1 — con re-link tampoco: la fila ya no describe al provisional viejo.
+  if (linkedCatalogItemId && !shouldDerive && !relinkCatalogItemId) {
     try {
       const { data: catItem } = await supabase
         .from('catalog_items')

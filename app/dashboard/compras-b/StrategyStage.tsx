@@ -7,8 +7,9 @@ import type {
 } from './types';
 import {
   applyAutoRule, reopenStrategy, createConsultation, updateConsultationStatus,
-  applyEquilibrioRule,
+  applyEquilibrioRule, setItemSelection, clearCaseSelections,
 } from './actions';
+import { Modal } from '@/components/ui/Modal';
 import {
   fmt, pctStr, usdTag, netUsdUnit, effectiveNetArs, isOverCotizado, REASON_LABEL,
   CaseMutateContext, type RunAction,
@@ -49,6 +50,31 @@ export function StrategyStage(props: {
   const [consMessage, setConsMessage] = useState('');
   const [showReopen, setShowReopen] = useState(false);
   const [reopenReason, setReopenReason] = useState('');
+  // Á3.9 — modal de "Limpiar selecciones" (¿respetar fijados? Sí / No / Cancelar).
+  const [showClear, setShowClear] = useState(false);
+
+  // Á3.9 — limpia las selecciones del caso (optimista + server). respectFixed
+  // conserva los ítems fijados manualmente con motivo confirmado. Al limpiar se
+  // desactiva la estrategia activa (si quedara activa, el próximo guardado de
+  // precio la re-aplicaría y "resucitaría" las selecciones recién limpiadas).
+  function handleClearSelections(respectFixed: boolean) {
+    setShowClear(false);
+    onSetStrategy(null);
+    onAction(() => clearCaseSelections(purchaseCase.id, respectFixed), () => {
+      const cleared: SelectionRow[] = [];
+      for (const r of rows) {
+        const sel = selByLine.get(r.id);
+        if (!sel?.selected_option_id) continue;
+        const isFx = !!(sel.fixed_manually && sel.reason);
+        if (respectFixed && isFx) continue;
+        cleared.push({
+          id: sel.id, case_id: purchaseCase.id, line_id: r.id, budget_item_id: null,
+          selected_option_id: null, fixed_manually: false, reason: null, reason_text: null,
+        });
+      }
+      if (cleared.length > 0) mut.upsertSelections(cleared);
+    });
+  }
 
   const approvedStatus = purchaseCase.status === 'strategy_approved' || purchaseCase.status === 'tracking' || purchaseCase.status === 'closed';
   const lockedFromCase = purchaseCase.status === 'closed' || (purchaseCase.status as string) === 'superseded' || approvedStatus;
@@ -283,6 +309,16 @@ export function StrategyStage(props: {
             />
             días
           </label>
+          {/* Á3.9 — limpiar selecciones (pregunta si respeta fijados). */}
+          <button
+            type="button"
+            disabled={isPending || lockedFromCase}
+            onClick={() => setShowClear(true)}
+            className="rounded-md border border-line-2 bg-surface-2 px-3 py-1.5 text-[11px] font-medium text-fg hover:bg-raise disabled:opacity-50"
+            title="Limpia las selecciones del caso (pregunta si respeta los fijados)"
+          >
+            Limpiar selecciones
+          </button>
           <span className="text-[10px] text-faint ml-2">
             {isApproved ? 'Para modificar, reabrir estrategia.' : 'No pisa ítems fijados manualmente con motivo confirmado'}
           </span>
@@ -301,6 +337,39 @@ export function StrategyStage(props: {
         <p className="mt-2 text-[10px] text-muted leading-relaxed">
           <strong>Equilibrio:</strong> si la opción más rápida llega más de <span className="tabular-nums">{equilibrioThreshold}</span> días antes que la más barata, elige la más rápida; si no, elige la más barata. Sin scoring, sin IA — regla simple y explicable.
         </p>
+        {showClear && (
+          <Modal onClose={() => setShowClear(false)} ariaLabel="Limpiar selecciones">
+            <div className="w-80 p-4">
+              <p className="text-[13px] font-semibold text-fg">Limpiar selecciones</p>
+              <p className="mt-1.5 text-[11px] text-muted">
+                ¿Respetar los ítems fijados manualmente?
+              </p>
+              <div className="mt-3 flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleClearSelections(true)}
+                  className="rounded-btn border border-cta-border bg-cta-bg px-3 py-1.5 text-[11px] font-medium text-white hover:brightness-110"
+                >
+                  Sí — limpiar todo salvo los fijados
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleClearSelections(false)}
+                  className="rounded-btn bg-neg px-3 py-1.5 text-[11px] font-medium text-white hover:brightness-110"
+                >
+                  No — limpiar todo, incluidos los fijados
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowClear(false)}
+                  className="rounded-btn px-3 py-1.5 text-[11px] text-muted hover:text-fg"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          </Modal>
+        )}
         {showReopen && (
           <div className="mt-3 rounded-md border border-warn bg-warn-soft px-3 py-3">
             <p className="text-[11px] font-semibold text-warn mb-1">Reabrir estrategia</p>
@@ -400,17 +469,28 @@ export function StrategyStage(props: {
                     const fmtQty = (q: number) => Number.isInteger(q) ? String(q) : q.toFixed(2);
                     // Selección por encima de lo cotizado → fila señalizada en
                     // rojo suave (lo que mejora no se marca, §19 Tanda 1.1).
+                    // Á3.7 — el rojo va UNIFORME de punta a punta: pisa el fondo
+                    // verde de la zona de selección y el gris de la cotizada (si
+                    // no, el tinte se mezcla y produce un tono sucio). Á3.6 — el
+                    // hover no apaga el tinte.
                     const overCot = !!r.selOpt && isOverCotizado(r.totalChosen, r.totalQuoted);
+                    const cotBg = overCot ? 'bg-neg-soft' : 'bg-inset';
+                    const selBg = overCot ? 'bg-neg-soft' : 'bg-accent-soft';
                     return (
-                      <tr key={r.id} className={`border-t border-line hover:bg-row-hover ${overCot ? 'bg-neg-soft' : ''}`}>
-                        <td className={`px-2 py-1 sticky left-0 bg-surface-2 z-10 border-l-2 ${overCot ? 'border-l-neg' : 'border-l-transparent'}`}>
+                      <tr key={r.id} className={`border-t border-line ${overCot ? 'bg-neg-soft' : 'hover:bg-row-hover'}`}>
+                        <td
+                          className={`px-2 py-1 sticky left-0 bg-surface-2 z-10 border-l-2 ${overCot ? 'border-l-neg' : 'border-l-transparent'}`}
+                          // Sticky necesita fondo opaco: neg-soft (translúcido)
+                          // se lamina sobre surface-2 para mantener el tinte.
+                          style={overCot ? { background: 'linear-gradient(0deg, var(--neg-soft), var(--neg-soft)), var(--surface-2)' } : undefined}
+                        >
                           <div className="text-fg truncate max-w-[200px]" title={r.designation}>
                             {r.designation}
                           </div>
                         </td>
                         <td className="px-1 py-1 text-right tabular-nums text-fg">{fmtQty(r.qty_total)}</td>
                         <td className="px-1 py-1 text-muted">{r.unit_symbol ?? ''}</td>
-                        <td className="px-1 py-1 truncate max-w-[80px] bg-inset" title={r.brand_locked ? `Marca exigida: ${r.brand ?? ''}` : (r.brand ?? '')}>
+                        <td className={`px-1 py-1 truncate max-w-[80px] ${cotBg}`} title={r.brand_locked ? `Marca exigida: ${r.brand ?? ''}` : (r.brand ?? '')}>
                           {r.brand ? (
                             r.brand_locked ? (
                               <span className="inline-flex min-w-0 items-center gap-0.5 text-info-violet">
@@ -420,29 +500,29 @@ export function StrategyStage(props: {
                             ) : <span className="text-faint">{r.brand}</span>
                           ) : <span className="text-faint">—</span>}
                         </td>
-                        <td className="px-1 py-1 text-faint truncate max-w-[100px] bg-inset" title={r.ref_supplier_name ?? ''}>{r.ref_supplier_name ?? '—'}</td>
-                        <td className="px-1 py-1 text-right tabular-nums text-muted bg-inset">{r.ref_unit_price_ars != null ? fmt(r.ref_unit_price_ars) : '—'}</td>
-                        <td className="px-1 py-1 text-right tabular-nums text-muted italic bg-inset">{fmt(r.totalQuoted)}</td>
-                        <td className="px-1 py-1 text-fg truncate max-w-[120px] border-l border-line bg-accent-soft" title={r.selOpt?.supplier_name_snapshot ?? ''}>
+                        <td className={`px-1 py-1 text-faint truncate max-w-[100px] ${cotBg}`} title={r.ref_supplier_name ?? ''}>{r.ref_supplier_name ?? '—'}</td>
+                        <td className={`px-1 py-1 text-right tabular-nums text-muted ${cotBg}`}>{r.ref_unit_price_ars != null ? fmt(r.ref_unit_price_ars) : '—'}</td>
+                        <td className={`px-1 py-1 text-right tabular-nums text-muted italic ${cotBg}`}>{fmt(r.totalQuoted)}</td>
+                        <td className={`px-1 py-1 text-fg truncate max-w-[120px] border-l border-line ${selBg}`} title={r.selOpt?.supplier_name_snapshot ?? ''}>
                           {r.selOpt ? (r.selOpt.supplier_name_snapshot ?? '—') : <span className="text-faint italic">—</span>}
                         </td>
-                        <td className="px-1 py-1 text-fg truncate max-w-[80px] bg-accent-soft">
+                        <td className={`px-1 py-1 text-fg truncate max-w-[80px] ${selBg}`}>
                           {r.selOpt
                             ? (r.selOpt.alt_brand
                                 ? <span className="text-warn" title={r.brand_locked ? `Reemplaza la marca exigida (${r.brand})` : 'Marca de reemplazo'}>Marca: {r.selOpt.alt_brand}</span>
                                 : (r.selOpt.brand ?? '—'))
                             : '—'}
                         </td>
-                        <td className="px-1 py-1 text-right tabular-nums text-fg bg-accent-soft">
+                        <td className={`px-1 py-1 text-right tabular-nums text-fg ${selBg}`}>
                           {r.selOpt ? fmt(r.selEffNet) : '—'}
                           {r.selOpt?.currency === 'USD' && (
                             <div className="text-[8px] text-faint">({usdTag(netUsdUnit(r.selOpt))})</div>
                           )}
                         </td>
-                        <td className="px-1 py-1 text-right tabular-nums text-fg font-medium bg-accent-soft">
+                        <td className={`px-1 py-1 text-right tabular-nums text-fg font-medium ${selBg}`}>
                           {r.selOpt ? fmt(r.totalChosen) : '—'}
                         </td>
-                        <td className="px-1 py-1 text-right tabular-nums text-fg bg-accent-soft">
+                        <td className={`px-1 py-1 text-right tabular-nums text-fg ${selBg}`}>
                           {r.selOpt?.lead_time_days != null ? `${r.selOpt.lead_time_days}d` : <span className="text-faint">s/d</span>}
                           {r.leadDiffLabel && (
                             <div className="text-[8px] text-faint">{r.leadDiffLabel}</div>
@@ -457,9 +537,33 @@ export function StrategyStage(props: {
                         <td className="px-1 py-1">
                           <div className="flex flex-col gap-0.5">
                             {isFixed ? (
-                              <span className="text-[9px] rounded px-1 py-0.5 border bg-info-violet-soft text-info-violet border-transparent w-fit" title={REASON_LABEL[r.sel!.reason!]}>
-                                Fijado
-                              </span>
+                              <>
+                                <span className="text-[9px] rounded px-1 py-0.5 border bg-info-violet-soft text-info-violet border-transparent w-fit" title={REASON_LABEL[r.sel!.reason!]}>
+                                  Fijado
+                                </span>
+                                {/* Á3.9 — limpiar individual (espejo de carga de precios). */}
+                                {!lockedFromCase && (
+                                  <button
+                                    type="button"
+                                    disabled={isPending}
+                                    onClick={() => onAction(() => setItemSelection({
+                                      caseId: purchaseCase.id, lineId: r.id,
+                                      optionId: null, fixedManually: false, reason: null, reasonText: null,
+                                    }), () => {
+                                      mut.upsertSelections([{
+                                        id: r.sel?.id ?? `tmp-${r.id}`,
+                                        case_id: purchaseCase.id, line_id: r.id, budget_item_id: null,
+                                        selected_option_id: null, fixed_manually: false,
+                                        reason: null, reason_text: null,
+                                      }]);
+                                    })}
+                                    className="w-fit text-[9px] text-faint underline hover:text-neg"
+                                    title="Limpiar selección y fijación"
+                                  >
+                                    Limpiar
+                                  </button>
+                                )}
+                              </>
                             ) : !r.selOpt ? (
                               <span className="text-[9px] rounded px-1 py-0.5 border bg-warn-soft text-warn border-warn w-fit">Sin sel.</span>
                             ) : r.diff < 0 ? (

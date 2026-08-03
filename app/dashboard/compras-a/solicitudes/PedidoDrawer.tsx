@@ -765,7 +765,7 @@ function NoteIcon({ otNote }: { otNote: string | null }) {
   return (
     <HoverTooltip label={otNote} className="mt-0.5">
       <StickyNote
-        className="h-4 w-4 shrink-0 cursor-help text-warn [filter:drop-shadow(0_0_4px_rgba(227,177,58,0.5))]"
+        className="h-4 w-4 shrink-0 cursor-help text-warn [filter:drop-shadow(0_0_4px_color-mix(in_srgb,var(--warn)_50%,transparent))]"
         strokeWidth={2}
         aria-label={`Nota de Oficina Técnica: ${otNote}`}
       />
