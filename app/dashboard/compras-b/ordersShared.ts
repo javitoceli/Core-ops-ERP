@@ -70,9 +70,29 @@ export function orderApprovedTotal(
   return t;
 }
 
-/** Nº de orden para display: OC-01, OC-02… */
+/** Nº de PEDIDO para display: Pedido 01, Pedido 02… (reestructura B9: el
+ *  globo es el pedido; "Orden de compra" quedó para la aprobación parcial). */
 export function fmtOrderNumber(o: OrderRow): string {
-  return `OC-${String(o.order_number).padStart(2, '0')}`;
+  return `Pedido ${String(o.order_number).padStart(2, '0')}`;
+}
+
+/** B4 — el pedido se nombra por su CONTENIDO (no se pregunta proveedor):
+ *  un solo proveedor aprobado → ese nombre; varios → "Proveedores varios";
+ *  legacy con supplier_name propio → se respeta. */
+export function orderDisplayName(
+  o: OrderRow,
+  items: OrderItemRow[],
+  approvedById: Map<string, ApprovedItemRow>,
+): string {
+  if (o.supplier_name) return o.supplier_name;
+  const names = new Set<string>();
+  for (const it of items) {
+    const a = approvedById.get(it.approved_item_id);
+    if (a?.supplier_name_snapshot) names.add(a.supplier_name_snapshot);
+  }
+  if (names.size === 0) return '— sin proveedor';
+  if (names.size === 1) return Array.from(names)[0];
+  return `Proveedores varios (${names.size})`;
 }
 
 // §7 fuente única de formato: fecha y cantidad de display son las mismas del

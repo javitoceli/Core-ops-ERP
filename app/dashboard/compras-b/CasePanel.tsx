@@ -20,7 +20,8 @@ import {
 import { FlowPanel } from './FlowPanel';
 import { PricingStage, type LineRow } from './PricingStage';
 import { StrategyStage } from './StrategyStage';
-import { OrdersStage } from './OrdersStage';
+import { OrdersListStage } from './OrdersListStage';
+import { TrackingStage } from './TrackingStage';
 import { Tab } from '@/components/ui/Tabs';
 
 // Re-export para consumidores externos (ComprasBClient importa el tipo desde acá).
@@ -28,7 +29,7 @@ export type { CaseMutateApi, RunAction } from './caseShared';
 
 // ── Component ────────────────────────────────────────────────────────────────
 
-type Stage = 'pricing' | 'strategy' | 'orders';
+type Stage = 'pricing' | 'strategy' | 'orders' | 'tracking';
 
 type Props = {
   project: ProjectRow;
@@ -127,6 +128,13 @@ export default function CasePanel(props: Props) {
   const totalMaterial = rows.reduce((s, r) => s + r.subtotal, 0);
   const sinPrecio = rows.filter((r) => r.ref_unit_price_ars == null);
 
+  // B2 — el KPI/resumen de ESTRATEGIA opera sobre las líneas aún NO ordenadas
+  // (las que están en órdenes ya tienen su total congelado en el bloque de la
+  // orden). liveRows = zona de trabajo viva.
+  const liveRows = useMemo(() => rows.filter((r) => !lineLocks.has(r.id)), [rows, lineLocks]);
+  const liveMaterial = liveRows.reduce((s, r) => s + r.subtotal, 0);
+  const orderedLinesCount = rows.length - liveRows.length;
+
   const selByLine = useMemo(() => {
     const m = new Map<string, SelectionRow>();
     for (const s of selections) if (s.line_id) m.set(s.line_id, s);
@@ -143,7 +151,9 @@ export default function CasePanel(props: Props) {
     return m;
   }, [options]);
 
-  // Stats agregados vivos (pre-aprobación).
+  // Stats agregados vivos — SOLO líneas fuera de órdenes (B2: el resumen de
+  // estrategia opera sobre lo aún no ordenado; el avance se mide contra el
+  // material vivo).
   const stats = useMemo(() => {
     let pricedSubtotal = 0;
     let selectedTotal  = 0;
@@ -152,7 +162,7 @@ export default function CasePanel(props: Props) {
     let overcostCount = 0;
     let savingCount = 0;
     let promoCount = 0;
-    for (const r of rows) {
+    for (const r of liveRows) {
       const sel = selByLine.get(r.id);
       if (sel?.selected_option_id) {
         const opt = options.find((o) => o.id === sel.selected_option_id);
@@ -172,14 +182,14 @@ export default function CasePanel(props: Props) {
       }
     }
     return {
-      progressPct: totalMaterial > 0 ? (pricedSubtotal / totalMaterial) * 100 : 0,
+      progressPct: liveMaterial > 0 ? (pricedSubtotal / liveMaterial) * 100 : 0,
       pricedSubtotal,
       selectedTotal,
       diff: selectedTotal - pricedSubtotal,
       diffPct: pricedSubtotal > 0 ? ((selectedTotal - pricedSubtotal) / pricedSubtotal) * 100 : 0,
       manualFixCount, mandatoryBrandCount, overcostCount, savingCount, promoCount,
     };
-  }, [rows, selByLine, options, totalMaterial, globalUsdRate]);
+  }, [liveRows, selByLine, options, liveMaterial, globalUsdRate]);
 
   // Estadísticas DESDE EL SNAPSHOT APROBADO (congeladas; sin dólar vivo).
   const approvedStats = useMemo(() => {
@@ -454,24 +464,28 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
         <Card
           label="Total cotizado material"
           value={fmt(totalMaterial)}
-          sub={sinPrecio.length > 0
-            ? `${rows.length - sinPrecio.length} de ${rows.length} con referencia`
-            : `${rows.length} ítem${rows.length === 1 ? '' : 's'} material`}
+          sub={[
+            sinPrecio.length > 0
+              ? `${rows.length - sinPrecio.length} de ${rows.length} con referencia`
+              : `${rows.length} ítem${rows.length === 1 ? '' : 's'} material`,
+            orderedLinesCount > 0 ? `· ${orderedLinesCount} en órdenes` : '',
+          ].filter(Boolean).join(' ')}
           warnSub={sinPrecio.length > 0 ? `${sinPrecio.length} sin precio — fuera del total` : undefined}
         />
         {isApproved ? (
           <Card
             label="Avance"
-            value="Aprobado"
+            value="Todo en órdenes"
             accent="green"
             sub={`${approvedActive.length} ítem${approvedActive.length === 1 ? '' : 's'} congelados`}
           />
         ) : (
+          // B2 — el avance mide la zona VIVA (líneas fuera de órdenes).
           <ProgressCard
             pct={stats.progressPct}
-            itemsTotal={rows.length}
-            itemsSelected={Array.from(selByLine.values()).filter((s) => s.selected_option_id).length}
-            itemsNoPrices={rows.filter((r) => (optsByLine.get(r.id) ?? []).length === 0).length}
+            itemsTotal={liveRows.length}
+            itemsSelected={liveRows.filter((r) => selByLine.get(r.id)?.selected_option_id).length}
+            itemsNoPrices={liveRows.filter((r) => (optsByLine.get(r.id) ?? []).length === 0).length}
             itemsFixed={stats.manualFixCount}
           />
         )}
@@ -492,7 +506,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
       </div>
 
       {/* USD rate global — visible en pricing/strategy */}
-      {stage !== 'orders' && (
+      {(stage === 'pricing' || stage === 'strategy') && (
         <UsdRatePanel
           info={usdRateInfo}
           mode={usdMode}
@@ -503,12 +517,13 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
         />
       )}
 
-      {/* Tabs — "Planilla de compra" queda reservado para la etapa
-          post-aprobación (Tanda 2); acá se cargan y eligen precios. */}
+      {/* Tabs de la SOLICITUD (reestructura): carga → estrategia → órdenes
+          aprobadas → seguimiento de pedidos (el Resumen de compra llega en B4). */}
       <div className="mb-4 border-b border-line flex gap-1">
         <Tab active={stage === 'pricing'}  onClick={() => setStage('pricing')}>1. Carga de precios</Tab>
         <Tab active={stage === 'strategy'} onClick={() => setStage('strategy')}>2. Estrategia</Tab>
         <Tab active={stage === 'orders'} onClick={() => setStage('orders')}>3. Órdenes de compra</Tab>
+        <Tab active={stage === 'tracking'} onClick={() => setStage('tracking')}>4. Seguimiento de pedidos</Tab>
       </div>
 
       {error && (
@@ -556,19 +571,29 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
         />
       )}
       {stage === 'orders' && (
-        <OrdersStage
+        <OrdersListStage
           purchaseCase={purchaseCase}
+          approvals={approvals}
+          approvedActive={approvedActive}
+          orders={orders}
+          orderItems={orderItems}
+          isPending={isPending}
+          onAction={runAction}
+          printHeader={{ projectName: project.name, projectClient: project.client, revisionLabel: fmtRev(revision.revision_number) }}
+        />
+      )}
+      {stage === 'tracking' && (
+        <TrackingStage
+          purchaseCase={purchaseCase}
+          approvals={approvals}
           approved={approvedActive}
           orders={orders}
           orderItems={orderItems}
           arrivals={orderArrivals}
           invoices={orderInvoices}
-          suppliers={suppliers}
           isPending={isPending}
           onAction={runAction}
-          projectName={project.name}
-          projectClient={project.client}
-          revisionLabel={fmtRev(revision.revision_number)}
+          printHeader={{ projectName: project.name, projectClient: project.client, revisionLabel: fmtRev(revision.revision_number) }}
         />
       )}
     </div>

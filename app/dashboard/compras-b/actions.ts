@@ -854,9 +854,9 @@ export async function createPurchaseOrder(input: {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
 
-  if (!input.items?.length) return { error: 'Elegí al menos un ítem para la orden' };
+  if (!input.items?.length) return { error: 'Elegí al menos un ítem para el pedido' };
   for (const it of input.items) {
-    if (!(it.qty > 0)) return { error: 'Las cantidades de la orden deben ser mayores a 0' };
+    if (!(it.qty > 0)) return { error: 'Las cantidades del pedido deben ser mayores a 0' };
   }
 
   const { data: pc } = await supabase
@@ -865,7 +865,7 @@ export async function createPurchaseOrder(input: {
     .eq('id', input.caseId).eq('organization_id', orgId).maybeSingle();
   if (!pc) return { error: 'Caso no encontrado' };
   if (!ORDER_OPERATIVE_STATUSES.includes(pc.status)) {
-    return { error: 'Las órdenes se generan sobre una estrategia aprobada' };
+    return { error: 'Los pedidos se generan sobre órdenes de compra aprobadas' };
   }
 
   // Pendiente real por ítem aprobado (aprobado − ya pedido en otros pedidos).
