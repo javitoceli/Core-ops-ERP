@@ -173,7 +173,7 @@ export function PricingStage(props: {
         <CompositeView rows={rows} origins={origins} />
       ) : grouped.length === 0 ? (
         <p className="rounded-md border border-dashed border-line bg-surface-2 py-8 text-center text-[11px] text-faint italic">
-          La planilla de este caso no tiene ítems materiales.
+          La planilla de esta solicitud no tiene ítems materiales.
         </p>
       ) : grouped.map((g) => (
         <PlanillaGrid

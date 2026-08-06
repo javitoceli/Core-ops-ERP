@@ -322,7 +322,7 @@ export function StrategyStage(props: {
             disabled={isPending || lockedFromCase}
             onClick={() => setShowClear(true)}
             className="rounded-md border border-line-2 bg-surface-2 px-3 py-1.5 text-[11px] font-medium text-fg hover:bg-raise disabled:opacity-50"
-            title="Limpia las selecciones del caso (pregunta si respeta los fijados)"
+            title="Limpia las selecciones de la solicitud (pregunta si respeta los fijados)"
           >
             Limpiar selecciones
           </button>

@@ -11,11 +11,11 @@
 // desde la Tanda 2, sus órdenes de compra).
 
 import { useState } from 'react';
-import { Search, TriangleAlert, RefreshCw } from 'lucide-react';
+import { Search, TriangleAlert, RefreshCw, ChevronDown, ChevronRight, Hourglass } from 'lucide-react';
 import { matchesQuery } from '@/lib/textSearch';
 import { Tab } from '@/components/ui/Tabs';
 import { IN } from '@/lib/ui-classes';
-import { fmt, fmtRev, pctStr } from './caseShared';
+import { fmt, fmtRev, pctStr, type CaseStageKey } from './caseShared';
 import type { ProjectRow, RevisionRow, CaseRow } from './types';
 
 export type ObraStats = {
@@ -34,6 +34,30 @@ export type ObraEntry = {
   stats: ObraStats | null;
 };
 
+// ── B8 — cascada del rail: solicitud → órdenes → pedidos ────────────────────
+// La obra seleccionada despliega su(s) solicitud(es) y, dentro, sus órdenes.
+// Los pedidos NO se listan fijos: aparecen al hacer click en una orden. Click
+// en cualquier nodo navega la interfaz a ese contexto (patrón niveles/
+// tipologías de OT). El VM lo arma ComprasBClient (dueño de los datos).
+
+export type CascadePedido = {
+  orderId: string;
+  label: string;
+  stateLabel: string;
+  stateCls: string;
+};
+export type CascadeOrden = {
+  approvalId: string;
+  label: string;
+  meta: string;
+  pedidos: CascadePedido[];
+};
+export type CascadeVM = {
+  solicitudLabel: string;
+  inReview: boolean;
+  ordenes: CascadeOrden[];
+};
+
 type TabKey = 'activas' | 'archivo';
 
 const CASE_STATUS_CHIP: Record<string, { label: string; cls: string }> = {
@@ -46,13 +70,16 @@ const CASE_STATUS_CHIP: Record<string, { label: string; cls: string }> = {
 };
 
 export function ObrasPanelB({
-  activas, archivo, selectedRevId, onSelect,
+  activas, archivo, selectedRevId, onSelect, cascades, onNavigate,
 }: {
   /** Obras activas ya clasificadas por fuente. */
   activas: { comprasA: ObraEntry[]; oficinaTecnica: ObraEntry[]; gerencia: ObraEntry[] };
   archivo: ObraEntry[];
   selectedRevId: string | null;
   onSelect: (revisionId: string) => void;
+  /** B8 — cascada solicitud→órdenes→pedidos por revisión (sólo obras con flujo). */
+  cascades: Map<string, CascadeVM>;
+  onNavigate: (revisionId: string, stage: CaseStageKey, target?: { approvalId?: string; orderId?: string }) => void;
 }) {
   const [tab, setTab] = useState<TabKey>('activas');
   const [query, setQuery] = useState('');
@@ -133,6 +160,8 @@ export function ObrasPanelB({
                         entry={e}
                         selected={e.revision.id === selectedRevId}
                         onSelect={() => onSelect(e.revision.id)}
+                        cascade={cascades.get(e.revision.id) ?? null}
+                        onNavigate={onNavigate}
                       />
                     ))}
                   </ul>
@@ -152,6 +181,8 @@ export function ObrasPanelB({
                 entry={e}
                 selected={e.revision.id === selectedRevId}
                 onSelect={() => onSelect(e.revision.id)}
+                cascade={cascades.get(e.revision.id) ?? null}
+                onNavigate={onNavigate}
                 archived
               />
             ))}
@@ -163,16 +194,20 @@ export function ObrasPanelB({
 }
 
 function ObraCardB({
-  entry, selected, onSelect, archived = false,
+  entry, selected, onSelect, cascade, onNavigate, archived = false,
 }: {
   entry: ObraEntry;
   selected: boolean;
   onSelect: () => void;
+  cascade: CascadeVM | null;
+  onNavigate: (revisionId: string, stage: CaseStageKey, target?: { approvalId?: string; orderId?: string }) => void;
   archived?: boolean;
 }) {
   const { revision, project, purchaseCase: pc, stats } = entry;
   const chip = pc ? CASE_STATUS_CHIP[pc.status] ?? null : null;
   const urgent = !!pc?.urgent_authorization_at;
+  // B8 — los pedidos aparecen al hacer click en una orden (no se listan fijos).
+  const [expandedOrden, setExpandedOrden] = useState<string | null>(null);
 
   return (
     <li>
@@ -185,7 +220,7 @@ function ObraCardB({
             : archived
               ? 'border-line bg-inset opacity-80 hover:opacity-100 hover:bg-row-hover'
               : 'border-line bg-card hover:bg-row-hover'
-        }`}
+        } ${selected && cascade ? 'rounded-b-none border-b-0' : ''}`}
       >
         <div className="flex items-start justify-between gap-2">
           <span className="min-w-0 truncate text-ui-body font-medium text-fg">{project.name}</span>
@@ -237,6 +272,76 @@ function ObraCardB({
           </div>
         )}
       </button>
+
+      {/* B8 — cascada visible al tocar la obra: solicitud → órdenes → pedidos.
+          Click en cualquier nodo navega la interfaz a ese contexto. */}
+      {selected && cascade && (
+        <div className="rounded-b-card border border-t-0 border-accent bg-row-hover px-2.5 pb-2 pt-0.5">
+          <button
+            type="button"
+            onClick={() => onNavigate(revision.id, 'pricing')}
+            className="flex w-full items-center gap-1.5 rounded px-1 py-1 text-left text-ui-sm font-medium text-fg hover:bg-raise transition-theme"
+            title="Ir a la carga de precios de la solicitud"
+          >
+            {cascade.solicitudLabel}
+            {cascade.inReview && (
+              <span className="inline-flex items-center gap-1 rounded-chip border border-info bg-info-soft px-1.5 py-0.5 text-[9px] font-medium text-info">
+                <Hourglass className="h-2.5 w-2.5" strokeWidth={2} aria-hidden />
+                orden en revisión
+              </span>
+            )}
+          </button>
+          {cascade.ordenes.length === 0 ? (
+            <p className="border-l border-line-2 pl-3 ml-2 py-0.5 text-ui-label text-faint italic">
+              sin órdenes aprobadas todavía
+            </p>
+          ) : (
+            <ul className="ml-2 space-y-0.5 border-l border-line-2 pl-2">
+              {cascade.ordenes.map((o) => {
+                const isOpen = expandedOrden === o.approvalId;
+                return (
+                  <li key={o.approvalId}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExpandedOrden(isOpen ? null : o.approvalId);
+                        onNavigate(revision.id, 'orders', { approvalId: o.approvalId });
+                      }}
+                      className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-left hover:bg-raise transition-theme"
+                      title="Ir a esta orden en la pestaña Órdenes de compra"
+                    >
+                      {isOpen
+                        ? <ChevronDown className="h-3 w-3 shrink-0 text-faint" strokeWidth={2} aria-hidden />
+                        : <ChevronRight className="h-3 w-3 shrink-0 text-faint" strokeWidth={2} aria-hidden />}
+                      <span className="text-ui-sm font-medium text-fg">{o.label}</span>
+                      <span className="min-w-0 truncate text-ui-label tabular-nums text-faint">{o.meta}</span>
+                    </button>
+                    {isOpen && (
+                      <ul className="ml-3 space-y-0.5 border-l border-line-2 pl-2 py-0.5">
+                        {o.pedidos.length === 0 ? (
+                          <li className="px-1 text-ui-label text-faint italic">sin pedidos todavía</li>
+                        ) : o.pedidos.map((p) => (
+                          <li key={p.orderId}>
+                            <button
+                              type="button"
+                              onClick={() => onNavigate(revision.id, 'tracking', { orderId: p.orderId })}
+                              className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-raise transition-theme"
+                              title="Ir a este pedido en la pestaña Seguimiento"
+                            >
+                              <span className="min-w-0 truncate text-ui-label text-fg">{p.label}</span>
+                              <span className={`shrink-0 rounded px-1 py-px text-[8px] border ${p.stateCls}`}>{p.stateLabel}</span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
     </li>
   );
 }

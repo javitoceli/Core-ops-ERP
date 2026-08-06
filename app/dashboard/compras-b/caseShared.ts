@@ -74,6 +74,17 @@ export function lineLockLabel(lock: LineLock): string {
     : `En Orden ${lock.orderNumber != null ? String(lock.orderNumber).padStart(2, '0') : '—'}`;
 }
 
+// ── Navegación en cascada (B8) ───────────────────────────────────────────────
+// El rail (obra → solicitud → órdenes → pedidos) navega la interfaz al contexto
+// clickeado: pestaña + orden/pedido a enfocar. token distingue clicks repetidos.
+export type CaseStageKey = 'pricing' | 'strategy' | 'orders' | 'tracking' | 'summary';
+export type CaseNavRequest = {
+  stage: CaseStageKey;
+  approvalId?: string;
+  orderId?: string;
+  token: number;
+};
+
 // ── Optimistic UI (Tanda C) ──────────────────────────────────────────────────
 // runAction: refleja la mutación al instante (optimistic) y la corre en
 // background; cuando vuelve, reconcilia con reloadCase (reload acotado del caso),

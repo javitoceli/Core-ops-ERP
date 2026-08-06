@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { FileDown, FileSpreadsheet } from 'lucide-react';
 import {
   downloadCsv, openPrintWindow, escapeHtml, printMoney, printQty, printDate,
@@ -16,12 +16,14 @@ import type { UsdRateInfo } from '@/lib/usd-rate';
 import {
   fmt, fmtRev, pctStr, effectiveNetArs, isOverCotizado, isUnderCotizado,
   CaseMutateContext, type RunAction, type CaseMutateApi, type LineLock,
+  type CaseNavRequest,
 } from './caseShared';
 import { FlowPanel } from './FlowPanel';
 import { PricingStage, type LineRow } from './PricingStage';
 import { StrategyStage } from './StrategyStage';
 import { OrdersListStage } from './OrdersListStage';
 import { TrackingStage } from './TrackingStage';
+import { SummaryStage } from './SummaryStage';
 import { Tab } from '@/components/ui/Tabs';
 
 // Re-export para consumidores externos (ComprasBClient importa el tipo desde acá).
@@ -29,7 +31,7 @@ export type { CaseMutateApi, RunAction } from './caseShared';
 
 // ── Component ────────────────────────────────────────────────────────────────
 
-type Stage = 'pricing' | 'strategy' | 'orders' | 'tracking';
+type Stage = 'pricing' | 'strategy' | 'orders' | 'tracking' | 'summary';
 
 type Props = {
   project: ProjectRow;
@@ -53,6 +55,8 @@ type Props = {
   onToggleFocus: () => void;
   usdRateInfo: UsdRateInfo;
   caseMutate: CaseMutateApi;
+  /** B8 — navegación desde el rail en cascada: pestaña + orden/pedido a enfocar. */
+  navRequest: CaseNavRequest | null;
 };
 
 export default function CasePanel(props: Props) {
@@ -60,10 +64,16 @@ export default function CasePanel(props: Props) {
     project, revision, purchaseCase, suppliers, lines, origins,
     options, selections, approvals, approvalLines, approved, consultations,
     orders, orderItems, orderArrivals, orderInvoices, lineMessages,
-    focusMode, onToggleFocus, usdRateInfo, caseMutate,
+    focusMode, onToggleFocus, usdRateInfo, caseMutate, navRequest,
   } = props;
 
   const [stage, setStage] = useState<Stage>('pricing');
+
+  // B8 — el rail en cascada navega la interfaz al contexto clickeado (pestaña
+  // + orden/pedido); token distingue clicks repetidos al mismo nodo.
+  useEffect(() => {
+    if (navRequest) setStage(navRequest.stage);
+  }, [navRequest]);
   const [error, setError] = useState<string | null>(null);
   const isPending = false;
   const [activeStrategy, setActiveStrategy] = useState<'min_price' | 'min_lead' | 'equilibrio' | null>(null);
@@ -386,7 +396,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
     <div className="px-6 py-5">
       {isSuperseded && (
         <div className="mb-3 rounded-md border border-warn bg-warn-soft px-4 py-2 text-xs text-warn">
-          <strong>Caso pausado por reemplazo:</strong> esta revisión fue reemplazada por una nueva por cambio de alcance.
+          <strong>Solicitud pausada por reemplazo:</strong> esta revisión fue reemplazada por una nueva por cambio de alcance.
           La carga histórica queda consultable pero las ediciones operativas están restringidas.
         </div>
       )}
@@ -415,6 +425,8 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           )}
           <span className="mx-1.5 text-faint">/</span>
           <span className="text-fg tabular-nums">{fmtRev(revision.revision_number)}</span>
+          <span className="mx-1.5 text-faint">/</span>
+          <span className="text-fg">Solicitud {String(purchaseCase.request_number ?? 1).padStart(2, '0')}</span>
         </div>
         <div className="flex items-center gap-1.5">
           {/* Export planilla (Tanda 4, opción a): CSV Excel-friendly + PDF vía
@@ -524,6 +536,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
         <Tab active={stage === 'strategy'} onClick={() => setStage('strategy')}>2. Estrategia</Tab>
         <Tab active={stage === 'orders'} onClick={() => setStage('orders')}>3. Órdenes de compra</Tab>
         <Tab active={stage === 'tracking'} onClick={() => setStage('tracking')}>4. Seguimiento de pedidos</Tab>
+        <Tab active={stage === 'summary'} onClick={() => setStage('summary')}>5. Resumen de compra</Tab>
       </div>
 
       {error && (
@@ -579,6 +592,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           orderItems={orderItems}
           isPending={isPending}
           onAction={runAction}
+          focusApprovalId={navRequest?.approvalId ?? null}
           printHeader={{ projectName: project.name, projectClient: project.client, revisionLabel: fmtRev(revision.revision_number) }}
         />
       )}
@@ -595,6 +609,14 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           isPending={isPending}
           onAction={runAction}
           printHeader={{ projectName: project.name, projectClient: project.client, revisionLabel: fmtRev(revision.revision_number) }}
+        />
+      )}
+      {stage === 'summary' && (
+        <SummaryStage
+          approvals={approvals}
+          approved={approvedActive}
+          orders={orders}
+          orderItems={orderItems}
         />
       )}
     </div>

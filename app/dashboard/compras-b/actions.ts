@@ -863,7 +863,7 @@ export async function createPurchaseOrder(input: {
     .from('purchase_cases')
     .select('id, status')
     .eq('id', input.caseId).eq('organization_id', orgId).maybeSingle();
-  if (!pc) return { error: 'Caso no encontrado' };
+  if (!pc) return { error: 'Solicitud no encontrada' };
   if (!ORDER_OPERATIVE_STATUSES.includes(pc.status)) {
     return { error: 'Los pedidos se generan sobre órdenes de compra aprobadas' };
   }

@@ -20,8 +20,13 @@ import type {
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import { effectiveNetArs } from '@/lib/compras-b-strategy';
 import { ensurePurchaseCase, getCaseData } from './actions';
+import { fmt, type CaseNavRequest, type CaseStageKey } from './caseShared';
+import {
+  arrivedQtyByOrderItem, deriveOrderState, fmtOrderNumber, orderDisplayName,
+  fmtDateAr, ORDER_STATE_STYLE,
+} from './ordersShared';
 import CasePanel, { type CaseMutateApi } from './CasePanel';
-import { ObrasPanelB, type ObraEntry, type ObraStats } from './ObrasPanelB';
+import { ObrasPanelB, type ObraEntry, type ObraStats, type CascadeVM } from './ObrasPanelB';
 
 type Props = {
   initialRevId: string | null;
@@ -186,6 +191,67 @@ export default function ComprasBClient(props: Props) {
     };
   }, [revisions, projMap, caseByRevision, statsByCase, casesWithPendingReview]);
 
+  // ── B8 — cascada del rail: solicitud → órdenes → pedidos por obra ────────
+  const cascadeByRev = useMemo(() => {
+    const approvedByApproval = new Map<string, number>();
+    const approvedById = new Map(approved.map((a) => [a.id, a]));
+    for (const a of approved) {
+      if (!a.approval_id) continue;
+      const ap = approvals.find((x) => x.id === a.approval_id);
+      if (ap?.status !== 'approved') continue;
+      approvedByApproval.set(
+        a.approval_id,
+        (approvedByApproval.get(a.approval_id) ?? 0) + (a.net_price_ars_approved ?? 0) * (a.quantity_approved ?? 0),
+      );
+    }
+    const itemsByOrder = new Map<string, OrderItemRow[]>();
+    for (const it of orderItems) {
+      if (!itemsByOrder.has(it.order_id)) itemsByOrder.set(it.order_id, []);
+      itemsByOrder.get(it.order_id)!.push(it);
+    }
+    const arrivedByItem = arrivedQtyByOrderItem(orderArrivals);
+
+    const m = new Map<string, CascadeVM>();
+    for (const c of cases) {
+      const caseApprovals = approvals
+        .filter((a) => a.case_id === c.id && a.status === 'approved')
+        .sort((a, b) => (a.order_number ?? 0) - (b.order_number ?? 0));
+      const inReview = approvals.some((a) => a.case_id === c.id && a.status === 'review');
+      if (caseApprovals.length === 0 && !inReview) continue;
+      const ordenes = caseApprovals.map((ap) => {
+        const pedidos = orders
+          .filter((o) => o.approval_id === ap.id)
+          .sort((a, b) => a.order_number - b.order_number)
+          .map((o) => {
+            const its = itemsByOrder.get(o.id) ?? [];
+            const st = ORDER_STATE_STYLE[deriveOrderState(o, its, arrivedByItem)];
+            return {
+              orderId: o.id,
+              label: `${fmtOrderNumber(o)} · ${orderDisplayName(o, its, approvedById)}`,
+              stateLabel: st.label,
+              stateCls: st.cls,
+            };
+          });
+        return {
+          approvalId: ap.id,
+          label: `Orden ${ap.order_number != null ? String(ap.order_number).padStart(2, '0') : '—'}`,
+          meta: `${ap.approved_at ? fmtDateAr(ap.approved_at) : '—'} · ${fmt(approvedByApproval.get(ap.id) ?? 0)}`,
+          pedidos,
+        };
+      });
+      m.set(c.revision_id, {
+        solicitudLabel: `Solicitud ${String(c.request_number ?? 1).padStart(2, '0')}`,
+        inReview,
+        ordenes,
+      });
+    }
+    return m;
+  }, [cases, approvals, approved, orders, orderItems, orderArrivals]);
+
+  // B8 — click en un nodo del rail navega la interfaz a ese contexto.
+  const [navRequest, setNavRequest] = useState<CaseNavRequest | null>(null);
+  const navTokenRef = useRef(0);
+
   const activeRev  = revisions.find((r) => r.id === activeRevId) ?? null;
   const activeCase = activeRev ? caseByRevision.get(activeRev.id) ?? null : null;
   const activeProject = activeRev ? projMap.get(activeRev.project_id) ?? null : null;
@@ -330,6 +396,14 @@ export default function ComprasBClient(props: Props) {
     })();
   }, [revisions, caseByRevision, linesByCase, reloadCase]);
 
+  // B8 — navegar desde el rail: abre la obra (si hace falta) y enfoca la
+  // pestaña/orden/pedido clickeado en el panel principal.
+  const handleNavigate = useCallback((revId: string, stage: CaseStageKey, target?: { approvalId?: string; orderId?: string }) => {
+    handleOpenCase(revId);
+    navTokenRef.current += 1;
+    setNavRequest({ stage, approvalId: target?.approvalId, orderId: target?.orderId, token: navTokenRef.current });
+  }, [handleOpenCase]);
+
   // Deep link (/caso/<revId> por URL directa): si el caso aún no existe o no
   // está congelado, abrirlo igual que un click en la card. Corre UNA vez.
   const bootRef = useRef(false);
@@ -457,6 +531,8 @@ export default function ComprasBClient(props: Props) {
           archivo={obras.archivo}
           selectedRevId={activeRevId}
           onSelect={handleOpenCase}
+          cascades={cascadeByRev}
+          onNavigate={handleNavigate}
         />
       )}
 
@@ -479,7 +555,7 @@ export default function ComprasBClient(props: Props) {
         ) : !activeCase || (opening && activeLines.length === 0) ? (
           <div className="flex flex-1 items-center justify-center">
             <p className="text-ui-base text-muted">
-              {opening ? 'Abriendo el caso y congelando la planilla…' : 'Esta revisión no es operable en Compras B.'}
+              {opening ? 'Abriendo la solicitud y congelando la planilla…' : 'Esta revisión no es operable en Compras B.'}
             </p>
           </div>
         ) : (
@@ -505,6 +581,7 @@ export default function ComprasBClient(props: Props) {
             onToggleFocus={() => setFocusMode((v) => !v)}
             usdRateInfo={usdRateInfo}
             caseMutate={caseMutate}
+            navRequest={navRequest}
           />
         )}
       </main>

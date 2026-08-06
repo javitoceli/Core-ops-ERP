@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, useContext } from 'react';
+import { useMemo, useState, useContext, useEffect } from 'react';
 import {
   ChevronDown, ChevronRight, Printer, Package, Hourglass,
 } from 'lucide-react';
@@ -34,9 +34,11 @@ export function OrdersListStage(props: {
   orderItems: OrderItemRow[];
   isPending: boolean;
   onAction: RunAction;
+  /** B8 — orden a abrir/enfocar cuando se navega desde el rail en cascada. */
+  focusApprovalId: string | null;
   printHeader: { projectName: string; projectClient: string | null; revisionLabel: string };
 }) {
-  const { purchaseCase, approvals, approvedActive, orders, orderItems, isPending, onAction, printHeader } = props;
+  const { purchaseCase, approvals, approvedActive, orders, orderItems, isPending, onAction, focusApprovalId, printHeader } = props;
 
   const readOnly = purchaseCase.status === 'closed' || (purchaseCase.status as string) === 'superseded';
   const ordered = useMemo(() => orderedQtyByApproved(orderItems), [orderItems]);
@@ -92,6 +94,7 @@ export function OrdersListStage(props: {
           isPending={isPending}
           readOnly={readOnly}
           onAction={onAction}
+          focused={focusApprovalId === ap.id}
           printHeader={printHeader}
         />
       ))}
@@ -123,9 +126,11 @@ function OrderBlock(props: {
   isPending: boolean;
   readOnly: boolean;
   onAction: RunAction;
+  /** B8 — true cuando el rail navegó a esta orden: se abre el bloque. */
+  focused: boolean;
   printHeader: { projectName: string; projectClient: string | null; revisionLabel: string };
 }) {
-  const { approval, items, ordered, purchaseCase, orders, isPending, readOnly, onAction, printHeader } = props;
+  const { approval, items, ordered, purchaseCase, orders, isPending, readOnly, onAction, focused, printHeader } = props;
   const mut = useContext(CaseMutateContext);
 
   const rows = useMemo(
@@ -140,6 +145,8 @@ function OrderBlock(props: {
   const hasPending = rows.some((r) => r.pending > 0);
 
   const [open, setOpen] = useState(hasPending);
+  // B8 — navegar desde el rail abre el bloque de la orden clickeada.
+  useEffect(() => { if (focused) setOpen(true); }, [focused]);
   const [view, setView] = useState<ViewKey>('categoria');
   const [selected, setSelected] = useState<Map<string, string>>(new Map()); // approvedId → qty str
   const [expectedDate, setExpectedDate] = useState('');
