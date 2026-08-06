@@ -11,9 +11,10 @@
 import { useMemo, useState, useEffect } from 'react';
 import { MessageSquare, Search } from 'lucide-react';
 import { CenteredOverlay } from '@/components/ui/CenteredOverlay';
-import { ConsultaThread, type ThreadMessage } from '@/components/ui/ConsultaThread';
+import { ConsultaThread, type ThreadMessage, type ThreadAttachment } from '@/components/ui/ConsultaThread';
 import { matchesQuery } from '@/lib/textSearch';
 import { postComprasBLineMessage } from './actions';
+import { getLineAttachmentUrl } from '@/app/dashboard/compras-b/actions';
 
 export type ComprasBLineLite = {
   id: string;
@@ -31,6 +32,8 @@ export type ComprasBLineMessageRow = {
   author_role: 'compras_b' | 'ot';
   body: string;
   created_at: string;
+  /** Adjuntos del mensaje (A4, mig 064) — metadata embebida; URL perezosa. */
+  attachments?: { id: string; file_name: string; mime_type: string; storage_path: string }[];
 };
 
 /** No-leídos por línea para el lado OT (mensajes de Compras B posteriores al
@@ -72,6 +75,16 @@ export default function ComprasBThreadsPanel(props: {
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A4 — cache local de URLs firmadas (carga perezosa al tocar el adjunto).
+  const [attUrlById, setAttUrlById] = useState<Record<string, string>>({});
+
+  async function openAttachment(att: ThreadAttachment) {
+    if (att.url) { window.open(att.url, '_blank', 'noopener'); return; }
+    const res = await getLineAttachmentUrl(att.id);
+    if ('error' in res) { setError(res.error); return; }
+    setAttUrlById((prev) => ({ ...prev, [att.id]: res.url }));
+    window.open(res.url, '_blank', 'noopener');
+  }
 
   const msgsByLine = useMemo(() => {
     const m = new Map<string, ComprasBLineMessageRow[]>();
@@ -180,9 +193,14 @@ export default function ComprasBThreadsPanel(props: {
                 authorRole: m.author_role === 'compras_b' ? 'compras' : 'ot',
                 body: m.body,
                 createdAt: m.created_at,
+                attachments: m.attachments?.map((a): ThreadAttachment => ({
+                  id: a.id, name: a.file_name, mimeType: a.mime_type,
+                  url: attUrlById[a.id] ?? null,
+                })),
               }))}
               canPost
               onSend={(body) => handleSend(l, body)}
+              onOpenAttachment={openAttachment}
               error={error}
               placeholder="Responder a Compras B…"
             />

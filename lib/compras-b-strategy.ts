@@ -40,7 +40,7 @@ export function effectiveNetArs(opt: QuoteOptionRow, globalRate: number | null):
 
 /** Pick the option for a given LINE (mig 059: la unidad es la línea de la
  *  planilla congelada) according to the strategy.
- *  - Respects fixed_manually + reason (always wins).
+ *  - Respects fixed_manually (always wins; A1 mig 064 — el motivo es opcional).
  *  - 'proposal' uses the stored selection.
  *  - 'min_price' picks lowest effective ARS.
  *  - 'min_lead' picks lowest lead_time_days (fallback to cheapest if no leads).
@@ -56,8 +56,8 @@ export function pickOptionForStrategy(
   thresholdDays: number,
 ): QuoteOptionRow | null {
   const sel = selections.find((s) => s.line_id === lineId);
-  // Fijado manual con motivo confirmado: siempre se respeta.
-  if (sel?.fixed_manually && sel.reason && sel.selected_option_id) {
+  // Fijado manual (toggle A1): siempre se respeta; el motivo es opcional.
+  if (sel?.fixed_manually && sel.selected_option_id) {
     return options.find((o) => o.id === sel.selected_option_id) ?? null;
   }
   if (strategy === 'proposal') {
@@ -131,7 +131,7 @@ export function computeStrategyAggregate(
     totalCotizado += cotTotal;
 
     const sel = selections.find((s) => s.line_id === id);
-    const isFixed = !!(sel?.fixed_manually && sel.reason);
+    const isFixed = !!sel?.fixed_manually;
     if (isFixed) manualFixed++;
 
     const pick = pickOptionForStrategy(id, strategy, options, selections, globalRate, thresholdDays);

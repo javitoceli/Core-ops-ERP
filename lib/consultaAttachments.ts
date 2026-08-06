@@ -19,6 +19,10 @@ const SIGNED_TTL = 3600; // 1 h
 export const ATTACHMENTS_EMBED =
   'attachments:price_request_item_message_attachments(id, file_name, mime_type, storage_path)';
 
+/** Ídem para el hilo por línea de Compras B ↔ OT (mig 064; MISMO bucket). */
+export const COMPRAS_B_ATTACHMENTS_EMBED =
+  'attachments:purchase_line_message_attachments(id, file_name, mime_type, storage_path)';
+
 /** Firma (batch) las URLs de un conjunto de paths del bucket privado. Devuelve un
  *  mapa path → URL firmada. Una sola llamada para todos los adjuntos cargados. */
 export async function signConsultaUrls(

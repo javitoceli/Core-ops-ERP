@@ -3,7 +3,7 @@ import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/se
 import type { RevisionStatus } from '@/types';
 import { type ComputeSection, defaultComputeSections } from '@/lib/constants';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
-import { ATTACHMENTS_EMBED, signConsultaUrls } from '@/lib/consultaAttachments';
+import { ATTACHMENTS_EMBED, COMPRAS_B_ATTACHMENTS_EMBED, signConsultaUrls } from '@/lib/consultaAttachments';
 import { perfStart } from '@/lib/perf';
 import { agedMaturity, DEFAULT_PRICE_AGING, type PriceAgingConfig } from '@/lib/priceAging';
 import { getLiveUsdRate } from '@/lib/usdRateLive';
@@ -276,7 +276,7 @@ export default async function RevisionComputePage({
         fetchAllRows<ComprasBLineMessageRow>(() =>
           supabase
             .from('purchase_line_messages')
-            .select('id, line_id, author_role, body, created_at')
+            .select(`id, line_id, author_role, body, created_at, ${COMPRAS_B_ATTACHMENTS_EMBED}`)
             .eq('organization_id', orgId)
             .eq('case_id', pcCase.id)
             .order('created_at', { ascending: true }),

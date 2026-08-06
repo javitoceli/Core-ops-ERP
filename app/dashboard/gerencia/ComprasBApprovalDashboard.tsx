@@ -209,7 +209,8 @@ export default function ComprasBApprovalDashboard(props: Props) {
         unit: meta.unitSymbol,
         cotizado, elegido, diff, diffPct,
         lead: pick?.lead_time_days ?? null,
-        manualFixed: !!(sel?.fixed_manually && sel.reason),
+        // A1 (mig 064) — fijado = fixed_manually; el motivo es opcional.
+        manualFixed: !!sel?.fixed_manually,
       });
     }
     out.sort((a, b) => {

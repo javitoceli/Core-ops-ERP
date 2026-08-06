@@ -760,7 +760,9 @@ function NoteIcon({ otNote }: { otNote: string | null }) {
   if (!otNote) {
     // Vacío: gris apagado (recesivo, como "por cargar") para que NO parezca que
     // todas las filas tienen nota. La nota real se distingue por el ámbar + glow.
-    return <StickyNote className="mt-0.5 h-4 w-4 shrink-0 text-faint/30" strokeWidth={2} aria-hidden />;
+    // A5 — text-faint/30 no atenúa (token var() cruda: Tailwind ignora el alpha
+    // en silencio) → opacidad a nivel elemento + trazo fino (fix espejo Compras B).
+    return <StickyNote className="mt-0.5 h-4 w-4 shrink-0 text-faint opacity-30" strokeWidth={1.5} aria-hidden />;
   }
   return (
     <HoverTooltip label={otNote} className="mt-0.5">

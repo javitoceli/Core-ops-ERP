@@ -62,6 +62,17 @@ export type CaseLineRow = {
 
 // ── Hilo por línea Compras B ↔ OT (mig 062, Tanda 3) ────────────────────────
 
+/** Adjunto de un mensaje del hilo (mig 064; bucket compartido `consulta-adjuntos`).
+ *  `url` sólo viene poblada en la respuesta del envío (recién subido, firmada);
+ *  para adjuntos históricos se pide perezosa vía getLineAttachmentUrl. */
+export type LineMessageAttachmentRow = {
+  id: string;
+  file_name: string;
+  mime_type: string;
+  storage_path: string;
+  url?: string | null;
+};
+
 export type LineMessageRow = {
   id: string;
   case_id: string;
@@ -69,6 +80,7 @@ export type LineMessageRow = {
   author_role: 'compras_b' | 'ot';
   body: string;
   created_at: string;
+  attachments?: LineMessageAttachmentRow[];
 };
 
 export type CaseLineOriginRow = {
@@ -115,9 +127,13 @@ export type SelectionRow = {
   line_id: string | null;
   budget_item_id: string | null;
   selected_option_id: string | null;
+  /** A1 (mig 064): fijado = fixed_manually (el motivo es OPCIONAL — A2 — y ya
+   *  no forma parte de la definición). Quién/cuándo fijó se estampa automático. */
   fixed_manually: boolean;
   reason: string | null;
   reason_text: string | null;
+  fixed_by?: string | null;
+  fixed_at?: string | null;
 };
 
 export type ApprovedItemRow = {

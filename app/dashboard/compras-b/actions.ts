@@ -8,11 +8,15 @@ import {
   ORDER_INVOICE_BUCKET, ORDER_INVOICE_MIME, ORDER_INVOICE_MAX_BYTES,
   ORDER_INVOICE_EXT_BY_MIME, signOrderInvoiceUrl,
 } from '@/lib/orderInvoices';
+import {
+  CONSULTA_BUCKET, CONSULTA_MIME, CONSULTA_MAX_BYTES, CONSULTA_EXT_BY_MIME,
+  COMPRAS_B_ATTACHMENTS_EMBED,
+} from '@/lib/consultaAttachments';
 import { freezeCaseLines } from './caseFreeze';
 import type {
   CaseRow, CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
   ApprovedItemRow, ConsultationRow, OrderRow, OrderItemRow, OrderArrivalRow,
-  OrderInvoiceRow, LineMessageRow,
+  OrderInvoiceRow, LineMessageRow, LineMessageAttachmentRow,
 } from './types';
 
 // Tanda C — Optimistic UI: las mutaciones NO hacen revalidatePath global.
@@ -173,13 +177,34 @@ export async function setItemSelection(input: {
   reasonText?: string | null;
 }) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
-  const { supabase, orgId } = ctx;
+  const { supabase, user, orgId } = ctx;
 
   const VALID_REASONS = [
     'marca_obligatoria','mejor_plazo','proveedor_confiable',
     'urgencia','reemplazo_aprobado','promo_valida','otro',
   ];
   const reason = input.reason && VALID_REASONS.includes(input.reason) ? input.reason : null;
+
+  // A1 (mig 064) — quién/cuándo fijó, automático: se estampa al PASAR a fijado
+  // y se preserva mientras siga fijado (cargar el motivo después no re-sella);
+  // al soltar el fijado se limpia.
+  let fixedBy: string | null = null;
+  let fixedAt: string | null = null;
+  if (input.fixedManually) {
+    const { data: prev } = await supabase
+      .from('purchase_item_selections')
+      .select('fixed_manually, fixed_by, fixed_at')
+      .eq('case_id', input.caseId).eq('line_id', input.lineId)
+      .eq('organization_id', orgId)
+      .maybeSingle();
+    if (prev?.fixed_manually && prev.fixed_at) {
+      fixedBy = prev.fixed_by ?? user.id;
+      fixedAt = prev.fixed_at;
+    } else {
+      fixedBy = user.id;
+      fixedAt = new Date().toISOString();
+    }
+  }
 
   const payload = {
     organization_id: orgId,
@@ -189,6 +214,8 @@ export async function setItemSelection(input: {
     fixed_manually: !!input.fixedManually,
     reason,
     reason_text: input.reasonText?.trim() || null,
+    fixed_by: fixedBy,
+    fixed_at: fixedAt,
   };
   const { error } = await supabase
     .from('purchase_item_selections')
@@ -218,9 +245,10 @@ export async function applyAutoRule(
     .select('line_id, fixed_manually, reason')
     .eq('case_id', caseId).eq('organization_id', orgId);
 
+  // A1 — fijado = fixed_manually (el motivo es opcional): la regla no lo pisa.
   const fixed = new Set(
     (sels ?? [])
-      .filter((s) => s.fixed_manually && s.reason && s.line_id)
+      .filter((s) => s.fixed_manually && s.line_id)
       .map((s) => s.line_id as string)
   );
   function effNet(o: { currency: string; unit_price: number; discount_pct: number; net_price_ars: number; usd_rate: number | null; usd_rate_source: string | null }): number {
@@ -241,7 +269,7 @@ export async function applyAutoRule(
   const rows: {
     organization_id: string; case_id: string; line_id: string;
     selected_option_id: string; fixed_manually: boolean;
-    reason: null; reason_text: null;
+    reason: null; reason_text: null; fixed_by: null; fixed_at: null;
   }[] = [];
   for (const [lineId, list] of Object.entries(byLine)) {
     if (fixed.has(lineId)) continue;
@@ -264,6 +292,8 @@ export async function applyAutoRule(
       fixed_manually: false,
       reason: null,
       reason_text: null,
+      fixed_by: null,
+      fixed_at: null,
     });
   }
   if (rows.length > 0) {
@@ -294,9 +324,10 @@ export async function applyEquilibrioRule(
     .select('line_id, fixed_manually, reason')
     .eq('case_id', caseId).eq('organization_id', orgId);
 
+  // A1 — fijado = fixed_manually (el motivo es opcional): la regla no lo pisa.
   const fixed = new Set(
     (sels ?? [])
-      .filter((s) => s.fixed_manually && s.reason && s.line_id)
+      .filter((s) => s.fixed_manually && s.line_id)
       .map((s) => s.line_id as string)
   );
   function effNet(o: { currency: string; unit_price: number; discount_pct: number; net_price_ars: number; usd_rate: number | null; usd_rate_source: string | null }): number {
@@ -316,7 +347,7 @@ export async function applyEquilibrioRule(
   const rows: {
     organization_id: string; case_id: string; line_id: string;
     selected_option_id: string; fixed_manually: boolean;
-    reason: null; reason_text: null;
+    reason: null; reason_text: null; fixed_by: null; fixed_at: null;
   }[] = [];
   for (const [lineId, list] of Object.entries(byLine)) {
     if (fixed.has(lineId)) continue;
@@ -339,6 +370,8 @@ export async function applyEquilibrioRule(
       fixed_manually: false,
       reason: null,
       reason_text: null,
+      fixed_by: null,
+      fixed_at: null,
     });
   }
   if (rows.length > 0) {
@@ -351,21 +384,21 @@ export async function applyEquilibrioRule(
 }
 
 /** Á3.9 — limpia las selecciones del caso. respectFixed=true conserva los
- *  ítems fijados manualmente con motivo confirmado (misma definición de
- *  "fijado" que las reglas automáticas); false limpia todo, incluidos fijados. */
+ *  ítems fijados manualmente (A1: fixed_manually, motivo opcional — misma
+ *  definición que las reglas automáticas); false limpia todo, incluidos fijados. */
 export async function clearCaseSelections(caseId: string, respectFixed: boolean) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
 
   let q = supabase
     .from('purchase_item_selections')
-    .update({ selected_option_id: null, fixed_manually: false, reason: null, reason_text: null })
+    .update({ selected_option_id: null, fixed_manually: false, reason: null, reason_text: null, fixed_by: null, fixed_at: null })
     .eq('case_id', caseId)
     .eq('organization_id', orgId);
   if (respectFixed) {
-    // Fijado = fixed_manually && reason (igual que applyAutoRule): se limpia
-    // sólo lo NO fijado.
-    q = q.or('fixed_manually.eq.false,reason.is.null');
+    // A1 — fijado = fixed_manually (igual que applyAutoRule): se limpia sólo
+    // lo NO fijado.
+    q = q.eq('fixed_manually', false);
   }
   const { error } = await q;
   if (error) return { error: error.message };
@@ -902,13 +935,26 @@ export async function getOrderInvoiceUrl(invoiceId: string): Promise<
 
 /** Compras B escribe un mensaje en el hilo de una línea. El case_id se deriva
  *  de la línea (no se confía el par del cliente — mismo criterio que el lado OT). */
-export async function postCaseLineMessage(caseId: string, lineId: string, body: string): Promise<
+/** A4 (mig 064) — mensaje del hilo por línea con adjuntos opcionales (imagen/
+ *  PDF ≤ 8 MB, bucket compartido `consulta-adjuntos`, patrón postConsultaMessage
+ *  de Compras A). FormData: caseId, lineId, body, files[]. Devuelve el mensaje
+ *  con los adjuntos y sus URLs firmadas listas para mostrar. */
+export async function postCaseLineMessage(formData: FormData): Promise<
   { error: string } | { success: true; message: LineMessageRow }
 > {
   const ctx = await getActionCtx(); if ('error' in ctx) return { error: ctx.error as string };
   const { supabase, user, orgId } = ctx;
-  const text = body.trim();
-  if (!text) return { error: 'Escribí un mensaje' };
+
+  const caseId = String(formData.get('caseId') ?? '');
+  const lineId = String(formData.get('lineId') ?? '');
+  if (!caseId || !lineId) return { error: 'Falta la línea de la consulta' };
+  const text = String(formData.get('body') ?? '').trim();
+  const files = formData.getAll('files').filter((f): f is File => typeof f !== 'string' && f.size > 0);
+  if (!text && files.length === 0) return { error: 'Escribí un mensaje o adjuntá un archivo' };
+  for (const f of files) {
+    if (!CONSULTA_MIME.has(f.type)) return { error: `Tipo no permitido: ${f.name} (sólo imagen o PDF)` };
+    if (f.size > CONSULTA_MAX_BYTES) return { error: `"${f.name}" supera el máximo de 8 MB` };
+  }
 
   const { data: line } = await supabase
     .from('purchase_case_lines')
@@ -926,11 +972,57 @@ export async function postCaseLineMessage(caseId: string, lineId: string, body: 
     .select('id, case_id, line_id, author_role, body, created_at')
     .single();
   if (error) return { error: error.message };
+
+  const attachments: LineMessageAttachmentRow[] = [];
+  for (const f of files) {
+    const ext = CONSULTA_EXT_BY_MIME[f.type] ?? 'bin';
+    const path = `${orgId}/${row.id}/${randomUUID()}.${ext}`;
+    const { error: upErr } = await supabase.storage
+      .from(CONSULTA_BUCKET)
+      .upload(path, f, { contentType: f.type, upsert: false });
+    if (upErr) return { error: `No se pudo subir ${f.name}: ${upErr.message}` };
+    const { data: att, error: attErr } = await supabase
+      .from('purchase_line_message_attachments')
+      .insert({
+        organization_id: orgId, message_id: row.id, storage_path: path,
+        file_name: f.name, mime_type: f.type, size_bytes: f.size,
+      })
+      .select('id')
+      .single();
+    if (attErr) return { error: attErr.message };
+    const { data: signed } = await supabase.storage.from(CONSULTA_BUCKET).createSignedUrl(path, 3600);
+    attachments.push({
+      id: att.id, file_name: f.name, mime_type: f.type, storage_path: path,
+      url: signed?.signedUrl ?? null,
+    });
+  }
+
   // Escribir también sella la lectura propia (lo propio nunca cuenta como no-leído).
   await supabase.from('purchase_case_lines')
     .update({ last_read_compras_b_at: new Date().toISOString() })
     .eq('id', lineId).eq('organization_id', orgId);
-  return { success: true, message: row as LineMessageRow };
+  return { success: true, message: { ...(row as LineMessageRow), attachments } };
+}
+
+/** URL firmada (1 h) de un adjunto ya guardado del hilo por línea — carga
+ *  perezosa al tocar el chip. La consumen ambos lados (Compras B y OT). */
+export async function getLineAttachmentUrl(attachmentId: string): Promise<
+  { error: string } | { success: true; url: string }
+> {
+  const ctx = await getActionCtx(); if ('error' in ctx) return { error: ctx.error as string };
+  const { supabase, orgId } = ctx;
+  const { data, error } = await supabase
+    .from('purchase_line_message_attachments')
+    .select('storage_path')
+    .eq('id', attachmentId)
+    .eq('organization_id', orgId)
+    .single();
+  if (error || !data) return { error: error?.message ?? 'Adjunto no encontrado' };
+  const { data: signed, error: sErr } = await supabase.storage
+    .from(CONSULTA_BUCKET)
+    .createSignedUrl(data.storage_path, 3600);
+  if (sErr || !signed) return { error: sErr?.message ?? 'No se pudo generar el enlace' };
+  return { success: true, url: signed.signedUrl };
 }
 
 /** Compras B leyó el hilo de una línea: sella la lectura (contador a 0).
@@ -997,7 +1089,7 @@ export async function getCaseData(
       .select('id, case_id, line_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
       .eq('organization_id', orgId).eq('case_id', caseId)),
     fetchAllRows<SelectionRow>(() => supabase.from('purchase_item_selections')
-      .select('id, case_id, line_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text')
+      .select('id, case_id, line_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text, fixed_by, fixed_at')
       .eq('organization_id', orgId).eq('case_id', caseId)),
     fetchAllRows<ApprovedItemRow>(() => supabase.from('purchase_approved_items')
       .select('id, case_id, line_id, budget_item_id, designation_snapshot, family_code_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, supplier_name_snapshot, brand_snapshot, currency, unit_price_approved, discount_pct_approved, net_price_ars_approved, usd_rate_used, lead_time_days_approved, approved_at, reason, reason_text, tracking_status, purchase_kind')
@@ -1009,10 +1101,10 @@ export async function getCaseData(
       .order('created_at', { ascending: false }),
   ]);
 
-  // Hilo por línea (Tanda 3, mig 062).
+  // Hilo por línea (Tanda 3, mig 062) + adjuntos embebidos (A4, mig 064).
   const { data: lineMessages } = await fetchAllRows<LineMessageRow>(() =>
     supabase.from('purchase_line_messages')
-      .select('id, case_id, line_id, author_role, body, created_at')
+      .select(`id, case_id, line_id, author_role, body, created_at, ${COMPRAS_B_ATTACHMENTS_EMBED}`)
       .eq('organization_id', orgId).eq('case_id', caseId)
       .order('created_at', { ascending: true }));
 

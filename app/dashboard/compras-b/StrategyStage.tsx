@@ -65,7 +65,7 @@ export function StrategyStage(props: {
       for (const r of rows) {
         const sel = selByLine.get(r.id);
         if (!sel?.selected_option_id) continue;
-        const isFx = !!(sel.fixed_manually && sel.reason);
+        const isFx = !!sel.fixed_manually;
         if (respectFixed && isFx) continue;
         cleared.push({
           id: sel.id, case_id: purchaseCase.id, line_id: r.id, budget_item_id: null,
@@ -212,8 +212,8 @@ export function StrategyStage(props: {
       .slice(0, 5)
       .map((i) => ({ id: i.id, designation: i.designation, diff: i.diff, diffPct: i.diffPct })),
     manualFixedItems: itemReview
-      .filter((i) => i.sel?.fixed_manually && i.sel.reason)
-      .map((i) => ({ id: i.id, designation: i.designation, reason: i.sel?.reason })),
+      .filter((i) => i.sel?.fixed_manually)
+      .map((i) => ({ id: i.id, designation: i.designation, reason: i.sel?.reason ?? null })),
   }), [activeStrategy, equilibrioThreshold, stats, itemsWithChoice.length, itemsWithoutSelection, maxLeadDays, itemReview]);
   // Exposed in dev console for debugging hand-off; no real consumer yet.
   if (typeof window !== 'undefined') {
@@ -320,7 +320,7 @@ export function StrategyStage(props: {
             Limpiar selecciones
           </button>
           <span className="text-[10px] text-faint ml-2">
-            {isApproved ? 'Para modificar, reabrir estrategia.' : 'No pisa ítems fijados manualmente con motivo confirmado'}
+            {isApproved ? 'Para modificar, reabrir estrategia.' : 'No pisa ítems fijados con el toggle'}
           </span>
           {isApproved && (
             <button
@@ -339,7 +339,10 @@ export function StrategyStage(props: {
         </p>
         {showClear && (
           <Modal onClose={() => setShowClear(false)} ariaLabel="Limpiar selecciones">
-            <div className="w-80 p-4">
+            {/* A3 — contenedor con el fondo/borde estándar de los modales (el
+                <dialog> base es transparente; sin esto el panel se transparenta
+                contra la página). */}
+            <div className="w-80 rounded-lg border border-line bg-surface-2 p-4 shadow-modal">
               <p className="text-[13px] font-semibold text-fg">Limpiar selecciones</p>
               <p className="mt-1.5 text-[11px] text-muted">
                 ¿Respetar los ítems fijados manualmente?
@@ -465,7 +468,7 @@ export function StrategyStage(props: {
                     </td>
                   </tr>
                   {g.items.map((r) => {
-                    const isFixed = r.sel?.fixed_manually && r.sel.reason;
+                    const isFixed = !!r.sel?.fixed_manually;
                     const fmtQty = (q: number) => Number.isInteger(q) ? String(q) : q.toFixed(2);
                     // Selección por encima de lo cotizado → fila señalizada en
                     // rojo suave (lo que mejora no se marca, §19 Tanda 1.1).
@@ -538,7 +541,7 @@ export function StrategyStage(props: {
                           <div className="flex flex-col gap-0.5">
                             {isFixed ? (
                               <>
-                                <span className="text-[9px] rounded px-1 py-0.5 border bg-info-violet-soft text-info-violet border-transparent w-fit" title={REASON_LABEL[r.sel!.reason!]}>
+                                <span className="text-[9px] rounded px-1 py-0.5 border bg-info-violet-soft text-info-violet border-transparent w-fit" title={r.sel?.reason ? REASON_LABEL[r.sel.reason] : 'Fijado con el toggle (motivo opcional)'}>
                                   Fijado
                                 </span>
                                 {/* Á3.9 — limpiar individual (espejo de carga de precios). */}

@@ -26,7 +26,6 @@ export function SlotEditor(props: {
   isPending: boolean;
   lockedCase: boolean;
   minNet: number;
-  onSelect: (reason: string | null, reasonText: string | null, fixed: boolean) => void;
   onSave: (payload: {
     supplierId?: string | null; supplierName?: string; brand?: string; altBrand?: string;
     currency: 'ARS' | 'USD'; unitPrice: number; discountPct: number;
@@ -39,7 +38,7 @@ export function SlotEditor(props: {
   globalUsdRate: number | null;
   globalUsdMode: 'auto' | 'manual';
 }) {
-  const { slot, option, line, suppliers, isSelected, isPending, lockedCase, minNet, onSelect, onSave, onDelete, currentSelection, onClose, globalUsdRate, globalUsdMode } = props;
+  const { slot, option, line, suppliers, isSelected, isPending, lockedCase, minNet, onSave, onDelete, currentSelection, onClose, globalUsdRate, globalUsdMode } = props;
 
   const [supplierId, setSupplierId] = useState(option?.supplier_id ?? '');
   const [supplierName, setSupplierName] = useState(option?.supplier_name_snapshot ?? '');
@@ -71,10 +70,6 @@ export function SlotEditor(props: {
     (option?.availability ?? '').trim().toLowerCase().startsWith('stock')
   );
   const [notes, setNotes] = useState(option?.notes ?? '');
-
-  const [showReason, setShowReason] = useState(false);
-  const [reason, setReason] = useState<string>('');
-  const [reasonText, setReasonText] = useState('');
 
   function handleSave() {
     const up = parseFloat(unitPrice) || 0;
@@ -113,23 +108,6 @@ export function SlotEditor(props: {
     });
   }
 
-  function handleSelectClick() {
-    if (!option) return;
-    const eff = effectiveNetArs(option, globalUsdRate);
-    if (eff > 0 && minNet > 0 && eff > minNet * 1.001) {
-      // No es el menor → pedir motivo
-      setShowReason(true);
-      return;
-    }
-    onSelect(null, null, false);
-  }
-
-  function confirmReason() {
-    onSelect(reason || null, reasonText || null, true);
-    setShowReason(false);
-    setReason(''); setReasonText('');
-  }
-
   const diffVsCotizado = option ? effectiveNetArs(option, globalUsdRate) - (line.ref_unit_price_ars ?? 0) : 0;
   const diffPct = option && (line.ref_unit_price_ars ?? 0) > 0
     ? (diffVsCotizado / (line.ref_unit_price_ars ?? 1)) * 100 : 0;
@@ -146,13 +124,6 @@ export function SlotEditor(props: {
   const liveNetArs: number | null = currency === 'USD' && liveRateForm == null
     ? null
     : netPriceArs({ unitPrice: liveUp, discountPct: liveDc, currency, usdRate: liveRateForm });
-
-  function handleCancelReason() {
-    setShowReason(false);
-    setReason(''); setReasonText('');
-    // No mutar selection acá: si el usuario cancela, no se fija nada.
-    // Si la selección previa estaba fijada, sigue como estaba.
-  }
 
   return (
     <div className={[
@@ -181,21 +152,8 @@ export function SlotEditor(props: {
           )}
         </div>
         <div className="flex items-center gap-2">
-          {option && (
-            <button
-              type="button"
-              disabled={isPending || lockedCase}
-              onClick={handleSelectClick}
-              className={[
-                'text-[10px] font-medium rounded px-2 py-0.5 transition-theme',
-                isSelected
-                  ? 'bg-accent-deep text-white'
-                  : 'bg-raise hover:brightness-110 text-fg',
-              ].join(' ')}
-            >
-              {isSelected ? '✓ Seleccionado' : 'Seleccionar'}
-            </button>
-          )}
+          {/* A1 — el form queda SOLO para cargar datos: seleccionar/fijar vive
+              en el toggle del slot (la selección con toggle ES el fijado). */}
           {option && (
             <button
               type="button"
@@ -217,30 +175,6 @@ export function SlotEditor(props: {
           )}
         </div>
       </div>
-
-      {showReason && (
-        <div className="rounded bg-warn-soft border border-warn px-2 py-2 mb-2">
-          <p className="text-[10px] font-semibold text-warn mb-1">Motivo (no es el menor precio)</p>
-          <select
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            className={`${SEL_S} mb-1.5`}
-          >
-            <option value="">— elegí motivo —</option>
-            {Object.entries(REASON_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-          <input
-            type="text" value={reasonText}
-            onChange={(e) => setReasonText(e.target.value)}
-            placeholder="Detalle (opcional)"
-            className={`${IN_S} mb-1.5`}
-          />
-          <div className="flex gap-2">
-            <button onClick={confirmReason} disabled={!reason} className="rounded bg-warn hover:brightness-110 disabled:opacity-50 text-white text-[10px] font-medium px-2 py-0.5">Confirmar fijación</button>
-            <button onClick={handleCancelReason} className="text-[10px] text-muted hover:text-fg">Cancelar</button>
-          </div>
-        </div>
-      )}
 
       {/* Inputs de la opción */}
       <div className="grid grid-cols-2 md:grid-cols-6 gap-2">
@@ -441,10 +375,11 @@ export function SlotEditor(props: {
         </button>
       </div>
 
-      {/* Si esta opción está seleccionada y fijada, mostrarla */}
-      {isSelected && currentSelection?.fixed_manually && currentSelection.reason && (
+      {/* Si esta opción está seleccionada y fijada, mostrarla (motivo opcional) */}
+      {isSelected && currentSelection?.fixed_manually && (
         <div className="mt-1.5 text-[10px] text-warn">
-          Fijada manualmente — {REASON_LABEL[currentSelection.reason]}
+          Fijada manualmente
+          {currentSelection.reason && <> — {REASON_LABEL[currentSelection.reason]}</>}
           {currentSelection.reason_text && <> · {currentSelection.reason_text}</>}
         </div>
       )}

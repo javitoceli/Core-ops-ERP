@@ -231,7 +231,7 @@ export default function RevisionWorkspace({
           comprasBCaseId
             ? supabaseBrowser
                 .from('purchase_line_messages')
-                .select('id')
+                .select('id, attachments:purchase_line_message_attachments(id)')
                 .eq('case_id', comprasBCaseId)
                 .order('id')
             : Promise.resolve({ data: [], error: null }),
@@ -280,6 +280,11 @@ export default function RevisionWorkspace({
           pickStr(payload.new, 'case_id') ??
           pickStr(payload.old, 'case_id');
         if (caseId && caseId === comprasBCaseId) refresh.trigger();
+      })
+      // A4 (mig 064): los adjuntos se insertan DESPUÉS del mensaje en la misma
+      // action — sin esta suscripción un refresh temprano podría perderlos.
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_line_message_attachments' }, () => {
+        if (comprasBCaseId) refresh.trigger();
       });
 
     channel.subscribe((status) => {

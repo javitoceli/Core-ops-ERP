@@ -4,6 +4,7 @@ import ComprasBClient from '../ComprasBClient';
 import { COMPRAS_B_ENABLED_STATUSES } from '@/lib/constants';
 import { fetchOfficialUsdRate } from '@/lib/usd-rate';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
+import { COMPRAS_B_ATTACHMENTS_EMBED } from '@/lib/consultaAttachments';
 import { perfStart } from '@/lib/perf';
 import type {
   CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
@@ -107,7 +108,7 @@ export default async function ComprasBPage({ params }: {
       ? fetchAllRows<SelectionRow>(() =>
           supabase
             .from('purchase_item_selections')
-            .select('id, case_id, line_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text')
+            .select('id, case_id, line_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text, fixed_by, fixed_at')
             .eq('organization_id', orgId)
             .in('case_id', caseIds),
         )
@@ -174,7 +175,7 @@ export default async function ComprasBPage({ params }: {
     ? await fetchAllRows<LineMessageRow>(() =>
         supabase
           .from('purchase_line_messages')
-          .select('id, case_id, line_id, author_role, body, created_at')
+          .select(`id, case_id, line_id, author_role, body, created_at, ${COMPRAS_B_ATTACHMENTS_EMBED}`)
           .eq('organization_id', orgId)
           .in('case_id', caseIds)
           .order('created_at', { ascending: true }),

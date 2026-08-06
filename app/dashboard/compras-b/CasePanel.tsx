@@ -276,7 +276,7 @@ export default function CasePanel(props: Props) {
       }
       const eff = effectiveNetArs(opt, globalUsdRate);
       const sub = eff * r.qty_total;
-      const estado = sel?.fixed_manually && sel.reason
+      const estado = sel?.fixed_manually
         ? 'Fijado'
         : isOverCotizado(sub, r.subtotal) ? 'Sobrecosto'
         : isUnderCotizado(sub, r.subtotal) ? 'Ahorro' : 'OK';

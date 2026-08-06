@@ -327,9 +327,11 @@ export default function ComprasBClient(props: Props) {
         const orderItemIds = orderItemsRef.current
           .filter((i) => orderIds.includes(i.order_id)).map((i) => i.id);
         const [msgs, ords, arrs, invs] = await Promise.all([
+          // Adjuntos embebidos (A4, mig 064): un mensaje no cambia al recibir
+          // adjuntos — la firma los incluye vía embed para no perderlos.
           supabaseBrowser
             .from('purchase_line_messages')
-            .select('id')
+            .select('id, attachments:purchase_line_message_attachments(id)')
             .eq('case_id', activeCaseId)
             .order('id'),
           supabaseBrowser
@@ -366,6 +368,11 @@ export default function ComprasBClient(props: Props) {
       .channel(`compras-b-case-${activeCaseId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_line_messages' }, (payload) => {
         if (touchesCase(payload, 'case_id')) refresh.trigger();
+      })
+      // A4 (mig 064): los adjuntos llegan DESPUÉS del mensaje en la misma
+      // action — sin esta suscripción un refresh temprano podría perderlos.
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_line_message_attachments' }, () => {
+        refresh.trigger();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_orders' }, (payload) => {
         if (touchesCase(payload, 'case_id')) refresh.trigger();

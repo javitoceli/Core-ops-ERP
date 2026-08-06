@@ -1,18 +1,19 @@
 'use client';
 
-import { useContext } from 'react';
+import { useContext, useState } from 'react';
 import { Lock, MessageSquare, Mail, StickyNote, ArrowLeftRight } from 'lucide-react';
 import { netPriceArs } from '@/lib/money';
 import { HoverTooltip } from '@/components/ui/HoverTooltip';
 import { Switch } from '@/components/ui/Switch';
+import AnchoredPopover from '@/components/ui/AnchoredPopover';
 import type { CaseRow, SupplierLite, CaseLineRow, QuoteOptionRow, SelectionRow, LineMessageRow } from './types';
-import { setItemSelection, saveQuoteOption, deleteQuoteOption, postCaseLineMessage, markLineReadComprasB } from './actions';
+import { setItemSelection, saveQuoteOption, deleteQuoteOption, postCaseLineMessage, getLineAttachmentUrl, markLineReadComprasB } from './actions';
 import {
   fmt, fmtUsd, usdTag, netUsdUnit, effectiveNetArs, effectiveRate, rateSourceLabel,
   isOverCotizado, isUnderCotizado, REASON_LABEL, CaseMutateContext, type RunAction,
 } from './caseShared';
 import { SlotEditor } from './SlotEditor';
-import { ConsultaThread, type ThreadMessage } from '@/components/ui/ConsultaThread';
+import { ConsultaThread, type ThreadMessage, type ThreadAttachment } from '@/components/ui/ConsultaThread';
 
 // ── ItemGridRow — una LÍNEA de la planilla congelada ────────────────────────
 // Bloque de referencia compacto (índice de consulta): Cant+Un juntas, P. cot.
@@ -44,6 +45,15 @@ export function ItemGridRow(props: {
 }) {
   const { line, options, selOpt, selection, editing, onEdit, onCloseEdit, suppliers, purchaseCase, isPending, lockedCase, onAction, onSaveOrDelete, globalUsdRate, globalUsdMode, messages, threadOpen, onToggleThread } = props;
   const mut = useContext(CaseMutateContext);
+
+  // A2 — popover de motivo del fijado (opcional, sólo visible en sobrecosto).
+  const [reasonAnchor, setReasonAnchor] = useState<HTMLElement | null>(null);
+  const [reasonDraft, setReasonDraft] = useState<string>('');
+  const [reasonTextDraft, setReasonTextDraft] = useState<string>('');
+  // A4 — cache local de URLs firmadas por adjunto (persisten al reconciliar) +
+  // error inline del hilo.
+  const [attUrlById, setAttUrlById] = useState<Record<string, string>>({});
+  const [threadErr, setThreadErr] = useState<string | null>(null);
 
   // No-leído = mensajes de OT posteriores al sello de lectura de Compras B.
   const unreadCount = messages.filter((m) =>
@@ -84,14 +94,15 @@ export function ItemGridRow(props: {
   })();
 
   // Badge 2: modo de selección — sobrecosto/ahorro SIEMPRE vs P. cotizado de la
-  // línea (la comparación entre slots no lleva alarma).
+  // línea (la comparación entre slots no lleva alarma). A1: fijado =
+  // fixed_manually (motivo opcional).
   const selBadge = (() => {
     if (!selection?.selected_option_id) {
       return options.length > 0
         ? { label: 'Sin sel.', cls: 'bg-warn-soft text-warn border-warn' }
         : null;
     }
-    if (selection.fixed_manually && selection.reason)
+    if (selection.fixed_manually)
       return { label: 'Fijado', cls: 'bg-info-violet-soft text-info-violet border-transparent' };
     if (overCotizado)
       return { label: 'Sobrecosto', cls: 'bg-neg-soft text-neg border-neg' };
@@ -103,23 +114,90 @@ export function ItemGridRow(props: {
   const isEditing = editing !== null;
   const fmtQty = (q: number) => Number.isInteger(q) ? q.toLocaleString('es-AR') : q.toFixed(2).replace('.', ',');
 
-  // Á3.5 — selección rápida desde el slot: un click selecciona ese proveedor
-  // para la línea sin abrir el form (optimista; cambiar de slot mueve la
-  // selección; apagar el toggle activo la limpia). No fija: el motivo/fijación
-  // sigue viviendo en el "Seleccionar" del form (vía secundaria).
+  // A1 — el toggle del slot SELECCIONA Y FIJA: la selección del usuario es
+  // jerarquía "fijado" (las estrategias no la pisan; se limpia con "Limpiar
+  // selecciones" o el "Limpiar" individual). Cambiar de slot mueve el fijado;
+  // apagar el toggle activo lo limpia. Quién/cuándo fijó lo estampa el server
+  // (mig 064). Sin popup de motivo: el motivo es opcional y vive en el chip
+  // "+ motivo" de la celda de selección cuando hay sobrecosto (A2).
   function quickSelect(optId: string, next: boolean) {
     onAction(() => setItemSelection({
       caseId: purchaseCase.id, lineId: line.id,
       optionId: next ? optId : null,
-      fixedManually: false, reason: null, reasonText: null,
+      fixedManually: next, reason: null, reasonText: null,
     }), () => {
       mut.upsertSelections([{
         id: selection?.id ?? `tmp-${line.id}`,
         case_id: purchaseCase.id, line_id: line.id, budget_item_id: null,
-        selected_option_id: next ? optId : null, fixed_manually: false,
+        selected_option_id: next ? optId : null, fixed_manually: next,
         reason: null, reason_text: null,
+        fixed_at: next ? new Date().toISOString() : null,
       }]);
     });
+  }
+
+  // A2 — guardar el motivo del fijado (opcional; nunca bloquea). Preserva la
+  // opción fijada; el server conserva quién/cuándo fijó originalmente.
+  function saveFixReason() {
+    if (!selection?.selected_option_id) { setReasonAnchor(null); return; }
+    const optionId = selection.selected_option_id;
+    const reason = reasonDraft || null;
+    const reasonText = reasonTextDraft.trim() || null;
+    setReasonAnchor(null);
+    onAction(() => setItemSelection({
+      caseId: purchaseCase.id, lineId: line.id,
+      optionId, fixedManually: true, reason, reasonText,
+    }), () => {
+      mut.upsertSelections([{
+        ...(selection as SelectionRow),
+        reason, reason_text: reasonText,
+      }]);
+    });
+  }
+
+  // A4 — enviar mensaje del hilo con adjuntos (patrón PedidoDrawer de Compras
+  // A): optimista con object URLs; el server devuelve las URLs firmadas que se
+  // cachean para que el thumbnail sobreviva a la reconciliación.
+  function sendThreadMessage(body: string, files: File[]) {
+    const tmpId = `tmp-msg-${Math.random().toString(36).slice(2)}`;
+    const tmp: LineMessageRow = {
+      id: tmpId,
+      case_id: purchaseCase.id,
+      line_id: line.id,
+      author_role: 'compras_b',
+      body,
+      created_at: new Date().toISOString(),
+      attachments: files.map((f, i) => ({
+        id: `${tmpId}-a${i}`, file_name: f.name, mime_type: f.type,
+        storage_path: '', url: URL.createObjectURL(f),
+      })),
+    };
+    const fd = new FormData();
+    fd.set('caseId', purchaseCase.id);
+    fd.set('lineId', line.id);
+    fd.set('body', body);
+    for (const f of files) fd.append('files', f);
+    setThreadErr(null);
+    onAction(async () => {
+      const r = await postCaseLineMessage(fd);
+      if ('success' in r && r.message.attachments?.length) {
+        setAttUrlById((prev) => {
+          const next = { ...prev };
+          for (const a of r.message.attachments!) if (a.url) next[a.id] = a.url;
+          return next;
+        });
+      }
+      return r;
+    }, () => mut.addLineMessage(tmp));
+  }
+
+  // Abre un adjunto ya guardado (sin url): pide la URL firmada y la cachea.
+  async function openAttachment(att: ThreadAttachment) {
+    if (att.url) { window.open(att.url, '_blank', 'noopener'); return; }
+    const res = await getLineAttachmentUrl(att.id);
+    if ('error' in res) { setThreadErr(res.error); return; }
+    setAttUrlById((prev) => ({ ...prev, [att.id]: res.url }));
+    window.open(res.url, '_blank', 'noopener');
   }
 
   return (
@@ -127,7 +205,12 @@ export function ItemGridRow(props: {
       {/* Á3.6 — el tinte de sobrecosto se mantiene también en hover: la fila en
           rojo no recibe hover gris que lo pise. */}
       <tr className={`border-t border-line ${overCotizado ? 'bg-neg-soft' : 'hover:bg-row-hover'}`}>
-        <td className={`px-2 py-1.5 sticky left-0 bg-surface-2 z-10 border-l-2 ${overCotizado ? 'border-l-neg' : 'border-l-transparent'}`}>
+        <td
+          className={`px-2 py-1.5 sticky left-0 bg-surface-2 z-10 border-l-2 ${overCotizado ? 'border-l-neg' : 'border-l-transparent'}`}
+          // Á3.7/A6 — sticky necesita fondo opaco: neg-soft (translúcido) se
+          // lamina sobre surface-2 para que el rojo sea uniforme punta a punta.
+          style={overCotizado ? { background: 'linear-gradient(0deg, var(--neg-soft), var(--neg-soft)), var(--surface-2)' } : undefined}
+        >
           <div className="flex items-center gap-1.5">
             <div className="font-medium text-fg truncate" title={line.designation}>
               {line.designation}
@@ -209,7 +292,11 @@ export function ItemGridRow(props: {
                   />
                 </HoverTooltip>
               ) : (
-                <StickyNote className="h-4 w-4 shrink-0 text-faint/30" strokeWidth={2} aria-label="Sin observación" />
+                // A5 — vacía = trazo gris muy suave y FINO en los 3 temas.
+                // OJO: text-faint/30 no atenúa (el token es var() cruda, el
+                // modificador de alpha de Tailwind se ignora en silencio) →
+                // opacidad a nivel elemento + stroke fino.
+                <StickyNote className="h-4 w-4 shrink-0 text-faint opacity-30" strokeWidth={1.5} aria-label="Sin observación" />
               )}
               {/* Chat por ítem — patrón ConsultIconButton de Compras A: botón con
                   borde; no-leído = novedad por token --info con respiración
@@ -256,10 +343,16 @@ export function ItemGridRow(props: {
           return (
             <td
               key={slot}
+              // A6 — fila en sobrecosto: TODAS las celdas van con el mismo rojo
+              // suave (pisa el verde de selección; el hover no lo apaga) y el
+              // slot elegido causante lleva un recuadro fino rojo. El ring de
+              // edición (info) gana mientras se edita.
               className={[
-                'px-2 py-1.5 border-l border-line cursor-pointer hover:bg-row-hover',
-                isSel ? 'bg-accent-soft' : '',
-                isEditingThis ? 'ring-2 ring-info ring-inset bg-info-soft' : '',
+                'px-2 py-1.5 border-l border-line cursor-pointer',
+                overCotizado ? 'bg-neg-soft' : 'hover:bg-row-hover',
+                isSel && !overCotizado ? 'bg-accent-soft' : '',
+                isSel && overCotizado && !isEditingThis ? 'ring-1 ring-neg ring-inset' : '',
+                isEditingThis ? `ring-2 ring-info ring-inset ${overCotizado ? '' : 'bg-info-soft'}` : '',
               ].join(' ')}
               onClick={() => !lockedCase && onEdit(slot)}
             >
@@ -322,7 +415,7 @@ export function ItemGridRow(props: {
             </td>
           );
         })}
-        <td className="px-2 py-1.5 border-l border-line bg-accent-soft">
+        <td className={`px-2 py-1.5 border-l border-line ${overCotizado ? 'bg-neg-soft' : 'bg-accent-soft'}`}>
           {selOpt ? (
             <div className="space-y-0.5">
               <div className="font-medium text-fg truncate">{selOpt.supplier_name_snapshot ?? '—'}</div>
@@ -334,12 +427,64 @@ export function ItemGridRow(props: {
                   ({usdTag(netUsdUnit(selOpt) * line.qty_total)} · {rateSourceLabel(selOpt, globalUsdMode)})
                 </div>
               )}
-              {selection?.fixed_manually && selection.reason && (
-                <div className="text-[9px] text-info-violet">Fijado: {REASON_LABEL[selection.reason]}</div>
+              {selection?.fixed_manually && (
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[9px] text-info-violet">
+                    Fijado{selection.reason ? `: ${REASON_LABEL[selection.reason]}` : ''}
+                  </span>
+                  {/* A2 — motivo OPCIONAL, sólo cuando el fijado queda en
+                      sobrecosto vs cotizado. Nunca bloquea. */}
+                  {overCotizado && !lockedCase && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        setReasonDraft(selection.reason ?? '');
+                        setReasonTextDraft(selection.reason_text ?? '');
+                        setReasonAnchor(e.currentTarget);
+                      }}
+                      className="rounded-chip border border-line-2 bg-surface-2 px-1 py-px text-[9px] text-muted transition-theme hover:border-neg hover:text-neg"
+                      title={selection.reason ? 'Editar el motivo del fijado' : 'Registrar un motivo del sobrecosto (opcional)'}
+                    >
+                      {selection.reason ? '✎ motivo' : '+ motivo'}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           ) : (
             <span className="text-[10px] text-faint italic">—</span>
+          )}
+          {reasonAnchor && (
+            <AnchoredPopover anchorEl={reasonAnchor} open onClose={() => setReasonAnchor(null)} minWidth={240} desiredHeight={190}>
+              <div className="space-y-1.5 p-2.5">
+                <p className="text-[10px] font-semibold text-fg">Motivo del fijado (opcional)</p>
+                <select
+                  value={reasonDraft}
+                  onChange={(e) => setReasonDraft(e.target.value)}
+                  className="w-full rounded-input border border-line-2 bg-inset px-1.5 py-1 text-[11px] text-fg transition-theme focus:outline-none focus:border-accent"
+                >
+                  <option value="">— sin motivo —</option>
+                  {Object.entries(REASON_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+                <input
+                  type="text"
+                  value={reasonTextDraft}
+                  onChange={(e) => setReasonTextDraft(e.target.value)}
+                  placeholder="Detalle (opcional)"
+                  className="w-full rounded-input border border-line-2 bg-inset px-1.5 py-1 text-[11px] text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent"
+                />
+                <div className="flex items-center justify-end gap-2">
+                  <button type="button" onClick={() => setReasonAnchor(null)} className="text-[10px] text-muted hover:text-fg">Cancelar</button>
+                  <button
+                    type="button"
+                    onClick={saveFixReason}
+                    className="rounded-btn border border-cta-border bg-cta-bg px-2 py-0.5 text-[10px] font-medium text-white hover:brightness-110"
+                  >
+                    Guardar
+                  </button>
+                </div>
+              </div>
+            </AnchoredPopover>
           )}
         </td>
         <td className="px-2 py-1.5">
@@ -383,24 +528,6 @@ export function ItemGridRow(props: {
               isPending={isPending}
               lockedCase={lockedCase}
               minNet={minNet}
-              onSelect={(reason, reasonText, fixed) => {
-                const opt = options.find((o) => o.slot === editing);
-                onAction(() => setItemSelection({
-                  caseId: purchaseCase.id,
-                  lineId: line.id,
-                  optionId: opt?.id ?? null,
-                  fixedManually: fixed,
-                  reason: reason ?? null,
-                  reasonText: reasonText ?? null,
-                }), () => {
-                  mut.upsertSelections([{
-                    id: selection?.id ?? `tmp-${line.id}`,
-                    case_id: purchaseCase.id, line_id: line.id, budget_item_id: null,
-                    selected_option_id: opt?.id ?? null, fixed_manually: fixed,
-                    reason: reason ?? null, reason_text: reasonText ?? null,
-                  }]);
-                });
-              }}
               onSave={(payload) => {
                 // §3.1 — reflejo INMEDIATO del precio guardado (espejo exacto de
                 // lo que el server va a escribir; lib/money para el neto, §7).
@@ -460,23 +587,16 @@ export function ItemGridRow(props: {
                   authorRole: m.author_role === 'compras_b' ? 'compras' : 'ot',
                   body: m.body,
                   createdAt: m.created_at,
+                  attachments: m.attachments?.map((a): ThreadAttachment => ({
+                    id: a.id, name: a.file_name, mimeType: a.mime_type,
+                    url: a.url ?? attUrlById[a.id] ?? null,
+                  })),
                 }))}
                 canPost
-                onSend={(body) => {
-                  const tmp: LineMessageRow = {
-                    id: `tmp-msg-${Math.random().toString(36).slice(2)}`,
-                    case_id: purchaseCase.id,
-                    line_id: line.id,
-                    author_role: 'compras_b',
-                    body,
-                    created_at: new Date().toISOString(),
-                  };
-                  onAction(
-                    () => postCaseLineMessage(purchaseCase.id, line.id, body),
-                    () => mut.addLineMessage(tmp),
-                  );
-                }}
-                error={null}
+                canAttach
+                onSend={sendThreadMessage}
+                onOpenAttachment={openAttachment}
+                error={threadErr}
                 placeholder="Preguntale a Oficina Técnica sobre este ítem…"
               />
             </div>

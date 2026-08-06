@@ -16,6 +16,18 @@ tema" — no "usar `amber-700`".
 
 ## Criterios aprobados reutilizables (UI / cálculo)
 
+### 2026-08-05 — Atenuar íconos con `opacity-*` de elemento, NUNCA con alpha de token (`text-faint/30`)
+
+**Criterio (corrección del usuario, Tanda A Compras B):** los tokens de color del
+proyecto están definidos como `var(--x)` cruda en `tailwind.config.ts`, así que el
+modificador de alpha de Tailwind (`text-faint/30`) se **ignora en silencio** y el
+elemento queda a plena intensidad (síntoma: "ícono de nota vacía con trazo grueso
+oscuro en tema claro"). Para un estado apagado/recesivo: **`opacity-30/40` a nivel
+elemento** (funciona en los 3 temas) + trazo fino (`strokeWidth 1.5`) si el ícono
+debe verse "suave y fino". Alternativa cuando hace falta alpha real de color:
+`color-mix(in srgb, var(--token) N%, transparent)` en el call-site (patrón del glow
+ámbar). Revisar este anti-patrón al tocar cualquier ícono con `/NN` sobre token.
+
 ### 2026-08-02 — Compuesto "Actualizado" SÓLO si TODOS sus componentes están Actualizados VIVOS
 
 **Criterio (corrección del usuario, post-smoke):** el estado de un compuesto es
