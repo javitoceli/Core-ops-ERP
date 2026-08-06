@@ -1,45 +1,127 @@
 'use client';
 
-import { useState, useContext } from 'react';
-import type { CaseRow } from './types';
-import { approveStrategy, requestStrategyReview, setUrgentAuthorization } from './actions';
-import { CaseMutateContext, type RunAction } from './caseShared';
+import { useMemo, useState, useContext } from 'react';
+import type { CaseRow, ApprovalRow, ApprovalLineRow, ApprovedItemRow, OrderRow } from './types';
+import { requestOrderApproval, approveOrder, annulOrder, setUrgentAuthorization } from './actions';
+import { CaseMutateContext, fmt, type RunAction } from './caseShared';
 import { Button } from '@/components/ui/Button';
 
-// ── FlowPanel: panel superior estilo "Flujo de revisión" ───────────────────
-// Consolida acciones de cierre/escalado del caso de compra, paralelas al
-// flujo de revisión de Oficina Técnica.
+// ── FlowPanel: flujo de ÓRDENES DE COMPRA de la solicitud (B1) ─────────────
+// Reemplaza al flujo de aprobación de caso completo: cada pedido de aprobación
+// crea una orden 'review' con el subconjunto seleccionado; Gerencia la aprueba
+// (Orden N congelada) o la devuelve; el resto de la solicitud sigue vivo.
+// Conserva: autorización urgente, estado superseded y el atajo Admin (DEUDA RBAC).
+
+const APPROVAL_STATUS_STYLE: Record<string, { label: string; cls: string }> = {
+  review:   { label: 'En revisión Gerencia', cls: 'bg-info-soft text-info border-info' },
+  approved: { label: 'Aprobada',             cls: 'bg-accent-soft text-accent-ink border-accent' },
+  returned: { label: 'Devuelta',             cls: 'bg-warn-soft text-warn border-warn' },
+  annulled: { label: 'Anulada',              cls: 'bg-raise text-muted border-line' },
+};
+
+function fmtOrdenLabel(a: ApprovalRow): string {
+  return a.order_number != null ? `Orden ${String(a.order_number).padStart(2, '0')}` : 'Solicitud de orden';
+}
+
+function fmtDateShort(iso: string | null): string {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: '2-digit' });
+}
 
 export function FlowPanel(props: {
   purchaseCase: CaseRow;
+  approvals: ApprovalRow[];
+  approvalLines: ApprovalLineRow[];
+  approvedActive: ApprovedItemRow[];
+  orders: OrderRow[];
   isPending: boolean;
   onAction: RunAction;
   globalUsdRate: number | null;
 }) {
-  const { purchaseCase, isPending, onAction, globalUsdRate } = props;
+  const { purchaseCase, approvals, approvalLines, approvedActive, orders, isPending, onAction, globalUsdRate } = props;
   const mut = useContext(CaseMutateContext);
   const [showUrgent, setShowUrgent] = useState(false);
   const [urgentNote, setUrgentNote] = useState('');
   const [showAdminActions, setShowAdminActions] = useState(false);
+  const [annulTarget, setAnnulTarget] = useState<string | null>(null);
+  const [annulReason, setAnnulReason] = useState('');
 
-  const inFlight = purchaseCase.status === 'strategy_review';
-  const approved = purchaseCase.status === 'strategy_approved' || purchaseCase.status === 'tracking' || purchaseCase.status === 'closed';
   const isSuperseded = (purchaseCase.status as string) === 'superseded';
+  const isClosed = purchaseCase.status === 'closed' || isSuperseded;
+
+  const pending = approvals.find((a) => a.status === 'review') ?? null;
+  // La última devuelta DESPUÉS de la última resolución: feedback visible hasta
+  // que se pida una nueva orden.
+  const lastReturned = useMemo(() => {
+    const returned = approvals.filter((a) => a.status === 'returned');
+    if (returned.length === 0 || pending) return null;
+    return returned[returned.length - 1];
+  }, [approvals, pending]);
+
+  const linesByApproval = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const l of approvalLines) m.set(l.approval_id, (m.get(l.approval_id) ?? 0) + 1);
+    return m;
+  }, [approvalLines]);
+
+  const totalByApproval = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const a of approvedActive) {
+      if (!a.approval_id) continue;
+      m.set(a.approval_id, (m.get(a.approval_id) ?? 0) + (a.net_price_ars_approved ?? 0) * (a.quantity_approved ?? 0));
+    }
+    return m;
+  }, [approvedActive]);
+
+  const ordersByApproval = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const o of orders) if (o.approval_id) m.set(o.approval_id, (m.get(o.approval_id) ?? 0) + 1);
+    return m;
+  }, [orders]);
+
+  const visibleApprovals = useMemo(
+    () => approvals.filter((a) => a.status === 'approved' || a.status === 'review'),
+    [approvals],
+  );
 
   const statusLabel: Record<string, string> = {
     pending_pricing:   'Carga de precios',
-    strategy_review:   'En revisión Gerencia',
-    strategy_approved: 'Estrategia aprobada',
+    strategy_review:   'En revisión Gerencia',   // legacy
+    strategy_approved: 'Aprobada',               // legacy
     tracking:          'Seguimiento',
     closed:            'Cerrado',
     superseded:        'Pausado por reemplazo',
   };
 
+  function handleRequest() {
+    const tmpId = `tmp-approval-${Math.random().toString(36).slice(2)}`;
+    onAction(() => requestOrderApproval(purchaseCase.id), () => {
+      mut.addApproval({
+        id: tmpId, case_id: purchaseCase.id, order_number: null, status: 'review',
+        requested_at: new Date().toISOString(), approved_at: null,
+        usd_rate_at_approval: null, return_comment: null, annul_reason: null,
+        created_at: new Date().toISOString(),
+      }, []);
+    });
+  }
+
+  function handleAnnul(approvalId: string) {
+    const reason = annulReason.trim();
+    if (!reason) return;
+    setAnnulTarget(null);
+    setAnnulReason('');
+    onAction(() => annulOrder(approvalId, reason), () => {
+      mut.patchApproval(approvalId, { status: 'annulled', annul_reason: reason });
+    });
+  }
+
   return (
     <div className="mb-3 rounded-lg border border-line bg-surface-2 px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 flex-wrap">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-muted">Flujo de revisión</span>
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-muted">
+            Solicitud {String(purchaseCase.request_number ?? 1).padStart(2, '0')} · Órdenes de compra
+          </span>
           <span className="text-[10px] rounded px-2 py-0.5 border bg-inset text-fg border-line">
             {statusLabel[purchaseCase.status] ?? purchaseCase.status}
           </span>
@@ -54,15 +136,17 @@ export function FlowPanel(props: {
             <Button
               variant="primary"
               size="sm"
-              disabled={isPending || inFlight || approved}
-              onClick={() => onAction(() => requestStrategyReview(purchaseCase.id), () => mut.patchCase(purchaseCase.id, { status: 'strategy_review' }))}
-              title={inFlight ? 'Pendiente de revisión Gerencia' : 'Solicita OK formal de Gerencia sobre la estrategia'}
+              disabled={isPending || !!pending || isClosed}
+              onClick={handleRequest}
+              title={pending
+                ? 'Ya hay una orden en revisión de Gerencia — esperá su resolución'
+                : 'Envía a Gerencia las líneas con selección que aún no están en órdenes'}
             >
-              {inFlight ? '… en revisión' : 'Solicitar OK Gerencia'}
+              {pending ? '… orden en revisión' : 'Solicitar aprobación de orden'}
             </Button>
             <button
               type="button"
-              disabled={isPending || approved}
+              disabled={isPending || isClosed}
               onClick={() => setShowUrgent((v) => !v)}
               className="rounded-md bg-warn-soft hover:brightness-110 text-warn text-[11px] font-medium px-2.5 py-1 disabled:opacity-50"
               title="Habilita seguimiento sin OK formal de Gerencia"
@@ -79,21 +163,105 @@ export function FlowPanel(props: {
           </div>
         )}
         {showAdminActions && !isSuperseded && (
-          <div className="mt-2 flex items-center gap-2 pt-2 border-t border-line">
+          <div className="mt-2 flex items-center gap-2 pt-2 border-t border-line w-full">
             <button
               type="button"
-              disabled={isPending || approved}
-              onClick={() => onAction(() => approveStrategy(purchaseCase.id, globalUsdRate))}
+              disabled={isPending || !pending}
+              onClick={() => pending && onAction(() => approveOrder(pending.id, globalUsdRate))}
               className="rounded-md bg-accent-deep hover:brightness-110 disabled:opacity-50 text-white text-[11px] font-medium px-2.5 py-1"
-              title="Genera el snapshot inmutable de aprobación. Sólo Gerencia/Admin."
+              title="Aprueba la orden en revisión (snapshot congelado). Sólo Gerencia/Admin."
             >
-              ✓ Aprobar estrategia (Gerencia)
+              ✓ Aprobar orden en revisión (Gerencia)
             </button>
             <span className="text-[10px] text-faint">Snapshot inmutable — sólo Gerencia/Admin. DEUDA: RBAC.</span>
           </div>
         )}
       </div>
-      {showUrgent && !approved && (
+
+      {/* Feedback de una orden devuelta (hasta la próxima solicitud) */}
+      {lastReturned && (
+        <div className="mt-2 rounded border border-warn bg-warn-soft px-3 py-1.5 text-[10px] text-warn">
+          <strong>Orden devuelta por Gerencia:</strong> {lastReturned.return_comment ?? 'sin comentario'}
+          <span className="ml-1.5 text-warn/80">— corregí y volvé a solicitar aprobación.</span>
+        </div>
+      )}
+
+      {/* Órdenes de la solicitud (en revisión + aprobadas; la pestaña 3 tendrá
+          el detalle completo — acá el pulso del flujo) */}
+      {visibleApprovals.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {visibleApprovals.map((a) => {
+            const st = APPROVAL_STATUS_STYLE[a.status];
+            const nLines = linesByApproval.get(a.id) ?? 0;
+            const total = totalByApproval.get(a.id) ?? 0;
+            const nOrders = ordersByApproval.get(a.id) ?? 0;
+            return (
+              <span
+                key={a.id}
+                className={`inline-flex items-center gap-1.5 rounded-chip border px-2 py-0.5 text-[10px] ${st.cls}`}
+                title={a.status === 'approved'
+                  ? `Aprobada el ${fmtDateShort(a.approved_at)}${a.usd_rate_at_approval != null ? ` · dólar $${a.usd_rate_at_approval.toLocaleString('es-AR')}` : ''}`
+                  : `Solicitada el ${fmtDateShort(a.requested_at)}`}
+              >
+                <span className="font-semibold">{fmtOrdenLabel(a)}</span>
+                <span className="tabular-nums">{nLines} línea{nLines !== 1 ? 's' : ''}</span>
+                {a.status === 'approved' && total > 0 && (
+                  <span className="tabular-nums">· {fmt(total)}</span>
+                )}
+                {a.status === 'approved' && (
+                  <span className="tabular-nums">· {fmtDateShort(a.approved_at)}</span>
+                )}
+                {a.status === 'approved' && nOrders === 0 && !isClosed && (
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => { setAnnulTarget(annulTarget === a.id ? null : a.id); setAnnulReason(''); }}
+                    className="underline hover:brightness-110"
+                    title="Anular la orden (sólo sin pedidos): sus líneas vuelven a estar vivas"
+                  >
+                    anular
+                  </button>
+                )}
+              </span>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Anulación de una orden aprobada (D2): motivo obligatorio, sin pedidos */}
+      {annulTarget && (
+        <div className="mt-2 rounded border border-warn bg-warn-soft px-3 py-2">
+          <p className="text-[10px] font-semibold text-warn mb-1">
+            Anular {fmtOrdenLabel(approvals.find((a) => a.id === annulTarget)!)} — sus líneas vuelven a estar vivas
+          </p>
+          <textarea
+            value={annulReason}
+            onChange={(e) => setAnnulReason(e.target.value)}
+            rows={2}
+            placeholder="Motivo de la anulación (obligatorio)"
+            className="w-full rounded-input border border-warn bg-inset px-2 py-1 text-[11px] text-fg placeholder:text-faint transition-theme focus:outline-none"
+          />
+          <div className="mt-1.5 flex gap-2">
+            <button
+              type="button"
+              disabled={isPending || !annulReason.trim()}
+              onClick={() => handleAnnul(annulTarget)}
+              className="rounded bg-warn hover:brightness-110 text-white text-[10px] font-medium px-2.5 py-1 disabled:opacity-50"
+            >
+              Confirmar anulación
+            </button>
+            <button
+              type="button"
+              onClick={() => { setAnnulTarget(null); setAnnulReason(''); }}
+              className="text-[10px] text-muted hover:text-fg"
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showUrgent && !isClosed && (
         <div className="mt-3 rounded bg-warn-soft border border-warn px-3 py-2">
           <p className="text-[10px] text-warn font-semibold mb-1">
             Autorización urgente puntual — habilita seguimiento sin OK Gerencia formal
@@ -106,7 +274,7 @@ export function FlowPanel(props: {
             onChange={(e) => setUrgentNote(e.target.value)}
             rows={2}
             placeholder="Motivo y alcance de la autorización"
-            className="w-full rounded border border-warn px-2 py-1 text-[11px]"
+            className="w-full rounded-input border border-warn bg-inset px-2 py-1 text-[11px] text-fg placeholder:text-faint transition-theme focus:outline-none"
           />
           <div className="mt-2 flex gap-2">
             <button

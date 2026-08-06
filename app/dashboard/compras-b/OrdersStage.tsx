@@ -155,15 +155,20 @@ export function OrdersStage(props: {
     if (selectedRows.length === 0) return;
     const tmpOrderId = `tmp-order-${Math.random().toString(36).slice(2)}`;
     const nextNumber = orders.reduce((m, o) => Math.max(m, o.order_number), 0) + 1;
+    const tmpApprovalIds = new Set(selectedRows.map((r) => r.a.approval_id).filter(Boolean));
     const tmpOrder: OrderRow = {
       id: tmpOrderId,
       case_id: purchaseCase.id,
       order_number: nextNumber,
+      approval_id: tmpApprovalIds.size === 1 ? Array.from(tmpApprovalIds)[0] : null,
       supplier_id: supplierPick || null,
       supplier_name: chosenSupplierName || null,
       expected_date: expectedDate || null,
       notes: orderNotes.trim() || null,
       real_total_ars: null,
+      paid_at: null,
+      real_supplier_id: null,
+      real_supplier_name: null,
       created_at: new Date().toISOString(),
     };
     const tmpItems: OrderItemRow[] = selectedRows.map((r) => ({
@@ -172,6 +177,7 @@ export function OrdersStage(props: {
       approved_item_id: r.a.id,
       line_id: r.a.line_id,
       qty_ordered: r.qty,
+      real_unit_price_ars: null,
     }));
     onAction(() => createPurchaseOrder({
       caseId: purchaseCase.id,

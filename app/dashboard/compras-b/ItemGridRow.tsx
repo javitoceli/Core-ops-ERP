@@ -10,7 +10,8 @@ import type { CaseRow, SupplierLite, CaseLineRow, QuoteOptionRow, SelectionRow, 
 import { setItemSelection, saveQuoteOption, deleteQuoteOption, postCaseLineMessage, getLineAttachmentUrl, markLineReadComprasB } from './actions';
 import {
   fmt, fmtUsd, usdTag, netUsdUnit, effectiveNetArs, effectiveRate, rateSourceLabel,
-  isOverCotizado, isUnderCotizado, REASON_LABEL, CaseMutateContext, type RunAction,
+  isOverCotizado, isUnderCotizado, REASON_LABEL, CaseMutateContext,
+  lineLockLabel, type RunAction, type LineLock,
 } from './caseShared';
 import { SlotEditor } from './SlotEditor';
 import { ConsultaThread, type ThreadMessage, type ThreadAttachment } from '@/components/ui/ConsultaThread';
@@ -27,6 +28,10 @@ export function ItemGridRow(props: {
   options: QuoteOptionRow[];
   selOpt: QuoteOptionRow | null;
   selection: SelectionRow | undefined;
+  /** B1 — lock por línea: 'review' (orden en revisión) / 'order' (en Orden N).
+   *  Lockeada = visible atenuada, no editable ni re-seleccionable; el chat y la
+   *  nota siguen activos (comunicación ≠ edición). */
+  lock: LineLock | null;
   editing: number | null;
   onEdit: (slot: number) => void;
   onCloseEdit: () => void;
@@ -43,8 +48,11 @@ export function ItemGridRow(props: {
   threadOpen: boolean;
   onToggleThread: () => void;
 }) {
-  const { line, options, selOpt, selection, editing, onEdit, onCloseEdit, suppliers, purchaseCase, isPending, lockedCase, onAction, onSaveOrDelete, globalUsdRate, globalUsdMode, messages, threadOpen, onToggleThread } = props;
+  const { line, options, selOpt, selection, lock, editing, onEdit, onCloseEdit, suppliers, purchaseCase, isPending, lockedCase: lockedCaseProp, onAction, onSaveOrDelete, globalUsdRate, globalUsdMode, messages, threadOpen, onToggleThread } = props;
   const mut = useContext(CaseMutateContext);
+
+  // La línea en una orden queda no-editable (lock por línea, B1).
+  const lockedCase = lockedCaseProp || lock != null;
 
   // A2 — popover de motivo del fijado (opcional, sólo visible en sobrecosto).
   const [reasonAnchor, setReasonAnchor] = useState<HTMLElement | null>(null);
@@ -203,8 +211,9 @@ export function ItemGridRow(props: {
   return (
     <>
       {/* Á3.6 — el tinte de sobrecosto se mantiene también en hover: la fila en
-          rojo no recibe hover gris que lo pise. */}
-      <tr className={`border-t border-line ${overCotizado ? 'bg-neg-soft' : 'hover:bg-row-hover'}`}>
+          rojo no recibe hover gris que lo pise. B1 — la línea dentro de una
+          orden va ATENUADA (visible, no editable). */}
+      <tr className={`border-t border-line ${lock ? 'opacity-55' : ''} ${overCotizado ? 'bg-neg-soft' : 'hover:bg-row-hover'}`}>
         <td
           className={`px-2 py-1.5 sticky left-0 bg-surface-2 z-10 border-l-2 ${overCotizado ? 'border-l-neg' : 'border-l-transparent'}`}
           // Á3.7/A6 — sticky necesita fondo opaco: neg-soft (translúcido) se
@@ -489,10 +498,25 @@ export function ItemGridRow(props: {
         </td>
         <td className="px-2 py-1.5">
           <div className="flex flex-col gap-0.5">
+            {/* B1 — la señal de lock manda: "En revisión" / "En Orden N". */}
+            {lock && (
+              <span
+                className={`text-[9px] rounded px-1.5 py-0.5 border w-fit font-medium ${
+                  lock.kind === 'review'
+                    ? 'bg-info-soft text-info border-info'
+                    : 'bg-accent-soft text-accent-ink border-accent'
+                }`}
+                title={lock.kind === 'review'
+                  ? 'La línea está en una orden en revisión de Gerencia — congelada hasta su resolución'
+                  : 'La línea ya pertenece a una orden de compra aprobada — precio congelado'}
+              >
+                {lineLockLabel(lock)}
+              </span>
+            )}
             <span className={`text-[9px] rounded px-1.5 py-0.5 border w-fit ${priceBadge.cls}`}>{priceBadge.label}</span>
             {selBadge && <span className={`text-[9px] rounded px-1.5 py-0.5 border w-fit ${selBadge.cls}`}>{selBadge.label}</span>}
           </div>
-          {selection?.selected_option_id && (
+          {!lock && selection?.selected_option_id && (
             <button
               type="button"
               disabled={isPending || lockedCase}

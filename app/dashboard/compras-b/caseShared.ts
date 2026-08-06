@@ -3,6 +3,7 @@
 import { createContext } from 'react';
 import type {
   CaseRow, CaseLineRow, QuoteOptionRow, SelectionRow, ConsultationRow,
+  ApprovalRow,
   OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
 } from './types';
 
@@ -61,6 +62,18 @@ export const REASON_LABEL: Record<string, string> = {
   otro:                'Otro',
 };
 
+// ── Locks por línea (reestructura B1) ────────────────────────────────────────
+// 'review' = la línea está en una orden EN REVISIÓN de Gerencia (congelada a la
+// espera); 'order' = ya pertenece a la Orden N aprobada (atenuada, no editable,
+// no re-ordenable). Derivado de purchase_approvals + purchase_approval_lines.
+export type LineLock = { kind: 'review' } | { kind: 'order'; orderNumber: number | null };
+
+export function lineLockLabel(lock: LineLock): string {
+  return lock.kind === 'review'
+    ? 'En revisión'
+    : `En Orden ${lock.orderNumber != null ? String(lock.orderNumber).padStart(2, '0') : '—'}`;
+}
+
 // ── Optimistic UI (Tanda C) ──────────────────────────────────────────────────
 // runAction: refleja la mutación al instante (optimistic) y la corre en
 // background; cuando vuelve, reconcilia con reloadCase (reload acotado del caso),
@@ -91,6 +104,9 @@ export type CaseMutateApi = {
   // Hilo por línea Compras B ↔ OT (Tanda 3) — mensaje optimista + read-state.
   addLineMessage: (m: LineMessageRow) => void;
   patchLine: (lineId: string, patch: Partial<CaseLineRow>) => void;
+  // Órdenes de compra (aprobaciones parciales, B1) — reflejo optimista.
+  addApproval: (a: ApprovalRow, lineIds: string[]) => void;
+  patchApproval: (id: string, patch: Partial<ApprovalRow>) => void;
   reloadCase: (caseId: string) => Promise<void>;
 };
 
@@ -101,6 +117,7 @@ const noopMutate: CaseMutateApi = {
   addArrival: () => {}, removeArrival: () => {},
   addInvoices: () => {}, removeInvoice: () => {},
   addLineMessage: () => {}, patchLine: () => {},
+  addApproval: () => {}, patchApproval: () => {},
   reloadCase: async () => {},
 };
 export const CaseMutateContext = createContext<CaseMutateApi>(noopMutate);

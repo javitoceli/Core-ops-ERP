@@ -9,12 +9,13 @@ import {
 import type {
   ProjectRow, RevisionRow, CaseRow, SupplierLite, CaseLineRow, CaseLineOriginRow,
   QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
+  ApprovalRow, ApprovalLineRow,
   OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
 } from './types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import {
   fmt, fmtRev, pctStr, effectiveNetArs, isOverCotizado, isUnderCotizado,
-  CaseMutateContext, type RunAction, type CaseMutateApi,
+  CaseMutateContext, type RunAction, type CaseMutateApi, type LineLock,
 } from './caseShared';
 import { FlowPanel } from './FlowPanel';
 import { PricingStage, type LineRow } from './PricingStage';
@@ -38,6 +39,8 @@ type Props = {
   origins: CaseLineOriginRow[];            // trazabilidad (vista por compuesto)
   options: QuoteOptionRow[];
   selections: SelectionRow[];
+  approvals: ApprovalRow[];                // órdenes de compra (aprobaciones B1)
+  approvalLines: ApprovalLineRow[];
   approved: ApprovedItemRow[];
   consultations: ConsultationRow[];
   orders: OrderRow[];
@@ -54,7 +57,7 @@ type Props = {
 export default function CasePanel(props: Props) {
   const {
     project, revision, purchaseCase, suppliers, lines, origins,
-    options, selections, approved, consultations,
+    options, selections, approvals, approvalLines, approved, consultations,
     orders, orderItems, orderArrivals, orderInvoices, lineMessages,
     focusMode, onToggleFocus, usdRateInfo, caseMutate,
   } = props;
@@ -74,10 +77,33 @@ export default function CasePanel(props: Props) {
     ? usdRateInfo.rate
     : (parseFloat(manualRate) || null);
 
-  const okGerencia = purchaseCase.status === 'strategy_approved'
-                  || purchaseCase.status === 'tracking'
-                  || purchaseCase.status === 'closed';
-  const isApproved = okGerencia;
+  // ── Locks por línea (B1, mig 065) ────────────────────────────────────────
+  // Una línea dentro de una orden queda lockeada: 'review' = en revisión de
+  // Gerencia; 'order' = ya en la Orden N (atenuada, no editable). El resto de
+  // la solicitud SIGUE VIVO — no hay lock global salvo cerrado/reemplazado.
+  const approvalById = useMemo(() => new Map(approvals.map((a) => [a.id, a])), [approvals]);
+  const lineLocks = useMemo(() => {
+    const m = new Map<string, LineLock>();
+    for (const al of approvalLines) {
+      const ap = approvalById.get(al.approval_id);
+      if (!ap) continue;
+      if (ap.status === 'approved') m.set(al.line_id, { kind: 'order', orderNumber: ap.order_number });
+      else if (ap.status === 'review' && !m.has(al.line_id)) m.set(al.line_id, { kind: 'review' });
+    }
+    return m;
+  }, [approvalLines, approvalById]);
+  // Ítems congelados de órdenes VIGENTES (anuladas quedan como historial).
+  const approvedActive = useMemo(
+    () => approved.filter((a) => {
+      if (!a.approval_id) return true; // legacy pre-backfill
+      return approvalById.get(a.approval_id)?.status === 'approved';
+    }),
+    [approved, approvalById],
+  );
+
+  // Vista "todo aprobado" (KPIs congelados) sólo cuando TODAS las líneas están
+  // en órdenes aprobadas; con aprobación parcial los KPIs siguen vivos.
+  const isApproved = lines.length > 0 && lines.every((l) => lineLocks.get(l.id)?.kind === 'order');
 
   // ── Líneas ordenadas por impacto económico (categoría desc, línea desc) ──
   const rows: LineRow[] = useMemo(() => {
@@ -165,7 +191,7 @@ export default function CasePanel(props: Props) {
     let manualFixCount = 0;
     let maxLeadDays = 0;
     const lineById = new Map(rows.map((r) => [r.id, r]));
-    for (const a of approved) {
+    for (const a of approvedActive) {
       const itemTotal = (a.net_price_ars_approved ?? 0) * (a.quantity_approved ?? 0);
       elegido += itemTotal;
       const line = a.line_id ? lineById.get(a.line_id) : undefined;
@@ -184,9 +210,9 @@ export default function CasePanel(props: Props) {
       cotizado, elegido, diff, diffPct,
       savingCount, overcostCount, manualFixCount,
       maxLeadDays: maxLeadDays || null,
-      withChoice: approved.length,
+      withChoice: approvedActive.length,
     };
-  }, [isApproved, approved, rows]);
+  }, [isApproved, approvedActive, rows]);
 
   const effStats = useMemo(() => {
     if (isApproved && approvedStats) {
@@ -209,11 +235,11 @@ export default function CasePanel(props: Props) {
   // orienta por dónde empezar a buscar precios en listas largas (conservado).
   const criticalPending = useMemo(() => {
     return rows
-      .filter((r) => !selByLine.get(r.id)?.selected_option_id)
+      .filter((r) => !selByLine.get(r.id)?.selected_option_id && !lineLocks.has(r.id))
       .slice()
       .sort((a, b) => b.subtotal - a.subtotal)
       .slice(0, 5);
-  }, [rows, selByLine]);
+  }, [rows, selByLine, lineLocks]);
 
   const runAction: RunAction = (fn, optimistic) => {
     setError(null);
@@ -242,7 +268,7 @@ export default function CasePanel(props: Props) {
     diff: number | null; estado: string;
   };
   function buildExportRows(): ExportRow[] {
-    const approvedByLine = new Map(approved.filter((a) => a.line_id).map((a) => [a.line_id!, a]));
+    const approvedByLine = new Map(approvedActive.filter((a) => a.line_id).map((a) => [a.line_id!, a]));
     return rows.map((r) => {
       const base = {
         categoria: r.categoryName,
@@ -360,11 +386,8 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
         </div>
       )}
       {isApproved && (
-        <div className="mb-3 rounded-md border border-accent bg-accent-soft px-4 py-2 text-[12px] text-accent-ink flex items-center justify-between gap-3 flex-wrap">
-          <span>
-            <strong>Estrategia aprobada</strong> — los precios aprobados están congelados en el snapshot. Cambios al dólar o a las opciones <em>no</em> modifican esta aprobación.
-          </span>
-          <span className="text-ui-label text-accent-ink">Pestaña Estrategia → Reabrir estrategia para editar.</span>
+        <div className="mb-3 rounded-md border border-accent bg-accent-soft px-4 py-2 text-[12px] text-accent-ink">
+          <strong>Solicitud completamente ordenada</strong> — todas las líneas están en órdenes de compra aprobadas (precios congelados). Cambios al dólar o a las opciones <em>no</em> modifican las órdenes.
         </div>
       )}
 
@@ -414,9 +437,13 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
         </div>
       </div>
 
-      {/* Flujo de revisión — panel superior consolidado */}
+      {/* Flujo de órdenes de compra — panel superior consolidado (B1) */}
       <FlowPanel
         purchaseCase={purchaseCase}
+        approvals={approvals}
+        approvalLines={approvalLines}
+        approvedActive={approvedActive}
+        orders={orders}
         isPending={isPending}
         onAction={runAction}
         globalUsdRate={globalUsdRate}
@@ -437,7 +464,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
             label="Avance"
             value="Aprobado"
             accent="green"
-            sub={`${approved.length} ítem${approved.length === 1 ? '' : 's'} congelados`}
+            sub={`${approvedActive.length} ítem${approvedActive.length === 1 ? '' : 's'} congelados`}
           />
         ) : (
           <ProgressCard
@@ -458,7 +485,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           diffPct={effStats.diffPct}
           isApproved={isApproved}
           hasChoice={isApproved
-            ? approved.length > 0
+            ? approvedActive.length > 0
             : Array.from(selByLine.values()).some((s) => s.selected_option_id)}
           progressPct={effStats.progressPct}
         />
@@ -496,6 +523,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           suppliers={suppliers}
           optsByLine={optsByLine}
           selByLine={selByLine}
+          lineLocks={lineLocks}
           isPending={isPending}
           onAction={runAction}
           criticalPending={criticalPending}
@@ -512,6 +540,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           purchaseCase={purchaseCase}
           stats={effStats}
           rows={rows}
+          lineLocks={lineLocks}
           options={options}
           selByLine={selByLine}
           consultations={consultations}
@@ -523,13 +552,13 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           equilibrioThreshold={equilibrioThreshold}
           onSetEquilibrioThreshold={setEquilibrioThreshold}
           isApproved={isApproved}
-          approved={approved}
+          approved={approvedActive}
         />
       )}
       {stage === 'orders' && (
         <OrdersStage
           purchaseCase={purchaseCase}
-          approved={approved}
+          approved={approvedActive}
           orders={orders}
           orderItems={orderItems}
           arrivals={orderArrivals}

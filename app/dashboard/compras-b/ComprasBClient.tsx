@@ -14,6 +14,7 @@ import { createFallbackPoller, stableSignature, pickStr, createDebouncer } from 
 import type {
   ProjectRow, RevisionRow, CaseRow, SupplierLite, CaseLineRow, CaseLineOriginRow,
   QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
+  ApprovalRow, ApprovalLineRow,
   OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
 } from './types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
@@ -32,6 +33,8 @@ type Props = {
   origins: CaseLineOriginRow[];
   options: QuoteOptionRow[];
   selections: SelectionRow[];
+  approvals: ApprovalRow[];
+  approvalLines: ApprovalLineRow[];
   approved: ApprovedItemRow[];
   consultations: ConsultationRow[];
   orders: OrderRow[];
@@ -67,6 +70,8 @@ export default function ComprasBClient(props: Props) {
   const [origins, setOrigins]             = useState(props.origins);
   const [options, setOptions]             = useState(props.options);
   const [selections, setSelections]       = useState(props.selections);
+  const [approvals, setApprovals]         = useState(props.approvals);
+  const [approvalLines, setApprovalLines] = useState(props.approvalLines);
   const [approved, setApproved]           = useState(props.approved);
   const [consultations, setConsultations] = useState(props.consultations);
   const [orders, setOrders]               = useState(props.orders);
@@ -79,6 +84,8 @@ export default function ComprasBClient(props: Props) {
   useEffect(() => { setOrigins(props.origins); }, [props.origins]);
   useEffect(() => { setOptions(props.options); }, [props.options]);
   useEffect(() => { setSelections(props.selections); }, [props.selections]);
+  useEffect(() => { setApprovals(props.approvals); }, [props.approvals]);
+  useEffect(() => { setApprovalLines(props.approvalLines); }, [props.approvalLines]);
   useEffect(() => { setApproved(props.approved); }, [props.approved]);
   useEffect(() => { setConsultations(props.consultations); }, [props.consultations]);
   useEffect(() => { setOrders(props.orders); }, [props.orders]);
@@ -143,6 +150,13 @@ export default function ComprasBClient(props: Props) {
     return result;
   }, [linesByCase, options, selections, globalRate]);
 
+  // Casos con una ORDEN en revisión de Gerencia (B1: la pelota está ahí).
+  const casesWithPendingReview = useMemo(() => {
+    const s = new Set<string>();
+    for (const a of approvals) if (a.status === 'review') s.add(a.case_id);
+    return s;
+  }, [approvals]);
+
   // ── Clasificación por fuente (panel de obras) ─────────────────────────────
   const obras = useMemo(() => {
     const toEntry = (r: RevisionRow): ObraEntry | null => {
@@ -160,17 +174,17 @@ export default function ComprasBClient(props: Props) {
       const p = e.project;
       if (p.status === 'finalizado' || p.status === 'cancelado') { archivo.push(e); continue; }
       if (p.status !== 'activo') continue;
-      // Fuente única "Oficina Técnica" (sin dividir privada/pública). Cuando la
-      // estrategia está en revisión, la obra se muestra bajo "Gerencia" (la
-      // pelota está ahí), no duplicada en OT.
-      if (e.purchaseCase?.status === 'strategy_review') activasGerencia.push(e);
+      // Fuente única "Oficina Técnica" (sin dividir privada/pública). Cuando hay
+      // una ORDEN en revisión, la obra se muestra bajo "Gerencia" (la pelota
+      // está ahí), no duplicada en OT (B1: la revisión es por orden, no por caso).
+      if (e.purchaseCase && casesWithPendingReview.has(e.purchaseCase.id)) activasGerencia.push(e);
       else activasOT.push(e);
     }
     return {
       activas: { comprasA: [] as ObraEntry[], oficinaTecnica: activasOT, gerencia: activasGerencia },
       archivo,
     };
-  }, [revisions, projMap, caseByRevision, statsByCase]);
+  }, [revisions, projMap, caseByRevision, statsByCase, casesWithPendingReview]);
 
   const activeRev  = revisions.find((r) => r.id === activeRevId) ?? null;
   const activeCase = activeRev ? caseByRevision.get(activeRev.id) ?? null : null;
@@ -210,6 +224,8 @@ export default function ComprasBClient(props: Props) {
     setOrigins((prev) => [...prev.filter((o) => o.case_id !== caseId), ...d.origins]);
     setOptions((prev) => [...prev.filter((o) => o.case_id !== caseId), ...d.options]);
     setSelections((prev) => [...prev.filter((s) => s.case_id !== caseId), ...d.selections]);
+    setApprovals((prev) => [...prev.filter((a) => a.case_id !== caseId), ...d.approvals]);
+    setApprovalLines((prev) => [...prev.filter((l) => l.case_id !== caseId), ...d.approvalLines]);
     setApproved((prev) => [...prev.filter((a) => a.case_id !== caseId), ...d.approved]);
     setConsultations((prev) => [...prev.filter((c) => c.case_id !== caseId), ...d.consultations]);
     // Órdenes: llegadas/facturas no llevan case_id — se scopean con los ids de
@@ -265,6 +281,17 @@ export default function ComprasBClient(props: Props) {
     removeInvoice: (id) => setOrderInvoices((prev) => prev.filter((v) => v.id !== id)),
     addLineMessage: (m) => setLineMessages((prev) => [...prev.filter((x) => x.id !== m.id), m]),
     patchLine: (lineId, patch) => setLines((prev) => prev.map((l) => (l.id === lineId ? { ...l, ...patch } : l))),
+    // Órdenes de compra (aprobaciones, B1) — reflejo optimista.
+    addApproval: (a, lineIds) => {
+      setApprovals((prev) => [...prev.filter((x) => x.id !== a.id), a]);
+      setApprovalLines((prev) => [
+        ...prev.filter((l) => l.approval_id !== a.id),
+        ...lineIds.map((lineId, i) => ({
+          id: `tmp-al-${a.id}-${i}`, case_id: a.case_id, approval_id: a.id, line_id: lineId,
+        })),
+      ]);
+    },
+    patchApproval: (id, patch) => setApprovals((prev) => prev.map((a) => (a.id === id ? { ...a, ...patch } : a))),
     reloadCase,
   }), [reloadCase]);
 
@@ -292,7 +319,8 @@ export default function ComprasBClient(props: Props) {
           ? prev
           : [...prev, {
               id: newId, project_id: rev.project_id, revision_id: rev.id,
-              status: 'pending_pricing', urgent_authorization_at: null,
+              status: 'pending_pricing', request_number: 1,
+              urgent_authorization_at: null,
               urgent_authorization_note: null, approved_at: null, notes: null,
             }]));
         // Traer la planilla recién congelada (y todo lo scoped al caso).
@@ -326,12 +354,18 @@ export default function ComprasBClient(props: Props) {
         const orderIds = ordersRef.current.filter((o) => o.case_id === activeCaseId).map((o) => o.id);
         const orderItemIds = orderItemsRef.current
           .filter((i) => orderIds.includes(i.order_id)).map((i) => i.id);
-        const [msgs, ords, arrs, invs] = await Promise.all([
+        const [msgs, aps, ords, arrs, invs] = await Promise.all([
           // Adjuntos embebidos (A4, mig 064): un mensaje no cambia al recibir
           // adjuntos — la firma los incluye vía embed para no perderlos.
           supabaseBrowser
             .from('purchase_line_messages')
             .select('id, attachments:purchase_line_message_attachments(id)')
+            .eq('case_id', activeCaseId)
+            .order('id'),
+          // Órdenes de compra (aprobaciones, B1): estado + Nº en la firma.
+          supabaseBrowser
+            .from('purchase_approvals')
+            .select('id, status, order_number')
             .eq('case_id', activeCaseId)
             .order('id'),
           supabaseBrowser
@@ -354,8 +388,8 @@ export default function ComprasBClient(props: Props) {
                 .order('id')
             : Promise.resolve({ data: [], error: null }),
         ]);
-        if (msgs.error || ords.error || arrs.error || invs.error) return null;
-        return stableSignature([msgs.data ?? [], ords.data ?? [], arrs.data ?? [], invs.data ?? []]);
+        if (msgs.error || aps.error || ords.error || arrs.error || invs.error) return null;
+        return stableSignature([msgs.data ?? [], aps.data ?? [], ords.data ?? [], arrs.data ?? [], invs.data ?? []]);
       },
       onChange: () => { void reloadCase(activeCaseId); },
     });
@@ -373,6 +407,15 @@ export default function ComprasBClient(props: Props) {
       // action — sin esta suscripción un refresh temprano podría perderlos.
       .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_line_message_attachments' }, () => {
         refresh.trigger();
+      })
+      // B1 (mig 065): aprobaciones de órdenes en vivo (Gerencia aprueba/devuelve
+      // → Compras B lo ve sin F5); las líneas del subconjunto llegan después de
+      // la aprobación en la misma action (mismo criterio que los adjuntos).
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_approvals' }, (payload) => {
+        if (touchesCase(payload, 'case_id')) refresh.trigger();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_approval_lines' }, (payload) => {
+        if (touchesCase(payload, 'case_id')) refresh.trigger();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_orders' }, (payload) => {
         if (touchesCase(payload, 'case_id')) refresh.trigger();
@@ -449,6 +492,8 @@ export default function ComprasBClient(props: Props) {
             origins={origins.filter((o) => o.case_id === activeCase.id)}
             options={options.filter((o) => o.case_id === activeCase.id)}
             selections={selections.filter((s) => s.case_id === activeCase.id)}
+            approvals={approvals.filter((a) => a.case_id === activeCase.id)}
+            approvalLines={approvalLines.filter((l) => l.case_id === activeCase.id)}
             approved={approved.filter((a) => a.case_id === activeCase.id)}
             consultations={consultations.filter((c) => c.case_id === activeCase.id)}
             orders={caseOrders}

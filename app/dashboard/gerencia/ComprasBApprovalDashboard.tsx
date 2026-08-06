@@ -1,16 +1,19 @@
 'use client';
 
-// Dashboard ejecutivo de aprobación de estrategia (Gerencia → Compras B).
-// Muestra casos en estado 'strategy_review', permite comparar 4 estrategias
-// (Propuesta Compras / Menor precio / Menor plazo / Equilibrio) sin modificar
-// nada hasta aprobar. Reusa helpers de lib/compras-b-strategy y server actions
-// existentes de Compras B (approveStrategy, applyAutoRule, applyEquilibrioRule,
-// returnToCompras, createConsultation).
+// Dashboard ejecutivo de aprobación de ÓRDENES DE COMPRA (Gerencia → Compras B).
+// B1: la unidad de revisión dejó de ser el caso completo — es la ORDEN
+// (aprobación parcial de un subconjunto de líneas). Con una orden en revisión,
+// el dashboard se scopea a su subconjunto: compara las 4 estrategias sobre esas
+// líneas, aprueba (snapshot congelado + Nº de orden + dólar del momento) o
+// devuelve con comentario. Sin orden pendiente, muestra el resumen de lo ya
+// aprobado. Reusa helpers de lib/compras-b-strategy y las server actions de
+// Compras B (approveOrder, returnOrder, applyAutoRule/applyEquilibrioRule con
+// scope, createConsultation).
 
 import { useMemo, useState } from 'react';
 import {
-  approveStrategy, applyAutoRule, applyEquilibrioRule,
-  returnToCompras, createConsultation,
+  approveOrder, applyAutoRule, applyEquilibrioRule,
+  returnOrder, createConsultation,
 } from '@/app/dashboard/compras-b/actions';
 import {
   computeStrategyAggregate, type StrategyKind, type StrategyAggregate,
@@ -18,6 +21,7 @@ import {
 } from '@/lib/compras-b-strategy';
 import type {
   CaseRow as PurchaseCaseRow, CaseLineRow, QuoteOptionRow, SelectionRow, ApprovedItemRow,
+  ApprovalRow, ApprovalLineRow,
 } from '@/app/dashboard/compras-b/types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import type { ProjectRow, RevisionRow } from './types';
@@ -45,6 +49,8 @@ type Props = {
   lines: CaseLineRow[];          // planilla congelada del caso (mig 059)
   options: QuoteOptionRow[];     // sólo del caso activo
   selections: SelectionRow[];    // sólo del caso activo
+  approvals: ApprovalRow[];      // órdenes de compra del caso (B1, mig 065)
+  approvalLines: ApprovalLineRow[];
   approved: ApprovedItemRow[];   // sólo del caso activo
   usdRateInfo: UsdRateInfo;
   // Tanda C — Optimistic UI: el dueño del estado (GerenciaClient) refleja el
@@ -55,9 +61,11 @@ type Props = {
 
 export default function ComprasBApprovalDashboard(props: Props) {
   const {
-    project, revision, purchaseCase, lines,
-    options, selections, approved, usdRateInfo, onPatchCase, onReloadCase,
+    project, revision, purchaseCase, lines: allLines,
+    options, selections, approvals, approvalLines, approved,
+    usdRateInfo, onPatchCase, onReloadCase,
   } = props;
+  void onPatchCase; // B1: la resolución es por orden — el caso no cambia de estado al devolver.
 
   const [strategy, setStrategy] = useState<StrategyKind>('proposal');
   const [thresholdDays, setThresholdDays] = useState<number>(2);
@@ -73,8 +81,34 @@ export default function ComprasBApprovalDashboard(props: Props) {
   const isPending = false;
   const [busy, setBusy] = useState(false);
 
-  // Snapshot aprobado: si el caso ya está aprobado, ese estado predomina.
-  const isApproved = ['strategy_approved', 'tracking', 'closed'].includes(purchaseCase.status);
+  // B1 — la unidad de revisión es la ORDEN: con una en revisión, el dashboard
+  // se scopea a su subconjunto de líneas; sin pendiente, vista de resumen de
+  // lo ya aprobado (órdenes vigentes).
+  const pendingApproval = useMemo(
+    () => approvals.find((a) => a.status === 'review') ?? null,
+    [approvals],
+  );
+  const pendingLineIds = useMemo(() => {
+    if (!pendingApproval) return null;
+    return new Set(
+      approvalLines.filter((l) => l.approval_id === pendingApproval.id).map((l) => l.line_id),
+    );
+  }, [approvalLines, pendingApproval]);
+  const lines = useMemo(
+    () => (pendingLineIds ? allLines.filter((l) => pendingLineIds.has(l.id)) : allLines),
+    [allLines, pendingLineIds],
+  );
+  const approvedApprovalIds = useMemo(
+    () => new Set(approvals.filter((a) => a.status === 'approved').map((a) => a.id)),
+    [approvals],
+  );
+  // Ítems congelados de órdenes VIGENTES (anuladas fuera).
+  const approvedActive = useMemo(
+    () => approved.filter((a) => !a.approval_id || approvedApprovalIds.has(a.approval_id)),
+    [approved, approvedApprovalIds],
+  );
+  // Vista congelada (resumen de lo aprobado) cuando NO hay orden en revisión.
+  const isApproved = !pendingApproval && approvedActive.length > 0;
 
   // Dólar global vivo (en Gerencia es de referencia; al aprobar se snapshotea).
   const globalUsdRate: number | null = usdRateInfo.rate;
@@ -116,14 +150,14 @@ export default function ComprasBApprovalDashboard(props: Props) {
   // Snapshot aprobado (si existe). Cuando isApproved, los datos ejecutivos
   // vienen del snapshot, no del cálculo vivo.
   const approvedAgg = useMemo(() => {
-    if (!isApproved || approved.length === 0) return null;
+    if (!isApproved || approvedActive.length === 0) return null;
     let elegido = 0;
     let cotizado = 0;
     let savings = 0;
     let overcost = 0;
     let manualFixed = 0;
     let maxLead: number | null = null;
-    for (const a of approved) {
+    for (const a of approvedActive) {
       const total = (a.net_price_ars_approved ?? 0) * (a.quantity_approved ?? 0);
       elegido += total;
       const cot = a.line_id ? itemAgg.cotizado.get(a.line_id) : null;
@@ -138,8 +172,8 @@ export default function ComprasBApprovalDashboard(props: Props) {
     }
     const diff = elegido - cotizado;
     const diffPct = cotizado > 0 ? (diff / cotizado) * 100 : 0;
-    return { totalCotizado: cotizado, totalElegido: elegido, diff, diffPct, maxLeadDays: maxLead, itemsWithSavings: savings, itemsWithOvercost: overcost, itemsManualFixed: manualFixed, itemsCount: approved.length };
-  }, [isApproved, approved, itemAgg.cotizado]);
+    return { totalCotizado: cotizado, totalElegido: elegido, diff, diffPct, maxLeadDays: maxLead, itemsWithSavings: savings, itemsWithOvercost: overcost, itemsManualFixed: manualFixed, itemsCount: approvedActive.length };
+  }, [isApproved, approvedActive, itemAgg.cotizado]);
 
   // ── Lectura ejecutiva (texto simple, sin IA) ────────────────────────────
   const reading = useMemo<string[]>(() => {
@@ -234,24 +268,28 @@ export default function ComprasBApprovalDashboard(props: Props) {
   }
 
   function handleApprove() {
+    if (!pendingApproval) return;
+    const approvalId = pendingApproval.id;
+    const scope = pendingLineIds ? Array.from(pendingLineIds) : [];
     setError(null);
     setBusy(true);
     void (async () => {
       try {
-        // Si la estrategia seleccionada no es la propuesta, primero aplicar la regla
-        // (sobrescribe selections respetando fijados), luego snapshotear.
+        // Si la estrategia seleccionada no es la propuesta, primero aplicar la
+        // regla SCOPED al subconjunto de la orden (respeta fijados), luego
+        // snapshotear la orden.
         if (strategy === 'min_price' || strategy === 'min_lead') {
-          const r1 = await applyAutoRule(purchaseCase.id, strategy, globalUsdRate);
+          const r1 = await applyAutoRule(purchaseCase.id, strategy, globalUsdRate, scope);
           if (r1 && 'error' in r1 && r1.error) { setError(r1.error); return; }
         } else if (strategy === 'equilibrio') {
-          const r1 = await applyEquilibrioRule(purchaseCase.id, thresholdDays, globalUsdRate);
+          const r1 = await applyEquilibrioRule(purchaseCase.id, thresholdDays, globalUsdRate, scope);
           if (r1 && 'error' in r1 && r1.error) { setError(r1.error); return; }
         }
-        const r2 = await approveStrategy(purchaseCase.id, globalUsdRate);
+        const r2 = await approveOrder(approvalId, globalUsdRate);
         if (r2 && 'error' in r2 && r2.error) { setError(r2.error); return; }
       } finally {
         setBusy(false);
-        // El snapshot (estado aprobado + approved items) lo computa el server;
+        // El snapshot (orden aprobada + approved items) lo computa el server;
         // lo traemos por reload para no mostrar números no confirmados.
         await onReloadCase(purchaseCase.id);
       }
@@ -272,6 +310,11 @@ export default function ComprasBApprovalDashboard(props: Props) {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {pendingApproval && (
+            <span className="text-[10px] rounded px-2 py-0.5 border bg-info-soft text-info border-info font-medium">
+              Orden en revisión · {lines.length} línea{lines.length !== 1 ? 's' : ''}
+            </span>
+          )}
           <StatusBadge status={purchaseCase.status} />
           {globalUsdRate != null && (
             <span className="text-[10px] rounded px-2 py-0.5 border bg-inset text-muted border-line tabular-nums">
@@ -285,15 +328,15 @@ export default function ComprasBApprovalDashboard(props: Props) {
         <div className="rounded-md border border-neg bg-neg-soft px-3 py-2 text-[11px] text-neg">{error}</div>
       )}
 
-      {/* Banner aprobado */}
+      {/* Banner resumen de lo aprobado (sin orden pendiente) */}
       {isApproved && (
         <div className="rounded-md border border-accent bg-accent-soft px-4 py-2 text-[12px] text-accent-ink">
-          <strong>Estrategia aprobada</strong> — snapshot inmutable. Los valores que se muestran abajo vienen del snapshot, no del cálculo vivo.
+          <strong>Órdenes aprobadas</strong> — snapshot inmutable ({approvals.filter((a) => a.status === 'approved').length} orden{approvals.filter((a) => a.status === 'approved').length !== 1 ? 'es' : ''}). Los valores de abajo vienen del snapshot, no del cálculo vivo. Sin solicitudes pendientes de aprobación.
         </div>
       )}
 
-      {/* Selector de estrategias (4 cards) */}
-      {!isApproved && (
+      {/* Selector de estrategias (4 cards) — sobre el subconjunto de la orden */}
+      {pendingApproval && (
         <div>
           <div className="flex items-baseline justify-between mb-2">
             <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">Comparar estrategias</h3>
@@ -378,10 +421,10 @@ export default function ComprasBApprovalDashboard(props: Props) {
         </ul>
       </div>
 
-      {/* Acciones de Gerencia */}
-      {!isApproved && (
+      {/* Acciones de Gerencia — resuelven la ORDEN en revisión */}
+      {pendingApproval && (
         <div className="rounded-lg border border-line bg-surface-2 px-5 py-4">
-          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted mb-2">Decisión gerencial</h3>
+          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted mb-2">Decisión gerencial — orden en revisión</h3>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -390,9 +433,9 @@ export default function ComprasBApprovalDashboard(props: Props) {
               className="rounded-md bg-accent-deep hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[12px] font-semibold px-4 py-2"
               title={active.itemsWithoutSelection > 0
                 ? 'Hay ítems sin opción válida — devolver a Compras o esperar carga'
-                : `Aprueba la estrategia "${strategyLabel(strategy, thresholdDays)}" y genera snapshot inmutable`}
+                : `Aprueba la orden con la estrategia "${strategyLabel(strategy, thresholdDays)}" — snapshot congelado + Nº de orden + dólar del momento`}
             >
-              {busy ? 'Aprobando…' : '✓ Aprobar estrategia'}
+              {busy ? 'Aprobando…' : '✓ Aprobar orden'}
             </button>
             <button
               type="button"
@@ -417,9 +460,9 @@ export default function ComprasBApprovalDashboard(props: Props) {
 
           {showReturn && (
             <div className="mt-3 rounded-md border border-warn bg-warn-soft px-3 py-3">
-              <p className="text-[11px] font-semibold text-warn mb-1">Devolver a Compras</p>
+              <p className="text-[11px] font-semibold text-warn mb-1">Devolver la orden a Compras</p>
               <p className="text-[10px] text-warn mb-2">
-                El caso vuelve a estado editable y conserva todos los precios cargados. El comentario queda como traza.
+                La orden se devuelve y sus líneas vuelven a estar editables en Compras B (los precios cargados se conservan). El comentario queda como traza.
               </p>
               <textarea
                 value={returnComment}
@@ -438,12 +481,12 @@ export default function ComprasBApprovalDashboard(props: Props) {
                 </button>
                 <button
                   type="button"
-                  disabled={isPending || !returnComment.trim()}
-                  onClick={() => runAction(async () => {
-                    const r = await returnToCompras(purchaseCase.id, returnComment);
+                  disabled={isPending || !returnComment.trim() || !pendingApproval}
+                  onClick={() => pendingApproval && runAction(async () => {
+                    const r = await returnOrder(pendingApproval.id, returnComment);
                     if (!('error' in r) || !r.error) { setShowReturn(false); setReturnComment(''); }
                     return r;
-                  }, () => onPatchCase(purchaseCase.id, { status: 'pending_pricing' }))}
+                  })}
                   className="rounded bg-warn hover:brightness-110 disabled:opacity-50 text-white text-[11px] font-medium px-3 py-1"
                 >
                   Confirmar devolución

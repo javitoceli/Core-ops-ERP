@@ -7,7 +7,7 @@ import type {
   LineMessageRow,
 } from './types';
 import { applyAutoRule, applyEquilibrioRule } from './actions';
-import { fmt, type RunAction } from './caseShared';
+import { fmt, type RunAction, type LineLock } from './caseShared';
 import { ItemGridRow } from './ItemGridRow';
 
 // ── ETAPA 1: CARGA DE PRECIOS ───────────────────────────────────────────────
@@ -51,6 +51,8 @@ export function PricingStage(props: {
   suppliers: SupplierLite[];
   optsByLine: Map<string, QuoteOptionRow[]>;
   selByLine: Map<string, SelectionRow>;
+  /** B1 — locks por línea: 'review' (orden en revisión) / 'order' (en Orden N). */
+  lineLocks: Map<string, LineLock>;
   isPending: boolean;
   onAction: RunAction;
   criticalPending: LineRow[];
@@ -62,8 +64,8 @@ export function PricingStage(props: {
   lineMessages: LineMessageRow[];
 }) {
   const {
-    rows, origins, purchaseCase, suppliers, optsByLine, selByLine, isPending,
-    onAction, criticalPending, activeStrategy, caseId, globalUsdRate,
+    rows, origins, purchaseCase, suppliers, optsByLine, selByLine, lineLocks,
+    isPending, onAction, criticalPending, activeStrategy, caseId, globalUsdRate,
     globalUsdMode, equilibrioThreshold, lineMessages,
   } = props;
 
@@ -180,6 +182,7 @@ export function PricingStage(props: {
           items={g.items}
           optsByLine={optsByLine}
           selByLine={selByLine}
+          lineLocks={lineLocks}
           suppliers={suppliers}
           purchaseCase={purchaseCase}
           isPending={isPending}
@@ -220,6 +223,7 @@ function PlanillaGrid(props: {
   items: LineRow[];
   optsByLine: Map<string, QuoteOptionRow[]>;
   selByLine: Map<string, SelectionRow>;
+  lineLocks: Map<string, LineLock>;
   suppliers: SupplierLite[];
   purchaseCase: CaseRow;
   isPending: boolean;
@@ -230,7 +234,7 @@ function PlanillaGrid(props: {
   msgsByLine: Map<string, LineMessageRow[]>;
 }) {
   const {
-    label, items, optsByLine, selByLine, suppliers, purchaseCase, isPending,
+    label, items, optsByLine, selByLine, lineLocks, suppliers, purchaseCase, isPending,
     onAction, rawOnAction, globalUsdRate, globalUsdMode, msgsByLine,
   } = props;
   const [editing, setEditing] = useState<{ lineId: string; slot: number } | null>(null);
@@ -238,7 +242,9 @@ function PlanillaGrid(props: {
   const [threadOpen, setThreadOpen] = useState<string | null>(null);
 
   const groupTotal = items.reduce((s, i) => s + i.subtotal, 0);
-  const lockedCase = purchaseCase.status === 'closed' || purchaseCase.status === 'strategy_approved' || purchaseCase.status === 'tracking' || (purchaseCase.status as string) === 'superseded';
+  // B1 — NO hay lock global por aprobación: el lock es POR LÍNEA (en orden /
+  // en revisión); la planilla completa sólo se bloquea cerrada o reemplazada.
+  const lockedCase = purchaseCase.status === 'closed' || (purchaseCase.status as string) === 'superseded';
 
   return (
     <div className="rounded-lg border border-line bg-surface-2 overflow-hidden">
@@ -277,6 +283,7 @@ function PlanillaGrid(props: {
                   options={opts}
                   selOpt={selOpt ?? null}
                   selection={sel}
+                  lock={lineLocks.get(line.id) ?? null}
                   editing={editing && editing.lineId === line.id ? editing.slot : null}
                   onEdit={(slot) => setEditing({ lineId: line.id, slot })}
                   onCloseEdit={() => setEditing(null)}

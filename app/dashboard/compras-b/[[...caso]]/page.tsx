@@ -8,6 +8,7 @@ import { COMPRAS_B_ATTACHMENTS_EMBED } from '@/lib/consultaAttachments';
 import { perfStart } from '@/lib/perf';
 import type {
   CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
+  ApprovalRow, ApprovalLineRow,
   OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
 } from '../types';
 
@@ -55,7 +56,7 @@ export default async function ComprasBPage({ params }: {
       .eq('organization_id', orgId),
     supabase
       .from('purchase_cases')
-      .select('id, project_id, revision_id, status, urgent_authorization_at, urgent_authorization_note, approved_at, notes')
+      .select('id, project_id, revision_id, status, request_number, urgent_authorization_at, urgent_authorization_note, approved_at, notes')
       .eq('organization_id', orgId),
     supabase
       .from('suppliers')
@@ -74,6 +75,8 @@ export default async function ComprasBPage({ params }: {
     { data: origins },
     { data: options },
     { data: selections },
+    { data: approvals },
+    { data: approvalLines },
     { data: approved },
     { data: consultations },
   ] = await Promise.all([
@@ -113,9 +116,26 @@ export default async function ComprasBPage({ params }: {
             .in('case_id', caseIds),
         )
       : Promise.resolve({ data: [] as SelectionRow[], error: null }),
+    caseIds.length
+      ? supabase
+          .from('purchase_approvals')
+          .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, created_at')
+          .eq('organization_id', orgId)
+          .in('case_id', caseIds)
+          .order('created_at', { ascending: true })
+      : Promise.resolve({ data: [] as ApprovalRow[], error: null }),
+    caseIds.length
+      ? fetchAllRows<ApprovalLineRow>(() =>
+          supabase
+            .from('purchase_approval_lines')
+            .select('id, case_id, approval_id, line_id')
+            .eq('organization_id', orgId)
+            .in('case_id', caseIds),
+        )
+      : Promise.resolve({ data: [] as ApprovalLineRow[], error: null }),
     supabase
       .from('purchase_approved_items')
-      .select('id, case_id, line_id, budget_item_id, designation_snapshot, family_code_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, supplier_name_snapshot, brand_snapshot, currency, unit_price_approved, discount_pct_approved, net_price_ars_approved, usd_rate_used, lead_time_days_approved, approved_at, reason, reason_text, tracking_status, purchase_kind')
+      .select('id, case_id, approval_id, line_id, budget_item_id, designation_snapshot, family_code_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, supplier_name_snapshot, brand_snapshot, currency, unit_price_approved, discount_pct_approved, net_price_ars_approved, usd_rate_used, lead_time_days_approved, approved_at, reason, reason_text, tracking_status, purchase_kind')
       .eq('organization_id', orgId)
       .order('approved_at', { ascending: false }),
     supabase
@@ -131,7 +151,7 @@ export default async function ComprasBPage({ params }: {
     ? await fetchAllRows<OrderRow>(() =>
         supabase
           .from('purchase_orders')
-          .select('id, case_id, order_number, supplier_id, supplier_name, expected_date, notes, real_total_ars, created_at')
+          .select('id, case_id, order_number, approval_id, supplier_id, supplier_name, expected_date, notes, real_total_ars, paid_at, real_supplier_id, real_supplier_name, created_at')
           .eq('organization_id', orgId)
           .in('case_id', caseIds)
           .order('order_number', { ascending: true }),
@@ -142,7 +162,7 @@ export default async function ComprasBPage({ params }: {
     ? await fetchAllRows<OrderItemRow>(() =>
         supabase
           .from('purchase_order_items')
-          .select('id, order_id, approved_item_id, line_id, qty_ordered')
+          .select('id, order_id, approved_item_id, line_id, qty_ordered, real_unit_price_ars')
           .eq('organization_id', orgId)
           .in('order_id', orderIds),
       )
@@ -198,6 +218,8 @@ export default async function ComprasBPage({ params }: {
       origins={origins ?? []}
       options={options ?? []}
       selections={selections ?? []}
+      approvals={(approvals ?? []) as ApprovalRow[]}
+      approvalLines={approvalLines ?? []}
       approved={approved ?? []}
       consultations={consultations ?? []}
       orders={orders ?? []}

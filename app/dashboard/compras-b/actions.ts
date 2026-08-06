@@ -17,7 +17,55 @@ import type {
   CaseRow, CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
   ApprovedItemRow, ConsultationRow, OrderRow, OrderItemRow, OrderArrivalRow,
   OrderInvoiceRow, LineMessageRow, LineMessageAttachmentRow,
+  ApprovalRow, ApprovalLineRow,
 } from './types';
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+// Reestructura B1 (mig 065): la unidad de aprobación es la ORDEN DE COMPRA
+// (purchase_approvals) — aprobación PARCIAL de un subconjunto de líneas. Las
+// líneas de órdenes en revisión o aprobadas quedan LOCKEADAS para edición de
+// selección (siguen vivas para chat); el resto de la solicitud sigue editable.
+
+/** Líneas lockeadas de un caso: las de órdenes en revisión o aprobadas.
+ *  excludeApprovalId permite a Gerencia operar el subconjunto que revisa. */
+async function lockedLineIds(
+  supabase: SupabaseClient,
+  orgId: string,
+  caseId: string,
+  excludeApprovalId?: string,
+): Promise<Set<string>> {
+  const { data: approvals } = await supabase
+    .from('purchase_approvals')
+    .select('id, status')
+    .eq('case_id', caseId).eq('organization_id', orgId)
+    .in('status', ['review', 'approved']);
+  const ids = (approvals ?? [])
+    .filter((a) => a.id !== excludeApprovalId)
+    .map((a) => a.id);
+  if (ids.length === 0) return new Set();
+  const { data: lines } = await supabase
+    .from('purchase_approval_lines')
+    .select('line_id')
+    .in('approval_id', ids);
+  return new Set((lines ?? []).map((l) => l.line_id as string));
+}
+
+/** Predicado de elegibilidad para las reglas automáticas: con scope explícito
+ *  (Gerencia sobre la orden en revisión) sólo esas líneas; sin scope, todas
+ *  las líneas de la solicitud salvo las lockeadas por órdenes. */
+async function eligibleLineFilter(
+  supabase: SupabaseClient,
+  orgId: string,
+  caseId: string,
+  scopeLineIds?: string[],
+): Promise<(lineId: string) => boolean> {
+  if (scopeLineIds && scopeLineIds.length > 0) {
+    const scope = new Set(scopeLineIds);
+    return (id) => scope.has(id);
+  }
+  const locked = await lockedLineIds(supabase, orgId, caseId);
+  return (id) => !locked.has(id);
+}
 
 // Tanda C — Optimistic UI: las mutaciones NO hacen revalidatePath global.
 // El cliente refleja la mutación de forma optimista y reconcilia con
@@ -88,15 +136,67 @@ export async function setUrgentAuthorization(caseId: string, note: string) {
   return { success: true };
 }
 
-/** Solicita revisión de estrategia a Gerencia. */
-export async function requestStrategyReview(caseId: string) {
+/** B1 — Solicita a Gerencia la aprobación de una ORDEN: el subconjunto de
+ *  líneas con selección que aún no está en otra orden. Crea la aprobación en
+ *  'review' y lockea esas líneas; el resto de la solicitud sigue editable.
+ *  D1: una sola orden en revisión por vez (también garantizado en DB). */
+export async function requestOrderApproval(caseId: string) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
-  const { supabase, orgId } = ctx;
-  const { error } = await supabase.from('purchase_cases')
-    .update({ status: 'strategy_review' })
-    .eq('id', caseId).eq('organization_id', orgId);
-  if (error) return { error: error.message };
-  return { success: true };
+  const { supabase, user, orgId } = ctx;
+
+  const { data: pc } = await supabase
+    .from('purchase_cases')
+    .select('id, status')
+    .eq('id', caseId).eq('organization_id', orgId).maybeSingle();
+  if (!pc) return { error: 'Solicitud no encontrada' };
+  if (pc.status === 'closed' || pc.status === 'superseded') {
+    return { error: 'La solicitud está cerrada' };
+  }
+
+  const { data: pending } = await supabase
+    .from('purchase_approvals')
+    .select('id')
+    .eq('case_id', caseId).eq('organization_id', orgId)
+    .eq('status', 'review')
+    .maybeSingle();
+  if (pending) return { error: 'Ya hay una orden en revisión de Gerencia — esperá su resolución' };
+
+  const locked = await lockedLineIds(supabase, orgId, caseId);
+  const { data: sels } = await supabase
+    .from('purchase_item_selections')
+    .select('line_id, selected_option_id')
+    .eq('case_id', caseId).eq('organization_id', orgId)
+    .not('line_id', 'is', null)
+    .not('selected_option_id', 'is', null);
+  const subset = (sels ?? [])
+    .map((s) => s.line_id as string)
+    .filter((id) => !locked.has(id));
+  if (subset.length === 0) {
+    return { error: 'No hay líneas con selección fuera de órdenes — elegí precios primero' };
+  }
+
+  const { data: approval, error: apErr } = await supabase
+    .from('purchase_approvals')
+    .insert({
+      organization_id: orgId, case_id: caseId,
+      status: 'review', requested_by: user.id,
+    })
+    .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, created_at')
+    .single();
+  if (apErr) return { error: apErr.message };
+
+  const { error: lnErr } = await supabase
+    .from('purchase_approval_lines')
+    .insert(subset.map((lineId) => ({
+      organization_id: orgId, case_id: caseId,
+      approval_id: approval.id, line_id: lineId,
+    })));
+  if (lnErr) {
+    // No dejar la aprobación vacía colgada.
+    await supabase.from('purchase_approvals').delete().eq('id', approval.id);
+    return { error: lnErr.message };
+  }
+  return { success: true, approval: approval as ApprovalRow, lineCount: subset.length };
 }
 
 // ── Opciones de proveedor (3 slots por línea) ───────────────────────────────
@@ -185,6 +285,12 @@ export async function setItemSelection(input: {
   ];
   const reason = input.reason && VALID_REASONS.includes(input.reason) ? input.reason : null;
 
+  // B1 — una línea dentro de una orden (en revisión o aprobada) no se re-elige.
+  const locked = await lockedLineIds(supabase, orgId, input.caseId);
+  if (locked.has(input.lineId)) {
+    return { error: 'La línea ya está incluida en una orden de compra — no se puede re-seleccionar' };
+  }
+
   // A1 (mig 064) — quién/cuándo fijó, automático: se estampa al PASAR a fijado
   // y se preserva mientras siga fijado (cargar el motivo después no re-sella);
   // al soltar el fijado se limpia.
@@ -227,14 +333,19 @@ export async function setItemSelection(input: {
 /** Aplica regla automática (menor precio o menor plazo) salvo líneas fijadas.
  *  V1.5: acepta globalUsdRate para recomputar net efectivo de slots USD que
  *  siguen al global (source='auto'); los override (source='manual') usan el
- *  rate stored. Si no se pasa globalUsdRate, cae al stored net_price_ars. */
+ *  rate stored. Si no se pasa globalUsdRate, cae al stored net_price_ars.
+ *  B1: nunca toca líneas dentro de órdenes (locked); scopeLineIds acota la
+ *  regla a un subconjunto (Gerencia sobre la orden en revisión). */
 export async function applyAutoRule(
   caseId: string,
   rule: 'min_price' | 'min_lead',
   globalUsdRate?: number | null,
+  scopeLineIds?: string[],
 ) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
+
+  const eligible = await eligibleLineFilter(supabase, orgId, caseId, scopeLineIds);
 
   const { data: opts } = await supabase
     .from('purchase_quote_options')
@@ -272,6 +383,7 @@ export async function applyAutoRule(
     reason: null; reason_text: null; fixed_by: null; fixed_at: null;
   }[] = [];
   for (const [lineId, list] of Object.entries(byLine)) {
+    if (!eligible(lineId)) continue;
     if (fixed.has(lineId)) continue;
     if (list.length === 0) continue;
     let pick = list[0];
@@ -306,14 +418,18 @@ export async function applyAutoRule(
 }
 
 /** V1.6: Equilibrio simple — elige menor precio salvo que la opción más rápida
- *  ahorre más de `thresholdDays` días vs la más barata. Sin scoring complejo. */
+ *  ahorre más de `thresholdDays` días vs la más barata. Sin scoring complejo.
+ *  B1: mismo scope/lock que applyAutoRule. */
 export async function applyEquilibrioRule(
   caseId: string,
   thresholdDays: number,
   globalUsdRate?: number | null,
+  scopeLineIds?: string[],
 ) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
+
+  const eligible = await eligibleLineFilter(supabase, orgId, caseId, scopeLineIds);
 
   const { data: opts } = await supabase
     .from('purchase_quote_options')
@@ -350,6 +466,7 @@ export async function applyEquilibrioRule(
     reason: null; reason_text: null; fixed_by: null; fixed_at: null;
   }[] = [];
   for (const [lineId, list] of Object.entries(byLine)) {
+    if (!eligible(lineId)) continue;
     if (fixed.has(lineId)) continue;
     if (list.length === 0) continue;
     const cheapest = list.reduce((a, b) => (b.net > 0 && (a.net <= 0 || b.net < a.net) ? b : a));
@@ -390,11 +507,18 @@ export async function clearCaseSelections(caseId: string, respectFixed: boolean)
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
 
+  // B1 — las líneas dentro de órdenes (en revisión/aprobadas) no se limpian:
+  // su selección quedó congelada con la orden.
+  const locked = await lockedLineIds(supabase, orgId, caseId);
+
   let q = supabase
     .from('purchase_item_selections')
     .update({ selected_option_id: null, fixed_manually: false, reason: null, reason_text: null, fixed_by: null, fixed_at: null })
     .eq('case_id', caseId)
     .eq('organization_id', orgId);
+  if (locked.size > 0) {
+    q = q.not('line_id', 'in', `(${Array.from(locked).join(',')})`);
+  }
   if (respectFixed) {
     // A1 — fijado = fixed_manually (igual que applyAutoRule): se limpia sólo
     // lo NO fijado.
@@ -405,30 +529,38 @@ export async function clearCaseSelections(caseId: string, respectFixed: boolean)
   return { success: true };
 }
 
-// ── Aprobación → snapshot inmutable ────────────────────────────────────────
+// ── Aprobación de ORDEN → snapshot inmutable del subconjunto ───────────────
 
-/** Aprueba la estrategia y genera el snapshot inmutable por LÍNEA.
- *  La cantidad aprobada es qty_total de la línea (multiplicadores incluidos —
- *  cierra la deuda histórica de quantity_base sin multiplicar). */
-export async function approveStrategy(caseId: string, globalUsdRate?: number | null) {
+/** B1 — Aprueba una ORDEN en revisión: congela el snapshot por LÍNEA de su
+ *  subconjunto (cantidad = qty_total, multiplicadores incluidos), le asigna
+ *  el Nº de orden ("al aprobarse se crea la Orden 01") y estampa el dólar del
+ *  momento. NO toca las órdenes previas ni el resto de la solicitud. */
+export async function approveOrder(approvalId: string, globalUsdRate?: number | null) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
 
-  const { data: pc } = await supabase
-    .from('purchase_cases')
-    .select('id, project_id, revision_id, status')
-    .eq('id', caseId).eq('organization_id', orgId).maybeSingle();
-  if (!pc) return { error: 'Caso no encontrado' };
-  if (pc.status === 'strategy_approved' || pc.status === 'tracking' || pc.status === 'closed') {
-    return { error: 'El caso ya está aprobado o cerrado' };
-  }
+  const { data: ap } = await supabase
+    .from('purchase_approvals')
+    .select('id, case_id, status')
+    .eq('id', approvalId).eq('organization_id', orgId).maybeSingle();
+  if (!ap) return { error: 'Orden no encontrada' };
+  if (ap.status !== 'review') return { error: 'La orden no está en revisión de Gerencia' };
+  const caseId = ap.case_id;
+
+  const { data: apLines } = await supabase
+    .from('purchase_approval_lines')
+    .select('line_id')
+    .eq('approval_id', approvalId).eq('organization_id', orgId);
+  const subsetIds = (apLines ?? []).map((l) => l.line_id as string);
+  if (subsetIds.length === 0) return { error: 'La orden no tiene líneas' };
 
   const { data: sels } = await supabase
     .from('purchase_item_selections')
     .select('line_id, selected_option_id, reason, reason_text')
-    .eq('case_id', caseId).eq('organization_id', orgId).not('line_id', 'is', null);
+    .eq('case_id', caseId).eq('organization_id', orgId)
+    .in('line_id', subsetIds);
   const valid = (sels ?? []).filter((s) => s.selected_option_id && s.line_id);
-  if (valid.length === 0) return { error: 'No hay líneas seleccionadas — cargá precios y elegí opciones primero' };
+  if (valid.length === 0) return { error: 'No hay líneas con selección en la orden' };
 
   const optIds  = valid.map((s) => s.selected_option_id!) as string[];
   const lineIds = valid.map((s) => s.line_id!) as string[];
@@ -473,6 +605,7 @@ export async function approveStrategy(caseId: string, globalUsdRate?: number | n
     return {
       organization_id: orgId,
       case_id: caseId,
+      approval_id: approvalId,
       line_id: ln.id,
       budget_item_id: null,
       catalog_item_id: ln.catalog_item_id ?? null,
@@ -501,91 +634,148 @@ export async function approveStrategy(caseId: string, globalUsdRate?: number | n
 
   if (rows.length === 0) return { error: 'No se pudieron preparar snapshots' };
 
-  // Borrar aprobaciones previas (re-aprobación) y reinsertar
-  await supabase.from('purchase_approved_items').delete().eq('case_id', caseId);
+  // Nº de orden = siguiente entre las ya aprobadas del caso.
+  const { data: lastNum } = await supabase
+    .from('purchase_approvals')
+    .select('order_number')
+    .eq('case_id', caseId).eq('organization_id', orgId)
+    .not('order_number', 'is', null)
+    .order('order_number', { ascending: false })
+    .limit(1).maybeSingle();
+  const orderNumber = (lastNum?.order_number ?? 0) + 1;
+
+  // Snapshot de ESTA orden (por robustez, limpiar restos de un intento previo
+  // de la misma aprobación; las órdenes previas NO se tocan).
+  await supabase.from('purchase_approved_items').delete().eq('approval_id', approvalId);
   const { error: insErr } = await supabase.from('purchase_approved_items').insert(rows);
   if (insErr) return { error: insErr.message };
 
+  const effectiveGlobal = typeof globalUsdRate === 'number' && Number.isFinite(globalUsdRate)
+    ? globalUsdRate : null;
+  const nowIso = new Date().toISOString();
+  const { error: apErr } = await supabase
+    .from('purchase_approvals')
+    .update({
+      status: 'approved', order_number: orderNumber,
+      approved_at: nowIso, approved_by: user.id,
+      usd_rate_at_approval: effectiveGlobal,
+    })
+    .eq('id', approvalId).eq('organization_id', orgId);
+  if (apErr) return { error: apErr.message };
+
+  // La solicitud con ≥1 orden aprobada queda en seguimiento (el resto de sus
+  // líneas sigue vivo y editable — el lock es POR LÍNEA, no global).
   const { error: updErr } = await supabase.from('purchase_cases')
-    .update({ status: 'strategy_approved', approved_at: new Date().toISOString(), approved_by: user.id })
-    .eq('id', caseId);
+    .update({ status: 'tracking', approved_at: nowIso, approved_by: user.id })
+    .eq('id', caseId).eq('organization_id', orgId)
+    .not('status', 'in', '(closed,superseded)');
   if (updErr) return { error: updErr.message };
-  return { success: true, count: rows.length };
+  return { success: true, count: rows.length, orderNumber };
 }
 
-/** V1.8: Devuelve el caso desde Gerencia (strategy_review) a Compras B
- *  (pending_pricing) con comentario obligatorio. Trazabilidad case-level. */
-export async function returnToCompras(caseId: string, comment: string) {
+/** B1 — Gerencia devuelve una ORDEN en revisión con comentario obligatorio:
+ *  status 'returned' (libera sus líneas para seguir trabajando) + traza en las
+ *  notas de la solicitud. La solicitud no cambia de estado. */
+export async function returnOrder(approvalId: string, comment: string) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
 
   const trimmed = (comment ?? '').trim();
   if (!trimmed) return { error: 'El comentario es obligatorio' };
 
-  const { data: pc } = await supabase
-    .from('purchase_cases')
-    .select('id, status, notes')
-    .eq('id', caseId).eq('organization_id', orgId).maybeSingle();
-  if (!pc) return { error: 'Caso no encontrado' };
-
-  if (pc.status !== 'strategy_review') {
-    return { error: 'Sólo se puede devolver casos en revisión gerencial' };
-  }
-
-  const stamp = new Date().toISOString().replace('T', ' ').slice(0, 16);
-  const traceLine = `[${stamp}] Devuelto a Compras (strategy_review → pending_pricing) por ${user.id}: ${trimmed}`;
-  const newNotes = pc.notes ? `${pc.notes}\n${traceLine}` : traceLine;
+  const { data: ap } = await supabase
+    .from('purchase_approvals')
+    .select('id, case_id, status')
+    .eq('id', approvalId).eq('organization_id', orgId).maybeSingle();
+  if (!ap) return { error: 'Orden no encontrada' };
+  if (ap.status !== 'review') return { error: 'Sólo se puede devolver una orden en revisión' };
 
   const { error } = await supabase
-    .from('purchase_cases')
-    .update({ status: 'pending_pricing', notes: newNotes })
-    .eq('id', caseId).eq('organization_id', orgId);
+    .from('purchase_approvals')
+    .update({ status: 'returned', return_comment: trimmed })
+    .eq('id', approvalId).eq('organization_id', orgId);
   if (error) return { error: error.message };
+
+  const { data: pc } = await supabase
+    .from('purchase_cases')
+    .select('id, notes')
+    .eq('id', ap.case_id).eq('organization_id', orgId).maybeSingle();
+  if (pc) {
+    const stamp = new Date().toISOString().replace('T', ' ').slice(0, 16);
+    const traceLine = `[${stamp}] Orden devuelta por Gerencia (${user.id}): ${trimmed}`;
+    await supabase.from('purchase_cases')
+      .update({ notes: pc.notes ? `${pc.notes}\n${traceLine}` : traceLine })
+      .eq('id', pc.id).eq('organization_id', orgId);
+  }
   return { success: true };
 }
 
-/** V1.7: Reabre la estrategia aprobada. NO requiere OK Gerencia previo,
- *  pero exige motivo y deja trazabilidad en `purchase_cases.notes`. */
-export async function reopenStrategy(caseId: string, reason: string) {
+/** D2 — Anula una ORDEN aprobada (reemplaza al reopenStrategy global): sólo
+ *  si no tiene pedidos; exige motivo; devuelve sus líneas a vivas (el lock se
+ *  deriva de status 'approved'/'review', así que basta el cambio de status).
+ *  El snapshot queda como historial (los consumidores filtran por órdenes
+ *  aprobadas); trazabilidad en notas + purchase_tracking_events. */
+export async function annulOrder(approvalId: string, reason: string) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
 
   const trimmed = (reason ?? '').trim();
-  if (!trimmed) return { error: 'El motivo de reapertura es obligatorio' };
+  if (!trimmed) return { error: 'El motivo de anulación es obligatorio' };
 
+  const { data: ap } = await supabase
+    .from('purchase_approvals')
+    .select('id, case_id, status, order_number')
+    .eq('id', approvalId).eq('organization_id', orgId).maybeSingle();
+  if (!ap) return { error: 'Orden no encontrada' };
+  if (ap.status !== 'approved') return { error: 'Sólo se puede anular una orden aprobada' };
+
+  const { data: linkedOrders } = await supabase
+    .from('purchase_orders')
+    .select('id')
+    .eq('approval_id', approvalId).eq('organization_id', orgId)
+    .limit(1);
+  if ((linkedOrders ?? []).length > 0) {
+    return { error: 'La orden tiene pedidos generados — eliminá los pedidos antes de anularla' };
+  }
+
+  const { error } = await supabase
+    .from('purchase_approvals')
+    .update({ status: 'annulled', annul_reason: trimmed })
+    .eq('id', approvalId).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+
+  const stamp = new Date().toISOString().replace('T', ' ').slice(0, 16);
+  const traceLine = `[${stamp}] Orden ${ap.order_number != null ? String(ap.order_number).padStart(2, '0') : '—'} ANULADA por ${user.id}: ${trimmed}`;
   const { data: pc } = await supabase
     .from('purchase_cases')
     .select('id, status, notes')
-    .eq('id', caseId).eq('organization_id', orgId).maybeSingle();
-  if (!pc) return { error: 'Caso no encontrado' };
-
-  const REOPENABLE = ['strategy_approved', 'tracking', 'closed'];
-  if (!REOPENABLE.includes(pc.status)) {
-    return { error: 'Sólo se puede reabrir un caso aprobado/tracking/cerrado' };
+    .eq('id', ap.case_id).eq('organization_id', orgId).maybeSingle();
+  if (pc) {
+    // Si era la única orden aprobada, la solicitud vuelve a carga de precios.
+    const { data: remaining } = await supabase
+      .from('purchase_approvals')
+      .select('id')
+      .eq('case_id', ap.case_id).eq('organization_id', orgId)
+      .eq('status', 'approved')
+      .limit(1);
+    const patch: Record<string, unknown> = { notes: pc.notes ? `${pc.notes}\n${traceLine}` : traceLine };
+    if ((remaining ?? []).length === 0 && pc.status === 'tracking') {
+      patch.status = 'pending_pricing';
+      patch.approved_at = null;
+      patch.approved_by = null;
+    }
+    await supabase.from('purchase_cases')
+      .update(patch)
+      .eq('id', pc.id).eq('organization_id', orgId);
   }
 
-  const stamp = new Date().toISOString().replace('T', ' ').slice(0, 16);
-  const traceLine = `[${stamp}] Reabierta (${pc.status} → strategy_review) por ${user.id}: ${trimmed}`;
-  const newNotes = pc.notes ? `${pc.notes}\n${traceLine}` : traceLine;
-
-  const { error } = await supabase
-    .from('purchase_cases')
-    .update({
-      status: 'strategy_review',
-      notes: newNotes,
-      approved_at: null,
-      approved_by: null,
-    })
-    .eq('id', caseId).eq('organization_id', orgId);
-  if (error) return { error: error.message };
-
-  // Best-effort: evento por approved_item para trazabilidad operativa.
+  // Best-effort: evento por approved_item de la orden (trazabilidad operativa).
   const { data: items } = await supabase
     .from('purchase_approved_items')
     .select('id')
-    .eq('case_id', caseId).eq('organization_id', orgId);
+    .eq('approval_id', approvalId).eq('organization_id', orgId);
   if (items && items.length > 0) {
-    const events = items.map((a) => ({
+    await supabase.from('purchase_tracking_events').insert(items.map((a) => ({
       organization_id: orgId,
       approved_item_id: a.id,
       status_to: null,
@@ -594,12 +784,11 @@ export async function reopenStrategy(caseId: string, reason: string) {
       invoiced_price_ars: null,
       difference_ars: null,
       difference_reason: null,
-      notes: `Estrategia reabierta: ${trimmed}`,
+      notes: `Orden anulada: ${trimmed}`,
       created_by: user.id,
-    }));
-    await supabase.from('purchase_tracking_events').insert(events);
+    })));
   }
-  return { success: true, status: 'strategy_review' };
+  return { success: true };
 }
 
 // ── Consultas (eje Gerencia↔Compras B; el hilo por ítem a OT llega en Tanda 3) ─
@@ -679,17 +868,33 @@ export async function createPurchaseOrder(input: {
     return { error: 'Las órdenes se generan sobre una estrategia aprobada' };
   }
 
-  // Pendiente real por ítem aprobado (aprobado − ya ordenado en otras órdenes).
+  // Pendiente real por ítem aprobado (aprobado − ya pedido en otros pedidos).
   const approvedIds = input.items.map((i) => i.approvedItemId);
   const [{ data: approvedRows }, { data: existingItems }] = await Promise.all([
     supabase.from('purchase_approved_items')
-      .select('id, line_id, quantity_approved, designation_snapshot')
+      .select('id, line_id, approval_id, quantity_approved, designation_snapshot')
       .in('id', approvedIds).eq('case_id', input.caseId).eq('organization_id', orgId),
     supabase.from('purchase_order_items')
       .select('approved_item_id, qty_ordered')
       .in('approved_item_id', approvedIds).eq('organization_id', orgId),
   ]);
   const approvedMap = new Map((approvedRows ?? []).map((a) => [a.id, a]));
+
+  // B1 — sólo se piden ítems de ÓRDENES aprobadas (anuladas quedan afuera).
+  const approvalIds = Array.from(new Set(
+    (approvedRows ?? []).map((a) => a.approval_id).filter((x): x is string => !!x),
+  ));
+  if (approvalIds.length > 0) {
+    const { data: aps } = await supabase
+      .from('purchase_approvals')
+      .select('id, status')
+      .in('id', approvalIds).eq('organization_id', orgId);
+    const bad = (aps ?? []).find((a) => a.status !== 'approved');
+    if (bad) return { error: 'Alguno de los ítems pertenece a una orden anulada o no aprobada' };
+  }
+  // El pedido cuelga de la orden de sus ítems (una sola en el flujo nuevo;
+  // null si ítems legacy mezclados — la UI de la pestaña 3 lo garantiza).
+  const orderApprovalId = approvalIds.length === 1 ? approvalIds[0] : null;
   const ordered = new Map<string, number>();
   for (const e of existingItems ?? []) {
     ordered.set(e.approved_item_id, (ordered.get(e.approved_item_id) ?? 0) + Number(e.qty_ordered));
@@ -718,13 +923,14 @@ export async function createPurchaseOrder(input: {
       organization_id: orgId,
       case_id: input.caseId,
       order_number: orderNumber,
+      approval_id: orderApprovalId,
       supplier_id: input.supplierId || null,
       supplier_name: input.supplierName?.trim() || null,
       expected_date: input.expectedDate || null,
       notes: input.notes?.trim() || null,
       created_by: user.id,
     })
-    .select('id, case_id, order_number, supplier_id, supplier_name, expected_date, notes, real_total_ars, created_at')
+    .select('id, case_id, order_number, approval_id, supplier_id, supplier_name, expected_date, notes, real_total_ars, paid_at, real_supplier_id, real_supplier_name, created_at')
     .single();
   if (ordErr) return { error: ordErr.message };
 
@@ -1049,6 +1255,8 @@ export type CaseDataBundle = {
   origins: CaseLineOriginRow[];
   options: QuoteOptionRow[];
   selections: SelectionRow[];
+  approvals: ApprovalRow[];
+  approvalLines: ApprovalLineRow[];
   approved: ApprovedItemRow[];
   consultations: ConsultationRow[];
   orders: OrderRow[];
@@ -1073,11 +1281,13 @@ export async function getCaseData(
     { data: origins },
     { data: options },
     { data: selections },
+    { data: approvals },
+    { data: approvalLines },
     { data: approved },
     { data: consultations },
   ] = await Promise.all([
     supabase.from('purchase_cases')
-      .select('id, project_id, revision_id, status, urgent_authorization_at, urgent_authorization_note, approved_at, notes')
+      .select('id, project_id, revision_id, status, request_number, urgent_authorization_at, urgent_authorization_note, approved_at, notes')
       .eq('id', caseId).eq('organization_id', orgId).maybeSingle(),
     fetchAllRows<CaseLineRow>(() => supabase.from('purchase_case_lines')
       .select('id, case_id, catalog_item_id, designation, family_code, category_id, category_name, unit_symbol, brand, brand_locked, qty_total, ref_unit_price_ars, ref_maturity, ref_supplier_name, ref_currency, ref_unit_price_usd, ref_usd_rate, ref_price_date, is_component, display_order, notes, last_read_compras_b_at, last_read_ot_at')
@@ -1091,8 +1301,15 @@ export async function getCaseData(
     fetchAllRows<SelectionRow>(() => supabase.from('purchase_item_selections')
       .select('id, case_id, line_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text, fixed_by, fixed_at')
       .eq('organization_id', orgId).eq('case_id', caseId)),
+    supabase.from('purchase_approvals')
+      .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, created_at')
+      .eq('organization_id', orgId).eq('case_id', caseId)
+      .order('created_at', { ascending: true }),
+    fetchAllRows<ApprovalLineRow>(() => supabase.from('purchase_approval_lines')
+      .select('id, case_id, approval_id, line_id')
+      .eq('organization_id', orgId).eq('case_id', caseId)),
     fetchAllRows<ApprovedItemRow>(() => supabase.from('purchase_approved_items')
-      .select('id, case_id, line_id, budget_item_id, designation_snapshot, family_code_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, supplier_name_snapshot, brand_snapshot, currency, unit_price_approved, discount_pct_approved, net_price_ars_approved, usd_rate_used, lead_time_days_approved, approved_at, reason, reason_text, tracking_status, purchase_kind')
+      .select('id, case_id, approval_id, line_id, budget_item_id, designation_snapshot, family_code_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, supplier_name_snapshot, brand_snapshot, currency, unit_price_approved, discount_pct_approved, net_price_ars_approved, usd_rate_used, lead_time_days_approved, approved_at, reason, reason_text, tracking_status, purchase_kind')
       .eq('organization_id', orgId).eq('case_id', caseId)
       .order('approved_at', { ascending: false })),
     supabase.from('purchase_consultations')
@@ -1113,14 +1330,14 @@ export async function getCaseData(
   // por caso son acumulativas (órdenes/llegadas no se borran al completarse).
   const { data: orders } = await fetchAllRows<OrderRow>(() =>
     supabase.from('purchase_orders')
-      .select('id, case_id, order_number, supplier_id, supplier_name, expected_date, notes, real_total_ars, created_at')
+      .select('id, case_id, order_number, approval_id, supplier_id, supplier_name, expected_date, notes, real_total_ars, paid_at, real_supplier_id, real_supplier_name, created_at')
       .eq('organization_id', orgId).eq('case_id', caseId)
       .order('order_number', { ascending: true }));
   const orderIds = (orders ?? []).map((o) => o.id);
   const { data: orderItems } = orderIds.length
     ? await fetchAllRows<OrderItemRow>(() =>
         supabase.from('purchase_order_items')
-          .select('id, order_id, approved_item_id, line_id, qty_ordered')
+          .select('id, order_id, approved_item_id, line_id, qty_ordered, real_unit_price_ars')
           .eq('organization_id', orgId).in('order_id', orderIds))
     : { data: [] as OrderItemRow[] };
   const orderItemIds = (orderItems ?? []).map((i) => i.id);
@@ -1147,6 +1364,8 @@ export async function getCaseData(
     origins: (origins ?? []) as CaseLineOriginRow[],
     options: (options ?? []) as QuoteOptionRow[],
     selections: (selections ?? []) as SelectionRow[],
+    approvals: (approvals ?? []) as ApprovalRow[],
+    approvalLines: (approvalLines ?? []) as ApprovalLineRow[],
     approved: (approved ?? []) as ApprovedItemRow[],
     consultations: (consultations ?? []) as ConsultationRow[],
     orders: (orders ?? []) as OrderRow[],

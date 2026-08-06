@@ -12,12 +12,44 @@ export type RevisionRow = {
   replaces_revision_id?: string | null;
 };
 
+// SOLICITUD DE COMPRA (reestructura B1): el caso ES la solicitud — hoy 1:1 con
+// la revisión ("Solicitud 01"); request_number deja la entidad lista para que
+// el panel futuro de OT cree la 02/03 por obra sin reestructura.
 export type CaseRow = {
   id: string; project_id: string; revision_id: string; status: string;
+  request_number: number;
   urgent_authorization_at: string | null;
   urgent_authorization_note: string | null;
   approved_at: string | null;
   notes: string | null;
+};
+
+// ── ORDEN DE COMPRA (mig 065) — aprobación parcial congelada ────────────────
+// Se crea al pedir aprobación (status 'review'; las líneas del subconjunto se
+// lockean). Gerencia aprueba ('approved' + Nº de orden + dólar del momento) o
+// devuelve ('returned'). 'annulled' = anulación posterior (sólo sin pedidos).
+
+export type ApprovalStatus = 'review' | 'approved' | 'returned' | 'annulled';
+
+export type ApprovalRow = {
+  id: string;
+  case_id: string;
+  /** Nº de ORDEN — se asigna al aprobar ("Orden 01"); null mientras está en revisión. */
+  order_number: number | null;
+  status: ApprovalStatus;
+  requested_at: string;
+  approved_at: string | null;
+  usd_rate_at_approval: number | null;
+  return_comment: string | null;
+  annul_reason: string | null;
+  created_at: string;
+};
+
+export type ApprovalLineRow = {
+  id: string;
+  case_id: string;
+  approval_id: string;
+  line_id: string;
 };
 
 export type SupplierLite = { id: string; name: string };
@@ -139,6 +171,8 @@ export type SelectionRow = {
 export type ApprovedItemRow = {
   id: string;
   case_id: string;
+  /** Orden de compra a la que pertenece el ítem congelado (mig 065; null sólo legacy). */
+  approval_id: string | null;
   line_id: string | null;
   budget_item_id: string | null;
   designation_snapshot: string;
@@ -169,11 +203,19 @@ export type OrderRow = {
   id: string;
   case_id: string;
   order_number: number;
+  /** Orden de compra (aprobación) de la que sale este pedido (mig 065). */
+  approval_id: string | null;
   supplier_id: string | null;
   supplier_name: string | null;
   expected_date: string | null;   // opcional, nunca bloquea
   notes: string | null;
-  real_total_ars: number | null;  // opcional: diferencia aprobado vs real simplificada
+  real_total_ars: number | null;  // legacy (D5): lo reemplaza el reprecio por ítem
+  /** Evento de pago (B6): el estado "pagado" no es derivable de llegadas. */
+  paid_at: string | null;
+  /** Proveedor REAL opcional (D3): editable después de crear, nunca bloquea;
+   *  si difiere del aprobado se señaliza (misma alerta actual). */
+  real_supplier_id: string | null;
+  real_supplier_name: string | null;
   created_at: string;
 };
 
@@ -183,6 +225,8 @@ export type OrderItemRow = {
   approved_item_id: string;
   line_id: string | null;
   qty_ordered: number;
+  /** Reprecio B6: precio unitario real pagado (null = se mantuvo el aprobado). */
+  real_unit_price_ars: number | null;
 };
 
 export type OrderArrivalRow = {

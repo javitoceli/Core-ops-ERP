@@ -6,13 +6,13 @@ import type {
   CaseRow, QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
 } from './types';
 import {
-  applyAutoRule, reopenStrategy, createConsultation, updateConsultationStatus,
+  applyAutoRule, createConsultation, updateConsultationStatus,
   applyEquilibrioRule, setItemSelection, clearCaseSelections,
 } from './actions';
 import { Modal } from '@/components/ui/Modal';
 import {
   fmt, pctStr, usdTag, netUsdUnit, effectiveNetArs, isOverCotizado, REASON_LABEL,
-  CaseMutateContext, type RunAction,
+  CaseMutateContext, type RunAction, type LineLock,
 } from './caseShared';
 import type { LineRow } from './PricingStage';
 
@@ -22,6 +22,9 @@ export function StrategyStage(props: {
   purchaseCase: CaseRow;
   stats: { progressPct: number; pricedSubtotal: number; selectedTotal: number; diff: number; diffPct: number; manualFixCount: number; mandatoryBrandCount: number; overcostCount: number; savingCount: number; promoCount: number };
   rows: LineRow[];
+  /** B1 — locks por línea: la estrategia opera sobre las líneas VIVAS (fuera
+   *  de órdenes); las lockeadas no aparecen en la tabla de trabajo. */
+  lineLocks: Map<string, LineLock>;
   options: QuoteOptionRow[];
   selByLine: Map<string, SelectionRow>;
   consultations: ConsultationRow[];
@@ -36,11 +39,15 @@ export function StrategyStage(props: {
   approved: ApprovedItemRow[];
 }) {
   const {
-    purchaseCase, stats, rows, options, selByLine, consultations, isPending, onAction,
+    purchaseCase, stats, rows: allRows, lineLocks, options, selByLine, consultations, isPending, onAction,
     activeStrategy, onSetStrategy, globalUsdRate, equilibrioThreshold, onSetEquilibrioThreshold,
     isApproved, approved,
   } = props;
   const mut = useContext(CaseMutateContext);
+
+  // Líneas vivas (fuera de órdenes) — la zona de trabajo de la estrategia.
+  const rows = useMemo(() => allRows.filter((r) => !lineLocks.has(r.id)), [allRows, lineLocks]);
+  const lockedCount = allRows.length - rows.length;
 
   // Tanda 1: el destino "Oficina Técnica" salió de este form — la consulta por
   // ítem a OT llega como chat con adjuntos (Tanda 3). Este canal queda para
@@ -48,8 +55,6 @@ export function StrategyStage(props: {
   const consTarget = 'gerencia' as const;
   const [consType, setConsType] = useState('');
   const [consMessage, setConsMessage] = useState('');
-  const [showReopen, setShowReopen] = useState(false);
-  const [reopenReason, setReopenReason] = useState('');
   // Á3.9 — modal de "Limpiar selecciones" (¿respetar fijados? Sí / No / Cancelar).
   const [showClear, setShowClear] = useState(false);
 
@@ -76,8 +81,10 @@ export function StrategyStage(props: {
     });
   }
 
-  const approvedStatus = purchaseCase.status === 'strategy_approved' || purchaseCase.status === 'tracking' || purchaseCase.status === 'closed';
-  const lockedFromCase = purchaseCase.status === 'closed' || (purchaseCase.status as string) === 'superseded' || approvedStatus;
+  // B1 — sin lock global por aprobación: el lock es POR LÍNEA. La estrategia
+  // sólo se bloquea entera con la solicitud cerrada/reemplazada o cuando ya no
+  // quedan líneas vivas (todo ordenado).
+  const lockedFromCase = purchaseCase.status === 'closed' || (purchaseCase.status as string) === 'superseded' || isApproved;
 
   // Por ítem: cheapest/fastest/selected con neto efectivo (USD live recalc) y
   // diferencias de plazo/precio relevantes para mostrar en la tabla.
@@ -254,10 +261,10 @@ export function StrategyStage(props: {
         </dl>
       </div>
 
-      {/* Banner de reapertura cuando estado=strategy_review pero hay snapshots previos */}
-      {!isApproved && approved.length > 0 && (
-        <div className="rounded-md border border-warn bg-warn-soft px-3 py-2 text-[11px] text-warn">
-          Estrategia reabierta — pendiente de nueva aprobación. Hay {approved.length} ítem{approved.length === 1 ? '' : 's'} de un snapshot anterior; al re-aprobar serán reemplazados.
+      {/* B1 — con órdenes parciales, la estrategia trabaja las líneas vivas. */}
+      {!isApproved && lockedCount > 0 && (
+        <div className="rounded-md border border-line bg-inset px-3 py-2 text-[11px] text-muted">
+          {lockedCount} línea{lockedCount === 1 ? '' : 's'} ya {lockedCount === 1 ? 'está' : 'están'} en órdenes de compra (o en revisión) — no aparece{lockedCount === 1 ? '' : 'n'} en esta tabla. La estrategia opera sobre las {rows.length} línea{rows.length === 1 ? '' : 's'} viva{rows.length === 1 ? '' : 's'}.
         </div>
       )}
 
@@ -320,19 +327,10 @@ export function StrategyStage(props: {
             Limpiar selecciones
           </button>
           <span className="text-[10px] text-faint ml-2">
-            {isApproved ? 'Para modificar, reabrir estrategia.' : 'No pisa ítems fijados con el toggle'}
+            {isApproved
+              ? 'Todas las líneas están en órdenes aprobadas — para liberar líneas, anulá la orden (sin pedidos) desde el panel superior.'
+              : 'No pisa ítems fijados con el toggle ni líneas ya en órdenes'}
           </span>
-          {isApproved && (
-            <button
-              type="button"
-              disabled={isPending}
-              onClick={() => setShowReopen(true)}
-              className="rounded-md bg-warn hover:brightness-110 disabled:opacity-50 text-white text-[11px] font-medium px-3 py-1.5 ml-auto"
-              title="Reabre la estrategia para permitir modificaciones. Requiere motivo."
-            >
-              ↻ Reabrir estrategia
-            </button>
-          )}
         </div>
         <p className="mt-2 text-[10px] text-muted leading-relaxed">
           <strong>Equilibrio:</strong> si la opción más rápida llega más de <span className="tabular-nums">{equilibrioThreshold}</span> días antes que la más barata, elige la más rápida; si no, elige la más barata. Sin scoring, sin IA — regla simple y explicable.
@@ -373,46 +371,6 @@ export function StrategyStage(props: {
             </div>
           </Modal>
         )}
-        {showReopen && (
-          <div className="mt-3 rounded-md border border-warn bg-warn-soft px-3 py-3">
-            <p className="text-[11px] font-semibold text-warn mb-1">Reabrir estrategia</p>
-            <p className="text-[10px] text-warn mb-2">
-              Vuelve a habilitar edición de precios y recálculo. El snapshot aprobado actual se conserva como histórico hasta la próxima aprobación.
-            </p>
-            <textarea
-              value={reopenReason}
-              onChange={(e) => setReopenReason(e.target.value)}
-              rows={2}
-              placeholder="Motivo (obligatorio): ej. cambio acordado por teléfono con Gerencia / proveedor sin stock / decisión de último momento / ajuste de plazo."
-              className="w-full rounded-input border border-warn bg-inset px-2 py-1 text-[11px] text-fg placeholder:text-faint transition-theme focus:outline-none mb-2"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => { setShowReopen(false); setReopenReason(''); }}
-                className="text-[11px] text-muted hover:text-fg px-2 py-1"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={isPending || !reopenReason.trim()}
-                onClick={() => onAction(async () => {
-                  const r = await reopenStrategy(purchaseCase.id, reopenReason);
-                  if (!('error' in r) || !r.error) {
-                    setShowReopen(false);
-                    setReopenReason('');
-                    onSetStrategy(null);
-                  }
-                  return r;
-                }, () => mut.patchCase(purchaseCase.id, { status: 'strategy_review', approved_at: null }))}
-                className="rounded bg-warn hover:brightness-110 disabled:opacity-50 text-white text-[11px] font-medium px-3 py-1"
-              >
-                Confirmar reapertura
-              </button>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Items con detalle agrupados por categoría — frozen snapshot si aprobado */}
@@ -428,7 +386,7 @@ export function StrategyStage(props: {
           </span>
         </div>
         {isApproved ? (
-          <ApprovedSnapshotTable approved={approved} rowsLive={rows} />
+          <ApprovedSnapshotTable approved={approved} rowsLive={allRows} />
         ) : groupedReview.length === 0 ? (
           <p className="px-5 py-6 text-[11px] text-faint italic">Sin ítems materiales.</p>
         ) : (

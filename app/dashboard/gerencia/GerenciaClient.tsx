@@ -11,7 +11,7 @@ import type {
 } from './types';
 import type {
   CaseRow as PurchaseCaseRow, CaseLineRow, QuoteOptionRow, SelectionRow,
-  ApprovedItemRow, SupplierLite,
+  ApprovedItemRow, ApprovalRow, ApprovalLineRow, SupplierLite,
 } from '@/app/dashboard/compras-b/types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 
@@ -52,6 +52,8 @@ export default function GerenciaClient(props: {
   caseLines: CaseLineRow[];
   quoteOptions: QuoteOptionRow[];
   selections: SelectionRow[];
+  approvals: ApprovalRow[];
+  approvalLines: ApprovalLineRow[];
   approved: ApprovedItemRow[];
   suppliers: SupplierLite[];
   usdRateInfo: UsdRateInfo;
@@ -74,11 +76,15 @@ export default function GerenciaClient(props: {
   const [caseLines, setCaseLines]         = useState(props.caseLines);
   const [quoteOptions, setQuoteOptions]   = useState(props.quoteOptions);
   const [selections, setSelections]       = useState(props.selections);
+  const [approvals, setApprovals]         = useState(props.approvals);
+  const [approvalLines, setApprovalLines] = useState(props.approvalLines);
   const [approved, setApproved]           = useState(props.approved);
   useEffect(() => { setPurchaseCases(props.purchaseCases); }, [props.purchaseCases]);
   useEffect(() => { setCaseLines(props.caseLines); }, [props.caseLines]);
   useEffect(() => { setQuoteOptions(props.quoteOptions); }, [props.quoteOptions]);
   useEffect(() => { setSelections(props.selections); }, [props.selections]);
+  useEffect(() => { setApprovals(props.approvals); }, [props.approvals]);
+  useEffect(() => { setApprovalLines(props.approvalLines); }, [props.approvalLines]);
   useEffect(() => { setApproved(props.approved); }, [props.approved]);
 
   const patchCase = useCallback((caseId: string, patch: Partial<PurchaseCaseRow>) => {
@@ -104,6 +110,8 @@ export default function GerenciaClient(props: {
       setCaseLines((prev) => [...prev.filter((l) => l.case_id !== caseId), ...d.lines]);
       setQuoteOptions((prev) => [...prev.filter((o) => o.case_id !== caseId), ...d.options]);
       setSelections((prev) => [...prev.filter((s) => s.case_id !== caseId), ...d.selections]);
+      setApprovals((prev) => [...prev.filter((a) => a.case_id !== caseId), ...d.approvals]);
+      setApprovalLines((prev) => [...prev.filter((l) => l.case_id !== caseId), ...d.approvalLines]);
       setApproved((prev) => [...prev.filter((a) => a.case_id !== caseId), ...d.approved]);
     } catch {
       setSyncError('No se pudo sincronizar el caso con el servidor — recargá la página.');
@@ -126,6 +134,14 @@ export default function GerenciaClient(props: {
     for (const c of purchaseCases) m.set(c.revision_id, c);
     return m;
   }, [purchaseCases]);
+
+  // B1 — órdenes de compra pendientes de aprobación por caso (la unidad de
+  // revisión de Gerencia dejó de ser el caso: es la ORDEN).
+  const pendingApprovalByCase = useMemo(() => {
+    const m = new Map<string, ApprovalRow>();
+    for (const a of approvals) if (a.status === 'review') m.set(a.case_id, a);
+    return m;
+  }, [approvals]);
 
   // ── Filtro de proyectos por área ──────────────────────────────────────────
   // Privada/Pública usan el campo real `operating_area` (migración 013).
@@ -163,14 +179,14 @@ export default function GerenciaClient(props: {
   const projectRevisions = projectId ? revisions.filter((r) => r.project_id === projectId) : [];
   const selectedCase     = selectedRevision ? caseByRevision.get(selectedRevision.id) ?? null : null;
 
-  // Orden por prioridad cuando area = compras_b: pendiente Gerencia primero.
+  // Orden por prioridad cuando area = compras_b: ÓRDENES pendientes primero (B1).
   const sortedFiltered = useMemo(() => {
     if (area !== 'compras_b') return filteredProjects;
     const rank = (p: ProjectRow) => {
       const lr = latestRevByProject[p.id];
       const c = lr ? caseByRevision.get(lr.id) : null;
+      if (c && pendingApprovalByCase.has(c.id)) return 0;
       switch (c?.status) {
-        case 'strategy_review':   return 0;
         case 'pending_pricing':   return 1;
         case 'strategy_approved': return 2;
         case 'tracking':          return 3;
@@ -179,7 +195,7 @@ export default function GerenciaClient(props: {
       }
     };
     return [...filteredProjects].sort((a, b) => rank(a) - rank(b));
-  }, [filteredProjects, area, latestRevByProject, caseByRevision]);
+  }, [filteredProjects, area, latestRevByProject, caseByRevision, pendingApprovalByCase]);
 
   function selectProject(pid: string) {
     setProjectId(pid);
@@ -247,6 +263,8 @@ export default function GerenciaClient(props: {
               lines={caseLines.filter((l) => l.case_id === selectedCase.id)}
               options={quoteOptions.filter((o) => o.case_id === selectedCase.id)}
               selections={selections.filter((s) => s.case_id === selectedCase.id)}
+              approvals={approvals.filter((a) => a.case_id === selectedCase.id)}
+              approvalLines={approvalLines.filter((l) => l.case_id === selectedCase.id)}
               approved={approved.filter((a) => a.case_id === selectedCase.id)}
               usdRateInfo={usdRateInfo}
               onPatchCase={patchCase}
@@ -357,7 +375,7 @@ export default function GerenciaClient(props: {
                                 </span>
                               )}
                               {area === 'compras_b' && pcase && (
-                                <CaseStatusPill status={pcase.status} />
+                                <CaseStatusPill status={pendingApprovalByCase.has(pcase.id) ? 'order_review' : pcase.status} />
                               )}
                             </div>
                           </div>
@@ -408,6 +426,8 @@ export default function GerenciaClient(props: {
                   lines={caseLines.filter((l) => l.case_id === selectedCase.id)}
                   options={quoteOptions.filter((o) => o.case_id === selectedCase.id)}
                   selections={selections.filter((s) => s.case_id === selectedCase.id)}
+                  approvals={approvals.filter((a) => a.case_id === selectedCase.id)}
+                  approvalLines={approvalLines.filter((l) => l.case_id === selectedCase.id)}
                   approved={approved.filter((a) => a.case_id === selectedCase.id)}
                   usdRateInfo={usdRateInfo}
                   onPatchCase={patchCase}
@@ -489,6 +509,8 @@ function EmptyDashboard({ hasProjects, areaLabel }: { hasProjects: boolean; area
 
 function CaseStatusPill({ status }: { status: string }) {
   const map: Record<string, { label: string; cls: string }> = {
+    // B1 — la unidad de revisión es la ORDEN de compra (no el caso).
+    order_review:      { label: 'Orden pendiente', cls: 'bg-info-soft text-info border-info' },
     pending_pricing:   { label: 'Carga precios', cls: 'bg-warn-soft text-warn border-transparent' },
     strategy_review:   { label: 'Pendiente',     cls: 'bg-blue-50 text-blue-700 border-blue-200' },
     strategy_approved: { label: 'Aprobada',      cls: 'bg-accent-soft text-accent-ink border-transparent' },
