@@ -3,22 +3,24 @@
 import { useMemo, useState, useRef, useContext } from 'react';
 import {
   Truck, Paperclip, Trash2, Undo2, AlertTriangle, FileText, Printer,
+  BadgeDollarSign,
 } from 'lucide-react';
 import { openPrintWindow, escapeHtml, printMoney, printQty, printDate } from '@/lib/comprasExport';
 import type {
   CaseRow, ApprovalRow, ApprovedItemRow, OrderRow, OrderItemRow,
-  OrderArrivalRow, OrderInvoiceRow,
+  OrderArrivalRow, OrderInvoiceRow, SupplierLite,
 } from './types';
 import {
   deletePurchaseOrder,
   addOrderArrival, deleteOrderArrival, uploadOrderInvoice, deleteOrderInvoice,
-  getOrderInvoiceUrl,
+  getOrderInvoiceUrl, setOrderPaid, saveOrderReprices, updateOrderMeta,
 } from './actions';
 import { fmt, CaseMutateContext, type RunAction } from './caseShared';
 import {
-  arrivedQtyByOrderItem, deriveOrderState, orderApprovedTotal,
+  arrivedQtyByOrderItem, deriveOrderState, orderApprovedTotal, orderRealTotal,
   fmtOrderNumber, orderDisplayName, fmtDateAr, fmtQty, ORDER_STATE_STYLE,
 } from './ordersShared';
+import { Modal } from '@/components/ui/Modal';
 import { useConfirmModal } from '@/components/ui/useConfirmModal';
 
 // ── PESTAÑA 4: SEGUIMIENTO DE PEDIDOS (reestructura B2/B3) ──────────────────
@@ -37,13 +39,14 @@ export function TrackingStage(props: {
   orderItems: OrderItemRow[];
   arrivals: OrderArrivalRow[];
   invoices: OrderInvoiceRow[];
+  suppliers: SupplierLite[];
   isPending: boolean;
   onAction: RunAction;
   printHeader: { projectName: string; projectClient: string | null; revisionLabel: string };
 }) {
   const {
     purchaseCase, approvals, approved, orders, orderItems, arrivals, invoices,
-    isPending, onAction, printHeader,
+    suppliers, isPending, onAction, printHeader,
   } = props;
   const { confirm, confirmModal } = useConfirmModal();
 
@@ -142,6 +145,7 @@ export function TrackingStage(props: {
                 arrivedByItem={arrivedByItem}
                 arrivalsByItem={arrivalsByItem}
                 invoices={invoicesByOrder.get(o.id) ?? []}
+                suppliers={suppliers}
                 isPending={isPending}
                 readOnly={readOnly}
                 onAction={onAction}
@@ -165,6 +169,7 @@ function OrderCard(props: {
   arrivedByItem: Map<string, number>;
   arrivalsByItem: Map<string, OrderArrivalRow[]>;
   invoices: OrderInvoiceRow[];
+  suppliers: SupplierLite[];
   isPending: boolean;
   readOnly: boolean;
   onAction: RunAction;
@@ -173,26 +178,69 @@ function OrderCard(props: {
 }) {
   const {
     order, items, approvedById, arrivedByItem, arrivalsByItem, invoices,
-    isPending, readOnly, onAction, confirm, printHeader,
+    suppliers, isPending, readOnly, onAction, confirm, printHeader,
   } = props;
   const mut = useContext(CaseMutateContext);
 
-  const state = deriveOrderState(items, arrivedByItem);
+  const state = deriveOrderState(order, items, arrivedByItem);
   const stateStyle = ORDER_STATE_STYLE[state];
   const approvedTotal = orderApprovedTotal(items, approvedById);
   const displayName = orderDisplayName(order, items, approvedById);
-  // Alerta proveedor ≠ aprobado (legacy con supplier_name propio; el flujo
-  // nuevo la hereda el "proveedor real" del pedido — D3, Tanda B3).
+  // B6 — total real del pedido (Σ qty × precio real ?? aprobado) y diferencia.
+  const hasReprice = items.some((it) => it.real_unit_price_ars != null);
+  const realTotal = orderRealTotal(items, approvedById);
+  const repriceDiff = realTotal - approvedTotal;
+  // D3 — alerta proveedor ≠ aprobado: la dispara el "proveedor real" del
+  // pedido (o el supplier_name legacy) contra los proveedores aprobados.
+  const effectiveSupplier = order.real_supplier_name ?? order.supplier_name;
   const mismatch = items.filter((it) => {
     const a = approvedById.get(it.approved_item_id);
-    if (!a || !order.supplier_name) return false;
-    return (a.supplier_name_snapshot ?? '').trim().toLowerCase() !== order.supplier_name.trim().toLowerCase();
+    if (!a || !effectiveSupplier) return false;
+    return (a.supplier_name_snapshot ?? '').trim().toLowerCase() !== effectiveSupplier.trim().toLowerCase();
   }).length;
 
   const [arrivalDraft, setArrivalDraft] = useState<{ itemId: string; qty: string; date: string } | null>(null);
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const invoiceNumberRef = useRef<string>('');
+  // B6 — modal de pago/reprecio: 'pay' = pregunta única al marcar pagado;
+  // 'edit' = corrección posterior de precios reales (sin tocar el pago).
+  const [repriceMode, setRepriceMode] = useState<'pay' | 'edit' | null>(null);
+  // D3 — editor inline del proveedor real (opcional, nunca bloquea).
+  const [supplierDraft, setSupplierDraft] = useState<{ pick: string; free: string } | null>(null);
+
+  function handleMarkPaid(reprices: { orderItemId: string; realUnitPriceArs: number | null }[] | null) {
+    setRepriceMode(null);
+    onAction(async () => {
+      if (reprices && reprices.length > 0) {
+        const r1 = await saveOrderReprices(order.id, reprices);
+        if (r1 && 'error' in r1 && r1.error) return r1;
+      }
+      return setOrderPaid(order.id, true);
+    }, () => {
+      mut.patchOrder(order.id, { paid_at: new Date().toISOString() });
+    });
+  }
+
+  function handleSaveReprices(reprices: { orderItemId: string; realUnitPriceArs: number | null }[]) {
+    setRepriceMode(null);
+    onAction(() => saveOrderReprices(order.id, reprices));
+  }
+
+  function handleSaveSupplier() {
+    if (!supplierDraft) return;
+    const pickName = supplierDraft.pick
+      ? (suppliers.find((s) => s.id === supplierDraft.pick)?.name ?? '')
+      : supplierDraft.free.trim();
+    const patch = {
+      realSupplierId: supplierDraft.pick || null,
+      realSupplierName: pickName || null,
+    };
+    setSupplierDraft(null);
+    onAction(() => updateOrderMeta(order.id, patch), () => {
+      mut.patchOrder(order.id, { real_supplier_id: patch.realSupplierId, real_supplier_name: patch.realSupplierName });
+    });
+  }
 
   function submitArrival(it: OrderItemRow) {
     if (!arrivalDraft) return;
@@ -430,14 +478,124 @@ ${realTotal != null ? `<p class="meta">Total real facturado: ${printMoney(realTo
         })}
       </ul>
 
-      {/* Footer: total aprobado + facturas + meta */}
+      {/* Footer: totales + pago/reprecio (B6) + proveedor real (D3) + facturas */}
       <div className="mt-auto px-4 py-2.5 bg-inset border-t border-line space-y-1.5">
         <div className="flex items-center gap-3 flex-wrap text-[10px] tabular-nums">
           <span className="text-muted">
             Aprobado: <strong className="text-fg">{fmt(approvedTotal)}</strong>
           </span>
+          {hasReprice && (
+            <span className="text-muted">
+              Real: <strong className="text-fg">{fmt(realTotal)}</strong>
+              {repriceDiff !== 0 && (
+                <span className={repriceDiff > 0 ? 'ml-1 font-medium text-neg' : 'ml-1 font-medium text-accent-ink'}>
+                  ({repriceDiff > 0 ? '+' : '−'}{fmt(Math.abs(repriceDiff))})
+                </span>
+              )}
+            </span>
+          )}
+          {/* B6 — pago: pregunta ÚNICA al marcar; reversible y corregible. */}
+          {order.paid_at ? (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-chip border border-info-violet bg-info-violet-soft px-1.5 py-0.5 text-[9px] font-medium text-info-violet">
+                <BadgeDollarSign className="h-3 w-3" strokeWidth={2} aria-hidden />
+                Pagado {fmtDateAr(order.paid_at)}
+              </span>
+              {!readOnly && (
+                <>
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => setRepriceMode('edit')}
+                    className="text-[9px] text-faint underline hover:text-fg"
+                    title="Corregir los precios reales pagados (la plata real se defiende con las facturas)"
+                  >
+                    precios reales
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => onAction(() => setOrderPaid(order.id, false), () => mut.patchOrder(order.id, { paid_at: null }))}
+                    className="text-[9px] text-faint underline hover:text-neg"
+                    title="Desmarcar el pago (los precios reales cargados se conservan)"
+                  >
+                    deshacer
+                  </button>
+                </>
+              )}
+            </span>
+          ) : (
+            !readOnly && (
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => setRepriceMode('pay')}
+                className="inline-flex items-center gap-1 rounded border border-line bg-raise px-1.5 py-0.5 text-[9px] font-medium text-fg hover:brightness-110 transition-theme"
+                title="Marcar el pedido como pagado (pregunta si se mantiene el precio aprobado)"
+              >
+                <BadgeDollarSign className="h-3 w-3" strokeWidth={2} aria-hidden />
+                Marcar pagado
+              </button>
+            )
+          )}
           {order.expected_date && (
             <span className="text-faint">Esperada: {fmtDateAr(order.expected_date)}</span>
+          )}
+        </div>
+
+        {/* D3 — proveedor REAL opcional (editable después de crear; nunca bloquea) */}
+        <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
+          <span className="text-faint">Proveedor real:</span>
+          {supplierDraft ? (
+            <>
+              <select
+                value={supplierDraft.pick}
+                onChange={(e) => setSupplierDraft({ ...supplierDraft, pick: e.target.value })}
+                className={`${IN_S} w-40`}
+                aria-label="Proveedor real del pedido"
+              >
+                <option value="">— texto libre / vacío —</option>
+                {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+              {!supplierDraft.pick && (
+                <input
+                  value={supplierDraft.free}
+                  onChange={(e) => setSupplierDraft({ ...supplierDraft, free: e.target.value })}
+                  placeholder="Proveedor (texto libre)"
+                  className={`${IN_S} w-36`}
+                />
+              )}
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={handleSaveSupplier}
+                className="rounded-btn border border-cta-border bg-cta-bg hover:brightness-110 text-white text-[10px] font-medium px-2 py-0.5"
+              >
+                Guardar
+              </button>
+              <button type="button" onClick={() => setSupplierDraft(null)} className="text-[10px] text-muted hover:text-fg">
+                Cancelar
+              </button>
+            </>
+          ) : (
+            <>
+              <span className={order.real_supplier_name ? 'text-fg' : 'text-faint italic'}>
+                {order.real_supplier_name ?? 'igual al aprobado'}
+              </span>
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={() => setSupplierDraft({
+                    pick: order.real_supplier_id ?? '',
+                    free: order.real_supplier_id ? '' : (order.real_supplier_name ?? ''),
+                  })}
+                  className="text-[10px] text-faint underline hover:text-fg"
+                  title="Registrar a qué proveedor se le compró realmente (opcional; si difiere del aprobado queda señalizado)"
+                >
+                  {order.real_supplier_name ? 'editar' : 'cargar'}
+                </button>
+              )}
+            </>
           )}
         </div>
 
@@ -500,6 +658,133 @@ ${realTotal != null ? `<p class="meta">Total real facturado: ${printMoney(realTo
           )}
         </div>
       </div>
+
+      {/* B6 — modal de pago/reprecio */}
+      {repriceMode && (
+        <RepriceModal
+          mode={repriceMode}
+          order={order}
+          items={items}
+          approvedById={approvedById}
+          onClose={() => setRepriceMode(null)}
+          onKeepPrices={() => handleMarkPaid(null)}
+          onSaveReprices={(rows) => (repriceMode === 'pay' ? handleMarkPaid(rows) : handleSaveReprices(rows))}
+        />
+      )}
     </div>
+  );
+}
+
+// ── B6 — Modal de pago/reprecio del pedido ──────────────────────────────────
+// Al marcar pagado: pregunta ÚNICA "¿Se mantiene el precio unitario aprobado?"
+// Sí → sigue sin fricción. No → lista de los ítems con el precio congelado
+// (solo lectura) + campo para el precio real pagado. Modo 'edit' = corrección
+// posterior de los precios reales (sin tocar el pago). Nada bloquea.
+
+function RepriceModal(props: {
+  mode: 'pay' | 'edit';
+  order: OrderRow;
+  items: OrderItemRow[];
+  approvedById: Map<string, ApprovedItemRow>;
+  onClose: () => void;
+  onKeepPrices: () => void;
+  onSaveReprices: (rows: { orderItemId: string; realUnitPriceArs: number | null }[]) => void;
+}) {
+  const { mode, order, items, approvedById, onClose, onKeepPrices, onSaveReprices } = props;
+  const [showList, setShowList] = useState(mode === 'edit');
+  const [drafts, setDrafts] = useState<Record<string, string>>(() => {
+    const init: Record<string, string> = {};
+    for (const it of items) init[it.id] = it.real_unit_price_ars != null ? String(it.real_unit_price_ars) : '';
+    return init;
+  });
+
+  function submitList() {
+    const rows = items.map((it) => {
+      const raw = (drafts[it.id] ?? '').trim().replace(',', '.');
+      if (raw === '') return { orderItemId: it.id, realUnitPriceArs: null };
+      const v = parseFloat(raw);
+      return { orderItemId: it.id, realUnitPriceArs: Number.isFinite(v) && v >= 0 ? v : null };
+    });
+    onSaveReprices(rows);
+  }
+
+  return (
+    <Modal onClose={onClose} ariaLabel="Precio real del pedido">
+      <div className="w-[30rem] max-w-[92vw] rounded-lg border border-line bg-surface-2 p-4 shadow-modal">
+        <p className="text-[13px] font-semibold text-fg">
+          {mode === 'pay' ? `Marcar ${fmtOrderNumber(order)} como pagado` : `Precios reales de ${fmtOrderNumber(order)}`}
+        </p>
+        {!showList ? (
+          <>
+            <p className="mt-1.5 text-[11px] text-muted">
+              ¿Se mantiene el precio unitario aprobado?
+            </p>
+            <div className="mt-3 flex flex-col gap-1.5">
+              <button
+                type="button"
+                onClick={onKeepPrices}
+                className="rounded-btn border border-cta-border bg-cta-bg px-3 py-1.5 text-[11px] font-medium text-white hover:brightness-110"
+              >
+                Sí — se pagó lo aprobado
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowList(true)}
+                className="rounded-btn border border-line-2 bg-surface px-3 py-1.5 text-[11px] font-medium text-fg hover:bg-raise"
+              >
+                No — cargar los precios reales pagados
+              </button>
+              <button type="button" onClick={onClose} className="rounded-btn px-3 py-1.5 text-[11px] text-muted hover:text-fg">
+                Cancelar
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="mt-1.5 text-[11px] text-muted">
+              Precio congelado a la izquierda (solo lectura); cargá el precio unitario
+              real pagado donde difiera — vacío = se mantuvo el aprobado. La diferencia
+              queda registrada en el pedido y alimenta el Resumen de compra.
+            </p>
+            <ul className="mt-2.5 max-h-72 space-y-1 overflow-y-auto pr-1">
+              {items.map((it) => {
+                const a = approvedById.get(it.approved_item_id);
+                return (
+                  <li key={it.id} className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate text-[11px] text-fg" title={a?.designation_snapshot}>
+                      {a?.designation_snapshot ?? '—'}
+                      <span className="ml-1 text-[9px] text-faint tabular-nums">×{fmtQty(Number(it.qty_ordered))}</span>
+                    </span>
+                    <span className="shrink-0 w-24 text-right text-[10px] text-muted tabular-nums" title="Precio unitario congelado (aprobado)">
+                      {fmt(a?.net_price_ars_approved ?? 0)}
+                    </span>
+                    <input
+                      value={drafts[it.id] ?? ''}
+                      onChange={(e) => setDrafts((prev) => ({ ...prev, [it.id]: e.target.value }))}
+                      inputMode="decimal"
+                      placeholder="real $"
+                      className={`${IN_S} w-24 text-right tabular-nums`}
+                      aria-label={`Precio real de ${a?.designation_snapshot ?? 'ítem'}`}
+                    />
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="mt-3 flex items-center justify-end gap-2">
+              <button type="button" onClick={onClose} className="text-[11px] text-muted hover:text-fg">
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={submitList}
+                className="rounded-btn border border-cta-border bg-cta-bg px-3 py-1.5 text-[11px] font-medium text-white hover:brightness-110"
+              >
+                {mode === 'pay' ? 'Guardar y marcar pagado' : 'Guardar precios reales'}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </Modal>
   );
 }

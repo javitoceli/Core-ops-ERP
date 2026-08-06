@@ -956,12 +956,14 @@ export async function createPurchaseOrder(input: {
   return { success: true, order: order as OrderRow };
 }
 
-/** Edita los campos opcionales de la orden (fecha esperada, notas, total real
- *  facturado). Nunca bloquean; total real vacío = null (sin diferencia). */
+/** Edita los campos opcionales del pedido (fecha esperada, notas, total real
+ *  legacy y — D3 — el "proveedor real"). Nunca bloquean; vacío = null. */
 export async function updateOrderMeta(orderId: string, patch: {
   expectedDate?: string | null;
   notes?: string | null;
   realTotalArs?: number | null;
+  realSupplierId?: string | null;
+  realSupplierName?: string | null;
 }) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
@@ -972,10 +974,60 @@ export async function updateOrderMeta(orderId: string, patch: {
     updates.real_total_ars = (patch.realTotalArs != null && Number.isFinite(patch.realTotalArs))
       ? patch.realTotalArs : null;
   }
+  // D3 — proveedor REAL opcional del pedido (editable después de crear; si
+  // difiere del aprobado, la UI lo señaliza — misma alerta consciente).
+  if ('realSupplierId' in patch) updates.real_supplier_id = patch.realSupplierId || null;
+  if ('realSupplierName' in patch) updates.real_supplier_name = patch.realSupplierName?.trim() || null;
   if (Object.keys(updates).length === 0) return { success: true };
   const { error } = await supabase.from('purchase_orders')
     .update(updates).eq('id', orderId).eq('organization_id', orgId);
   if (error) return { error: error.message };
+  return { success: true };
+}
+
+/** B6 — evento de PAGO del pedido (no derivable de llegadas). Reversible:
+ *  paid=false lo desmarca (los precios reales cargados se conservan —
+ *  campos corregibles, sin bloqueos duros). */
+export async function setOrderPaid(orderId: string, paid: boolean) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, user, orgId } = ctx;
+  const { error } = await supabase.from('purchase_orders')
+    .update(paid
+      ? { paid_at: new Date().toISOString(), paid_by: user.id }
+      : { paid_at: null, paid_by: null })
+    .eq('id', orderId).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  return { success: true };
+}
+
+/** B6 — reprecio POR ÍTEM del pedido: precio unitario real pagado (null =
+ *  se mantuvo el aprobado). Editable después; la diferencia alimenta la
+ *  pestaña "Resumen de compra". Valida que los ítems pertenezcan al pedido. */
+export async function saveOrderReprices(
+  orderId: string,
+  rows: { orderItemId: string; realUnitPriceArs: number | null }[],
+) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+  if (rows.length === 0) return { success: true };
+
+  const { data: items } = await supabase
+    .from('purchase_order_items')
+    .select('id')
+    .eq('order_id', orderId).eq('organization_id', orgId);
+  const valid = new Set((items ?? []).map((i) => i.id));
+  for (const r of rows) {
+    if (!valid.has(r.orderItemId)) return { error: 'Ítem no pertenece al pedido' };
+    const v = r.realUnitPriceArs;
+    if (v != null && (!Number.isFinite(v) || v < 0)) return { error: 'Precio real inválido' };
+  }
+  for (const r of rows) {
+    const { error } = await supabase
+      .from('purchase_order_items')
+      .update({ real_unit_price_ars: r.realUnitPriceArs })
+      .eq('id', r.orderItemId).eq('organization_id', orgId);
+    if (error) return { error: error.message };
+  }
   return { success: true };
 }
 

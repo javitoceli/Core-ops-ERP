@@ -28,33 +28,53 @@ export function pendingToOrder(a: ApprovedItemRow, ordered: Map<string, number>)
   return Math.max(0, Number(a.quantity_approved) - (ordered.get(a.id) ?? 0));
 }
 
-export type OrderDerivedState = 'pendiente' | 'parcial' | 'completa';
+// B6/B3 — ciclo del PEDIDO: creado → pagado → llegó → completado. El pago es
+// un EVENTO persistido (paid_at, no derivable de llegadas); el resto se deriva
+// de las llegadas. Nunca se persiste el estado (sin doble verdad).
+export type OrderDerivedState = 'creado' | 'pagado' | 'llego' | 'completado';
 
-// Vocabulario canónico del estado DERIVADO de la orden (capa derivada, mismo
+// Vocabulario canónico del estado DERIVADO del pedido (capa derivada, mismo
 // espíritu que REQUEST_STATUS_STYLE): etiqueta + tono por token, fuente única
 // para la UI y cualquier futuro consumidor (export, Gerencia).
 export const ORDER_STATE_STYLE: Record<OrderDerivedState, { label: string; cls: string }> = {
-  pendiente: { label: 'Pendiente', cls: 'bg-raise text-muted border-line' },
-  parcial:   { label: 'Parcial',   cls: 'bg-info-soft text-info border-info' },
-  completa:  { label: 'Completa',  cls: 'bg-accent-soft text-accent-ink border-accent' },
+  creado:     { label: 'Creado',       cls: 'bg-raise text-muted border-line' },
+  pagado:     { label: 'Pagado',       cls: 'bg-info-violet-soft text-info-violet border-info-violet' },
+  llego:      { label: 'Llegó parcial', cls: 'bg-info-soft text-info border-info' },
+  completado: { label: 'Completado',   cls: 'bg-accent-soft text-accent-ink border-accent' },
 };
 
-/** Estado derivado de la orden: sin llegadas → pendiente; todo llegado →
- *  completa; algo llegado → parcial. */
+/** Estado derivado del pedido: todo llegado → completado; algo llegado →
+ *  llegó (parcial); pagado sin llegadas → pagado; si no → creado. */
 export function deriveOrderState(
+  order: Pick<OrderRow, 'paid_at'>,
   items: OrderItemRow[],
   arrivedByItem: Map<string, number>,
 ): OrderDerivedState {
-  if (items.length === 0) return 'pendiente';
   let any = false;
-  let all = true;
+  let all = items.length > 0;
   for (const it of items) {
     const got = arrivedByItem.get(it.id) ?? 0;
     if (got > 0) any = true;
     if (got < Number(it.qty_ordered)) all = false;
   }
-  if (all) return 'completa';
-  return any ? 'parcial' : 'pendiente';
+  if (all) return 'completado';
+  if (any) return 'llego';
+  return order.paid_at ? 'pagado' : 'creado';
+}
+
+/** B6 — total REAL del pedido: Σ qty × (precio real pagado ?? aprobado).
+ *  Alimenta la diferencia del pedido y la pestaña "Resumen de compra". */
+export function orderRealTotal(
+  items: OrderItemRow[],
+  approvedById: Map<string, ApprovedItemRow>,
+): number {
+  let t = 0;
+  for (const it of items) {
+    const a = approvedById.get(it.approved_item_id);
+    const unit = it.real_unit_price_ars ?? a?.net_price_ars_approved ?? 0;
+    t += Number(it.qty_ordered) * unit;
+  }
+  return t;
 }
 
 /** Total aprobado de la orden = Σ qty_ordered × neto aprobado del snapshot. */

@@ -591,6 +591,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           orderItems={orderItems}
           arrivals={orderArrivals}
           invoices={orderInvoices}
+          suppliers={suppliers}
           isPending={isPending}
           onAction={runAction}
           printHeader={{ projectName: project.name, projectClient: project.client, revisionLabel: fmtRev(revision.revision_number) }}
