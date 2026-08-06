@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import { BadgeDollarSign } from 'lucide-react';
 import type { ApprovalRow, ApprovedItemRow, OrderRow, OrderItemRow } from './types';
 import { fmt } from './caseShared';
-import { fmtOrderNumber, fmtDateAr, fmtQty } from './ordersShared';
+import { fmtOrderNumber, approvedItemTotal, fmtDateAr, fmtQty } from './ordersShared';
 
 // ── PESTAÑA 5: RESUMEN DE COMPRA (B7) ───────────────────────────────────────
 // Acumulado por ÍTEM a través de todos los pedidos PAGADOS: cada compra como
@@ -82,7 +82,7 @@ export function SummaryStage(props: {
       const adicional = compras.reduce((s, c) => s + c.adicional, 0);
       return {
         a,
-        totalAprobado: frozen * (a.quantity_approved ?? 0),
+        totalAprobado: approvedItemTotal(a),
         compras, qtyComprada, costoReal, adicional,
       };
     });

@@ -107,11 +107,13 @@ export default async function GerenciaPage() {
       .from('purchase_item_selections')
       .select('id, case_id, line_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text')
       .eq('organization_id', orgId),
-    supabase
-      .from('purchase_approvals')
-      .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, created_at')
-      .eq('organization_id', orgId)
-      .order('created_at', { ascending: true }),
+    fetchAllRows(() =>
+      supabase
+        .from('purchase_approvals')
+        .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, created_at')
+        .eq('organization_id', orgId)
+        .order('created_at', { ascending: true }),
+    ),
     fetchAllRows(() =>
       supabase
         .from('purchase_approval_lines')

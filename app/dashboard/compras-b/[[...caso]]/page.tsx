@@ -117,12 +117,14 @@ export default async function ComprasBPage({ params }: {
         )
       : Promise.resolve({ data: [] as SelectionRow[], error: null }),
     caseIds.length
-      ? supabase
-          .from('purchase_approvals')
-          .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, created_at')
-          .eq('organization_id', orgId)
-          .in('case_id', caseIds)
-          .order('created_at', { ascending: true })
+      ? fetchAllRows<ApprovalRow>(() =>
+          supabase
+            .from('purchase_approvals')
+            .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, created_at')
+            .eq('organization_id', orgId)
+            .in('case_id', caseIds)
+            .order('created_at', { ascending: true }),
+        )
       : Promise.resolve({ data: [] as ApprovalRow[], error: null }),
     caseIds.length
       ? fetchAllRows<ApprovalLineRow>(() =>

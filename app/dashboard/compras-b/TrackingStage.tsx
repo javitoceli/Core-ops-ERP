@@ -18,7 +18,8 @@ import {
 import { fmt, CaseMutateContext, type RunAction } from './caseShared';
 import {
   arrivedQtyByOrderItem, deriveOrderState, orderApprovedTotal, orderRealTotal,
-  fmtOrderNumber, orderDisplayName, fmtDateAr, fmtQty, ORDER_STATE_STYLE,
+  fmtOrderNumber, fmtApprovalNumber, orderDisplayName, fmtDateAr, fmtQty,
+  ORDER_STATE_STYLE,
 } from './ordersShared';
 import { Modal } from '@/components/ui/Modal';
 import { useConfirmModal } from '@/components/ui/useConfirmModal';
@@ -99,7 +100,7 @@ export function TrackingStage(props: {
       if (list.length === 0) continue;
       out.push({
         key: ap.id,
-        label: `Orden ${ap.order_number != null ? String(ap.order_number).padStart(2, '0') : '—'}`,
+        label: fmtApprovalNumber(ap.order_number),
         sub: ap.approved_at ? `aprobada ${fmtDateAr(ap.approved_at)}` : null,
         orders: list,
       });
@@ -218,13 +219,22 @@ function OrderCard(props: {
       }
       return setOrderPaid(order.id, true);
     }, () => {
+      // Guardian — reflejo INMEDIATO del pago Y de los reprecios (el "Real: …"
+      // no puede mostrar el total viejo mientras el server responde).
       mut.patchOrder(order.id, { paid_at: new Date().toISOString() });
+      for (const r of reprices ?? []) {
+        mut.patchOrderItem(r.orderItemId, { real_unit_price_ars: r.realUnitPriceArs });
+      }
     });
   }
 
   function handleSaveReprices(reprices: { orderItemId: string; realUnitPriceArs: number | null }[]) {
     setRepriceMode(null);
-    onAction(() => saveOrderReprices(order.id, reprices));
+    onAction(() => saveOrderReprices(order.id, reprices), () => {
+      for (const r of reprices) {
+        mut.patchOrderItem(r.orderItemId, { real_unit_price_ars: r.realUnitPriceArs });
+      }
+    });
   }
 
   function handleSaveSupplier() {
@@ -293,8 +303,10 @@ function OrderCard(props: {
   function handlePrintOrder() {
     const title = `${fmtOrderNumber(order)} — ${displayName}`;
     const hasArrivals = items.some((it) => (arrivedByItem.get(it.id) ?? 0) > 0);
-    const realTotal = order.real_total_ars;
-    const diff = realTotal != null ? realTotal - approvedTotal : null;
+    // Guardian §7/D5 — el total real del PDF sale del reprecio por ítem
+    // (orderRealTotal); el real_total_ars legacy sólo si no hay reprecio.
+    const printReal = hasReprice ? realTotal : order.real_total_ars;
+    const diff = printReal != null ? printReal - approvedTotal : null;
     const body = `
 <h1>${escapeHtml(title)}</h1>
 <p class="meta">${escapeHtml(printHeader.projectName)}${printHeader.projectClient ? ' · ' + escapeHtml(printHeader.projectClient) : ''} · ${escapeHtml(printHeader.revisionLabel)}</p>
@@ -326,7 +338,7 @@ ${items.map((it) => {
 </tr>
 </tbody>
 </table>
-${realTotal != null ? `<p class="meta">Total real facturado: ${printMoney(realTotal)} (${diff != null && diff !== 0 ? (diff > 0 ? '+' : '−') + printMoney(Math.abs(diff)) + ' vs aprobado' : 'sin diferencia'})</p>` : ''}`;
+${printReal != null ? `<p class="meta">Total real pagado: ${printMoney(printReal)} (${diff != null && diff !== 0 ? (diff > 0 ? '+' : '−') + printMoney(Math.abs(diff)) + ' vs aprobado' : 'sin diferencia'})</p>` : ''}`;
     openPrintWindow(title, body);
   }
 
@@ -356,9 +368,11 @@ ${realTotal != null ? `<p class="meta">Total real facturado: ${printMoney(realTo
           <Printer className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
         </button>
         {!readOnly && (
+          // Guardian — un pedido PAGADO no se elimina de una (borraría el pago
+          // y los reprecios que alimentan el Resumen): primero deshacer el pago.
           <button
             type="button"
-            disabled={isPending}
+            disabled={isPending || !!order.paid_at}
             onClick={() => {
               void (async () => {
                 const ok = await confirm({
@@ -371,8 +385,10 @@ ${realTotal != null ? `<p class="meta">Total real facturado: ${printMoney(realTo
                 onAction(() => deletePurchaseOrder(order.id), () => mut.removeOrder(order.id));
               })();
             }}
-            className="text-faint hover:text-neg transition-theme"
-            title="Eliminar pedido (los ítems vuelven al pendiente de la orden)"
+            className="text-faint hover:text-neg transition-theme disabled:opacity-40 disabled:hover:text-faint"
+            title={order.paid_at
+              ? 'El pedido está pagado — deshacé el pago antes de eliminarlo'
+              : 'Eliminar pedido (los ítems vuelven al pendiente de la orden)'}
           >
             <Trash2 className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
           </button>

@@ -22,8 +22,8 @@ import { effectiveNetArs } from '@/lib/compras-b-strategy';
 import { ensurePurchaseCase, getCaseData } from './actions';
 import { fmt, type CaseNavRequest, type CaseStageKey } from './caseShared';
 import {
-  arrivedQtyByOrderItem, deriveOrderState, fmtOrderNumber, orderDisplayName,
-  fmtDateAr, ORDER_STATE_STYLE,
+  arrivedQtyByOrderItem, deriveOrderState, fmtOrderNumber, fmtApprovalNumber,
+  orderDisplayName, approvedItemTotal, fmtDateAr, ORDER_STATE_STYLE,
 } from './ordersShared';
 import CasePanel, { type CaseMutateApi } from './CasePanel';
 import { ObrasPanelB, type ObraEntry, type ObraStats, type CascadeVM } from './ObrasPanelB';
@@ -201,7 +201,7 @@ export default function ComprasBClient(props: Props) {
       if (ap?.status !== 'approved') continue;
       approvedByApproval.set(
         a.approval_id,
-        (approvedByApproval.get(a.approval_id) ?? 0) + (a.net_price_ars_approved ?? 0) * (a.quantity_approved ?? 0),
+        (approvedByApproval.get(a.approval_id) ?? 0) + approvedItemTotal(a),
       );
     }
     const itemsByOrder = new Map<string, OrderItemRow[]>();
@@ -234,7 +234,7 @@ export default function ComprasBClient(props: Props) {
           });
         return {
           approvalId: ap.id,
-          label: `Orden ${ap.order_number != null ? String(ap.order_number).padStart(2, '0') : '—'}`,
+          label: fmtApprovalNumber(ap.order_number),
           meta: `${ap.approved_at ? fmtDateAr(ap.approved_at) : '—'} · ${fmt(approvedByApproval.get(ap.id) ?? 0)}`,
           pedidos,
         };
@@ -340,6 +340,7 @@ export default function ComprasBClient(props: Props) {
     },
     addArrival: (a) => setOrderArrivals((prev) => [...prev.filter((x) => x.id !== a.id), a]),
     removeArrival: (id) => setOrderArrivals((prev) => prev.filter((a) => a.id !== id)),
+    patchOrderItem: (id, patch) => setOrderItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i))),
     addInvoices: (rows) => setOrderInvoices((prev) => {
       const ids = new Set(rows.map((r) => r.id));
       return [...prev.filter((v) => !ids.has(v.id)), ...rows];

@@ -96,6 +96,18 @@ export function fmtOrderNumber(o: OrderRow): string {
   return `Pedido ${String(o.order_number).padStart(2, '0')}`;
 }
 
+/** Nº de ORDEN de compra para display: "Orden 01" (null mientras está en
+ *  revisión → "Orden —"). Fuente única del formato (guardian §7). */
+export function fmtApprovalNumber(orderNumber: number | null): string {
+  return `Orden ${orderNumber != null ? String(orderNumber).padStart(2, '0') : '—'}`;
+}
+
+/** Total congelado de un ítem aprobado (neto × cantidad). Fuente única del
+ *  producto que antes se repetía inline en 5 vistas (guardian §7). */
+export function approvedItemTotal(a: ApprovedItemRow): number {
+  return (a.net_price_ars_approved ?? 0) * (a.quantity_approved ?? 0);
+}
+
 /** B4 — el pedido se nombra por su CONTENIDO (no se pregunta proveedor):
  *  un solo proveedor aprobado → ese nombre; varios → "Proveedores varios";
  *  legacy con supplier_name propio → se respeta. */

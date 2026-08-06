@@ -10,7 +10,10 @@ import type {
 } from './types';
 import { createPurchaseOrder } from './actions';
 import { fmt, CaseMutateContext, type RunAction } from './caseShared';
-import { orderedQtyByApproved, pendingToOrder, fmtDateAr, fmtQty } from './ordersShared';
+import {
+  orderedQtyByApproved, pendingToOrder, fmtApprovalNumber, approvedItemTotal,
+  fmtDateAr, fmtQty,
+} from './ordersShared';
 import { Button } from '@/components/ui/Button';
 
 // ── PESTAÑA 3: ÓRDENES DE COMPRA (reestructura B2/B3) ───────────────────────
@@ -136,10 +139,10 @@ function OrderBlock(props: {
   const rows = useMemo(
     () => items
       .map((a) => ({ a, pending: pendingToOrder(a, ordered) }))
-      .sort((x, y) => (y.a.net_price_ars_approved ?? 0) * (y.a.quantity_approved ?? 0) - (x.a.net_price_ars_approved ?? 0) * (x.a.quantity_approved ?? 0)),
+      .sort((x, y) => approvedItemTotal(y.a) - approvedItemTotal(x.a)),
     [items, ordered],
   );
-  const totalFrozen = rows.reduce((s, r) => s + (r.a.net_price_ars_approved ?? 0) * (r.a.quantity_approved ?? 0), 0);
+  const totalFrozen = rows.reduce((s, r) => s + approvedItemTotal(r.a), 0);
   const pendingTotal = rows.reduce((s, r) => s + (r.a.net_price_ars_approved ?? 0) * r.pending, 0);
   const orderedTotal = totalFrozen - pendingTotal;
   const hasPending = rows.some((r) => r.pending > 0);
@@ -152,7 +155,7 @@ function OrderBlock(props: {
   const [expectedDate, setExpectedDate] = useState('');
   const [orderNotes, setOrderNotes] = useState('');
 
-  const label = `Orden ${approval.order_number != null ? String(approval.order_number).padStart(2, '0') : '—'}`;
+  const label = fmtApprovalNumber(approval.order_number);
 
   // Grupos según la vista: por categoría (default) o por proveedor aprobado.
   const groups = useMemo(() => {
@@ -413,7 +416,7 @@ ${rows.map(({ a }) => `<tr>
                             />
                           )}
                           <span className="shrink-0 w-24 text-right text-[10px] text-faint tabular-nums">
-                            {fmt((a.net_price_ars_approved ?? 0) * (a.quantity_approved ?? 0))}
+                            {fmt(approvedItemTotal(a))}
                           </span>
                         </li>
                       );

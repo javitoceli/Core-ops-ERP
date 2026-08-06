@@ -2,6 +2,9 @@
 
 import { useMemo, useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { supabase as supabaseBrowser } from '@/lib/supabase/client';
+import { createDebouncer } from '@/lib/realtimeFallback';
 import ProjectDashboard from './ProjectDashboard';
 import ComprasBApprovalDashboard from './ComprasBApprovalDashboard';
 import { getCaseData } from '@/app/dashboard/compras-b/actions';
@@ -90,6 +93,31 @@ export default function GerenciaClient(props: {
   const patchCase = useCallback((caseId: string, patch: Partial<PurchaseCaseRow>) => {
     setPurchaseCases((prev) => prev.map((c) => (c.id === caseId ? { ...c, ...patch } : c)));
   }, []);
+
+  // Guardian/B1 — reflejo optimista de la resolución de una ORDEN (devolver/
+  // aprobar): la lista y el dashboard reaccionan al instante; reloadCase
+  // reconcilia con la verdad del server.
+  const patchApproval = useCallback((approvalId: string, patch: Partial<ApprovalRow>) => {
+    setApprovals((prev) => prev.map((a) => (a.id === approvalId ? { ...a, ...patch } : a)));
+  }, []);
+
+  // Ley §11 — las solicitudes de aprobación llegan EN VIVO (el diff re-trabajó
+  // este dashboard → nace en tiempo real): canal sobre purchase_approvals →
+  // debounce → refresh del server component (patrón RevisionWorkspace de OT).
+  const router = useRouter();
+  useEffect(() => {
+    const refresh = createDebouncer(() => { router.refresh(); }, 500);
+    const channel = supabaseBrowser
+      .channel('gerencia-purchase-approvals')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_approvals' }, () => {
+        refresh.trigger();
+      });
+    channel.subscribe();
+    return () => {
+      refresh.cancel();
+      void supabaseBrowser.removeChannel(channel);
+    };
+  }, [router]);
 
   // T2 (E1+E8) — reloadCase NUNCA traga el error: si el reload acotado del caso
   // falla (o lanza), se expone en un banner inline en vez de dejar el estado
@@ -268,6 +296,7 @@ export default function GerenciaClient(props: {
               approved={approved.filter((a) => a.case_id === selectedCase.id)}
               usdRateInfo={usdRateInfo}
               onPatchCase={patchCase}
+              onPatchApproval={patchApproval}
               onReloadCase={reloadCase}
             />
           ) : (
@@ -431,6 +460,7 @@ export default function GerenciaClient(props: {
                   approved={approved.filter((a) => a.case_id === selectedCase.id)}
                   usdRateInfo={usdRateInfo}
                   onPatchCase={patchCase}
+                  onPatchApproval={patchApproval}
                   onReloadCase={reloadCase}
                 />
               ) : (

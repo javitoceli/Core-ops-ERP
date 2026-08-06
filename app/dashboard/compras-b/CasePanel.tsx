@@ -18,6 +18,7 @@ import {
   CaseMutateContext, type RunAction, type CaseMutateApi, type LineLock,
   type CaseNavRequest,
 } from './caseShared';
+import { approvedItemTotal } from './ordersShared';
 import { FlowPanel } from './FlowPanel';
 import { PricingStage, type LineRow } from './PricingStage';
 import { StrategyStage } from './StrategyStage';
@@ -212,7 +213,7 @@ export default function CasePanel(props: Props) {
     let maxLeadDays = 0;
     const lineById = new Map(rows.map((r) => [r.id, r]));
     for (const a of approvedActive) {
-      const itemTotal = (a.net_price_ars_approved ?? 0) * (a.quantity_approved ?? 0);
+      const itemTotal = approvedItemTotal(a);
       elegido += itemTotal;
       const line = a.line_id ? lineById.get(a.line_id) : undefined;
       const cot = line ? line.subtotal : 0;
@@ -466,6 +467,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
         approvalLines={approvalLines}
         approvedActive={approvedActive}
         orders={orders}
+        liveSelectedLineIds={liveRows.filter((r) => selByLine.get(r.id)?.selected_option_id).map((r) => r.id)}
         isPending={isPending}
         onAction={runAction}
         globalUsdRate={globalUsdRate}

@@ -50,17 +50,29 @@ async function lockedLineIds(
   return new Set((lines ?? []).map((l) => l.line_id as string));
 }
 
-/** Predicado de elegibilidad para las reglas automáticas: con scope explícito
- *  (Gerencia sobre la orden en revisión) sólo esas líneas; sin scope, todas
- *  las líneas de la solicitud salvo las lockeadas por órdenes. */
+/** Predicado de elegibilidad para las reglas automáticas: con scopeApprovalId
+ *  (Gerencia sobre la orden EN REVISIÓN) el subconjunto se deriva SERVER-SIDE
+ *  de purchase_approval_lines (guardian: el cliente no define el scope — sin
+ *  puerta lateral hacia líneas de órdenes aprobadas); sin scope, todas las
+ *  líneas de la solicitud salvo las lockeadas por órdenes. */
 async function eligibleLineFilter(
   supabase: SupabaseClient,
   orgId: string,
   caseId: string,
-  scopeLineIds?: string[],
-): Promise<(lineId: string) => boolean> {
-  if (scopeLineIds && scopeLineIds.length > 0) {
-    const scope = new Set(scopeLineIds);
+  scopeApprovalId?: string,
+): Promise<{ error: string } | ((lineId: string) => boolean)> {
+  if (scopeApprovalId) {
+    const { data: ap } = await supabase
+      .from('purchase_approvals')
+      .select('id, case_id, status')
+      .eq('id', scopeApprovalId).eq('organization_id', orgId).maybeSingle();
+    if (!ap || ap.case_id !== caseId) return { error: 'Orden no encontrada' };
+    if (ap.status !== 'review') return { error: 'La orden no está en revisión' };
+    const { data: apLines } = await supabase
+      .from('purchase_approval_lines')
+      .select('line_id')
+      .eq('approval_id', scopeApprovalId).eq('organization_id', orgId);
+    const scope = new Set((apLines ?? []).map((l) => l.line_id as string));
     return (id) => scope.has(id);
   }
   const locked = await lockedLineIds(supabase, orgId, caseId);
@@ -226,6 +238,14 @@ export async function saveQuoteOption(input: SaveOptionInput) {
 
   if (input.slot < 1 || input.slot > 3) return { error: 'slot inválido (1-3)' };
 
+  // Guardian/MP §8 — una línea dentro de una orden (en revisión o aprobada)
+  // congeló su contexto de precios: el slot no se edita ni server-side (si no,
+  // Gerencia aprobaría un número distinto del que está mirando).
+  const locked = await lockedLineIds(supabase, orgId, input.caseId);
+  if (locked.has(input.lineId)) {
+    return { error: 'La línea está en una orden de compra — sus precios quedaron congelados' };
+  }
+
   const usdRate = input.currency === 'USD' ? (input.usdRate ?? null) : null;
   const netArs  = netPriceArs({ currency: input.currency, unitPrice: input.unitPrice, discountPct: input.discountPct, usdRate });
 
@@ -260,6 +280,20 @@ export async function saveQuoteOption(input: SaveOptionInput) {
 export async function deleteQuoteOption(optionId: string) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
+
+  // Guardian/MP §8 — mismo lock que saveQuoteOption (la opción de una línea
+  // en órdenes no se borra: es el contexto congelado de la aprobación).
+  const { data: opt } = await supabase.from('purchase_quote_options')
+    .select('id, case_id, line_id')
+    .eq('id', optionId).eq('organization_id', orgId).maybeSingle();
+  if (!opt) return { error: 'Opción no encontrada' };
+  if (opt.line_id) {
+    const locked = await lockedLineIds(supabase, orgId, opt.case_id);
+    if (locked.has(opt.line_id)) {
+      return { error: 'La línea está en una orden de compra — sus precios quedaron congelados' };
+    }
+  }
+
   const { error } = await supabase.from('purchase_quote_options')
     .delete().eq('id', optionId).eq('organization_id', orgId);
   if (error) return { error: error.message };
@@ -334,18 +368,19 @@ export async function setItemSelection(input: {
  *  V1.5: acepta globalUsdRate para recomputar net efectivo de slots USD que
  *  siguen al global (source='auto'); los override (source='manual') usan el
  *  rate stored. Si no se pasa globalUsdRate, cae al stored net_price_ars.
- *  B1: nunca toca líneas dentro de órdenes (locked); scopeLineIds acota la
- *  regla a un subconjunto (Gerencia sobre la orden en revisión). */
+ *  B1: nunca toca líneas dentro de órdenes (locked); scopeApprovalId acota la
+ *  regla a la orden EN REVISIÓN (subconjunto derivado server-side). */
 export async function applyAutoRule(
   caseId: string,
   rule: 'min_price' | 'min_lead',
   globalUsdRate?: number | null,
-  scopeLineIds?: string[],
+  scopeApprovalId?: string,
 ) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
 
-  const eligible = await eligibleLineFilter(supabase, orgId, caseId, scopeLineIds);
+  const eligible = await eligibleLineFilter(supabase, orgId, caseId, scopeApprovalId);
+  if (typeof eligible !== 'function') return eligible;
 
   const { data: opts } = await supabase
     .from('purchase_quote_options')
@@ -424,12 +459,13 @@ export async function applyEquilibrioRule(
   caseId: string,
   thresholdDays: number,
   globalUsdRate?: number | null,
-  scopeLineIds?: string[],
+  scopeApprovalId?: string,
 ) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
 
-  const eligible = await eligibleLineFilter(supabase, orgId, caseId, scopeLineIds);
+  const eligible = await eligibleLineFilter(supabase, orgId, caseId, scopeApprovalId);
+  if (typeof eligible !== 'function') return eligible;
 
   const { data: opts } = await supabase
     .from('purchase_quote_options')
@@ -1036,6 +1072,17 @@ export async function saveOrderReprices(
 export async function deletePurchaseOrder(orderId: string) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
+
+  // Guardian — un pedido PAGADO no se elimina (borraría el evento de pago y
+  // los reprecios que alimentan el Resumen de compra): deshacer el pago antes.
+  const { data: ord } = await supabase
+    .from('purchase_orders')
+    .select('id, paid_at')
+    .eq('id', orderId).eq('organization_id', orgId).maybeSingle();
+  if (!ord) return { error: 'Pedido no encontrado' };
+  if (ord.paid_at) {
+    return { error: 'El pedido está pagado — deshacé el pago antes de eliminarlo' };
+  }
 
   const { data: invoices } = await supabase
     .from('purchase_order_invoices')

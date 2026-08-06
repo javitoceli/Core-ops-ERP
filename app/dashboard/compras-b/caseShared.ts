@@ -110,6 +110,8 @@ export type CaseMutateApi = {
   removeOrder: (id: string) => void;
   addArrival: (a: OrderArrivalRow) => void;
   removeArrival: (id: string) => void;
+  /** B6 — reflejo optimista del reprecio por ítem del pedido. */
+  patchOrderItem: (id: string, patch: Partial<OrderItemRow>) => void;
   addInvoices: (rows: OrderInvoiceRow[]) => void;
   removeInvoice: (id: string) => void;
   // Hilo por línea Compras B ↔ OT (Tanda 3) — mensaje optimista + read-state.
@@ -125,7 +127,7 @@ const noopMutate: CaseMutateApi = {
   upsertSelections: () => {}, upsertOptions: () => {}, removeOptions: () => {},
   patchCase: () => {}, addConsultation: () => {}, patchConsultation: () => {},
   addOrder: () => {}, patchOrder: () => {}, removeOrder: () => {},
-  addArrival: () => {}, removeArrival: () => {},
+  addArrival: () => {}, removeArrival: () => {}, patchOrderItem: () => {},
   addInvoices: () => {}, removeInvoice: () => {},
   addLineMessage: () => {}, patchLine: () => {},
   addApproval: () => {}, patchApproval: () => {},

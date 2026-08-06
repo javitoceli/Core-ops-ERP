@@ -56,6 +56,8 @@ type Props = {
   // Tanda C — Optimistic UI: el dueño del estado (GerenciaClient) refleja el
   // cambio de caso al instante (patchCase) y reconcilia con reloadCase.
   onPatchCase: (caseId: string, patch: Partial<PurchaseCaseRow>) => void;
+  /** B1 — reflejo optimista de la resolución de la ORDEN (devolver/aprobar). */
+  onPatchApproval: (approvalId: string, patch: Partial<ApprovalRow>) => void;
   onReloadCase: (caseId: string) => Promise<void>;
 };
 
@@ -63,7 +65,7 @@ export default function ComprasBApprovalDashboard(props: Props) {
   const {
     project, revision, purchaseCase, lines: allLines,
     options, selections, approvals, approvalLines, approved,
-    usdRateInfo, onPatchCase, onReloadCase,
+    usdRateInfo, onPatchCase, onPatchApproval, onReloadCase,
   } = props;
   void onPatchCase; // B1: la resolución es por orden — el caso no cambia de estado al devolver.
 
@@ -270,19 +272,18 @@ export default function ComprasBApprovalDashboard(props: Props) {
   function handleApprove() {
     if (!pendingApproval) return;
     const approvalId = pendingApproval.id;
-    const scope = pendingLineIds ? Array.from(pendingLineIds) : [];
     setError(null);
     setBusy(true);
     void (async () => {
       try {
         // Si la estrategia seleccionada no es la propuesta, primero aplicar la
-        // regla SCOPED al subconjunto de la orden (respeta fijados), luego
-        // snapshotear la orden.
+        // regla SCOPED a la orden en revisión (el subconjunto se deriva
+        // SERVER-side de purchase_approval_lines), luego snapshotear la orden.
         if (strategy === 'min_price' || strategy === 'min_lead') {
-          const r1 = await applyAutoRule(purchaseCase.id, strategy, globalUsdRate, scope);
+          const r1 = await applyAutoRule(purchaseCase.id, strategy, globalUsdRate, approvalId);
           if (r1 && 'error' in r1 && r1.error) { setError(r1.error); return; }
         } else if (strategy === 'equilibrio') {
-          const r1 = await applyEquilibrioRule(purchaseCase.id, thresholdDays, globalUsdRate, scope);
+          const r1 = await applyEquilibrioRule(purchaseCase.id, thresholdDays, globalUsdRate, approvalId);
           if (r1 && 'error' in r1 && r1.error) { setError(r1.error); return; }
         }
         const r2 = await approveOrder(approvalId, globalUsdRate);
@@ -482,11 +483,19 @@ export default function ComprasBApprovalDashboard(props: Props) {
                 <button
                   type="button"
                   disabled={isPending || !returnComment.trim() || !pendingApproval}
-                  onClick={() => pendingApproval && runAction(async () => {
-                    const r = await returnOrder(pendingApproval.id, returnComment);
-                    if (!('error' in r) || !r.error) { setShowReturn(false); setReturnComment(''); }
-                    return r;
-                  })}
+                  onClick={() => {
+                    if (!pendingApproval) return;
+                    const approvalId = pendingApproval.id;
+                    const comment = returnComment;
+                    // Guardian/§2.1 — reflejo INMEDIATO: el form cierra y la
+                    // orden pasa a 'returned' al click; reloadCase reconcilia.
+                    setShowReturn(false);
+                    setReturnComment('');
+                    runAction(
+                      () => returnOrder(approvalId, comment),
+                      () => onPatchApproval(approvalId, { status: 'returned', return_comment: comment }),
+                    );
+                  }}
                   className="rounded bg-warn hover:brightness-110 disabled:opacity-50 text-white text-[11px] font-medium px-3 py-1"
                 >
                   Confirmar devolución

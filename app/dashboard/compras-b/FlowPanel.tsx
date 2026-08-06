@@ -4,6 +4,7 @@ import { useMemo, useState, useContext } from 'react';
 import type { CaseRow, ApprovalRow, ApprovalLineRow, ApprovedItemRow, OrderRow } from './types';
 import { requestOrderApproval, approveOrder, annulOrder, setUrgentAuthorization } from './actions';
 import { CaseMutateContext, fmt, type RunAction } from './caseShared';
+import { fmtApprovalNumber, fmtDateAr, approvedItemTotal } from './ordersShared';
 import { Button } from '@/components/ui/Button';
 
 // ── FlowPanel: flujo de ÓRDENES DE COMPRA de la solicitud (B1) ─────────────
@@ -19,13 +20,9 @@ const APPROVAL_STATUS_STYLE: Record<string, { label: string; cls: string }> = {
   annulled: { label: 'Anulada',              cls: 'bg-raise text-muted border-line' },
 };
 
+// §7 — formato de Nº de orden y fecha desde la fuente única (ordersShared).
 function fmtOrdenLabel(a: ApprovalRow): string {
-  return a.order_number != null ? `Orden ${String(a.order_number).padStart(2, '0')}` : 'Solicitud de orden';
-}
-
-function fmtDateShort(iso: string | null): string {
-  if (!iso) return '—';
-  return new Date(iso).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: '2-digit' });
+  return a.order_number != null ? fmtApprovalNumber(a.order_number) : 'Solicitud de orden';
 }
 
 export function FlowPanel(props: {
@@ -34,11 +31,14 @@ export function FlowPanel(props: {
   approvalLines: ApprovalLineRow[];
   approvedActive: ApprovedItemRow[];
   orders: OrderRow[];
+  /** Líneas vivas con selección: el subconjunto que va a la próxima orden
+   *  (guardian — el optimista de "Solicitar aprobación" lockea estas líneas). */
+  liveSelectedLineIds: string[];
   isPending: boolean;
   onAction: RunAction;
   globalUsdRate: number | null;
 }) {
-  const { purchaseCase, approvals, approvalLines, approvedActive, orders, isPending, onAction, globalUsdRate } = props;
+  const { purchaseCase, approvals, approvalLines, approvedActive, orders, liveSelectedLineIds, isPending, onAction, globalUsdRate } = props;
   const mut = useContext(CaseMutateContext);
   const [showUrgent, setShowUrgent] = useState(false);
   const [urgentNote, setUrgentNote] = useState('');
@@ -68,7 +68,7 @@ export function FlowPanel(props: {
     const m = new Map<string, number>();
     for (const a of approvedActive) {
       if (!a.approval_id) continue;
-      m.set(a.approval_id, (m.get(a.approval_id) ?? 0) + (a.net_price_ars_approved ?? 0) * (a.quantity_approved ?? 0));
+      m.set(a.approval_id, (m.get(a.approval_id) ?? 0) + approvedItemTotal(a));
     }
     return m;
   }, [approvedActive]);
@@ -96,12 +96,14 @@ export function FlowPanel(props: {
   function handleRequest() {
     const tmpId = `tmp-approval-${Math.random().toString(36).slice(2)}`;
     onAction(() => requestOrderApproval(purchaseCase.id), () => {
+      // Guardian — el optimista lockea YA las líneas del subconjunto (chips
+      // "En revisión", KPIs de zona viva y Estrategia reaccionan al click).
       mut.addApproval({
         id: tmpId, case_id: purchaseCase.id, order_number: null, status: 'review',
         requested_at: new Date().toISOString(), approved_at: null,
         usd_rate_at_approval: null, return_comment: null, annul_reason: null,
         created_at: new Date().toISOString(),
-      }, []);
+      }, liveSelectedLineIds);
     });
   }
 
@@ -200,8 +202,8 @@ export function FlowPanel(props: {
                 key={a.id}
                 className={`inline-flex items-center gap-1.5 rounded-chip border px-2 py-0.5 text-[10px] ${st.cls}`}
                 title={a.status === 'approved'
-                  ? `Aprobada el ${fmtDateShort(a.approved_at)}${a.usd_rate_at_approval != null ? ` · dólar $${a.usd_rate_at_approval.toLocaleString('es-AR')}` : ''}`
-                  : `Solicitada el ${fmtDateShort(a.requested_at)}`}
+                  ? `Aprobada el ${a.approved_at ? fmtDateAr(a.approved_at) : '—'}${a.usd_rate_at_approval != null ? ` · dólar $${a.usd_rate_at_approval.toLocaleString('es-AR')}` : ''}`
+                  : `Solicitada el ${fmtDateAr(a.requested_at)}`}
               >
                 <span className="font-semibold">{fmtOrdenLabel(a)}</span>
                 <span className="tabular-nums">{nLines} línea{nLines !== 1 ? 's' : ''}</span>
@@ -209,7 +211,7 @@ export function FlowPanel(props: {
                   <span className="tabular-nums">· {fmt(total)}</span>
                 )}
                 {a.status === 'approved' && (
-                  <span className="tabular-nums">· {fmtDateShort(a.approved_at)}</span>
+                  <span className="tabular-nums">· {a.approved_at ? fmtDateAr(a.approved_at) : '—'}</span>
                 )}
                 {a.status === 'approved' && nOrders === 0 && !isClosed && (
                   <button
