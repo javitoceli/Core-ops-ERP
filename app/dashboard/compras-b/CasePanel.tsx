@@ -16,7 +16,7 @@ import type { UsdRateInfo } from '@/lib/usd-rate';
 import {
   fmt, fmtRev, pctStr, effectiveNetArs, isOverCotizado, isUnderCotizado,
   CaseMutateContext, type RunAction, type CaseMutateApi, type LineLock,
-  type CaseNavRequest,
+  type CaseNavRequest, type CaseStageKey,
 } from './caseShared';
 import { approvedItemTotal } from './ordersShared';
 import { FlowPanel } from './FlowPanel';
@@ -31,8 +31,6 @@ import { Tab } from '@/components/ui/Tabs';
 export type { CaseMutateApi, RunAction } from './caseShared';
 
 // ── Component ────────────────────────────────────────────────────────────────
-
-type Stage = 'pricing' | 'strategy' | 'orders' | 'tracking' | 'summary';
 
 type Props = {
   project: ProjectRow;
@@ -56,8 +54,13 @@ type Props = {
   onToggleFocus: () => void;
   usdRateInfo: UsdRateInfo;
   caseMutate: CaseMutateApi;
-  /** B8 — navegación desde el rail en cascada: pestaña + orden/pedido a enfocar. */
+  /** C1 — pestaña activa, controlada por el shell (el rail resalta el nodo). */
+  stage: CaseStageKey;
+  onStageChange: (s: CaseStageKey) => void;
+  /** B8 — navegación desde el rail: orden/pedido a enfocar en la pestaña. */
   navRequest: CaseNavRequest | null;
+  /** C1 — volver a la pantalla inicial de obras. */
+  onBack: () => void;
 };
 
 export default function CasePanel(props: Props) {
@@ -65,16 +68,10 @@ export default function CasePanel(props: Props) {
     project, revision, purchaseCase, suppliers, lines, origins,
     options, selections, approvals, approvalLines, approved, consultations,
     orders, orderItems, orderArrivals, orderInvoices, lineMessages,
-    focusMode, onToggleFocus, usdRateInfo, caseMutate, navRequest,
+    focusMode, onToggleFocus, usdRateInfo, caseMutate,
+    stage, onStageChange, navRequest, onBack,
   } = props;
 
-  const [stage, setStage] = useState<Stage>('pricing');
-
-  // B8 — el rail en cascada navega la interfaz al contexto clickeado (pestaña
-  // + orden/pedido); token distingue clicks repetidos al mismo nodo.
-  useEffect(() => {
-    if (navRequest) setStage(navRequest.stage);
-  }, [navRequest]);
   const [error, setError] = useState<string | null>(null);
   const isPending = false;
   const [activeStrategy, setActiveStrategy] = useState<'min_price' | 'min_lead' | 'equilibrio' | null>(null);
@@ -145,6 +142,24 @@ export default function CasePanel(props: Props) {
   const liveRows = useMemo(() => rows.filter((r) => !lineLocks.has(r.id)), [rows, lineLocks]);
   const liveMaterial = liveRows.reduce((s, r) => s + r.subtotal, 0);
   const orderedLinesCount = rows.length - liveRows.length;
+
+  // C3 — selección por switches de la Estrategia: acota las estrategias
+  // automáticas, el Resumen de estrategia y "Solicitar aprobación de orden".
+  const [strategySel, setStrategySel] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    // Una línea que entra a una orden (o desaparece) sale de la selección.
+    setStrategySel((prev) => {
+      if (prev.size === 0) return prev;
+      const valid = new Set(liveRows.map((r) => r.id));
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (valid.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [liveRows]);
 
   const selByLine = useMemo(() => {
     const m = new Map<string, SelectionRow>();
@@ -415,7 +430,14 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
       {/* Breadcrumb + Focus toggle */}
       <div className="flex items-center justify-between gap-3 mb-3">
         <div className="text-ui-sm text-muted">
-          <span className="text-faint">Compras B</span>
+          <button
+            type="button"
+            onClick={onBack}
+            className="text-faint underline-offset-2 transition-theme hover:text-fg hover:underline"
+            title="Volver a la lista de obras"
+          >
+            Compras B
+          </button>
           <span className="mx-1.5 text-faint">/</span>
           <span className="text-fg font-medium">{project.name}</span>
           {project.client && (
@@ -468,6 +490,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
         approvedActive={approvedActive}
         orders={orders}
         liveSelectedLineIds={liveRows.filter((r) => selByLine.get(r.id)?.selected_option_id).map((r) => r.id)}
+        strategySelection={Array.from(strategySel)}
         isPending={isPending}
         onAction={runAction}
         globalUsdRate={globalUsdRate}
@@ -476,7 +499,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
       {/* Banda de KPIs — sensación de avance (conservada; congelada si aprobado) */}
       <div className="mb-4 grid grid-cols-2 md:grid-cols-4 gap-3">
         <Card
-          label="Total cotizado material"
+          label="Total material cotizado"
           value={fmt(totalMaterial)}
           sub={[
             sinPrecio.length > 0
@@ -494,13 +517,16 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
             sub={`${approvedActive.length} ítem${approvedActive.length === 1 ? '' : 's'} congelados`}
           />
         ) : (
-          // B2 — el avance mide la zona VIVA (líneas fuera de órdenes).
+          // C2 — indicador GRANDE "X de Y" (líneas con precio seleccionado /
+          // total de la solicitud; las ya ordenadas cuentan como resueltas) +
+          // dos líneas secundarias que hacen legible qué falta. Guardian §6:
+          // la barra deriva de la MISMA base (conteo de líneas), no del avance
+          // monetario — una sola métrica por card.
           <ProgressCard
-            pct={stats.progressPct}
-            itemsTotal={liveRows.length}
-            itemsSelected={liveRows.filter((r) => selByLine.get(r.id)?.selected_option_id).length}
-            itemsNoPrices={liveRows.filter((r) => (optsByLine.get(r.id) ?? []).length === 0).length}
-            itemsFixed={stats.manualFixCount}
+            selectedCount={liveRows.filter((r) => selByLine.get(r.id)?.selected_option_id).length + orderedLinesCount}
+            totalCount={rows.length}
+            unselectedWithOptions={liveRows.filter((r) => !selByLine.get(r.id)?.selected_option_id && (optsByLine.get(r.id) ?? []).length > 0).length}
+            withoutProviders={liveRows.filter((r) => (optsByLine.get(r.id) ?? []).length === 0).length}
           />
         )}
         <Card
@@ -534,11 +560,11 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
       {/* Tabs de la SOLICITUD (reestructura): carga → estrategia → órdenes
           aprobadas → seguimiento de pedidos (el Resumen de compra llega en B4). */}
       <div className="mb-4 border-b border-line flex gap-1">
-        <Tab active={stage === 'pricing'}  onClick={() => setStage('pricing')}>1. Carga de precios</Tab>
-        <Tab active={stage === 'strategy'} onClick={() => setStage('strategy')}>2. Estrategia</Tab>
-        <Tab active={stage === 'orders'} onClick={() => setStage('orders')}>3. Órdenes de compra</Tab>
-        <Tab active={stage === 'tracking'} onClick={() => setStage('tracking')}>4. Seguimiento de pedidos</Tab>
-        <Tab active={stage === 'summary'} onClick={() => setStage('summary')}>5. Resumen de compra</Tab>
+        <Tab active={stage === 'pricing'}  onClick={() => onStageChange('pricing')}>1. Carga de precios</Tab>
+        <Tab active={stage === 'strategy'} onClick={() => onStageChange('strategy')}>2. Estrategia</Tab>
+        <Tab active={stage === 'orders'} onClick={() => onStageChange('orders')}>3. Órdenes de compra</Tab>
+        <Tab active={stage === 'tracking'} onClick={() => onStageChange('tracking')}>4. Seguimiento de pedidos</Tab>
+        <Tab active={stage === 'summary'} onClick={() => onStageChange('summary')}>5. Resumen de compra</Tab>
       </div>
 
       {error && (
@@ -563,6 +589,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           globalUsdMode={usdMode}
           equilibrioThreshold={equilibrioThreshold}
           lineMessages={lineMessages}
+          strategyScopeIds={Array.from(strategySel)}
         />
       )}
       {stage === 'strategy' && (
@@ -583,6 +610,8 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           onSetEquilibrioThreshold={setEquilibrioThreshold}
           isApproved={isApproved}
           approved={approvedActive}
+          strategySel={strategySel}
+          onSetStrategySel={setStrategySel}
         />
       )}
       {stage === 'orders' && (
@@ -610,6 +639,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           suppliers={suppliers}
           isPending={isPending}
           onAction={runAction}
+          focusOrderId={navRequest?.orderId ?? null}
           printHeader={{ projectName: project.name, projectClient: project.client, revisionLabel: fmtRev(revision.revision_number) }}
         />
       )}
@@ -782,26 +812,35 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
   );
 }
 
-function ProgressCard({ pct, itemsTotal, itemsSelected, itemsNoPrices, itemsFixed }: {
-  pct: number; itemsTotal: number; itemsSelected: number; itemsNoPrices: number; itemsFixed: number;
+// C2 — el dato principal es "X de Y" GRANDE (líneas con precio seleccionado /
+// total de líneas de la solicitud); la barra deriva del MISMO conteo (guardian:
+// una sola base por card) y debajo van las dos líneas que explican qué falta.
+function ProgressCard({ selectedCount, totalCount, unselectedWithOptions, withoutProviders }: {
+  selectedCount: number; totalCount: number;
+  unselectedWithOptions: number; withoutProviders: number;
 }) {
+  const pct = totalCount > 0 ? (selectedCount / totalCount) * 100 : 0;
   const clamped = Math.max(0, Math.min(100, pct));
   const barColor = pct >= 80 ? 'bg-pos' : pct >= 40 ? 'bg-info' : 'bg-warn';
   return (
     <div className="rounded-lg border border-line bg-surface-2 px-4 py-3">
-      <div className="flex items-baseline justify-between">
-        <p className="text-ui-label text-muted leading-none">Avance precios</p>
-        <p className="text-base font-semibold tabular-nums text-fg">
-          {Math.round(pct)}<span className="text-ui-sm text-faint">%</span>
-        </p>
-      </div>
+      <p className="text-ui-label text-muted leading-none">Avance precios</p>
+      <p className="mt-1.5 text-lg font-semibold leading-none tabular-nums text-fg">
+        {selectedCount}
+        <span className="mx-1 text-ui-sm font-normal text-muted">de</span>
+        {totalCount}
+        <span className="ml-1.5 text-ui-sm font-normal text-faint">líneas con precio</span>
+      </p>
       <div className="mt-2 h-1.5 rounded-full bg-bar-track overflow-hidden">
         <div className={`h-full transition-all ${barColor}`} style={{ width: `${clamped}%` }} />
       </div>
-      <div className="mt-1.5 flex items-center gap-2 text-ui-label text-muted flex-wrap">
-        <span><strong className="tabular-nums text-fg">{itemsSelected}</strong> de {itemsTotal} con sel.</span>
-        {itemsNoPrices > 0 && <span className="text-warn tabular-nums">· {itemsNoPrices} sin precios</span>}
-        {itemsFixed > 0 && <span className="text-info-violet tabular-nums">· {itemsFixed} fijados</span>}
+      <div className="mt-1.5 space-y-0.5 text-ui-label">
+        <p className={unselectedWithOptions > 0 ? 'text-warn tabular-nums' : 'text-faint tabular-nums'}>
+          {unselectedWithOptions} ítem{unselectedWithOptions !== 1 ? 's' : ''} con proveedor sin seleccionar
+        </p>
+        <p className={withoutProviders > 0 ? 'text-warn tabular-nums' : 'text-faint tabular-nums'}>
+          {withoutProviders} ítem{withoutProviders !== 1 ? 's' : ''} sin proveedor
+        </p>
       </div>
     </div>
   );

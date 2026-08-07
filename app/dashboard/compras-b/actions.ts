@@ -151,8 +151,11 @@ export async function setUrgentAuthorization(caseId: string, note: string) {
 /** B1 — Solicita a Gerencia la aprobación de una ORDEN: el subconjunto de
  *  líneas con selección que aún no está en otra orden. Crea la aprobación en
  *  'review' y lockea esas líneas; el resto de la solicitud sigue editable.
- *  D1: una sola orden en revisión por vez (también garantizado en DB). */
-export async function requestOrderApproval(caseId: string) {
+ *  D1: una sola orden en revisión por vez (también garantizado en DB).
+ *  C3 — scopeLineIds (selección por switches de Estrategia): la orden se
+ *  genera SOLO con esas líneas; todas deben estar vivas y con selección de
+ *  proveedor (si alguna tildada no tiene selección, error legible). */
+export async function requestOrderApproval(caseId: string, scopeLineIds?: string[]) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
 
@@ -180,9 +183,37 @@ export async function requestOrderApproval(caseId: string) {
     .eq('case_id', caseId).eq('organization_id', orgId)
     .not('line_id', 'is', null)
     .not('selected_option_id', 'is', null);
-  const subset = (sels ?? [])
-    .map((s) => s.line_id as string)
-    .filter((id) => !locked.has(id));
+  const selectedLive = new Set(
+    (sels ?? [])
+      .map((s) => s.line_id as string)
+      .filter((id) => !locked.has(id)),
+  );
+  let subset: string[];
+  if (scopeLineIds && scopeLineIds.length > 0) {
+    // C3 — el subconjunto lo define la selección de switches. Validaciones:
+    // ninguna tildada puede estar lockeada ni sin selección de proveedor.
+    const scoped = Array.from(new Set(scopeLineIds));
+    const lockedTicked = scoped.filter((id) => locked.has(id));
+    if (lockedTicked.length > 0) {
+      return { error: 'Hay ítems tildados que ya están en órdenes — destildalos y volvé a intentar' };
+    }
+    const withoutSel = scoped.filter((id) => !selectedLive.has(id));
+    if (withoutSel.length > 0) {
+      return { error: `Hay ${withoutSel.length} ítem${withoutSel.length !== 1 ? 's' : ''} tildado${withoutSel.length !== 1 ? 's' : ''} sin proveedor seleccionado — elegí proveedor o destildalos` };
+    }
+    // Verificar que las líneas pertenezcan al caso (no se confía el scope del cliente).
+    const { data: caseLines } = await supabase
+      .from('purchase_case_lines')
+      .select('id')
+      .eq('case_id', caseId).eq('organization_id', orgId)
+      .in('id', scoped);
+    if ((caseLines ?? []).length !== scoped.length) {
+      return { error: 'Alguna línea tildada no pertenece a la solicitud' };
+    }
+    subset = scoped;
+  } else {
+    subset = Array.from(selectedLive);
+  }
   if (subset.length === 0) {
     return { error: 'No hay líneas con selección fuera de órdenes — elegí precios primero' };
   }
@@ -375,12 +406,17 @@ export async function applyAutoRule(
   rule: 'min_price' | 'min_lead',
   globalUsdRate?: number | null,
   scopeApprovalId?: string,
+  scopeLineIds?: string[],
 ) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
 
-  const eligible = await eligibleLineFilter(supabase, orgId, caseId, scopeApprovalId);
-  if (typeof eligible !== 'function') return eligible;
+  const base = await eligibleLineFilter(supabase, orgId, caseId, scopeApprovalId);
+  if (typeof base !== 'function') return base;
+  // C3 — la selección por switches ACOTA (nunca amplía: se intersecta con la
+  // elegibilidad server-side, las lockeadas siguen afuera).
+  const scopeSet = scopeLineIds && scopeLineIds.length > 0 ? new Set(scopeLineIds) : null;
+  const eligible = scopeSet ? (id: string) => base(id) && scopeSet.has(id) : base;
 
   const { data: opts } = await supabase
     .from('purchase_quote_options')
@@ -460,12 +496,16 @@ export async function applyEquilibrioRule(
   thresholdDays: number,
   globalUsdRate?: number | null,
   scopeApprovalId?: string,
+  scopeLineIds?: string[],
 ) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
 
-  const eligible = await eligibleLineFilter(supabase, orgId, caseId, scopeApprovalId);
-  if (typeof eligible !== 'function') return eligible;
+  const base = await eligibleLineFilter(supabase, orgId, caseId, scopeApprovalId);
+  if (typeof base !== 'function') return base;
+  // C3 — mismo scope por switches que applyAutoRule (acota, nunca amplía).
+  const scopeSet = scopeLineIds && scopeLineIds.length > 0 ? new Set(scopeLineIds) : null;
+  const eligible = scopeSet ? (id: string) => base(id) && scopeSet.has(id) : base;
 
   const { data: opts } = await supabase
     .from('purchase_quote_options')
@@ -1038,10 +1078,12 @@ export async function setOrderPaid(orderId: string, paid: boolean) {
 
 /** B6 — reprecio POR ÍTEM del pedido: precio unitario real pagado (null =
  *  se mantuvo el aprobado). Editable después; la diferencia alimenta la
- *  pestaña "Resumen de compra". Valida que los ítems pertenezcan al pedido. */
+ *  pestaña "Resumen de compra". C6 — el panel de Pago carga además el
+ *  PROVEEDOR REAL por ítem (null = igual al aprobado; distinto = señal
+ *  "≠ aprobado"). Valida que los ítems pertenezcan al pedido. */
 export async function saveOrderReprices(
   orderId: string,
-  rows: { orderItemId: string; realUnitPriceArs: number | null }[],
+  rows: { orderItemId: string; realUnitPriceArs: number | null; realSupplierName?: string | null }[],
 ) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
@@ -1058,12 +1100,50 @@ export async function saveOrderReprices(
     if (v != null && (!Number.isFinite(v) || v < 0)) return { error: 'Precio real inválido' };
   }
   for (const r of rows) {
+    const patch: Record<string, unknown> = { real_unit_price_ars: r.realUnitPriceArs };
+    if ('realSupplierName' in r) patch.real_supplier_name = r.realSupplierName?.trim() || null;
     const { error } = await supabase
       .from('purchase_order_items')
-      .update({ real_unit_price_ars: r.realUnitPriceArs })
+      .update(patch)
       .eq('id', r.orderItemId).eq('organization_id', orgId);
     if (error) return { error: error.message };
   }
+  return { success: true };
+}
+
+/** C6 — días de entrega editables por ítem del pedido (null = usar el plazo
+ *  del proveedor aprobado). Nunca bloquea. */
+export async function setOrderItemDelivery(orderItemId: string, deliveryDays: number | null) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+  if (deliveryDays != null && (!Number.isInteger(deliveryDays) || deliveryDays < 0)) {
+    return { error: 'Días de entrega inválidos' };
+  }
+  const { error } = await supabase
+    .from('purchase_order_items')
+    .update({ delivery_days: deliveryDays })
+    .eq('id', orderItemId).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  return { success: true };
+}
+
+/** C6 — resolución sin entrega de un ítem del pedido: 'cancelado' o 'devuelto'
+ *  con nota opcional (kind=null la deshace). No afecta los cálculos del resto;
+ *  habilita el cierre del pedido (etapa Listo). */
+export async function setOrderItemResolution(
+  orderItemId: string,
+  kind: 'cancelado' | 'devuelto' | null,
+  note?: string,
+) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+  const { error } = await supabase
+    .from('purchase_order_items')
+    .update(kind
+      ? { cancelled_at: new Date().toISOString(), cancel_kind: kind, cancel_note: note?.trim() || null }
+      : { cancelled_at: null, cancel_kind: null, cancel_note: null })
+    .eq('id', orderItemId).eq('organization_id', orgId);
+  if (error) return { error: error.message };
   return { success: true };
 }
 
@@ -1152,8 +1232,10 @@ export async function deleteOrderArrival(arrivalId: string) {
   return { success: true };
 }
 
-/** Adjunta una o más facturas (imagen/PDF ≤ 8 MB) a una orden. El número de
- *  factura es opcional y aplica a los archivos de esta subida. */
+/** Adjunta una o más facturas (imagen/PDF ≤ 8 MB) a un pedido. El número de
+ *  factura es opcional y aplica a los archivos de esta subida. C6 — el adjunto
+ *  puede asociarse a un ítem específico del pedido (orderItemId; vacío = al
+ *  pedido entero). */
 export async function uploadOrderInvoice(formData: FormData): Promise<
   { error: string } | { success: true; invoices: OrderInvoiceRow[] }
 > {
@@ -1163,6 +1245,7 @@ export async function uploadOrderInvoice(formData: FormData): Promise<
   const orderId = String(formData.get('orderId') ?? '');
   if (!orderId) return { error: 'Falta la orden' };
   const invoiceNumber = String(formData.get('invoiceNumber') ?? '').trim() || null;
+  const orderItemId = String(formData.get('orderItemId') ?? '').trim() || null;
   const files = formData.getAll('files').filter((f): f is File => typeof f !== 'string' && f.size > 0);
   if (files.length === 0) return { error: 'Adjuntá al menos un archivo' };
   for (const f of files) {
@@ -1176,6 +1259,15 @@ export async function uploadOrderInvoice(formData: FormData): Promise<
     .eq('id', orderId).eq('organization_id', orgId).maybeSingle();
   if (!order) return { error: 'Orden no encontrada' };
 
+  // C6 — el ítem asociado debe pertenecer al pedido (no se confía el par).
+  if (orderItemId) {
+    const { data: item } = await supabase
+      .from('purchase_order_items')
+      .select('id, order_id')
+      .eq('id', orderItemId).eq('organization_id', orgId).maybeSingle();
+    if (!item || item.order_id !== orderId) return { error: 'El ítem asociado no pertenece al pedido' };
+  }
+
   const inserted: OrderInvoiceRow[] = [];
   for (const f of files) {
     const ext = ORDER_INVOICE_EXT_BY_MIME[f.type] ?? 'bin';
@@ -1187,11 +1279,12 @@ export async function uploadOrderInvoice(formData: FormData): Promise<
     const { data: row, error: rowErr } = await supabase
       .from('purchase_order_invoices')
       .insert({
-        organization_id: orgId, order_id: orderId, storage_path: path,
+        organization_id: orgId, order_id: orderId, order_item_id: orderItemId,
+        storage_path: path,
         file_name: f.name, mime_type: f.type, size_bytes: f.size,
         invoice_number: invoiceNumber, created_by: user.id,
       })
-      .select('id, order_id, storage_path, file_name, mime_type, size_bytes, invoice_number, created_at')
+      .select('id, order_id, order_item_id, storage_path, file_name, mime_type, size_bytes, invoice_number, created_at')
       .single();
     if (rowErr) return { error: rowErr.message };
     inserted.push(row as OrderInvoiceRow);
@@ -1436,7 +1529,7 @@ export async function getCaseData(
   const { data: orderItems } = orderIds.length
     ? await fetchAllRows<OrderItemRow>(() =>
         supabase.from('purchase_order_items')
-          .select('id, order_id, approved_item_id, line_id, qty_ordered, real_unit_price_ars')
+          .select('id, order_id, approved_item_id, line_id, qty_ordered, real_unit_price_ars, real_supplier_name, delivery_days, cancelled_at, cancel_kind, cancel_note')
           .eq('organization_id', orgId).in('order_id', orderIds))
     : { data: [] as OrderItemRow[] };
   const orderItemIds = (orderItems ?? []).map((i) => i.id);
@@ -1451,7 +1544,7 @@ export async function getCaseData(
     orderIds.length
       ? fetchAllRows<OrderInvoiceRow>(() =>
           supabase.from('purchase_order_invoices')
-            .select('id, order_id, storage_path, file_name, mime_type, size_bytes, invoice_number, created_at')
+            .select('id, order_id, order_item_id, storage_path, file_name, mime_type, size_bytes, invoice_number, created_at')
             .eq('organization_id', orgId).in('order_id', orderIds)
             .order('created_at', { ascending: true }))
       : Promise.resolve({ data: [] as OrderInvoiceRow[] }),

@@ -43,8 +43,19 @@ export const ORDER_STATE_STYLE: Record<OrderDerivedState, { label: string; cls: 
   completado: { label: 'Completado',   cls: 'bg-accent-soft text-accent-ink border-accent' },
 };
 
-/** Estado derivado del pedido: todo llegado → completado; algo llegado →
- *  llegó (parcial); pagado sin llegadas → pagado; si no → creado. */
+/** true si el ítem del pedido quedó RESUELTO sin necesidad de más llegadas:
+ *  llegó completo, o fue cancelado/devuelto (C6, mig 067). */
+export function orderItemResolved(
+  it: Pick<OrderItemRow, 'id' | 'qty_ordered' | 'cancelled_at'>,
+  arrivedByItem: Map<string, number>,
+): boolean {
+  if (it.cancelled_at) return true;
+  return (arrivedByItem.get(it.id) ?? 0) >= Number(it.qty_ordered) - 1e-9;
+}
+
+/** Estado derivado del pedido: todo resuelto (llegado o cancelado/devuelto) →
+ *  completado; algo llegado → llegó (parcial); pagado sin llegadas → pagado;
+ *  si no → creado. */
 export function deriveOrderState(
   order: Pick<OrderRow, 'paid_at'>,
   items: OrderItemRow[],
@@ -55,11 +66,65 @@ export function deriveOrderState(
   for (const it of items) {
     const got = arrivedByItem.get(it.id) ?? 0;
     if (got > 0) any = true;
-    if (got < Number(it.qty_ordered)) all = false;
+    if (!orderItemResolved(it, arrivedByItem)) all = false;
   }
   if (all) return 'completado';
   if (any) return 'llego';
   return order.paid_at ? 'pagado' : 'creado';
+}
+
+// ── C6 — etapa del pedido en el tablero de carriles (Pago→Facturas→Envío→Listo).
+// Capa DERIVADA pura (patrón CarrilesBoard de Compras A: la etapa nunca se
+// hardcodea): el primer gate no cumplido define la etapa actual.
+//   · Pago: sin paid_at.
+//   · Facturas: pagado pero sin ningún adjunto (con ≥1 puede avanzar; no
+//     bloquea por completitud).
+//   · Envío: pagado + adjunto, con ítems sin resolver (ni llegados ni
+//     cancelados/devueltos).
+//   · Listo: todos los ítems resueltos.
+export type PedidoStage = 'pago' | 'facturas' | 'envio' | 'listo';
+export const PEDIDO_STAGE_ORDER: PedidoStage[] = ['pago', 'facturas', 'envio', 'listo'];
+export const PEDIDO_STAGE_LABEL: Record<PedidoStage, string> = {
+  pago: 'Pago', facturas: 'Facturas', envio: 'Envío', listo: 'Listo',
+};
+
+export function derivePedidoStage(
+  order: Pick<OrderRow, 'paid_at'>,
+  items: OrderItemRow[],
+  arrivedByItem: Map<string, number>,
+  invoiceCount: number,
+): PedidoStage {
+  if (!order.paid_at) return 'pago';
+  if (invoiceCount === 0) return 'facturas';
+  const allResolved = items.length > 0 && items.every((it) => orderItemResolved(it, arrivedByItem));
+  return allResolved ? 'listo' : 'envio';
+}
+
+/** C6 — fecha de vencimiento de entrega de un ítem: base = pago del pedido
+ *  (el reloj de entrega arranca al pagar; fallback: creación del pedido) +
+ *  días de entrega (editables; default = plazo del proveedor aprobado).
+ *  null si no hay plazo conocido. */
+export function orderItemDueDate(
+  order: Pick<OrderRow, 'paid_at' | 'created_at'>,
+  it: Pick<OrderItemRow, 'delivery_days'>,
+  approvedLeadDays: number | null,
+): Date | null {
+  const days = it.delivery_days ?? approvedLeadDays;
+  if (days == null) return null;
+  const baseIso = order.paid_at ?? order.created_at;
+  const base = new Date(baseIso);
+  if (Number.isNaN(base.getTime())) return null;
+  const due = new Date(base.getTime());
+  due.setDate(due.getDate() + days);
+  return due;
+}
+
+/** Días restantes hasta una fecha (hoy = 0; negativo = vencido). */
+export function daysUntil(due: Date): number {
+  const today = new Date();
+  const a = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const b = new Date(due.getFullYear(), due.getMonth(), due.getDate());
+  return Math.round((b.getTime() - a.getTime()) / 86400000);
 }
 
 /** B6 — total REAL del pedido: Σ qty × (precio real pagado ?? aprobado).

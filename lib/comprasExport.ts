@@ -43,12 +43,39 @@ export function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-/** Abre una ventana con el documento print-friendly y dispara el diálogo de
- *  impresión (Guardar como PDF). Si el popup está bloqueado, no rompe. */
+// C5 — mecanismo de impresión por IFRAME OCULTO (fix del bug about:blank).
+// El mecanismo anterior (`window.open('', '_blank', 'noopener')`) está roto en
+// Chrome: con `noopener` el handle devuelto es null → se abría la ventana vacía
+// y la función retornaba sin escribir el documento ni disparar print(). El
+// iframe oculto no depende de popups ni de handles: se escribe el documento en
+// su contentDocument y se imprime desde su contentWindow. El iframe es un
+// SINGLETON persistente (se reescribe en cada impresión, nunca se remueve):
+// así no hay carrera entre el diálogo de impresión y la limpieza del DOM.
+let printFrame: HTMLIFrameElement | null = null;
+
+/** Imprime un documento print-friendly (diálogo del navegador → Guardar como
+ *  PDF) usando un iframe oculto. Robusto: sin popups, sin document.write en
+ *  ventana nueva. */
 export function openPrintWindow(title: string, bodyHtml: string): void {
-  const w = window.open('', '_blank', 'noopener,width=900,height=700');
-  if (!w) return;
-  w.document.write(`<!doctype html>
+  if (!printFrame || !printFrame.isConnected) {
+    printFrame = document.createElement('iframe');
+    printFrame.setAttribute('aria-hidden', 'true');
+    printFrame.tabIndex = -1;
+    // Oculto pero renderizable (display:none impide el layout de impresión).
+    printFrame.style.position = 'fixed';
+    printFrame.style.right = '0';
+    printFrame.style.bottom = '0';
+    printFrame.style.width = '0';
+    printFrame.style.height = '0';
+    printFrame.style.border = '0';
+    printFrame.style.visibility = 'hidden';
+    document.body.appendChild(printFrame);
+  }
+  const doc = printFrame.contentDocument;
+  const win = printFrame.contentWindow;
+  if (!doc || !win) return;
+  doc.open();
+  doc.write(`<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
@@ -72,10 +99,14 @@ export function openPrintWindow(title: string, bodyHtml: string): void {
 </head>
 <body>${bodyHtml}</body>
 </html>`);
-  w.document.close();
-  w.focus();
-  // Dar un tick para que el layout asiente antes del diálogo de impresión.
-  setTimeout(() => { try { w.print(); } catch { /* ventana cerrada */ } }, 150);
+  doc.close();
+  // Dar un tick para que el layout del documento asiente antes del diálogo.
+  setTimeout(() => {
+    try {
+      win.focus();
+      win.print();
+    } catch { /* iframe reescrito o navegación en curso */ }
+  }, 150);
 }
 
 /** Monto ARS para el documento imprimible (entero, es-AR). */

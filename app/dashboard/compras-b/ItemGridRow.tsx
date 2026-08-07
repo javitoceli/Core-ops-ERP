@@ -307,9 +307,11 @@ export function ItemGridRow(props: {
                 // opacidad a nivel elemento + stroke fino.
                 <StickyNote className="h-4 w-4 shrink-0 text-faint opacity-30" strokeWidth={1.5} aria-label="Sin observación" />
               )}
-              {/* Chat por ítem — patrón ConsultIconButton de Compras A: botón con
-                  borde; no-leído = novedad por token --info con respiración
-                  (breathe-novelty, resuelve por tema) + contador flotante. */}
+              {/* Chat por ítem — patrón ConsultIconButton de Compras A. C2 —
+                  semántica del badge: gris = sin hilo; verde SIN número = hilo
+                  activo sin no-leídos; el NÚMERO aparece SOLO con mensajes no
+                  leídos del otro lado (al abrir el hilo desaparece y queda el
+                  verde). El total de mensajes no se cuenta. */}
               <button
                 type="button"
                 onClick={handleToggleThread}
@@ -330,12 +332,9 @@ export function ItemGridRow(props: {
                 {messages.length > 0
                   ? <Mail className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
                   : <MessageSquare className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />}
-                {messages.length > 0 && (
-                  <span className={[
-                    'absolute -right-1 -top-1 grid h-3.5 min-w-3.5 place-items-center rounded-full px-0.5 text-[8px] font-bold tabular-nums text-bg',
-                    unreadCount > 0 ? 'bg-info' : 'bg-accent',
-                  ].join(' ')}>
-                    {unreadCount > 0 ? unreadCount : messages.length}
+                {unreadCount > 0 && (
+                  <span className="absolute -right-1 -top-1 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-info px-0.5 text-[8px] font-bold tabular-nums text-bg">
+                    {unreadCount}
                   </span>
                 )}
               </button>
@@ -356,14 +355,29 @@ export function ItemGridRow(props: {
               // suave (pisa el verde de selección; el hover no lo apaga) y el
               // slot elegido causante lleva un recuadro fino rojo. El ring de
               // edición (info) gana mientras se edita.
+              // C2 — línea en órdenes: además del atenuado, la zona de slots
+              // lleva el rayado del "ya pedido" de OT (sent-texture, misma
+              // señal §7) + cursor not-allowed — inconfundible de un vistazo.
               className={[
-                'px-2 py-1.5 border-l border-line cursor-pointer',
-                overCotizado ? 'bg-neg-soft' : 'hover:bg-row-hover',
-                isSel && !overCotizado ? 'bg-accent-soft' : '',
-                isSel && overCotizado && !isEditingThis ? 'ring-1 ring-neg ring-inset' : '',
-                isEditingThis ? `ring-2 ring-info ring-inset ${overCotizado ? '' : 'bg-info-soft'}` : '',
+                'px-2 py-1.5 border-l border-line',
+                lock
+                  ? 'sent-texture cursor-not-allowed'
+                  : [
+                      'cursor-pointer',
+                      overCotizado ? 'bg-neg-soft' : 'hover:bg-row-hover',
+                      isSel && !overCotizado ? 'bg-accent-soft' : '',
+                      isSel && overCotizado && !isEditingThis ? 'ring-1 ring-neg ring-inset' : '',
+                      isEditingThis ? `ring-2 ring-info ring-inset ${overCotizado ? '' : 'bg-info-soft'}` : '',
+                    ].join(' '),
               ].join(' ')}
-              onClick={() => !lockedCase && onEdit(slot)}
+              // C1 — click en el header del slot alterna maximizar/minimizar el
+              // editor (el borrador se conserva en memoria; guardar sólo con el
+              // botón). "Cerrar ✕" explícito sigue existiendo en el editor.
+              onClick={() => {
+                if (lockedCase) return;
+                if (isEditingThis) onCloseEdit();
+                else onEdit(slot);
+              }}
             >
               {opt ? (
                 // Á3.4 — layout de filas FIJAS (idéntico entre los 3 slots y entre
@@ -424,7 +438,10 @@ export function ItemGridRow(props: {
             </td>
           );
         })}
-        <td className={`px-2 py-1.5 border-l border-line ${overCotizado ? 'bg-neg-soft' : 'bg-accent-soft'}`}>
+        {/* C2 — SELECCIÓN separada de los slots: divisor vertical más fuerte
+            (border-l-2 line-2) + tono propio de la celda — se distingue sin
+            mirar el encabezado. C2 — lockeada: mismo rayado sent-texture. */}
+        <td className={`px-2 py-1.5 border-l-2 border-line-2 ${lock ? 'sent-texture cursor-not-allowed' : overCotizado ? 'bg-neg-soft' : 'bg-accent-soft'}`}>
           {selOpt ? (
             <div className="space-y-0.5">
               <div className="font-medium text-fg truncate">{selOpt.supplier_name_snapshot ?? '—'}</div>

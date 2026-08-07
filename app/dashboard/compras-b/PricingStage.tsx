@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { Switch } from '@/components/ui/Switch';
 import type {
   CaseRow, SupplierLite, CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
   LineMessageRow,
@@ -62,14 +63,20 @@ export function PricingStage(props: {
   globalUsdMode: 'auto' | 'manual';
   equilibrioThreshold: number;
   lineMessages: LineMessageRow[];
+  /** C3 — switches tildados en Estrategia: la re-aplicación de la estrategia
+   *  activa tras guardar un precio respeta el mismo scope. */
+  strategyScopeIds: string[];
 }) {
   const {
     rows, origins, purchaseCase, suppliers, optsByLine, selByLine, lineLocks,
     isPending, onAction, criticalPending, activeStrategy, caseId, globalUsdRate,
-    globalUsdMode, equilibrioThreshold, lineMessages,
+    globalUsdMode, equilibrioThreshold, lineMessages, strategyScopeIds,
   } = props;
 
   const [view, setView] = useState<ViewKey>('categoria');
+  // C2 — trabajar sólo sobre lo vivo: oculta las líneas ya incluidas en
+  // órdenes (desactivable para consultarlas).
+  const [hideOrdered, setHideOrdered] = useState(false);
 
   // Hilo por línea (Tanda 3): mensajes agrupados por line_id.
   const msgsByLine = useMemo(() => {
@@ -89,16 +96,23 @@ export function PricingStage(props: {
     [origins],
   );
 
+  const orderedCount = useMemo(
+    () => rows.reduce((n, r) => n + (lineLocks.has(r.id) ? 1 : 0), 0),
+    [rows, lineLocks],
+  );
+
   // Grupos por categoría (rows ya viene ordenado por impacto económico).
+  // C2 — con el filtro activo, las líneas en órdenes no se listan.
   const grouped = useMemo(() => {
     const order: string[] = [];
     const map = new Map<string, LineRow[]>();
     for (const r of rows) {
+      if (hideOrdered && lineLocks.has(r.id)) continue;
       if (!map.has(r.categoryName)) { order.push(r.categoryName); map.set(r.categoryName, []); }
       map.get(r.categoryName)!.push(r);
     }
     return order.map((label) => ({ label, items: map.get(label)! }));
-  }, [rows]);
+  }, [rows, hideOrdered, lineLocks]);
 
   return (
     <div className="space-y-4">
@@ -116,8 +130,16 @@ export function PricingStage(props: {
         ) : (
           <span className="text-ui-sm text-accent-ink">Referencia completa</span>
         )}
-        {/* Selector de vista */}
-        <div className="ml-auto flex items-center gap-2">
+        {/* Selector de vista + filtro de líneas en órdenes */}
+        <div className="ml-auto flex items-center gap-3">
+          {orderedCount > 0 && view === 'categoria' && (
+            <Switch
+              checked={hideOrdered}
+              onChange={setHideOrdered}
+              label={`Ocultar ítems en órdenes (${orderedCount})`}
+              title="Oculta las líneas ya incluidas en órdenes de compra para trabajar sólo sobre lo vivo"
+            />
+          )}
           {view === 'compuesto' && (
             <span className="text-ui-label text-faint">Sólo lectura — los precios se cargan en “Por categoría”.</span>
           )}
@@ -196,15 +218,17 @@ export function PricingStage(props: {
     </div>
   );
 
-  // Tras guardar/borrar un precio, re-aplicar la estrategia activa (no pisa fijados).
+  // Tras guardar/borrar un precio, re-aplicar la estrategia activa (no pisa
+  // fijados; C3 — respeta el scope de switches de Estrategia si hay tildados).
   function onActionWithStrategy<T>(fn: () => Promise<T & { error?: string }>, optimistic?: () => void) {
     onAction(async () => {
       const r = await fn();
       if (!(r && 'error' in r && r.error) && activeStrategy) {
+        const scope = strategyScopeIds.length > 0 ? strategyScopeIds : undefined;
         if (activeStrategy === 'equilibrio') {
-          await applyEquilibrioRule(caseId, equilibrioThreshold, globalUsdRate);
+          await applyEquilibrioRule(caseId, equilibrioThreshold, globalUsdRate, undefined, scope);
         } else {
-          await applyAutoRule(caseId, activeStrategy, globalUsdRate);
+          await applyAutoRule(caseId, activeStrategy, globalUsdRate, undefined, scope);
         }
       }
       return r;
@@ -267,7 +291,8 @@ function PlanillaGrid(props: {
                   Prov. {s}
                 </th>
               ))}
-              <th className="text-left px-2 py-1.5 font-semibold border-l border-line bg-accent-soft text-accent-ink">Selección</th>
+              {/* C2 — divisor fuerte entre Prov. 3 y Selección (espejo de la celda) */}
+              <th className="text-left px-2 py-1.5 font-semibold border-l-2 border-line-2 bg-accent-soft text-accent-ink">Selección</th>
               <th className="text-left px-1.5 py-1.5 font-semibold">Estado</th>
             </tr>
           </thead>

@@ -52,6 +52,17 @@ export const isOverCotizado = (value: number, cotizado: number): boolean =>
 export const isUnderCotizado = (value: number, cotizado: number): boolean =>
   cotizado > 0 && value < cotizado * (1 - OVERCOST_TOL);
 
+// §5 — catálogo canónico del chip de estado de la SOLICITUD (fuente única;
+// antes vivía inline en el panel de obras — guardian Tanda C).
+export const CASE_STATUS_CHIP: Record<string, { label: string; cls: string }> = {
+  pending_pricing:   { label: 'Carga precios',   cls: 'bg-warn-soft text-warn border-transparent' },
+  strategy_review:   { label: 'Rev. estrategia', cls: 'bg-info-soft text-info border-transparent' },     // legacy
+  strategy_approved: { label: 'Aprobado',        cls: 'bg-accent-soft text-accent-ink border-transparent' }, // legacy
+  tracking:          { label: 'Seguimiento',     cls: 'bg-accent-soft text-accent-ink border-transparent' },
+  closed:            { label: 'Cerrado',         cls: 'bg-raise text-muted border-transparent' },
+  superseded:        { label: 'Reemplazado',     cls: 'bg-warn-soft text-warn border-transparent' },
+};
+
 export const REASON_LABEL: Record<string, string> = {
   marca_obligatoria:   'Marca obligatoria',
   mejor_plazo:         'Mejor plazo',

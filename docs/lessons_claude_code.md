@@ -16,6 +16,17 @@ tema" — no "usar `amber-700`".
 
 ## Criterios aprobados reutilizables (UI / cálculo)
 
+### 2026-08-07 — Badge de mensajes: el número cuenta SOLO no-leídos del otro lado, nunca el total
+
+**Criterio (corrección del usuario, Tanda C Compras B):** en cualquier indicador
+de hilo/chat de la app, la semántica del badge es: **gris/apagado = sin hilo**;
+**ícono en verde (acento) SIN número = hilo activo sin no-leídos**; **número
+SOLO para mensajes no leídos del otro lado** (al abrir el hilo el número
+desaparece y queda el verde). Mostrar el total de mensajes como contador es un
+error: un número permanente deja de significar "hay algo nuevo". Aplica a todo
+badge de comunicación entre áreas (tokens: novedad = `--info` con
+`breathe-novelty`; hilo leído = acento).
+
 ### 2026-08-05 — Atenuar íconos con `opacity-*` de elemento, NUNCA con alpha de token (`text-faint/30`)
 
 **Criterio (corrección del usuario, Tanda A Compras B):** los tokens de color del

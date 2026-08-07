@@ -242,6 +242,16 @@ reactivación automática al llegar un pedido `open`). Además, `REQUEST_STATUS_
 `indigo/amber/emerald/gray` crudo → tonos por token, alineado a `TONE_BADGE_CLASS`),
 propagando a OT que consume la constante.
 
+**Capa derivada del PEDIDO (Compras B · Seguimiento, Tanda C6 — mismo criterio).**
+Las etapas del tablero de pedidos (`pago → facturas → envío → listo`) y la resolución
+por ítem (`cancelado/devuelto`) son también **capa de presentación DERIVADA**: helpers
+PUROS en `app/dashboard/compras-b/ordersShared` (`derivePedidoStage`, `orderItemResolved`,
+`deriveOrderState`) desde eventos persistidos aditivos (mig 061/065/067: `paid_at`,
+llegadas, adjuntos, `delivery_days`, `cancelled_at`/`cancel_kind`). La etapa **nunca se
+almacena**; el vocabulario visual vive en `ORDER_STATE_STYLE` / `PEDIDO_STAGE_LABEL`
+(fuente única, tonos por token — paleta de etapas espejo de Compras A: primera neutra,
+proceso celeste `--info`, esperando proveedor naranja `--warn`, listo verde `--pos`).
+
 **Precio BORRADOR (Compras A · Solicitudes — categoría aparte, no es precio oficial).**
 Un **precio borrador** (mig 053: `price_request_items.draft_*`) es un precio **informal**
 que Compras carga cuando no consigue un oficial a tiempo (urgencia). Es una categoría

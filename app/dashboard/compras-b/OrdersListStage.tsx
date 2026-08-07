@@ -237,6 +237,11 @@ function OrderBlock(props: {
       line_id: r.a.line_id,
       qty_ordered: r.qty,
       real_unit_price_ars: null,
+      real_supplier_name: null,
+      delivery_days: null,
+      cancelled_at: null,
+      cancel_kind: null,
+      cancel_note: null,
     }));
     onAction(() => createPurchaseOrder({
       caseId: purchaseCase.id,
@@ -354,6 +359,18 @@ ${rows.map(({ a }) => `<tr>
             </div>
           </div>
 
+          {/* C4 — rótulos de columna de la planilla (formato claro: cantidad
+              aprobada / restan / precio unitario / a pedir / total). */}
+          <div className="flex items-center gap-2 border-b border-line bg-inset px-4 py-1 text-[9px] uppercase tracking-label text-faint">
+            <span className="w-3.5 shrink-0" aria-hidden />
+            <span className="min-w-0 flex-1">Ítem</span>
+            <span className="w-24 shrink-0 text-right">Cant. aprob.</span>
+            <span className="w-24 shrink-0 text-right">Restan</span>
+            <span className="w-24 shrink-0 text-right">P. unitario</span>
+            <span className="w-20 shrink-0 text-right">A pedir</span>
+            <span className="w-24 shrink-0 text-right">Total aprob.</span>
+          </div>
+
           {/* Grupos + ítems */}
           <div className="divide-y divide-line">
             {groups.map((g) => {
@@ -362,7 +379,9 @@ ${rows.map(({ a }) => `<tr>
               const groupPendingTotal = g.rows.reduce((s, r) => s + r.pending * (r.a.net_price_ars_approved ?? 0), 0);
               return (
                 <div key={g.label}>
-                  <div className="flex items-center gap-2 px-4 py-1.5 bg-inset/60">
+                  {/* C4 — encabezado de grupo claramente diferenciado de las
+                      filas: fondo propio, tipografía de header y separadores. */}
+                  <div className="flex items-center gap-2 border-y border-line bg-inset px-4 py-2">
                     <input
                       type="checkbox"
                       checked={allSelected}
@@ -372,7 +391,9 @@ ${rows.map(({ a }) => `<tr>
                       aria-label={`Seleccionar todo ${g.label}`}
                       title={selectable.length === 0 ? 'Sin pendiente en este grupo' : allSelected ? 'Quitar el grupo de la selección' : 'Seleccionar todo el grupo (deseleccionable por ítem)'}
                     />
-                    <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-fg">{g.label}</span>
+                    <span className="min-w-0 flex-1 truncate text-ui-label font-semibold uppercase tracking-label text-muted" title={g.label}>
+                      {g.label}
+                    </span>
                     <span className="shrink-0 text-[10px] text-muted tabular-nums">
                       {g.rows.length} ítem{g.rows.length !== 1 ? 's' : ''}
                       {groupPendingTotal > 0 && <> · restan {fmt(groupPendingTotal)}</>}
@@ -399,23 +420,29 @@ ${rows.map(({ a }) => `<tr>
                               {view === 'categoria' ? (a.supplier_name_snapshot ?? '—') : (a.category_name_snapshot ?? '—')}
                             </span>
                           </span>
-                          <span className="shrink-0 text-[10px] text-muted tabular-nums" title="Cantidad aprobada en la orden">
-                            aprob. {fmtQty(a.quantity_approved ?? 0)}{a.unit_symbol_snapshot ? ` ${a.unit_symbol_snapshot}` : ''}
+                          <span className="w-24 shrink-0 text-right text-[10px] text-muted tabular-nums" title="Cantidad aprobada en la orden">
+                            {fmtQty(a.quantity_approved ?? 0)}{a.unit_symbol_snapshot ? ` ${a.unit_symbol_snapshot}` : ''}
                           </span>
-                          <span className={`shrink-0 w-24 text-right text-[10px] tabular-nums ${done ? 'text-accent-ink' : 'text-warn'}`} title="Pendiente de pedir (aprobado − ya pedido)">
-                            {done ? 'completo' : `restan ${fmtQty(pending)}`}
+                          <span className={`w-24 shrink-0 text-right text-[10px] tabular-nums ${done ? 'text-accent-ink' : 'text-warn'}`} title="Pendiente de pedir (aprobado − ya pedido)">
+                            {done ? 'completo' : fmtQty(pending)}
                           </span>
-                          {isSel && (
+                          {/* C4 — precio unitario aprobado (congelado) */}
+                          <span className="w-24 shrink-0 text-right text-[10px] text-fg tabular-nums" title="Precio unitario aprobado (congelado)">
+                            {fmt(a.net_price_ars_approved ?? 0)}
+                          </span>
+                          {isSel ? (
                             <input
                               value={selected.get(a.id) ?? ''}
                               onChange={(e) => setSelected((prev) => new Map(prev).set(a.id, e.target.value))}
                               inputMode="decimal"
-                              className={`${IN_S} w-20 text-right tabular-nums`}
+                              className={`${IN_S} w-20 shrink-0 text-right tabular-nums`}
                               aria-label="Cantidad a pedir"
                               title="Cantidad a pedir (default: el pendiente)"
                             />
+                          ) : (
+                            <span className="w-20 shrink-0" aria-hidden />
                           )}
-                          <span className="shrink-0 w-24 text-right text-[10px] text-faint tabular-nums">
+                          <span className="w-24 shrink-0 text-right text-[10px] text-faint tabular-nums" title="Total aprobado del ítem (P. unitario × cant. aprobada)">
                             {fmt(approvedItemTotal(a))}
                           </span>
                         </li>

@@ -164,7 +164,7 @@ export default async function ComprasBPage({ params }: {
     ? await fetchAllRows<OrderItemRow>(() =>
         supabase
           .from('purchase_order_items')
-          .select('id, order_id, approved_item_id, line_id, qty_ordered, real_unit_price_ars')
+          .select('id, order_id, approved_item_id, line_id, qty_ordered, real_unit_price_ars, real_supplier_name, delivery_days, cancelled_at, cancel_kind, cancel_note')
           .eq('organization_id', orgId)
           .in('order_id', orderIds),
       )
@@ -185,7 +185,7 @@ export default async function ComprasBPage({ params }: {
       ? fetchAllRows<OrderInvoiceRow>(() =>
           supabase
             .from('purchase_order_invoices')
-            .select('id, order_id, storage_path, file_name, mime_type, size_bytes, invoice_number, created_at')
+            .select('id, order_id, order_item_id, storage_path, file_name, mime_type, size_bytes, invoice_number, created_at')
             .eq('organization_id', orgId)
             .in('order_id', orderIds)
             .order('created_at', { ascending: true }),

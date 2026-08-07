@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { Switch } from '@/components/ui/Switch';
 import { netPriceArs } from '@/lib/money';
@@ -15,6 +15,19 @@ import {
 // que en oscuro rinden globo claro con texto claro ilegible).
 const IN_S = 'w-full rounded-input border border-line-2 bg-inset px-1.5 py-1 text-[11px] text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent';
 const SEL_S = 'w-full rounded-input border border-line-2 bg-inset px-1.5 py-1 text-[11px] text-fg transition-theme focus:outline-none focus:border-accent';
+
+// ── C1 — borradores del slot EN MEMORIA (por línea+slot) ────────────────────
+// Si el usuario navega (o minimiza el editor) con un slot a medio cargar, lo
+// tipeado NO se pierde: el borrador vive en este Map a nivel módulo (sobrevive
+// al desmontaje del editor y a la navegación in-app) hasta que se guarda o se
+// descarta explícitamente. Guardar sigue siendo sólo con el botón.
+type SlotDraft = {
+  supplierId: string; supplierName: string; brand: string; altBrand: string;
+  useReplacement: boolean; currency: 'ARS' | 'USD'; unitPrice: string;
+  discount: string; usdOverride: boolean; usdRate: string; leadDays: string;
+  hasStock: boolean; notes: string;
+};
+const slotDrafts = new Map<string, SlotDraft>();
 
 export function SlotEditor(props: {
   slot: number;
@@ -38,40 +51,94 @@ export function SlotEditor(props: {
   globalUsdRate: number | null;
   globalUsdMode: 'auto' | 'manual';
 }) {
-  const { slot, option, line, suppliers, isSelected, isPending, lockedCase, minNet, onSave, onDelete, currentSelection, onClose, globalUsdRate, globalUsdMode } = props;
+  const { slot, option, line, suppliers, caseId, isSelected, isPending, lockedCase, minNet, onSave, onDelete, currentSelection, onClose, globalUsdRate, globalUsdMode } = props;
 
-  const [supplierId, setSupplierId] = useState(option?.supplier_id ?? '');
-  const [supplierName, setSupplierName] = useState(option?.supplier_name_snapshot ?? '');
   // Á3.5 — marca patrón Compras A: sin candado hay UN solo campo, prellenado
   // con la marca cotizada (cambiarla es normal, sin señal). Con candado el
   // campo queda BLOQUEADO en la exigida y el reemplazo se habilita explícito.
   const lockedBrand = !!(line.brand_locked && line.brand);
-  const [brand, setBrand] = useState(option?.brand ?? (line.brand ?? ''));
-  const [altBrand, setAltBrand] = useState(option?.alt_brand ?? '');
-  const [useReplacement, setUseReplacement] = useState(!!option?.alt_brand);
-  const [currency, setCurrency] = useState<'ARS' | 'USD'>(option?.currency ?? 'ARS');
-  const [unitPrice, setUnitPrice] = useState(String(option?.unit_price ?? ''));
-  const [discount, setDiscount] = useState(String(option?.discount_pct ?? '0'));
-  // Override puntual = se guardó explícitamente con source='manual'.
-  // Si la opción no existe o usa source='auto', sigue al global vivo (no override).
-  // (V1.5 fix) Antes se inferìa por diferencia numérica → falsos especiales
-  // cuando el global cambiaba después de un save. Ahora se usa la señal explícita.
+
+  // C1 — valores base derivados de la opción guardada (fuente de reset).
+  // Override puntual USD = se guardó explícitamente con source='manual'
+  // (V1.5: señal explícita, no inferencia numérica).
   const initialOverride = option?.currency === 'USD' && option?.usd_rate_source === 'manual';
-  const [usdOverride, setUsdOverride] = useState<boolean>(initialOverride);
-  const [usdRate, setUsdRate] = useState(
-    String((initialOverride ? option?.usd_rate : globalUsdRate) ?? '')
-  );
-  const [leadDays, setLeadDays] = useState(String(option?.lead_time_days ?? ''));
-  // Disponibilidad = SWITCH "Stock" (un click, sin tipeo): ON = hay stock (el
-  // plazo dice en cuánto lo entregan; 0 = mismo día); OFF + plazo = sin stock
-  // inmediato (fabricación/espera). Persiste en la columna text existente
-  // ('stock' | null) — compat con datos viejos de texto libre.
-  const [hasStock, setHasStock] = useState(
-    (option?.availability ?? '').trim().toLowerCase().startsWith('stock')
-  );
-  const [notes, setNotes] = useState(option?.notes ?? '');
+  function fromOption(): SlotDraft {
+    return {
+      supplierId: option?.supplier_id ?? '',
+      supplierName: option?.supplier_name_snapshot ?? '',
+      brand: option?.brand ?? (line.brand ?? ''),
+      altBrand: option?.alt_brand ?? '',
+      useReplacement: !!option?.alt_brand,
+      currency: option?.currency ?? 'ARS',
+      unitPrice: String(option?.unit_price ?? ''),
+      discount: String(option?.discount_pct ?? '0'),
+      usdOverride: initialOverride,
+      usdRate: String((initialOverride ? option?.usd_rate : globalUsdRate) ?? ''),
+      leadDays: String(option?.lead_time_days ?? ''),
+      // Disponibilidad = SWITCH "Stock" ('stock' | null en la columna text).
+      hasStock: (option?.availability ?? '').trim().toLowerCase().startsWith('stock'),
+      notes: option?.notes ?? '',
+    };
+  }
+
+  // C1 — si hay borrador en memoria para esta línea+slot, se restaura.
+  const draftKey = `${caseId}|${line.id}|${slot}`;
+  const [hasDraft, setHasDraft] = useState(() => slotDrafts.has(draftKey));
+  const init: SlotDraft = slotDrafts.get(draftKey) ?? fromOption();
+
+  const [supplierId, setSupplierId] = useState(init.supplierId);
+  const [supplierName, setSupplierName] = useState(init.supplierName);
+  const [brand, setBrand] = useState(init.brand);
+  const [altBrand, setAltBrand] = useState(init.altBrand);
+  const [useReplacement, setUseReplacement] = useState(init.useReplacement);
+  const [currency, setCurrency] = useState<'ARS' | 'USD'>(init.currency);
+  const [unitPrice, setUnitPrice] = useState(init.unitPrice);
+  const [discount, setDiscount] = useState(init.discount);
+  const [usdOverride, setUsdOverride] = useState<boolean>(init.usdOverride);
+  const [usdRate, setUsdRate] = useState(init.usdRate);
+  const [leadDays, setLeadDays] = useState(init.leadDays);
+  const [hasStock, setHasStock] = useState(init.hasStock);
+  const [notes, setNotes] = useState(init.notes);
+
+  // C1 — write-through del borrador: cualquier cambio del usuario lo persiste
+  // en memoria (el primer render no escribe — abrir sin tocar no crea borrador;
+  // tras "descartar" se re-arma para que el próximo tipeo vuelva a guardar).
+  const draftArmedRef = useRef(false);
+  useEffect(() => {
+    if (!draftArmedRef.current) { draftArmedRef.current = true; return; }
+    slotDrafts.set(draftKey, {
+      supplierId, supplierName, brand, altBrand, useReplacement, currency,
+      unitPrice, discount, usdOverride, usdRate, leadDays, hasStock, notes,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [supplierId, supplierName, brand, altBrand, useReplacement, currency,
+    unitPrice, discount, usdOverride, usdRate, leadDays, hasStock, notes]);
+
+  // C1 — descartar el borrador explícitamente: vuelve a los valores guardados.
+  function discardDraft() {
+    slotDrafts.delete(draftKey);
+    setHasDraft(false);
+    draftArmedRef.current = false; // el reset de abajo no debe re-crear el borrador
+    const base = fromOption();
+    setSupplierId(base.supplierId);
+    setSupplierName(base.supplierName);
+    setBrand(base.brand);
+    setAltBrand(base.altBrand);
+    setUseReplacement(base.useReplacement);
+    setCurrency(base.currency);
+    setUnitPrice(base.unitPrice);
+    setDiscount(base.discount);
+    setUsdOverride(base.usdOverride);
+    setUsdRate(base.usdRate);
+    setLeadDays(base.leadDays);
+    setHasStock(base.hasStock);
+    setNotes(base.notes);
+  }
 
   function handleSave() {
+    // C1 — guardar consume el borrador (el ciclo del borrador termina acá).
+    slotDrafts.delete(draftKey);
+    setHasDraft(false);
     const up = parseFloat(unitPrice) || 0;
     const dc = parseFloat(discount) || 0;
     // V1.5 — semántica explícita:
@@ -154,11 +221,29 @@ export function SlotEditor(props: {
         <div className="flex items-center gap-2">
           {/* A1 — el form queda SOLO para cargar datos: seleccionar/fijar vive
               en el toggle del slot (la selección con toggle ES el fijado). */}
+          {hasDraft && (
+            <span className="inline-flex items-center gap-1.5 text-[9px] text-warn" title="Se restauró lo tipeado sin guardar de este proveedor">
+              borrador sin guardar
+              <button
+                type="button"
+                onClick={discardDraft}
+                className="underline hover:brightness-110"
+                title="Descartar el borrador y volver a los valores guardados"
+              >
+                descartar
+              </button>
+            </span>
+          )}
           {option && (
             <button
               type="button"
               disabled={isPending || lockedCase}
-              onClick={() => option && onDelete(option.id)}
+              onClick={() => {
+                if (!option) return;
+                slotDrafts.delete(draftKey);
+                setHasDraft(false);
+                onDelete(option.id);
+              }}
               className="text-[10px] text-neg hover:brightness-110"
             >
               Eliminar

@@ -10,13 +10,20 @@ import {
   applyEquilibrioRule, setItemSelection, clearCaseSelections,
 } from './actions';
 import { Modal } from '@/components/ui/Modal';
+import { Switch } from '@/components/ui/Switch';
+import AnchoredPopover from '@/components/ui/AnchoredPopover';
+import { HoverTooltip } from '@/components/ui/HoverTooltip';
 import {
-  fmt, pctStr, usdTag, netUsdUnit, effectiveNetArs, isOverCotizado, REASON_LABEL,
-  CaseMutateContext, type RunAction, type LineLock,
+  fmt, pctStr, usdTag, netUsdUnit, effectiveNetArs, isOverCotizado, isUnderCotizado,
+  REASON_LABEL, CaseMutateContext, type RunAction, type LineLock,
 } from './caseShared';
 import type { LineRow } from './PricingStage';
 
-// ── ETAPA 2: STRATEGY ────────────────────────────────────────────────────────
+// ── ETAPA 2: STRATEGY (C3 — acá se arma la orden) ───────────────────────────
+// Selección por SWITCH en cada fila (+ por categoría + Seleccionar todo): las
+// estrategias automáticas y el Resumen de estrategia operan SOLO sobre los
+// tildados (vacío = todas las líneas con proveedores, comportamiento previo);
+// "Solicitar aprobación de orden" (panel superior) usa esta misma selección.
 
 export function StrategyStage(props: {
   purchaseCase: CaseRow;
@@ -37,17 +44,46 @@ export function StrategyStage(props: {
   onSetEquilibrioThreshold: (n: number) => void;
   isApproved: boolean;
   approved: ApprovedItemRow[];
+  /** C3 — selección por switches (vive en CasePanel: también la usa el botón
+   *  "Solicitar aprobación de orden" del panel superior). */
+  strategySel: Set<string>;
+  onSetStrategySel: (next: Set<string>) => void;
 }) {
   const {
     purchaseCase, stats, rows: allRows, lineLocks, options, selByLine, consultations, isPending, onAction,
     activeStrategy, onSetStrategy, globalUsdRate, equilibrioThreshold, onSetEquilibrioThreshold,
-    isApproved, approved,
+    isApproved, approved, strategySel, onSetStrategySel,
   } = props;
   const mut = useContext(CaseMutateContext);
 
   // Líneas vivas (fuera de órdenes) — la zona de trabajo de la estrategia.
   const rows = useMemo(() => allRows.filter((r) => !lineLocks.has(r.id)), [allRows, lineLocks]);
   const lockedCount = allRows.length - rows.length;
+
+  // C3 — scope efectivo de las estrategias: los tildados (vacío = todos).
+  const scopeActive = strategySel.size > 0;
+  const scopeIds = scopeActive ? Array.from(strategySel) : undefined;
+
+  function toggleLine(lineId: string, next: boolean) {
+    const s = new Set(strategySel);
+    if (next) s.add(lineId);
+    else s.delete(lineId);
+    onSetStrategySel(s);
+  }
+  function toggleGroup(lineIds: string[], next: boolean) {
+    const s = new Set(strategySel);
+    for (const id of lineIds) {
+      if (next) s.add(id);
+      else s.delete(id);
+    }
+    onSetStrategySel(s);
+  }
+
+  // C3 — filtro: dejar sólo las líneas con al menos un slot cargado.
+  const [hideNoOptions, setHideNoOptions] = useState(false);
+
+  // C3 — cambio de proveedor inline desde la celda "Prov. elegido".
+  const [provPick, setProvPick] = useState<{ lineId: string; anchor: HTMLElement } | null>(null);
 
   // Tanda 1: el destino "Oficina Técnica" salió de este form — la consulta por
   // ítem a OT llega como chat con adjuntos (Tanda 3). Este canal queda para
@@ -143,6 +179,7 @@ export function StrategyStage(props: {
         ...r,
         sel,
         selOpt,
+        opts,
         cheapest,
         fastest,
         totalQuoted,
@@ -156,11 +193,17 @@ export function StrategyStage(props: {
     });
   }, [rows, options, selByLine, globalUsdRate, activeStrategy, equilibrioThreshold]);
 
+  // C3 — filtro de display: sólo líneas con al menos un slot cargado.
+  const visibleReview = useMemo(
+    () => (hideNoOptions ? itemReview.filter((i) => i.opts.length > 0) : itemReview),
+    [itemReview, hideNoOptions],
+  );
+
   // Agrupar por categoría preservando orden por impacto (rows ya viene ordenado).
   const groupedReview = useMemo(() => {
     const order: string[] = [];
-    const map = new Map<string, typeof itemReview>();
-    for (const r of itemReview) {
+    const map = new Map<string, typeof visibleReview>();
+    for (const r of visibleReview) {
       if (!map.has(r.categoryName)) { order.push(r.categoryName); map.set(r.categoryName, []); }
       map.get(r.categoryName)!.push(r);
     }
@@ -170,23 +213,50 @@ export function StrategyStage(props: {
       const totalElegidoCat = items.reduce((s, i) => s + i.totalChosen, 0);
       return { cat, items, totalCotCat, totalElegidoCat };
     });
-  }, [itemReview]);
+  }, [visibleReview]);
 
   const itemsWithChoice = itemReview.filter((i) => i.selOpt);
 
+  // C3 — con switches tildados el Resumen (KPIs: cotizado, elegido, ahorro,
+  // conteos, plazo) se calcula SOLO sobre esa selección; vacío = todo (los
+  // stats globales vivos del panel, comportamiento previo).
+  const scopedReview = useMemo(
+    () => (scopeActive ? itemReview.filter((i) => strategySel.has(i.id)) : itemReview),
+    [itemReview, scopeActive, strategySel],
+  );
+  const displayStats = useMemo(() => {
+    if (!scopeActive || isApproved) return stats;
+    let priced = 0, chosen = 0, saving = 0, over = 0, fixedCount = 0;
+    for (const r of scopedReview) {
+      if (!r.selOpt) continue;
+      priced += r.totalQuoted;
+      chosen += r.totalChosen;
+      if (isUnderCotizado(r.totalChosen, r.totalQuoted)) saving++;
+      if (isOverCotizado(r.totalChosen, r.totalQuoted)) over++;
+      if (r.sel?.fixed_manually) fixedCount++;
+    }
+    const diff = chosen - priced;
+    return {
+      ...stats,
+      pricedSubtotal: priced,
+      selectedTotal: chosen,
+      diff,
+      diffPct: priced > 0 ? (diff / priced) * 100 : 0,
+      savingCount: saving,
+      overcostCount: over,
+      manualFixCount: fixedCount,
+    };
+  }, [scopeActive, isApproved, stats, scopedReview]);
+
   const maxLeadDays = useMemo(() => {
     let max = 0;
-    for (const r of rows) {
-      const sel = selByLine.get(r.id);
-      if (sel?.selected_option_id) {
-        const opt = options.find((o) => o.id === sel.selected_option_id);
-        if (opt?.lead_time_days != null && opt.lead_time_days > max) max = opt.lead_time_days;
-      }
+    for (const r of scopedReview) {
+      if (r.selOpt?.lead_time_days != null && r.selOpt.lead_time_days > max) max = r.selOpt.lead_time_days;
     }
     return max || null;
-  }, [rows, selByLine, options]);
+  }, [scopedReview]);
 
-  const itemsWithoutSelection = itemReview.filter((i) => !i.selOpt).length;
+  const itemsWithoutSelection = scopedReview.filter((i) => !i.selOpt).length;
 
   // strategySummary: helper para futuro envío a Gerencia (V1.6 H).
   const strategySummary = useMemo(() => ({
@@ -232,32 +302,71 @@ export function StrategyStage(props: {
     : activeStrategy === 'equilibrio' ? `Equilibrio (umbral ${equilibrioThreshold}d)`
     : null;
 
+  // Guardian §6 — reflejo OPTIMISTA de las reglas automáticas: la tabla y los
+  // KPIs muestran el resultado esperado al instante (espejo client-side de la
+  // regla del server: mismo cheapest/fastest/umbral, sin pisar fijados ni
+  // salir del scope); el server sigue siendo la verdad y reconcilia después.
+  function optimisticRule(rule: 'min_price' | 'min_lead' | 'equilibrio'): SelectionRow[] {
+    const updates: SelectionRow[] = [];
+    for (const r of scopedReview) {
+      if (r.sel?.fixed_manually) continue;
+      if (r.opts.length === 0) continue;
+      let pick = r.cheapest;
+      if (rule === 'min_lead') {
+        pick = r.fastest ?? r.cheapest;
+      } else if (rule === 'equilibrio' && r.cheapest && r.fastest
+        && r.cheapest.lead_time_days != null && r.fastest.lead_time_days != null) {
+        const saved = r.cheapest.lead_time_days - r.fastest.lead_time_days;
+        if (saved > equilibrioThreshold) pick = r.fastest;
+      }
+      if (!pick || r.sel?.selected_option_id === pick.id) continue;
+      updates.push({
+        id: r.sel?.id ?? `tmp-${r.id}`,
+        case_id: purchaseCase.id, line_id: r.id, budget_item_id: null,
+        selected_option_id: pick.id, fixed_manually: false,
+        reason: null, reason_text: null,
+      });
+    }
+    return updates;
+  }
+  function applyOptimistic(rule: 'min_price' | 'min_lead' | 'equilibrio') {
+    const updates = optimisticRule(rule);
+    if (updates.length > 0) mut.upsertSelections(updates);
+  }
+
   return (
     <div className="space-y-4">
-      {/* Resumen */}
+      {/* Resumen — scoped a los switches tildados (vacío = todo) */}
       <div className="rounded-lg border border-line bg-surface-2 px-5 py-4 space-y-3">
-        <div className="flex items-baseline justify-between">
+        <div className="flex items-baseline justify-between gap-2 flex-wrap">
           <h3 className="text-[12px] font-semibold text-fg">Resumen de estrategia</h3>
-          {strategyLabel && (
-            <span className="text-[10px] font-medium rounded px-2 py-0.5 border bg-info-soft text-info border-info">
-              Estrategia activa: {strategyLabel}
-            </span>
-          )}
+          <div className="flex items-center gap-1.5">
+            {scopeActive && !isApproved && (
+              <span className="text-[10px] font-medium rounded px-2 py-0.5 border bg-accent-soft text-accent-ink border-accent tabular-nums">
+                sobre {strategySel.size} ítem{strategySel.size !== 1 ? 's' : ''} tildado{strategySel.size !== 1 ? 's' : ''}
+              </span>
+            )}
+            {strategyLabel && (
+              <span className="text-[10px] font-medium rounded px-2 py-0.5 border bg-info-soft text-info border-info">
+                Estrategia activa: {strategyLabel}
+              </span>
+            )}
+          </div>
         </div>
         <dl className="grid grid-cols-2 md:grid-cols-4 gap-3 text-[11px]">
-          <Stat label="Total cotizado material" value={fmt(stats.pricedSubtotal)} />
-          <Stat label="Total estrategia de compra elegida" value={fmt(stats.selectedTotal)} />
+          <Stat label="Total material cotizado" value={fmt(displayStats.pricedSubtotal)} />
+          <Stat label="Total estrategia de compra elegida" value={fmt(displayStats.selectedTotal)} />
           <Stat
-            label={stats.diff < 0 ? 'Ahorro' : 'Sobrecosto'}
-            value={`${stats.diff < 0 ? '−' : '+'}${fmt(Math.abs(stats.diff))}`}
-            sub={pctStr(Math.abs(stats.diffPct)) + ' vs cotizado'}
-            color={stats.diff < 0 ? 'green' : stats.diff > 0 ? 'red' : 'gray'}
+            label={displayStats.diff < 0 ? 'Ahorro' : 'Sobrecosto'}
+            value={`${displayStats.diff < 0 ? '−' : '+'}${fmt(Math.abs(displayStats.diff))}`}
+            sub={pctStr(Math.abs(displayStats.diffPct)) + ' vs cotizado'}
+            color={displayStats.diff < 0 ? 'green' : displayStats.diff > 0 ? 'red' : 'gray'}
           />
           <Stat label="Plazo máximo elegido"     value={maxLeadDays != null ? `${maxLeadDays} días` : '—'} />
-          <Stat label="Ítems con ahorro"         value={String(stats.savingCount)} sub="vs cotizado" color="green" />
-          <Stat label="Ítems con sobrecosto"     value={String(stats.overcostCount)} sub="vs cotizado" color={stats.overcostCount > 0 ? 'red' : 'gray'} />
+          <Stat label="Ítems con ahorro"         value={String(displayStats.savingCount)} sub="vs cotizado" color="green" />
+          <Stat label="Ítems con sobrecosto"     value={String(displayStats.overcostCount)} sub="vs cotizado" color={displayStats.overcostCount > 0 ? 'red' : 'gray'} />
           <Stat label="Ítems sin selección"      value={String(itemsWithoutSelection)} color={itemsWithoutSelection > 0 ? 'red' : 'gray'} />
-          <Stat label="Ítems fijados manualmente" value={String(stats.manualFixCount)} />
+          <Stat label="Ítems fijados manualmente" value={String(displayStats.manualFixCount)} />
         </dl>
       </div>
 
@@ -275,7 +384,7 @@ export function StrategyStage(props: {
           <button
             type="button"
             disabled={isPending || lockedFromCase}
-            onClick={() => { onSetStrategy('min_price'); onAction(() => applyAutoRule(purchaseCase.id, 'min_price', globalUsdRate)); }}
+            onClick={() => { onSetStrategy('min_price'); onAction(() => applyAutoRule(purchaseCase.id, 'min_price', globalUsdRate, undefined, scopeIds), () => applyOptimistic('min_price')); }}
             className={`rounded-md text-[11px] font-medium px-3 py-1.5 disabled:opacity-50 ${
               activeStrategy === 'min_price' ? 'bg-accent-deep text-white ring-2 ring-accent' : 'bg-accent-deep hover:brightness-110 text-white'
             }`}
@@ -285,7 +394,7 @@ export function StrategyStage(props: {
           <button
             type="button"
             disabled={isPending || lockedFromCase}
-            onClick={() => { onSetStrategy('min_lead'); onAction(() => applyAutoRule(purchaseCase.id, 'min_lead', globalUsdRate)); }}
+            onClick={() => { onSetStrategy('min_lead'); onAction(() => applyAutoRule(purchaseCase.id, 'min_lead', globalUsdRate, undefined, scopeIds), () => applyOptimistic('min_lead')); }}
             className={`rounded-md text-[11px] font-medium px-3 py-1.5 disabled:opacity-50 ${
               activeStrategy === 'min_lead' ? 'bg-info text-white ring-2 ring-info' : 'bg-info hover:brightness-110 text-white'
             }`}
@@ -297,7 +406,10 @@ export function StrategyStage(props: {
             disabled={isPending || lockedFromCase}
             onClick={() => {
               onSetStrategy('equilibrio');
-              onAction(() => applyEquilibrioRule(purchaseCase.id, equilibrioThreshold, globalUsdRate));
+              onAction(
+                () => applyEquilibrioRule(purchaseCase.id, equilibrioThreshold, globalUsdRate, undefined, scopeIds),
+                () => applyOptimistic('equilibrio'),
+              );
             }}
             className={`rounded-md text-[11px] font-medium px-3 py-1.5 disabled:opacity-50 ${
               activeStrategy === 'equilibrio' ? 'bg-info-violet text-white ring-2 ring-info-violet' : 'bg-info-violet hover:brightness-110 text-white'
@@ -305,6 +417,26 @@ export function StrategyStage(props: {
             title="Elige menor precio salvo que la opción más rápida ahorre más días que el umbral"
           >
             ⚖ Aplicar equilibrio
+          </button>
+          {/* C3 — selección total por switches (las estrategias operan sobre
+              los tildados; vacío = todas las líneas con proveedores). */}
+          <button
+            type="button"
+            disabled={isPending || lockedFromCase || rows.length === 0}
+            onClick={() => onSetStrategySel(new Set(rows.map((r) => r.id)))}
+            className="rounded-md border border-line-2 bg-surface-2 px-3 py-1.5 text-[11px] font-medium text-fg hover:bg-raise disabled:opacity-50"
+            title="Tilda todas las líneas vivas"
+          >
+            Seleccionar todo
+          </button>
+          <button
+            type="button"
+            disabled={isPending || lockedFromCase || strategySel.size === 0}
+            onClick={() => onSetStrategySel(new Set())}
+            className="rounded-md border border-line-2 bg-surface-2 px-3 py-1.5 text-[11px] font-medium text-fg hover:bg-raise disabled:opacity-50"
+            title="Destilda todas las líneas (las estrategias vuelven a operar sobre todo)"
+          >
+            Deseleccionar todo
           </button>
           <label className="flex items-center gap-1.5 text-[10px] text-muted ml-1">
             Umbral
@@ -329,7 +461,9 @@ export function StrategyStage(props: {
           <span className="text-[10px] text-faint ml-2">
             {isApproved
               ? 'Todas las líneas están en órdenes aprobadas — para liberar líneas, anulá la orden (sin pedidos) desde el panel superior.'
-              : 'No pisa ítems fijados con el toggle ni líneas ya en órdenes'}
+              : scopeActive
+                ? `Las estrategias y "Solicitar aprobación de orden" operan sobre los ${strategySel.size} ítems tildados. No pisan fijados.`
+                : 'Sin tildados operan sobre todas las líneas con proveedores. No pisan ítems fijados ni líneas ya en órdenes.'}
           </span>
         </div>
         <p className="mt-2 text-[10px] text-muted leading-relaxed">
@@ -375,15 +509,26 @@ export function StrategyStage(props: {
 
       {/* Items con detalle agrupados por categoría — frozen snapshot si aprobado */}
       <div className="rounded-lg border border-line bg-surface-2 overflow-hidden">
-        <div className="px-5 py-3 border-b border-line flex items-baseline justify-between">
+        <div className="px-5 py-3 border-b border-line flex items-center justify-between gap-3 flex-wrap">
           <h3 className="text-[12px] font-semibold text-fg">
             {isApproved ? 'Snapshot aprobado (congelado)' : 'Detalle por ítem'}
           </h3>
-          <span className="text-[10px] text-muted">
-            {isApproved
-              ? `${approved.length} ítem${approved.length === 1 ? '' : 's'} aprobado${approved.length === 1 ? '' : 's'}`
-              : `${itemsWithChoice.length} de ${itemReview.length} con selección`}
-          </span>
+          <div className="flex items-center gap-3">
+            {/* C3 — filtro: sólo líneas con al menos un slot cargado. */}
+            {!isApproved && (
+              <Switch
+                checked={hideNoOptions}
+                onChange={setHideNoOptions}
+                label="Ocultar ítems sin proveedores cargados"
+                title="Deja sólo las líneas con al menos un slot de proveedor cargado"
+              />
+            )}
+            <span className="text-[10px] text-muted">
+              {isApproved
+                ? `${approved.length} ítem${approved.length === 1 ? '' : 's'} aprobado${approved.length === 1 ? '' : 's'}`
+                : `${itemsWithChoice.length} de ${itemReview.length} con selección`}
+            </span>
+          </div>
         </div>
         {isApproved ? (
           <ApprovedSnapshotTable approved={approved} rowsLive={allRows} />
@@ -413,12 +558,27 @@ export function StrategyStage(props: {
                   <th className="text-left px-1 py-1 font-semibold">Estado</th>
                 </tr>
               </thead>
-              {groupedReview.map((g) => (
+              {groupedReview.map((g) => {
+                const groupIds = g.items.map((i) => i.id);
+                const groupAllSelected = groupIds.length > 0 && groupIds.every((id) => strategySel.has(id));
+                return (
                 <tbody key={g.cat}>
                   <tr className="bg-inset border-t border-line">
                     <td colSpan={15} className="px-3 py-1.5">
-                      <div className="flex items-baseline justify-between">
-                        <span className="text-[11px] font-semibold text-fg">{g.cat}</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-2">
+                          {/* C3 — switch por categoría: marca todo su contenido
+                              (deseleccionable individualmente). */}
+                          {!lockedFromCase && (
+                            <Switch
+                              checked={groupAllSelected}
+                              disabled={isPending}
+                              onChange={(next) => toggleGroup(groupIds, next)}
+                              title={groupAllSelected ? 'Destildar toda la categoría' : 'Tildar toda la categoría (deseleccionable por ítem)'}
+                            />
+                          )}
+                          <span className="text-[11px] font-semibold text-fg">{g.cat}</span>
+                        </span>
                         <span className="text-[10px] text-muted tabular-nums">
                           Cot {fmt(g.totalCotCat)} · Eleg {fmt(g.totalElegidoCat)} · {g.items.length} ítem{g.items.length === 1 ? '' : 's'}
                         </span>
@@ -445,8 +605,22 @@ export function StrategyStage(props: {
                           // se lamina sobre surface-2 para mantener el tinte.
                           style={overCot ? { background: 'linear-gradient(0deg, var(--neg-soft), var(--neg-soft)), var(--surface-2)' } : undefined}
                         >
-                          <div className="text-fg truncate max-w-[200px]" title={r.designation}>
-                            {r.designation}
+                          {/* C3 — switch de selección por fila (dentro de la celda
+                              sticky: no agrega columna ni ensancha la fila). */}
+                          <div className="flex items-center gap-1.5">
+                            {!lockedFromCase && (
+                              <span className="shrink-0">
+                                <Switch
+                                  checked={strategySel.has(r.id)}
+                                  disabled={isPending}
+                                  onChange={(next) => toggleLine(r.id, next)}
+                                  title="Tildar: las estrategias y la próxima orden operan sobre los tildados"
+                                />
+                              </span>
+                            )}
+                            <div className="min-w-0 truncate text-fg max-w-[200px]" title={r.designation}>
+                              {r.designation}
+                            </div>
                           </div>
                         </td>
                         <td className="px-1 py-1 text-right tabular-nums text-fg">{fmtQty(r.qty_total)}</td>
@@ -464,8 +638,23 @@ export function StrategyStage(props: {
                         <td className={`px-1 py-1 text-faint truncate max-w-[100px] ${cotBg}`} title={r.ref_supplier_name ?? ''}>{r.ref_supplier_name ?? '—'}</td>
                         <td className={`px-1 py-1 text-right tabular-nums text-muted ${cotBg}`}>{r.ref_unit_price_ars != null ? fmt(r.ref_unit_price_ars) : '—'}</td>
                         <td className={`px-1 py-1 text-right tabular-nums text-muted italic ${cotBg}`}>{fmt(r.totalQuoted)}</td>
-                        <td className={`px-1 py-1 text-fg truncate max-w-[120px] border-l border-line ${selBg}`} title={r.selOpt?.supplier_name_snapshot ?? ''}>
-                          {r.selOpt ? (r.selOpt.supplier_name_snapshot ?? '—') : <span className="text-faint italic">—</span>}
+                        <td className={`px-1 py-1 text-fg max-w-[120px] border-l border-line ${selBg}`} title={r.selOpt?.supplier_name_snapshot ?? ''}>
+                          {/* C3 — cambio de proveedor INLINE: click despliega los
+                              otros slots cargados; elegir acá = FIJADO por usuario. */}
+                          {!lockedFromCase && r.opts.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={(e) => setProvPick({ lineId: r.id, anchor: e.currentTarget })}
+                              className="block w-full truncate text-left underline-offset-2 transition-theme hover:text-accent-ink hover:underline"
+                              title="Cambiar proveedor — ver los otros slots cargados de esta línea"
+                            >
+                              {r.selOpt ? (r.selOpt.supplier_name_snapshot ?? '—') : <span className="text-faint italic">elegir…</span>}
+                            </button>
+                          ) : r.selOpt ? (
+                            <span className="block truncate">{r.selOpt.supplier_name_snapshot ?? '—'}</span>
+                          ) : (
+                            <span className="text-faint italic">—</span>
+                          )}
                         </td>
                         <td className={`px-1 py-1 text-fg truncate max-w-[80px] ${selBg}`}>
                           {r.selOpt
@@ -543,11 +732,69 @@ export function StrategyStage(props: {
                     );
                   })}
                 </tbody>
-              ))}
+                );
+              })}
             </table>
           </div>
         )}
       </div>
+
+      {/* C3 — popover de cambio de proveedor inline (celda "Prov. elegido"):
+          lista los slots cargados; hover = popup fantasma con marca / precio
+          unit. / total / plazo; click selecciona y FIJA (jerarquía usuario,
+          sin pregunta de motivo acá — el chip "+ motivo" vive en carga de
+          precios). */}
+      {provPick && (() => {
+        const line = itemReview.find((i) => i.id === provPick.lineId);
+        if (!line) return null;
+        const sorted = [...line.opts].sort((a, b) => a.slot - b.slot);
+        return (
+          <AnchoredPopover anchorEl={provPick.anchor} open onClose={() => setProvPick(null)} minWidth={250} desiredHeight={200}>
+            <div className="p-1.5">
+              <p className="px-1 pb-1 text-[9px] font-semibold uppercase tracking-label text-faint">
+                Proveedores cargados — elegir fija la selección
+              </p>
+              {sorted.map((opt) => {
+                const eff = effectiveNetArs(opt, globalUsdRate);
+                const isCurrent = line.selOpt?.id === opt.id;
+                const brandLabel = opt.alt_brand || opt.brand || '—';
+                const tip = `Marca: ${brandLabel} · Unit.: ${eff > 0 ? fmt(eff) : '—'} · Total: ${eff > 0 ? fmt(eff * line.qty_total) : '—'} · Plazo: ${opt.lead_time_days != null ? `${opt.lead_time_days}d` : '—'}`;
+                return (
+                  <HoverTooltip key={opt.id} label={tip} className="flex w-full">
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => {
+                        setProvPick(null);
+                        onAction(() => setItemSelection({
+                          caseId: purchaseCase.id, lineId: line.id,
+                          optionId: opt.id, fixedManually: true, reason: null, reasonText: null,
+                        }), () => {
+                          mut.upsertSelections([{
+                            id: line.sel?.id ?? `tmp-${line.id}`,
+                            case_id: purchaseCase.id, line_id: line.id, budget_item_id: null,
+                            selected_option_id: opt.id, fixed_manually: true,
+                            reason: null, reason_text: null,
+                            fixed_at: new Date().toISOString(),
+                          }]);
+                        });
+                      }}
+                      className={`flex w-full items-center gap-1.5 rounded-input px-1.5 py-1 text-left text-[11px] transition-theme hover:bg-row-hover ${
+                        isCurrent ? 'text-accent-ink font-medium' : 'text-fg'
+                      }`}
+                    >
+                      <span className="shrink-0 text-[9px] text-faint">P{opt.slot}</span>
+                      <span className="min-w-0 flex-1 truncate">{opt.supplier_name_snapshot ?? '—'}</span>
+                      {isCurrent && <span aria-hidden>✓</span>}
+                      <span className="shrink-0 tabular-nums text-[10px] text-muted">{eff > 0 ? fmt(eff) : '—'}</span>
+                    </button>
+                  </HoverTooltip>
+                );
+              })}
+            </div>
+          </AnchoredPopover>
+        );
+      })()}
 
       {/* Consultas — formulario estructurado, no chat */}
       <div className="rounded-lg border border-line bg-surface-2 px-5 py-4">

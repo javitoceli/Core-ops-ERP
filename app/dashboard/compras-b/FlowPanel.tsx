@@ -34,11 +34,14 @@ export function FlowPanel(props: {
   /** Líneas vivas con selección: el subconjunto que va a la próxima orden
    *  (guardian — el optimista de "Solicitar aprobación" lockea estas líneas). */
   liveSelectedLineIds: string[];
+  /** C3 — selección por switches de Estrategia: si hay tildados, la orden se
+   *  genera SOLO con esos (el server valida que todos tengan proveedor). */
+  strategySelection: string[];
   isPending: boolean;
   onAction: RunAction;
   globalUsdRate: number | null;
 }) {
-  const { purchaseCase, approvals, approvalLines, approvedActive, orders, liveSelectedLineIds, isPending, onAction, globalUsdRate } = props;
+  const { purchaseCase, approvals, approvalLines, approvedActive, orders, liveSelectedLineIds, strategySelection, isPending, onAction, globalUsdRate } = props;
   const mut = useContext(CaseMutateContext);
   const [showUrgent, setShowUrgent] = useState(false);
   const [urgentNote, setUrgentNote] = useState('');
@@ -93,9 +96,14 @@ export function FlowPanel(props: {
     superseded:        'Pausado por reemplazo',
   };
 
+  // C3 — con switches tildados en Estrategia, la orden se genera con ESE
+  // subconjunto (el server valida que todo tildado tenga selección de
+  // proveedor); sin tildados, con todas las líneas vivas con selección.
+  const scopedRequest = strategySelection.length > 0;
   function handleRequest() {
     const tmpId = `tmp-approval-${Math.random().toString(36).slice(2)}`;
-    onAction(() => requestOrderApproval(purchaseCase.id), () => {
+    const subset = scopedRequest ? strategySelection : liveSelectedLineIds;
+    onAction(() => requestOrderApproval(purchaseCase.id, scopedRequest ? strategySelection : undefined), () => {
       // Guardian — el optimista lockea YA las líneas del subconjunto (chips
       // "En revisión", KPIs de zona viva y Estrategia reaccionan al click).
       mut.addApproval({
@@ -103,7 +111,7 @@ export function FlowPanel(props: {
         requested_at: new Date().toISOString(), approved_at: null,
         usd_rate_at_approval: null, return_comment: null, annul_reason: null,
         created_at: new Date().toISOString(),
-      }, liveSelectedLineIds);
+      }, subset);
     });
   }
 
@@ -142,9 +150,15 @@ export function FlowPanel(props: {
               onClick={handleRequest}
               title={pending
                 ? 'Ya hay una orden en revisión de Gerencia — esperá su resolución'
-                : 'Envía a Gerencia las líneas con selección que aún no están en órdenes'}
+                : scopedRequest
+                  ? `Envía a Gerencia los ${strategySelection.length} ítems tildados en Estrategia (todos deben tener proveedor seleccionado)`
+                  : 'Envía a Gerencia las líneas con selección que aún no están en órdenes'}
             >
-              {pending ? '… orden en revisión' : 'Solicitar aprobación de orden'}
+              {pending
+                ? '… orden en revisión'
+                : scopedRequest
+                  ? `Solicitar aprobación de orden (${strategySelection.length})`
+                  : 'Solicitar aprobación de orden'}
             </Button>
             <button
               type="button"

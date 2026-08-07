@@ -1,9 +1,12 @@
 'use client';
 
 // ── ComprasBClient — shell del área ─────────────────────────────────────────
-// Layout patrón Compras A · Solicitudes: panel izquierdo de obras (ObrasPanelB,
-// TRES fuentes fijas + Archivo) + panel principal unificado (CasePanel). El
-// layout viejo de columnas separadas por área quedó eliminado (Tanda 1).
+// Navegación patrón OT (Tanda C1): PANTALLA INICIAL de obras (ObrasHomeB,
+// equivalente a "Proyectos" de OT — fuentes Compras A / OT / Gerencia +
+// Archivo) → click en una obra abre su ESPACIO DE TRABAJO: rail lateral
+// estilo "Estructura" (SolicitudRail: solicitud → órdenes → pedidos, con
+// colapso a tira fina) + panel principal (CasePanel). El panel de columna
+// fija de obras quedó eliminado (no escalaba con muchas obras activas).
 // Estado local ESPEJO de props (resync por useEffect) + Optimistic UI en toda
 // mutación + reload acotado por caso (getCaseData), sin refresh global.
 
@@ -26,7 +29,8 @@ import {
   orderDisplayName, approvedItemTotal, fmtDateAr, ORDER_STATE_STYLE,
 } from './ordersShared';
 import CasePanel, { type CaseMutateApi } from './CasePanel';
-import { ObrasPanelB, type ObraEntry, type ObraStats, type CascadeVM } from './ObrasPanelB';
+import { ObrasHomeB, type ObraEntry, type ObraStats } from './ObrasHomeB';
+import { SolicitudRail, type CascadeVM } from './SolicitudRail';
 
 type Props = {
   initialRevId: string | null;
@@ -58,6 +62,10 @@ export default function ComprasBClient(props: Props) {
   const [error, setError]             = useState<string | null>(null);
   const [focusMode, setFocusMode]     = useState(false);
   const [opening, setOpening]         = useState(false);
+  // C1 — pestaña activa de la solicitud (lifted: el rail resalta el nodo del
+  // contexto actual) + colapso del rail (patrón Estructura de OT).
+  const [stage, setStage]             = useState<CaseStageKey>('pricing');
+  const [railCollapsed, setRailCollapsed] = useState(false);
 
   // URL profunda del caso (/dashboard/compras-b/caso/<revId>): el Sidebar
   // compartido colapsa al rail al salir del landing (igual que OT/Compras A).
@@ -217,7 +225,8 @@ export default function ComprasBClient(props: Props) {
         .filter((a) => a.case_id === c.id && a.status === 'approved')
         .sort((a, b) => (a.order_number ?? 0) - (b.order_number ?? 0));
       const inReview = approvals.some((a) => a.case_id === c.id && a.status === 'review');
-      if (caseApprovals.length === 0 && !inReview) continue;
+      // C1 — el rail necesita el VM SIEMPRE (el nodo Solicitud existe aunque
+      // no haya órdenes todavía), no sólo con flujo de aprobación en curso.
       const ordenes = caseApprovals.map((ap) => {
         const pedidos = orders
           .filter((o) => o.approval_id === ap.id)
@@ -365,6 +374,10 @@ export default function ComprasBClient(props: Props) {
   const handleOpenCase = useCallback((revId: string) => {
     setActiveRevId(revId);
     setError(null);
+    // C1 — abrir una obra siempre aterriza en la carga de precios; una
+    // navegación con destino específico (handleNavigate) pisa esto después.
+    setStage('pricing');
+    setNavRequest(null);
     if (typeof window !== 'undefined' && !window.location.pathname.endsWith(`/caso/${revId}`)) {
       window.history.pushState(null, '', `/dashboard/compras-b/caso/${revId}`);
     }
@@ -397,13 +410,24 @@ export default function ComprasBClient(props: Props) {
     })();
   }, [revisions, caseByRevision, linesByCase, reloadCase]);
 
-  // B8 — navegar desde el rail: abre la obra (si hace falta) y enfoca la
-  // pestaña/orden/pedido clickeado en el panel principal.
-  const handleNavigate = useCallback((revId: string, stage: CaseStageKey, target?: { approvalId?: string; orderId?: string }) => {
+  // B8/C1 — navegar desde el rail: enfoca la pestaña/orden/pedido clickeado
+  // en el panel principal (la obra ya está abierta — el rail vive dentro del
+  // espacio de trabajo).
+  const handleNavigate = useCallback((revId: string, target: CaseStageKey, focus?: { approvalId?: string; orderId?: string }) => {
     handleOpenCase(revId);
+    setStage(target);
     navTokenRef.current += 1;
-    setNavRequest({ stage, approvalId: target?.approvalId, orderId: target?.orderId, token: navTokenRef.current });
+    setNavRequest({ stage: target, approvalId: focus?.approvalId, orderId: focus?.orderId, token: navTokenRef.current });
   }, [handleOpenCase]);
+
+  // C1 — volver a la pantalla inicial de obras (shallow, igual que abrir).
+  const handleBack = useCallback(() => {
+    setActiveRevId(null);
+    setNavRequest(null);
+    if (typeof window !== 'undefined' && window.location.pathname !== '/dashboard/compras-b') {
+      window.history.pushState(null, '', '/dashboard/compras-b');
+    }
+  }, []);
 
   // Deep link (/caso/<revId> por URL directa): si el caso aún no existe o no
   // está congelado, abrirlo igual que un click en la card. Corre UNA vez.
@@ -429,7 +453,7 @@ export default function ComprasBClient(props: Props) {
         const orderIds = ordersRef.current.filter((o) => o.case_id === activeCaseId).map((o) => o.id);
         const orderItemIds = orderItemsRef.current
           .filter((i) => orderIds.includes(i.order_id)).map((i) => i.id);
-        const [msgs, aps, ords, arrs, invs] = await Promise.all([
+        const [msgs, aps, ords, its, arrs, invs] = await Promise.all([
           // Adjuntos embebidos (A4, mig 064): un mensaje no cambia al recibir
           // adjuntos — la firma los incluye vía embed para no perderlos.
           supabaseBrowser
@@ -445,9 +469,18 @@ export default function ComprasBClient(props: Props) {
             .order('id'),
           supabaseBrowser
             .from('purchase_orders')
-            .select('id, order_number, real_total_ars, expected_date, supplier_name')
+            .select('id, order_number, real_total_ars, expected_date, supplier_name, paid_at')
             .eq('case_id', activeCaseId)
             .order('id'),
+          // C6 (mig 067) — el seguimiento por ítem (reprecio, proveedor real,
+          // días de entrega, cancelado) también entra a la firma del fallback.
+          orderIds.length > 0
+            ? supabaseBrowser
+                .from('purchase_order_items')
+                .select('id, real_unit_price_ars, real_supplier_name, delivery_days, cancelled_at')
+                .in('order_id', orderIds)
+                .order('id')
+            : Promise.resolve({ data: [], error: null }),
           orderItemIds.length > 0
             ? supabaseBrowser
                 .from('purchase_order_arrivals')
@@ -463,8 +496,8 @@ export default function ComprasBClient(props: Props) {
                 .order('id')
             : Promise.resolve({ data: [], error: null }),
         ]);
-        if (msgs.error || aps.error || ords.error || arrs.error || invs.error) return null;
-        return stableSignature([msgs.data ?? [], aps.data ?? [], ords.data ?? [], arrs.data ?? [], invs.data ?? []]);
+        if (msgs.error || aps.error || ords.error || its.error || arrs.error || invs.error) return null;
+        return stableSignature([msgs.data ?? [], aps.data ?? [], ords.data ?? [], its.data ?? [], arrs.data ?? [], invs.data ?? []]);
       },
       onChange: () => { void reloadCase(activeCaseId); },
     });
@@ -524,16 +557,41 @@ export default function ComprasBClient(props: Props) {
   }, [activeCaseId, reloadCase]);
 
   // ── Render ────────────────────────────────────────────────────────────────
+  // C1 — dos estados: PANTALLA INICIAL (lista de obras, sin rail) y ESPACIO DE
+  // TRABAJO de una obra (rail de estructura + panel de la solicitud).
+  if (!activeRev || !activeProject) {
+    return (
+      <div className="flex h-full min-h-0 flex-1 flex-col bg-bg text-fg transition-theme">
+        <main className="relative min-w-0 flex-1 overflow-y-auto">
+          {error && (
+            <div className="absolute inset-x-0 top-0 z-20 mx-auto mt-2 w-fit rounded-btn border border-neg bg-neg-soft px-3 py-1.5 text-ui-sm text-neg shadow-pop">
+              {error}
+            </div>
+          )}
+          <ObrasHomeB
+            activas={obras.activas}
+            archivo={obras.archivo}
+            onOpen={handleOpenCase}
+          />
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-1 bg-bg text-fg transition-theme">
       {!focusMode && (
-        <ObrasPanelB
-          activas={obras.activas}
-          archivo={obras.archivo}
-          selectedRevId={activeRevId}
-          onSelect={handleOpenCase}
-          cascades={cascadeByRev}
-          onNavigate={handleNavigate}
+        <SolicitudRail
+          obraName={activeProject.name}
+          obraClient={activeProject.client}
+          cascade={activeCase ? cascadeByRev.get(activeRev.id) ?? null : null}
+          activeStage={stage}
+          focusApprovalId={navRequest?.approvalId ?? null}
+          focusOrderId={navRequest?.orderId ?? null}
+          onNavigate={(target, focus) => handleNavigate(activeRev.id, target, focus)}
+          onBack={handleBack}
+          collapsed={railCollapsed}
+          onToggleCollapse={() => setRailCollapsed((v) => !v)}
         />
       )}
 
@@ -543,17 +601,7 @@ export default function ComprasBClient(props: Props) {
             {error}
           </div>
         )}
-        {!activeRev || !activeProject ? (
-          <div className="flex flex-1 items-center justify-center px-8">
-            <div className="max-w-md rounded-card border border-dashed border-line bg-surface px-8 py-12 text-center transition-theme">
-              <p className="text-ui-body font-medium text-fg">Compras B — Compras para Obra</p>
-              <p className="mt-1.5 text-ui-base text-faint">
-                Elegí una obra del panel para abrir su planilla de compras: los compuestos
-                llegan explotados en componentes y la referencia cotizada queda congelada.
-              </p>
-            </div>
-          </div>
-        ) : !activeCase || (opening && activeLines.length === 0) ? (
+        {!activeCase || (opening && activeLines.length === 0) ? (
           <div className="flex flex-1 items-center justify-center">
             <p className="text-ui-base text-muted">
               {opening ? 'Abriendo la solicitud y congelando la planilla…' : 'Esta revisión no es operable en Compras B.'}
@@ -582,7 +630,10 @@ export default function ComprasBClient(props: Props) {
             onToggleFocus={() => setFocusMode((v) => !v)}
             usdRateInfo={usdRateInfo}
             caseMutate={caseMutate}
+            stage={stage}
+            onStageChange={setStage}
             navRequest={navRequest}
+            onBack={handleBack}
           />
         )}
       </main>

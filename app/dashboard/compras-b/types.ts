@@ -227,6 +227,15 @@ export type OrderItemRow = {
   qty_ordered: number;
   /** Reprecio B6: precio unitario real pagado (null = se mantuvo el aprobado). */
   real_unit_price_ars: number | null;
+  /** C6 (mig 067) — proveedor REAL por ítem (null = igual al aprobado; cargado
+   *  y distinto = señal "≠ aprobado"). Reemplaza en UI al de nivel pedido. */
+  real_supplier_name: string | null;
+  /** C6 — días de entrega editables (null = usar el plazo aprobado del ítem). */
+  delivery_days: number | null;
+  /** C6 — resolución sin entrega: cancelado/devuelto con nota (etapa Listo). */
+  cancelled_at: string | null;
+  cancel_kind: 'cancelado' | 'devuelto' | null;
+  cancel_note: string | null;
 };
 
 export type OrderArrivalRow = {
@@ -241,6 +250,9 @@ export type OrderArrivalRow = {
 export type OrderInvoiceRow = {
   id: string;
   order_id: string;
+  /** C6 (mig 067) — adjunto asociado a un ítem específico del pedido
+   *  (null = asociado al pedido entero). */
+  order_item_id: string | null;
   storage_path: string;
   file_name: string;
   mime_type: string;
