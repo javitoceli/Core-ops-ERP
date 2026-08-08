@@ -24,8 +24,8 @@ punto 7b).
 - `docs/DESIGN_SYSTEM.md` — lectura obligatoria para CUALQUIER cambio de UI. Secciones: §2
   tokens (~56), §7 componentes (~251), nav rail+columna (~306), patrones de área heredables
   incl. tablero carriles + drawer (~331/360).
-- `docs/CURRENT_STATE.md` — estado vigente. Compras A · Solicitudes carriles en línea ~172;
-  migraciones aplicadas 001→052 (~277).
+- `docs/CURRENT_STATE.md` — estado vigente. Compras A · Solicitudes en §2.2; el flujo de
+  solicitudes OT ⇄ Compras A en §3.5; migraciones aplicadas en §4.
 - `docs/lessons_claude_code.md` — leer al inicio, no repetir errores.
 
 **Flujo (trunk-based, §18 de CLAUDE.md):** se trabaja directo sobre `main`. Cierre por

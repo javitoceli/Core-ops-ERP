@@ -201,7 +201,19 @@ Contexto: un solo desarrollador, app NO productiva. **No hay flujo de ramas ni P
   1. Ejecutar el cambio sobre `main`.
   2. Commitear (formato y reglas de §14 — sin atribución a IA).
   3. **Push a `origin`** (GitHub es el respaldo; cada tarea cerrada queda pusheada).
-  4. **Actualizar `docs/CURRENT_STATE.md`** en el mismo cierre, reflejando el estado vigente. **Un solo `CURRENT_STATE.md` siempre al día** — nunca dejar una copia desactualizada ni una versión paralela en otra rama.
+  4. **Actualizar `docs/CURRENT_STATE.md`** en el mismo cierre, reflejando el estado vigente, **según las reglas de §19** (se reescribe la sección afectada; nunca se apendea). **Un solo `CURRENT_STATE.md` siempre al día** — nunca dejar una copia desactualizada ni una versión paralela en otra rama.
 - **Tests E2E:** correrlos **solo cuando el usuario los pida explícitamente**, no por tanda (sigue rigiendo el criterio de testing de §0; las validaciones livianas `lint`/`tsc` siguen siendo el default razonable al cerrar). 
 - **Reversión:** cuando el usuario pida deshacer algo, hacerlo **vía git** (`git revert` para cambios ya pusheados; `git reset` para lo local aún no pusheado), sin aislar en ramas. Preferir `revert` sobre `reset --hard` cuando el commit ya está en `origin`.
 - **Excepción:** usar una rama efímera solo si el usuario lo pide explícitamente para una tarea puntual; al terminar, se mergea a `main` y se borra. No es el modo por defecto.
+
+## 19. Actualización de `docs/CURRENT_STATE.md`
+
+`CURRENT_STATE.md` es la **foto del estado presente de la aplicación** (qué existe, cómo funciona, qué está cerrado, qué está a medias, qué reglas rigen, qué migraciones hay aplicadas). **NO es un changelog.** La misma regla está documentada en el §0 del propio archivo.
+
+- **Al cerrar una tanda se REESCRIBE la sección afectada del cuerpo.** Se busca la sección que quedó desactualizada y se reemplaza su texto por cómo funciona ahora.
+- **Prohibido apendear al encabezado.** El H1 es una línea corta con la fecha de la foto, y esa fecha se actualiza en cada reescritura. Nada de concatenar actualizaciones ahí ni de agregar bloques "act. YYYY-MM-DD" al cuerpo.
+- **Prohibido acumular narrativa de tanda.** Nada de "se cambió X", "antes era Y", tablas de tandas recientes ni listas de sub-tandas. Sólo presente descriptivo.
+- **El histórico va al `git log` y a `docs/linea_de_tiempo.md`**, no acá. Un pendiente resuelto **se elimina** de la lista, no se tacha ni se anota como resuelto.
+- **Excepción documentada:** cuando una decisión histórica explica un nombre confuso (tabla o columna con el sentido viejo), se deja una nota corta de una o dos líneas.
+- **Tamaño acotado:** el documento no debe superar un tamaño razonable de lectura (~1.000 líneas). Si una sección crece más que eso, se **sintetiza** y el detalle fino se deriva al código, a `MASTER_PLAN.md`, a `DESIGN_SYSTEM.md` o al doc específico del tema.
+- **Lo que no se pudo verificar se marca como "no verificado"** en vez de arrastrarse por inercia de la versión anterior.

@@ -52,13 +52,13 @@ sin precio) e **Impacto total ≈**. Botón "Cancelar/Cerrar solicitud".
 ## 2. La marca fijada por OT — cómo se presentaba
 
 - OT fija la marca de un ítem; viaja con el pedido como **`brand_snapshot`** en
-  `price_request_item` (ver `CURRENT_STATE` §3.5 brand lock, §4.3).
+  `price_request_item` (ver `CURRENT_STATE` §3.2 brand lock, §3.5 variante).
 - En la tabla flat, la marca aparece como **columna "Marca"** (texto), y si OT la cargó a
   mano se tiñe de **violeta "Modificado por OT"** (`diffsForGroup`).
 - Al cargar el precio (`PriceAddForm` con `lockedBrand`), el input "Marca" sale
   **deshabilitado/gris** (`bg-raise text-muted cursor-not-allowed`) con title
   "Marca fijada por Oficina Técnica". Compras carga el precio **de esa marca**.
-- En DB la resolución es **estricta** (trigger 029, `CURRENT_STATE` §4.1): el pedido se
+- En DB la resolución es **estricta** (trigger 029, `CURRENT_STATE` §3.5): el pedido se
   cierra sólo si `catalog_item_id` + unidad/formato + **marca** coinciden. `brand_snapshot`
   vacío = pedido genérico (cualquier marca cierra).
 
@@ -67,7 +67,7 @@ sin precio) e **Impacto total ≈**. Botón "Cancelar/Cerrar solicitud".
 ## 3. "Asignar variante (otra marca)" — cómo funcionaba
 
 Mecanismo en `PriceAddForm` (prop **`allowVariant`**) + acción `addSupplierPrice`
-(flujo `variant=true`). `CURRENT_STATE` §4.3.
+(flujo `variant=true`). `CURRENT_STATE` §3.5.
 
 **UI** (`PriceAddForm`):
 - Sólo si hay `lockedBrand` **y** `allowVariant=true` (`variantEligible`). Aparece un
@@ -136,8 +136,13 @@ Mecanismo en `PriceAddForm` (prop **`allowVariant`**) + acción `addSupplierPric
 
 **Huérfano en pantalla pero presente** (NO borrar, decisión del usuario):
 - `RequestsSection.tsx` (tarjetas/burbujas + `RequestDetail` flat + `CompositeRequestCard`).
-  Sin importadores: `precios/page.tsx` dejó de traer requests/request_items/árboles
-  (`CURRENT_STATE` tandas recientes). Es el **molde de la lista densa** a recuperar.
+  Sin importadores: `precios/page.tsx` dejó de traer requests/request_items/árboles.
+  Es el **molde de la lista densa** a recuperar.
+
+> **Nota (2026-08-08).** Este punto quedó superado: la lista fusionada se implementó y
+> `RequestsSection.tsx` / `RequestDetail.tsx` **fueron eliminados del repo**. La referencia
+> original apuntaba a la tabla "tandas recientes" de `CURRENT_STATE`, que ya no existe (el
+> documento dejó de ser changelog).
 
 **Sólo documentado / histórico**: la marca "original" de una variante (vive en
 `brand_snapshot`, no se materializa en catálogo); el detalle del trigger 029 y del pin.

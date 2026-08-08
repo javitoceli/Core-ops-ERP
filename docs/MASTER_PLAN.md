@@ -424,8 +424,9 @@ señale un defecto efectivo del sistema.
 ## 11. Invariantes de performance / no-regresión
 
 Reglas duras nacidas de optimizaciones ya pagadas (migs 046/048/049, Optimistic
-UI, realtime acotado, fallback barato). Refuerzan la nota de cierre de
-`docs/CURRENT_STATE.md`. **Regla de conducta:** al tocar estas zonas NO se
+UI, realtime acotado, fallback barato). Su estado vigente y la deuda que queda
+abierta están en `docs/CURRENT_STATE.md` §3.7 y §5.4. **Regla de conducta:** al
+tocar estas zonas NO se
 des-evoluciona; si un cambio nuevo choca con un invariante, se plantea el
 costo/beneficio y se propone la mejor opción ANTES de implementar — nunca se
 re-rompe el invariante "porque era más fácil".
