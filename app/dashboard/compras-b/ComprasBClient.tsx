@@ -19,6 +19,7 @@ import type {
   QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
   ApprovalRow, ApprovalLineRow,
   OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
+  PriceIndexValueRow,
 } from './types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import { effectiveNetArs } from '@/lib/compras-b-strategy';
@@ -51,6 +52,8 @@ type Props = {
   orderArrivals: OrderArrivalRow[];
   orderInvoices: OrderInvoiceRow[];
   lineMessages: LineMessageRow[];
+  /** Serie de índice de la org (mig 068) — dato de organización, no del caso. */
+  priceIndexValues: PriceIndexValueRow[];
   usdRateInfo: UsdRateInfo;
 };
 
@@ -92,6 +95,7 @@ export default function ComprasBClient(props: Props) {
   const [orderArrivals, setOrderArrivals] = useState(props.orderArrivals);
   const [orderInvoices, setOrderInvoices] = useState(props.orderInvoices);
   const [lineMessages, setLineMessages]   = useState(props.lineMessages);
+  const [priceIndexValues, setPriceIndexValues] = useState(props.priceIndexValues);
   useEffect(() => { setCases(props.cases); }, [props.cases]);
   useEffect(() => { setLines(props.lines); }, [props.lines]);
   useEffect(() => { setOrigins(props.origins); }, [props.origins]);
@@ -106,6 +110,7 @@ export default function ComprasBClient(props: Props) {
   useEffect(() => { setOrderArrivals(props.orderArrivals); }, [props.orderArrivals]);
   useEffect(() => { setOrderInvoices(props.orderInvoices); }, [props.orderInvoices]);
   useEffect(() => { setLineMessages(props.lineMessages); }, [props.lineMessages]);
+  useEffect(() => { setPriceIndexValues(props.priceIndexValues); }, [props.priceIndexValues]);
 
   // Refs espejo para que reloadCase (callback estable) scopee órdenes/ítems del
   // caso sin leer estado stale ni anidar setStates.
@@ -317,6 +322,8 @@ export default function ComprasBClient(props: Props) {
     setOrderArrivals((prev) => [...prev.filter((a) => !itemInCase(a.order_item_id)), ...d.orderArrivals]);
     setOrderInvoices((prev) => [...prev.filter((v) => !inCase(v.order_id)), ...d.orderInvoices]);
     setLineMessages((prev) => [...prev.filter((m) => m.case_id !== caseId), ...d.lineMessages]);
+    // La serie de índice es de la ORG (no del caso): se reemplaza entera.
+    setPriceIndexValues(d.priceIndexValues);
   }, []);
 
   // API de mutación optimista que consume CasePanel (vía contexto).
@@ -368,6 +375,14 @@ export default function ComprasBClient(props: Props) {
       ]);
     },
     patchApproval: (id, patch) => setApprovals((prev) => prev.map((a) => (a.id === id ? { ...a, ...patch } : a))),
+    // Índice (T1): la serie es de la org — clave (código, mes, origen).
+    upsertIndexValues: (rows) => setPriceIndexValues((prev) => {
+      const keys = new Set(rows.map((r) => r.index_code + '|' + r.period_month + '|' + r.source));
+      return [...prev.filter((v) => !keys.has(v.index_code + '|' + v.period_month + '|' + v.source)), ...rows]
+        .sort((a, b) => a.period_month.localeCompare(b.period_month));
+    }),
+    removeIndexValue: (code, month, source) => setPriceIndexValues((prev) =>
+      prev.filter((v) => !(v.index_code === code && v.period_month === month && v.source === source))),
     reloadCase,
   }), [reloadCase]);
 
@@ -402,6 +417,10 @@ export default function ComprasBClient(props: Props) {
               status: 'pending_pricing', request_number: 1,
               urgent_authorization_at: null,
               urgent_authorization_note: null, approved_at: null, notes: null,
+              // El mes base real lo resuelve el server (mig 068) y llega con el
+              // reloadCase de la línea siguiente; el optimista arranca vacío.
+              base_index_month: null, base_index_month_source: null,
+              index_code: null, index_mode: null,
             }]));
         // Traer la planilla recién congelada (y todo lo scoped al caso).
         await reloadCase(newId);
@@ -539,6 +558,11 @@ export default function ComprasBClient(props: Props) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_order_invoices' }, (payload) => {
         const orderId = pickStr(payload.new, 'order_id') ?? pickStr(payload.old, 'order_id');
         if (orderId && ordersRef.current.some((o) => o.id === orderId && o.case_id === activeCaseId)) refresh.trigger();
+      })
+      // T1 (mig 068): la serie de índice es de la ORG — cualquier alta/edición
+      // (otra pantalla, otro usuario) tiene que verse acá sin F5.
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'price_index_values' }, () => {
+        refresh.trigger();
       });
 
     channel.subscribe((status) => {
@@ -626,6 +650,7 @@ export default function ComprasBClient(props: Props) {
             orderArrivals={caseOrderArrivals}
             orderInvoices={caseOrderInvoices}
             lineMessages={caseLineMessages}
+            priceIndexValues={priceIndexValues}
             focusMode={focusMode}
             onToggleFocus={() => setFocusMode((v) => !v)}
             usdRateInfo={usdRateInfo}

@@ -22,6 +22,28 @@ export type CaseRow = {
   urgent_authorization_note: string | null;
   approved_at: string | null;
   notes: string | null;
+  /** Indexación de la referencia congelada (mig 068). base_index_month = mes del
+   *  ÚLTIMO envío congelado de la cotización; null ⇒ sin indexación. */
+  base_index_month: string | null;
+  base_index_month_source: 'cotizacion' | 'manual' | null;
+  index_code: string | null;
+  index_mode: 'auto' | 'manual' | null;
+};
+
+// ── Serie de índice (mig 068) ───────────────────────────────────────────────
+// Una fila por (código, mes, origen). auto y manual conviven para el mismo mes;
+// el modo activo de la solicitud decide cuál gobierna. El coeficiente NO se
+// almacena: se calcula en lib/priceIndex.
+export type PriceIndexValueRow = {
+  id: string;
+  index_code: string;
+  period_month: string;       // 'YYYY-MM-01'
+  value: number;
+  source: 'auto' | 'manual';
+  source_ref: string | null;
+  published_at: string | null;
+  note: string | null;
+  loaded_at: string;
 };
 
 // ── ORDEN DE COMPRA (mig 065) — aprobación parcial congelada ────────────────

@@ -42,6 +42,7 @@ export default async function ComprasBPage({ params }: {
     { data: projects },
     { data: cases },
     { data: suppliers },
+    { data: priceIndexValues },
     usdRateInfo,
   ] = await Promise.all([
     supabase
@@ -56,7 +57,7 @@ export default async function ComprasBPage({ params }: {
       .eq('organization_id', orgId),
     supabase
       .from('purchase_cases')
-      .select('id, project_id, revision_id, status, request_number, urgent_authorization_at, urgent_authorization_note, approved_at, notes')
+      .select('id, project_id, revision_id, status, request_number, urgent_authorization_at, urgent_authorization_note, approved_at, notes, base_index_month, base_index_month_source, index_code, index_mode')
       .eq('organization_id', orgId),
     supabase
       .from('suppliers')
@@ -64,6 +65,13 @@ export default async function ComprasBPage({ params }: {
       .eq('organization_id', orgId)
       .eq('active', true)
       .order('name'),
+    // Serie de índice de la org (mig 068): una fila por código/mes/origen. Es
+    // pequeña por naturaleza (meses × códigos), no necesita fetchAllRows.
+    supabase
+      .from('price_index_values')
+      .select('id, index_code, period_month, value, source, source_ref, published_at, note, loaded_at')
+      .eq('organization_id', orgId)
+      .order('period_month', { ascending: true }),
     fetchOfficialUsdRate(),
   ]);
   t.lap('skeleton');
@@ -229,6 +237,7 @@ export default async function ComprasBPage({ params }: {
       orderArrivals={orderArrivals ?? []}
       orderInvoices={orderInvoices ?? []}
       lineMessages={lineMessages ?? []}
+      priceIndexValues={priceIndexValues ?? []}
       usdRateInfo={usdRateInfo}
     />
   );

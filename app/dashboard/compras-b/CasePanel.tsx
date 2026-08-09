@@ -11,6 +11,7 @@ import type {
   QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
   ApprovalRow, ApprovalLineRow,
   OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
+  PriceIndexValueRow,
 } from './types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import {
@@ -25,6 +26,7 @@ import { StrategyStage } from './StrategyStage';
 import { OrdersListStage } from './OrdersListStage';
 import { TrackingStage } from './TrackingStage';
 import { SummaryStage } from './SummaryStage';
+import { PriceIndexPanel } from './PriceIndexPanel';
 import { Tab } from '@/components/ui/Tabs';
 
 // Re-export para consumidores externos (ComprasBClient importa el tipo desde acá).
@@ -50,6 +52,8 @@ type Props = {
   orderArrivals: OrderArrivalRow[];
   orderInvoices: OrderInvoiceRow[];
   lineMessages: LineMessageRow[];
+  /** Serie de índice de la org (mig 068) — alimenta la tarjeta de indexación. */
+  priceIndexValues: PriceIndexValueRow[];
   focusMode: boolean;
   onToggleFocus: () => void;
   usdRateInfo: UsdRateInfo;
@@ -67,7 +71,7 @@ export default function CasePanel(props: Props) {
   const {
     project, revision, purchaseCase, suppliers, lines, origins,
     options, selections, approvals, approvalLines, approved, consultations,
-    orders, orderItems, orderArrivals, orderInvoices, lineMessages,
+    orders, orderItems, orderArrivals, orderInvoices, lineMessages, priceIndexValues,
     focusMode, onToggleFocus, usdRateInfo, caseMutate,
     stage, onStageChange, navRequest, onBack,
   } = props;
@@ -544,6 +548,17 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           progressPct={effStats.progressPct}
         />
       </div>
+
+      {/* T1 — control de indexación de la referencia congelada. Visible en toda
+          la solicitud: el coeficiente gobierna la comparación de cualquier
+          etapa, no sólo la carga de precios. */}
+      <PriceIndexPanel
+        purchaseCase={purchaseCase}
+        values={priceIndexValues}
+        isApproved={isApproved}
+        onAction={runAction}
+        mutate={caseMutate}
+      />
 
       {/* USD rate global — visible en pricing/strategy */}
       {(stage === 'pricing' || stage === 'strategy') && (

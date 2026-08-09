@@ -1,4 +1,4 @@
-# CURRENT_STATE — Core Ops ERP · foto al 2026-08-08
+# CURRENT_STATE — Core Ops ERP · foto al 2026-08-09
 
 ---
 
@@ -743,16 +743,62 @@ reloj.
 **Pendiente:** la prueba funcional del realtime con **dos sesiones reales contra el hosted**
 sigue sin hacerse.
 
+### 3.8 Indexación de la referencia congelada (Compras B)
+
+La referencia de una solicitud (`purchase_case_lines.ref_*`) es un snapshot que **no se toca
+nunca**. Lo que envejece se resuelve con una **función**, no con un dato nuevo encima:
+
+```
+referenciaVigente = precioCongelado × coeficiente
+coeficiente       = índice(mes aplicado) / índice(mes base)
+```
+
+**Fuente única:** `lib/priceIndex.ts` (módulo puro). Escalón mensual; sin progresión diaria,
+sin mes de gracia y **sin extrapolar**: si el mes pedido no está publicado se usa el último
+mes publicado anterior y se reporta el atraso (misma degradación que la tasa viva de
+`lib/usdRateLive`). Sin mes base, sin serie o sin el valor del mes base, el coeficiente es
+**1,00 exacto** y la UI dice por qué — nunca se adivina un número.
+
+**Serie:** `price_index_values` (mig 068) — una fila por `(organización, código, mes, origen)`.
+`auto` y `manual` conviven para el mismo mes; el modo activo de la solicitud decide cuál
+gobierna y la tarjeta muestra los dos. RLS por organización y publicada a realtime.
+
+**Códigos vigentes:** `CAC_MATERIALES` (CAMARCO, carga manual) e `ICC_MATERIALES` (INDEC).
+El automático del ICC está **desactivado por falta de fuente**: verificado el 2026-08-09
+contra `apis.datos.gob.ar`, la única serie ICC-Materiales publicada
+(`109.3_I1M_1993_A_19`) está discontinuada desde 10/2015, y las series "ICC" vigentes del
+catálogo pertenecen al **Índice de Confianza del Consumidor** (colisión de sigla). El
+cliente de carga automática existe y funciona (`lib/priceIndexSource.ts`); lo único que le
+falta es un id de serie válido, que **no se inventa**.
+
+**Mes base:** `purchase_cases.base_index_month`, poblado desde `budget_revisions.emitted_at`
+(el sello del envío al cliente, que se reescribe en cada reenvío ⇒ es el mes del **último**
+envío congelado). Editable a mano desde la tarjeta, y entonces queda marcado como `manual`.
+
+**El coeficiente sobre ítems USD — excepción declarada a §3.4/§5.** La referencia USD ya
+quedó **pesificada** al congelar (`ref_unit_price_ars` con su `ref_usd_rate`) y el
+coeficiente corre sobre ese peso congelado. Está prohibido reconvertir con dólar vivo *y*
+además aplicar el coeficiente. La moneda y la tasa originales quedan sólo como trazabilidad.
+
+**No confundir con `projection_coefficient`** (`org_price_aging_settings`, §3.3): ese
+envejece un precio del **catálogo** al elegirlo como referencia, *antes* del congelado; este
+actualiza una referencia **ya congelada**, *después*. Son dos coeficientes distintos y
+cerrar el pendiente de §5.2 con este índice lo aplicaría dos veces.
+
+**Alcance hoy:** la tarjeta de índice de la cabecera de la solicitud carga la serie, fija
+código/modo/mes base y muestra el coeficiente. **Ningún cálculo de la planilla la usa
+todavía** — el sobrecosto se sigue midiendo contra la referencia congelada sin indexar.
+
 ---
 
-## 4. Migraciones aplicadas (001 → 067)
+## 4. Migraciones aplicadas (001 → 068)
 
-Las 67 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo tres
+Las 68 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo tres
 excepciones declaradas: **022** (reversa quirúrgica de la 021), **031** (drop de
 `catalog_families.code`, sin uso) y **066** (drop de la capa de ejecución por bloques de la
 016, muerta y verificada en cero filas antes del drop).
 
-**Tracking del remoto verificado en 001 → 067 continuo**, coincidente con los archivos. El
+**Tracking del remoto verificado en 001 → 068 continuo**, coincidente con los archivos. El
 tracking local lo reconstruye `npm run db:reset`.
 
 | Bloque | Qué introduce |
@@ -775,6 +821,7 @@ tracking local lo reconstruye `npm run db:reset`.
 | **065** | Reestructura Solicitud → Orden → Pedido: `purchase_approvals` + `purchase_approval_lines`, numeración de solicitud, y las columnas de pago, proveedor real y reprecio del pedido. |
 | **066** | Drop de `purchase_execution_batches` / `purchase_execution_batch_items` y sus 3 enums. |
 | **067** | Seguimiento por ítem del pedido: proveedor real, días de entrega, cancelación/devolución y factura asociable a un ítem. |
+| **068** | Serie mensual de índices (`price_index_values`, RLS + realtime) y mes base / código / modo de indexación en la solicitud. Sin efecto sobre ningún cálculo vigente. |
 
 > **Excepciones autorizadas a "no tocar `_compute_recipe_impl`":** 035, 043, 044, 054, 058 y
 > 063 la reescriben con `CREATE OR REPLACE` y comportamiento compatible. 046, 048 y 049 sólo

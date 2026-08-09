@@ -3,7 +3,7 @@
 import { createContext } from 'react';
 import type {
   CaseRow, CaseLineRow, QuoteOptionRow, SelectionRow, ConsultationRow,
-  ApprovalRow,
+  ApprovalRow, PriceIndexValueRow,
   OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
 } from './types';
 
@@ -131,6 +131,9 @@ export type CaseMutateApi = {
   // Órdenes de compra (aprobaciones parciales, B1) — reflejo optimista.
   addApproval: (a: ApprovalRow, lineIds: string[]) => void;
   patchApproval: (id: string, patch: Partial<ApprovalRow>) => void;
+  /** Serie de índice (T1, mig 068) — reflejo optimista de la carga manual. */
+  upsertIndexValues: (rows: PriceIndexValueRow[]) => void;
+  removeIndexValue: (code: string, month: string, source: 'auto' | 'manual') => void;
   reloadCase: (caseId: string) => Promise<void>;
 };
 
@@ -142,6 +145,7 @@ const noopMutate: CaseMutateApi = {
   addInvoices: () => {}, removeInvoice: () => {},
   addLineMessage: () => {}, patchLine: () => {},
   addApproval: () => {}, patchApproval: () => {},
+  upsertIndexValues: () => {}, removeIndexValue: () => {},
   reloadCase: async () => {},
 };
 export const CaseMutateContext = createContext<CaseMutateApi>(noopMutate);

@@ -47,6 +47,8 @@ const MARK = {
   recipeExtra: 'E2E extra%',
   quoteOption: 'E2E-PROV-%',
   projectName: '[E2E%',
+  // T1 — valores de índice cargados por los tests de indexación (mig 068).
+  priceIndexNote: '[E2E]%',
 };
 
 /** Devuelve los ids (y opcionalmente una muestra) de filas que matchean un LIKE. */
@@ -174,6 +176,17 @@ export async function sweepTestData(sb, { dryRun = false } = {}) {
     const ids = (data ?? []).map((r) => r.id);
     report.matched.purchase_quote_options = ids.length;
     report.deleted.purchase_quote_options = await deleteByIds(sb, 'purchase_quote_options', ids, { dryRun });
+  });
+
+  // 3a-ter) Valores de índice de test (mig 068). Marcador propio en `note`:
+  //   sólo se barren los que un test escribió; la serie real no lleva ese texto.
+  await step('delete:price_index_values', async () => {
+    const { data, error } = await sb.from('price_index_values')
+      .select('id').like('note', MARK.priceIndexNote);
+    if (error) throw new Error(error.message);
+    const ids = (data ?? []).map((r) => r.id);
+    report.matched.price_index_values = ids.length;
+    report.deleted.price_index_values = await deleteByIds(sb, 'price_index_values', ids, { dryRun });
   });
 
   // 3a-bis) Proyectos [E2E] del flujo Compras B end-to-end. Se barren ANTES de

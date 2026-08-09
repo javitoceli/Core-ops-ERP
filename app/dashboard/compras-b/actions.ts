@@ -12,12 +12,13 @@ import {
   CONSULTA_BUCKET, CONSULTA_MIME, CONSULTA_MAX_BYTES, CONSULTA_EXT_BY_MIME,
   COMPRAS_B_ATTACHMENTS_EMBED,
 } from '@/lib/consultaAttachments';
+import { monthKey } from '@/lib/priceIndex';
 import { freezeCaseLines } from './caseFreeze';
 import type {
   CaseRow, CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
   ApprovedItemRow, ConsultationRow, OrderRow, OrderItemRow, OrderArrivalRow,
   OrderInvoiceRow, LineMessageRow, LineMessageAttachmentRow,
-  ApprovalRow, ApprovalLineRow,
+  ApprovalRow, ApprovalLineRow, PriceIndexValueRow,
 } from './types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -97,7 +98,7 @@ export async function ensurePurchaseCase(projectId: string, revisionId: string) 
 
   const { data: rev } = await supabase
     .from('budget_revisions')
-    .select('id, project_id, status, organization_id')
+    .select('id, project_id, status, organization_id, emitted_at')
     .eq('id', revisionId).eq('organization_id', orgId).maybeSingle();
   if (!rev) return { error: 'Revisión no encontrada' };
   if (rev.project_id !== projectId) return { error: 'Revisión no pertenece al proyecto' };
@@ -105,11 +106,28 @@ export async function ensurePurchaseCase(projectId: string, revisionId: string) 
   if (!ALLOWED.includes(rev.status))
     return { error: 'La revisión no está habilitada para Compras B (sólo revisiones aceptadas por el cliente)' };
 
+  // T1 (mig 068) — MES BASE de la indexación: mes del congelamiento de la
+  // cotización al ENVIARLA al cliente. `emitted_at` se reescribe en cada envío,
+  // así que es el mes del ÚLTIMO envío congelado, que es lo que pide el modelo.
+  // Sin emitted_at queda null: sin mes base no hay indexación y la UI lo dice
+  // (nunca se adivina un mes).
+  const baseIndexMonth = rev.emitted_at ? monthKey(new Date(rev.emitted_at)) : null;
+
   let caseId: string;
   const { data: existing } = await supabase
-    .from('purchase_cases').select('id').eq('revision_id', revisionId).maybeSingle();
+    .from('purchase_cases')
+    .select('id, base_index_month')
+    .eq('revision_id', revisionId).maybeSingle();
   if (existing) {
     caseId = existing.id;
+    // Idempotente: completa el mes base de casos creados antes de la mig 068
+    // (o de revisiones que se enviaron después de crearse el caso). Sólo
+    // escribe donde está vacío — nunca pisa un mes base editado a mano.
+    if (!existing.base_index_month && baseIndexMonth) {
+      await supabase.from('purchase_cases')
+        .update({ base_index_month: baseIndexMonth, base_index_month_source: 'cotizacion' })
+        .eq('id', caseId).eq('organization_id', orgId);
+    }
   } else {
     const { data: created, error } = await supabase
       .from('purchase_cases')
@@ -119,6 +137,8 @@ export async function ensurePurchaseCase(projectId: string, revisionId: string) 
         revision_id: revisionId,
         status: 'pending_pricing',
         created_by: user.id,
+        base_index_month: baseIndexMonth,
+        base_index_month_source: baseIndexMonth ? 'cotizacion' : null,
       })
       .select('id').single();
     if (error) return { error: error.message };
@@ -1456,6 +1476,9 @@ export type CaseDataBundle = {
   orderArrivals: OrderArrivalRow[];
   orderInvoices: OrderInvoiceRow[];
   lineMessages: LineMessageRow[];
+  /** Serie de índice de la organización (mig 068). No es del caso, pero viaja
+   *  en el mismo reload para que la tarjeta de índice se reconcilie sin F5. */
+  priceIndexValues: PriceIndexValueRow[];
 };
 
 export async function getCaseData(
@@ -1477,9 +1500,10 @@ export async function getCaseData(
     { data: approvalLines },
     { data: approved },
     { data: consultations },
+    { data: priceIndexValues },
   ] = await Promise.all([
     supabase.from('purchase_cases')
-      .select('id, project_id, revision_id, status, request_number, urgent_authorization_at, urgent_authorization_note, approved_at, notes')
+      .select('id, project_id, revision_id, status, request_number, urgent_authorization_at, urgent_authorization_note, approved_at, notes, base_index_month, base_index_month_source, index_code, index_mode')
       .eq('id', caseId).eq('organization_id', orgId).maybeSingle(),
     fetchAllRows<CaseLineRow>(() => supabase.from('purchase_case_lines')
       .select('id, case_id, catalog_item_id, designation, family_code, category_id, category_name, unit_symbol, brand, brand_locked, qty_total, ref_unit_price_ars, ref_maturity, ref_supplier_name, ref_currency, ref_unit_price_usd, ref_usd_rate, ref_price_date, is_component, display_order, notes, last_read_compras_b_at, last_read_ot_at')
@@ -1508,6 +1532,10 @@ export async function getCaseData(
       .select('id, case_id, target, consultation_type, message, budget_item_ids, status, response, created_at, resolved_at')
       .eq('organization_id', orgId).eq('case_id', caseId)
       .order('created_at', { ascending: false }),
+    supabase.from('price_index_values')
+      .select('id, index_code, period_month, value, source, source_ref, published_at, note, loaded_at')
+      .eq('organization_id', orgId)
+      .order('period_month', { ascending: true }),
   ]);
 
   // Hilo por línea (Tanda 3, mig 062) + adjuntos embebidos (A4, mig 064).
@@ -1565,6 +1593,7 @@ export async function getCaseData(
     orderArrivals: (orderArrivals ?? []) as OrderArrivalRow[],
     orderInvoices: (orderInvoices ?? []) as OrderInvoiceRow[],
     lineMessages: (lineMessages ?? []) as LineMessageRow[],
+    priceIndexValues: (priceIndexValues ?? []) as PriceIndexValueRow[],
   };
   return { success: true as const, data };
 }

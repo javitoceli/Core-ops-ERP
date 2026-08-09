@@ -25,11 +25,24 @@ dominio, la verdad vive acá:
 | Cálculo monetario (neto ARS, descuento, divisa, redondeo) | `lib/money.ts` (`netPriceArs`, `perBasePriceArs`) | Conversión única con redondeo a centavos |
 | Precio comparable para ordenar/mostrar | `lib/priceCompare.ts` (`comparableArs`, `bestComparableArs`) | Clave de comparación (no se redondea a centavos a propósito) |
 | Madurez por antigüedad + competencia | `lib/priceMaturity.ts`, `lib/priceAging.ts` | Caducidad + qué precio compite |
+| Indexación de una referencia YA congelada (Compras B) | `lib/priceIndex.ts` (+ `lib/priceIndexSource.ts`) | Coeficiente índice(mes aplicado)/índice(mes base) |
 | Búsqueda/normalización de texto | `lib/textSearch.ts` | NFD + tokens + match parcial |
 | Diálogos, confirmaciones, modales | `components/ui/` (`useConfirmModal`, `Modal`, …) | In-app; nada nativo |
 
 Si un cambio no encaja en ninguna fuente vigente, **no se improvisa criterio**:
 se plantea la duda y se acuerda antes (MASTER_PLAN §1 / CLAUDE.md §1).
+
+> **Dos coeficientes distintos que NO se unifican.**
+> `org_price_aging_settings.projection_coefficient` (`lib/priceAging`) envejece un precio del
+> **catálogo** al ELEGIRLO como referencia, *antes* del congelado. El coeficiente de índice
+> (`lib/priceIndex`) actualiza una referencia **ya congelada** de una solicitud, *después* del
+> congelado. Cerrar el pendiente del primero con el índice del segundo aplicaría el ajuste
+> **dos veces**. Detalle en `CURRENT_STATE` §3.8.
+>
+> **Excepción declarada:** el coeficiente de índice SÍ corre sobre ítems USD, al revés que
+> `priceAging` / MASTER_PLAN §3.4. Es correcto porque la referencia USD ya quedó pesificada al
+> congelar y el coeficiente aplica sobre ese peso; reconvertir con dólar vivo *y además*
+> indexar sí sería doble ajuste, y está prohibido.
 
 ---
 
