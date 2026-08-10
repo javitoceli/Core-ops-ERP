@@ -173,6 +173,23 @@ buckets — Actualizado (0–T1) → Proyectado (T1–T1+T2) → Desactualizado 
 - **Snapshots intactos.** La materialización del Desactualizado es read-time sobre
   datos vivos; las cotizaciones congeladas leen su snapshot y no se ven afectadas.
 
+**Capa derivada del TRAMO de compra (Compras B, mig 069).** La unidad de compra
+es el **tramo** de una línea, y su estado —igual que el del pedido— es una capa
+**derivada**, nunca persistida: se lee de dónde está el tramo (orden en revisión
+/ orden aprobada / pedido pagado). Cuatro etiquetas, una señal visual cada una,
+definidas una sola vez en `app/dashboard/compras-b/segments.ts`
+(`SEGMENT_STATE_CHIP` / `segmentChip`) y prohibido redefinirlas en un componente:
+
+| Etiqueta | Significado |
+|---|---|
+| **En cotización** | El tramo no está en ninguna orden: es donde se cargan precios y se elige proveedor. A lo sumo uno por línea. |
+| **En revisión** | El tramo está en una orden esperando a Gerencia. Congelado. |
+| **Orden NN** | El tramo pertenece a una orden aprobada. Congelado, con su Nº de orden (reemplaza al viejo "En Orden N" por línea). |
+| **Cerrado** | El pedido del tramo está pagado: inmutable, con sello de fecha y sin controles. |
+
+El **saldo pendiente** de la línea (`qty_total − Σ tramos comprometidos`) también
+es derivado: un ítem está completo cuando llega a cero.
+
 **Etiqueta eliminada.** Se elimina la etiqueta combinada "Manual OT modificado
 oficial". Cuando Compras valida un precio Manual OT mediante consulta a proveedor
 real, el ítem transiciona a "Actualizado" sin conservar rastro de la combinación.

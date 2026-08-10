@@ -19,7 +19,7 @@ import type {
   QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
   ApprovalRow, ApprovalLineRow,
   OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
-  PriceIndexValueRow,
+  PriceIndexValueRow, SegmentRow,
 } from './types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import { effectiveNetArs } from '@/lib/compras-b-strategy';
@@ -52,6 +52,8 @@ type Props = {
   orderArrivals: OrderArrivalRow[];
   orderInvoices: OrderInvoiceRow[];
   lineMessages: LineMessageRow[];
+  /** TRAMOS (mig 069) — la unidad de compra de cada línea. */
+  segments: SegmentRow[];
   /** Serie de índice de la org (mig 068) — dato de organización, no del caso. */
   priceIndexValues: PriceIndexValueRow[];
   usdRateInfo: UsdRateInfo;
@@ -95,6 +97,7 @@ export default function ComprasBClient(props: Props) {
   const [orderArrivals, setOrderArrivals] = useState(props.orderArrivals);
   const [orderInvoices, setOrderInvoices] = useState(props.orderInvoices);
   const [lineMessages, setLineMessages]   = useState(props.lineMessages);
+  const [segments, setSegments]           = useState(props.segments);
   const [priceIndexValues, setPriceIndexValues] = useState(props.priceIndexValues);
   useEffect(() => { setCases(props.cases); }, [props.cases]);
   useEffect(() => { setLines(props.lines); }, [props.lines]);
@@ -110,6 +113,7 @@ export default function ComprasBClient(props: Props) {
   useEffect(() => { setOrderArrivals(props.orderArrivals); }, [props.orderArrivals]);
   useEffect(() => { setOrderInvoices(props.orderInvoices); }, [props.orderInvoices]);
   useEffect(() => { setLineMessages(props.lineMessages); }, [props.lineMessages]);
+  useEffect(() => { setSegments(props.segments); }, [props.segments]);
   useEffect(() => { setPriceIndexValues(props.priceIndexValues); }, [props.priceIndexValues]);
 
   // Refs espejo para que reloadCase (callback estable) scopee órdenes/ítems del
@@ -118,6 +122,8 @@ export default function ComprasBClient(props: Props) {
   useEffect(() => { ordersRef.current = orders; }, [orders]);
   const orderItemsRef = useRef(orderItems);
   useEffect(() => { orderItemsRef.current = orderItems; }, [orderItems]);
+  const segmentsRef = useRef(segments);
+  useEffect(() => { segmentsRef.current = segments; }, [segments]);
 
   // ── Lookups ───────────────────────────────────────────────────────────────
   const projMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
@@ -136,9 +142,16 @@ export default function ComprasBClient(props: Props) {
   // ── Stats por caso (para las cards de obra) ───────────────────────────────
   const statsByCase = useMemo(() => {
     const optById = new Map(options.map((o) => [o.id, o]));
-    const selByCaseLine = new Map<string, SelectionRow>();
+    // T2 — la selección es POR TRAMO: el avance se pondera por la cantidad del
+    // tramo elegido, no por la línea entera.
+    const selBySegment = new Map<string, SelectionRow>();
     for (const s of selections) {
-      if (s.line_id) selByCaseLine.set(s.case_id + '|' + s.line_id, s);
+      if (s.segment_id) selBySegment.set(s.segment_id, s);
+    }
+    const segsByLineId = new Map<string, SegmentRow[]>();
+    for (const sg of segments) {
+      if (!segsByLineId.has(sg.line_id)) segsByLineId.set(sg.line_id, []);
+      segsByLineId.get(sg.line_id)!.push(sg);
     }
     const result = new Map<string, ObraStats>();
     for (const [caseId, caseLines] of linesByCase) {
@@ -147,13 +160,14 @@ export default function ComprasBClient(props: Props) {
         const sub = l.ref_unit_price_ars != null ? l.qty_total * l.ref_unit_price_ars : 0;
         if (l.ref_unit_price_ars == null) sinPrecio++;
         mt += sub;
-        const sel = selByCaseLine.get(caseId + '|' + l.id);
-        if (sel?.selected_option_id) {
+        for (const sg of segsByLineId.get(l.id) ?? []) {
+          const sel = selBySegment.get(sg.id);
+          if (!sel?.selected_option_id) continue;
           const opt = optById.get(sel.selected_option_id);
-          if (opt) {
-            pt += sub;
-            st += l.qty_total * effectiveNetArs(opt, globalRate);
-          }
+          if (!opt) continue;
+          const qty = Number(sg.qty_stock) + Number(sg.qty_buy);
+          pt += l.ref_unit_price_ars != null ? qty * l.ref_unit_price_ars : 0;
+          st += qty * effectiveNetArs(opt, globalRate);
         }
       }
       result.set(caseId, {
@@ -166,7 +180,7 @@ export default function ComprasBClient(props: Props) {
       });
     }
     return result;
-  }, [linesByCase, options, selections, globalRate]);
+  }, [linesByCase, options, selections, segments, globalRate]);
 
   // Casos con una ORDEN en revisión de Gerencia (B1: la pelota está ahí).
   const casesWithPendingReview = useMemo(() => {
@@ -292,6 +306,10 @@ export default function ComprasBClient(props: Props) {
     () => (activeCase ? lineMessages.filter((m) => m.case_id === activeCase.id) : []),
     [lineMessages, activeCase],
   );
+  const caseSegments = useMemo(
+    () => (activeCase ? segments.filter((s) => s.case_id === activeCase.id) : []),
+    [segments, activeCase],
+  );
 
   // Reload acotado: trae del server TODO lo scoped al caso y reemplaza su slice
   // en cada colección local (reconcilia el optimista con la verdad de la DB).
@@ -322,6 +340,7 @@ export default function ComprasBClient(props: Props) {
     setOrderArrivals((prev) => [...prev.filter((a) => !itemInCase(a.order_item_id)), ...d.orderArrivals]);
     setOrderInvoices((prev) => [...prev.filter((v) => !inCase(v.order_id)), ...d.orderInvoices]);
     setLineMessages((prev) => [...prev.filter((m) => m.case_id !== caseId), ...d.lineMessages]);
+    setSegments((prev) => [...prev.filter((s) => s.case_id !== caseId), ...d.segments]);
     // La serie de índice es de la ORG (no del caso): se reemplaza entera.
     setPriceIndexValues(d.priceIndexValues);
   }, []);
@@ -365,16 +384,24 @@ export default function ComprasBClient(props: Props) {
     addLineMessage: (m) => setLineMessages((prev) => [...prev.filter((x) => x.id !== m.id), m]),
     patchLine: (lineId, patch) => setLines((prev) => prev.map((l) => (l.id === lineId ? { ...l, ...patch } : l))),
     // Órdenes de compra (aprobaciones, B1) — reflejo optimista.
-    addApproval: (a, lineIds) => {
+    addApproval: (a, segmentIds) => {
+      const lineBySegment = new Map(segmentsRef.current.map((sg) => [sg.id, sg.line_id]));
       setApprovals((prev) => [...prev.filter((x) => x.id !== a.id), a]);
       setApprovalLines((prev) => [
         ...prev.filter((l) => l.approval_id !== a.id),
-        ...lineIds.map((lineId, i) => ({
-          id: `tmp-al-${a.id}-${i}`, case_id: a.case_id, approval_id: a.id, line_id: lineId,
+        ...segmentIds.map((segmentId, i) => ({
+          id: `tmp-al-${a.id}-${i}`, case_id: a.case_id, approval_id: a.id,
+          line_id: lineBySegment.get(segmentId) ?? '', segment_id: segmentId,
         })),
       ]);
     },
     patchApproval: (id, patch) => setApprovals((prev) => prev.map((a) => (a.id === id ? { ...a, ...patch } : a))),
+    // Tramos (T2): alta/edición optimista de la unidad de compra.
+    upsertSegments: (rows) => setSegments((prev) => {
+      const ids = new Set(rows.map((r) => r.id));
+      return [...prev.filter((s) => !ids.has(s.id)), ...rows];
+    }),
+    removeSegment: (id) => setSegments((prev) => prev.filter((s) => s.id !== id)),
     // Índice (T1): la serie es de la org — clave (código, mes, origen).
     upsertIndexValues: (rows) => setPriceIndexValues((prev) => {
       const keys = new Set(rows.map((r) => r.index_code + '|' + r.period_month + '|' + r.source));
@@ -559,6 +586,10 @@ export default function ComprasBClient(props: Props) {
         const orderId = pickStr(payload.new, 'order_id') ?? pickStr(payload.old, 'order_id');
         if (orderId && ordersRef.current.some((o) => o.id === orderId && o.case_id === activeCaseId)) refresh.trigger();
       })
+      // T2 (mig 069): los tramos cambian de cantidad y de estado.
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_case_line_segments' }, (payload) => {
+        if (touchesCase(payload, 'case_id')) refresh.trigger();
+      })
       // T1 (mig 068): la serie de índice es de la ORG — cualquier alta/edición
       // (otra pantalla, otro usuario) tiene que verse acá sin F5.
       .on('postgres_changes', { event: '*', schema: 'public', table: 'price_index_values' }, () => {
@@ -650,6 +681,7 @@ export default function ComprasBClient(props: Props) {
             orderArrivals={caseOrderArrivals}
             orderInvoices={caseOrderInvoices}
             lineMessages={caseLineMessages}
+            segments={caseSegments}
             priceIndexValues={priceIndexValues}
             focusMode={focusMode}
             onToggleFocus={() => setFocusMode((v) => !v)}

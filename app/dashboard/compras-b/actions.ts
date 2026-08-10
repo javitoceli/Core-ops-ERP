@@ -12,13 +12,16 @@ import {
   CONSULTA_BUCKET, CONSULTA_MIME, CONSULTA_MAX_BYTES, CONSULTA_EXT_BY_MIME,
   COMPRAS_B_ATTACHMENTS_EMBED,
 } from '@/lib/consultaAttachments';
-import { monthKey } from '@/lib/priceIndex';
+import {
+  monthKey, resolveCoefficient, DEFAULT_INDEX_CODE, DEFAULT_INDEX_MODE,
+  type PriceIndexPoint,
+} from '@/lib/priceIndex';
 import { freezeCaseLines } from './caseFreeze';
 import type {
   CaseRow, CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
   ApprovedItemRow, ConsultationRow, OrderRow, OrderItemRow, OrderArrivalRow,
   OrderInvoiceRow, LineMessageRow, LineMessageAttachmentRow,
-  ApprovalRow, ApprovalLineRow, PriceIndexValueRow,
+  ApprovalRow, ApprovalLineRow, PriceIndexValueRow, SegmentRow,
 } from './types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -27,9 +30,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 // líneas de órdenes en revisión o aprobadas quedan LOCKEADAS para edición de
 // selección (siguen vivas para chat); el resto de la solicitud sigue editable.
 
-/** Líneas lockeadas de un caso: las de órdenes en revisión o aprobadas.
+/** TRAMOS lockeados de un caso (mig 069): los de órdenes en revisión o
+ *  aprobadas. El lock dejó de ser por línea — una misma línea puede tener un
+ *  tramo cerrado y otro en cotización a la vez.
  *  excludeApprovalId permite a Gerencia operar el subconjunto que revisa. */
-async function lockedLineIds(
+async function lockedSegmentIds(
   supabase: SupabaseClient,
   orgId: string,
   caseId: string,
@@ -46,22 +51,24 @@ async function lockedLineIds(
   if (ids.length === 0) return new Set();
   const { data: lines } = await supabase
     .from('purchase_approval_lines')
-    .select('line_id')
+    .select('segment_id')
     .in('approval_id', ids);
-  return new Set((lines ?? []).map((l) => l.line_id as string));
+  return new Set(
+    (lines ?? []).map((l) => l.segment_id as string | null).filter((v): v is string => !!v),
+  );
 }
 
-/** Predicado de elegibilidad para las reglas automáticas: con scopeApprovalId
- *  (Gerencia sobre la orden EN REVISIÓN) el subconjunto se deriva SERVER-SIDE
- *  de purchase_approval_lines (guardian: el cliente no define el scope — sin
- *  puerta lateral hacia líneas de órdenes aprobadas); sin scope, todas las
- *  líneas de la solicitud salvo las lockeadas por órdenes. */
-async function eligibleLineFilter(
+/** Predicado de elegibilidad para las reglas automáticas, POR TRAMO: con
+ *  scopeApprovalId (Gerencia sobre la orden EN REVISIÓN) el subconjunto se
+ *  deriva SERVER-SIDE de purchase_approval_lines (guardian: el cliente no
+ *  define el scope — sin puerta lateral hacia tramos de órdenes aprobadas);
+ *  sin scope, todos los tramos de la solicitud salvo los lockeados. */
+async function eligibleSegmentFilter(
   supabase: SupabaseClient,
   orgId: string,
   caseId: string,
   scopeApprovalId?: string,
-): Promise<{ error: string } | ((lineId: string) => boolean)> {
+): Promise<{ error: string } | ((segmentId: string) => boolean)> {
   if (scopeApprovalId) {
     const { data: ap } = await supabase
       .from('purchase_approvals')
@@ -71,13 +78,180 @@ async function eligibleLineFilter(
     if (ap.status !== 'review') return { error: 'La orden no está en revisión' };
     const { data: apLines } = await supabase
       .from('purchase_approval_lines')
-      .select('line_id')
+      .select('segment_id')
       .eq('approval_id', scopeApprovalId).eq('organization_id', orgId);
-    const scope = new Set((apLines ?? []).map((l) => l.line_id as string));
+    const scope = new Set(
+      (apLines ?? []).map((l) => l.segment_id as string | null).filter((v): v is string => !!v),
+    );
     return (id) => scope.has(id);
   }
-  const locked = await lockedLineIds(supabase, orgId, caseId);
+  const locked = await lockedSegmentIds(supabase, orgId, caseId);
   return (id) => !locked.has(id);
+}
+
+// ── TRAMOS (mig 069) ────────────────────────────────────────────────────────
+
+/** Datos mínimos de un tramo para validar y escribir. */
+type SegmentLite = { id: string; case_id: string; line_id: string; qty_stock: number; qty_buy: number; index_coefficient: number | null };
+
+async function loadSegment(
+  supabase: SupabaseClient, orgId: string, segmentId: string,
+): Promise<SegmentLite | null> {
+  const { data } = await supabase
+    .from('purchase_case_line_segments')
+    .select('id, case_id, line_id, qty_stock, qty_buy, index_coefficient')
+    .eq('id', segmentId).eq('organization_id', orgId).maybeSingle();
+  return (data as SegmentLite | null) ?? null;
+}
+
+/** Congela el coeficiente de índice EN EL TRAMO la primera vez que se cotiza.
+ *  No se recalcula al aprobar ni al pagar (modelo §2.g). Best-effort: si algo
+ *  falla, el tramo queda sin coeficiente y la UI usa el vigente de la
+ *  solicitud — nunca bloquea la carga de un precio. */
+async function stampSegmentIndex(
+  supabase: SupabaseClient, orgId: string, segment: SegmentLite,
+): Promise<void> {
+  if (segment.index_coefficient != null) return;
+  try {
+    const { data: pc } = await supabase
+      .from('purchase_cases')
+      .select('base_index_month, index_code, index_mode')
+      .eq('id', segment.case_id).eq('organization_id', orgId).maybeSingle();
+    if (!pc) return;
+    const code = (pc.index_code as string | null) ?? DEFAULT_INDEX_CODE;
+    const mode = ((pc.index_mode as string | null) ?? DEFAULT_INDEX_MODE) as 'auto' | 'manual';
+    const { data: values } = await supabase
+      .from('price_index_values')
+      .select('index_code, period_month, value, source, published_at, note')
+      .eq('organization_id', orgId).eq('index_code', code);
+    const points: PriceIndexPoint[] = (values ?? []).map((v) => ({
+      indexCode: v.index_code as string,
+      periodMonth: monthKey(v.period_month as string),
+      value: Number(v.value),
+      source: v.source as 'auto' | 'manual',
+      publishedAt: (v.published_at as string | null) ?? null,
+      note: (v.note as string | null) ?? null,
+    }));
+    const applied = monthKey(new Date());
+    const coef = resolveCoefficient({
+      points, code, baseMonth: pc.base_index_month as string | null, appliedMonth: applied, mode,
+    });
+    await supabase
+      .from('purchase_case_line_segments')
+      .update({
+        index_code: code,
+        index_coefficient: coef.coefficient,
+        index_base_month: coef.baseMonth,
+        index_applied_month: coef.appliedPoint?.periodMonth ?? applied,
+        quoted_at: new Date().toISOString(),
+      })
+      .eq('id', segment.id).eq('organization_id', orgId)
+      .is('index_coefficient', null);
+  } catch {
+    // Sin coeficiente congelado: la UI cae al vigente de la solicitud.
+  }
+}
+
+/** Abre un TRAMO nuevo sobre una línea con saldo sin asignar. La cantidad por
+ *  defecto es todo lo que queda libre; nunca puede exceder ese remanente. */
+export async function openSegment(input: {
+  caseId: string; lineId: string; qtyBuy?: number; qtyStock?: number;
+}) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, user, orgId } = ctx;
+
+  const { data: line } = await supabase
+    .from('purchase_case_lines')
+    .select('id, case_id, qty_total')
+    .eq('id', input.lineId).eq('case_id', input.caseId).eq('organization_id', orgId).maybeSingle();
+  if (!line) return { error: 'Ítem no encontrado' };
+
+  const { data: segs } = await supabase
+    .from('purchase_case_line_segments')
+    .select('id, seq, qty_stock, qty_buy')
+    .eq('line_id', input.lineId).eq('organization_id', orgId);
+  const assigned = (segs ?? []).reduce((s, x) => s + Number(x.qty_stock) + Number(x.qty_buy), 0);
+  const free = Number(line.qty_total) - assigned;
+  if (free <= 1e-9) return { error: 'El ítem no tiene cantidad libre para abrir otro tramo' };
+
+  const qtyStock = Math.max(0, Number(input.qtyStock ?? 0));
+  const qtyBuy = input.qtyBuy != null ? Math.max(0, Number(input.qtyBuy)) : free - qtyStock;
+  const total = qtyStock + qtyBuy;
+  if (total <= 0) return { error: 'La cantidad del tramo debe ser mayor que cero' };
+  if (total > free + 1e-9) return { error: 'La cantidad supera el saldo sin asignar del ítem' };
+
+  const nextSeq = (segs ?? []).reduce((m, x) => Math.max(m, Number(x.seq)), 0) + 1;
+  const { data, error } = await supabase
+    .from('purchase_case_line_segments')
+    .insert({
+      organization_id: orgId, case_id: input.caseId, line_id: input.lineId,
+      seq: nextSeq, qty_stock: qtyStock, qty_buy: qtyBuy, created_by: user.id,
+    })
+    .select('id, case_id, line_id, seq, qty_stock, qty_buy, index_code, index_coefficient, index_base_month, index_applied_month, quoted_at, created_at')
+    .single();
+  if (error) return { error: error.message };
+  return { success: true as const, segment: data as SegmentRow };
+}
+
+/** Reparte la cantidad de un tramo EN COTIZACIÓN entre stock y compra. La
+ *  partición ocurre acá, ANTES de cotizar — nunca después de aprobar. */
+export async function setSegmentQty(input: {
+  segmentId: string; qtyStock: number; qtyBuy: number;
+}) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+
+  const seg = await loadSegment(supabase, orgId, input.segmentId);
+  if (!seg) return { error: 'Tramo no encontrado' };
+  const locked = await lockedSegmentIds(supabase, orgId, seg.case_id);
+  if (locked.has(seg.id)) return { error: 'El tramo está en una orden de compra — su cantidad quedó congelada' };
+
+  const qtyStock = Math.max(0, Number(input.qtyStock ?? 0));
+  const qtyBuy = Math.max(0, Number(input.qtyBuy ?? 0));
+  const total = qtyStock + qtyBuy;
+  if (total <= 0) return { error: 'La cantidad del tramo debe ser mayor que cero' };
+
+  const [{ data: line }, { data: siblings }] = await Promise.all([
+    supabase.from('purchase_case_lines').select('qty_total').eq('id', seg.line_id).maybeSingle(),
+    supabase.from('purchase_case_line_segments')
+      .select('id, qty_stock, qty_buy').eq('line_id', seg.line_id).eq('organization_id', orgId),
+  ]);
+  const others = (siblings ?? [])
+    .filter((s) => s.id !== seg.id)
+    .reduce((acc, s) => acc + Number(s.qty_stock) + Number(s.qty_buy), 0);
+  const cap = Number(line?.qty_total ?? 0) - others;
+  if (total > cap + 1e-9) return { error: 'La cantidad supera lo que queda del ítem' };
+
+  const { error } = await supabase
+    .from('purchase_case_line_segments')
+    .update({ qty_stock: qtyStock, qty_buy: qtyBuy })
+    .eq('id', seg.id).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  return { success: true as const };
+}
+
+/** Elimina un tramo EN COTIZACIÓN (su cantidad vuelve al saldo sin asignar).
+ *  Sus cotizaciones y su selección se van con él (FK on delete cascade). */
+export async function deleteSegment(segmentId: string) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+
+  const seg = await loadSegment(supabase, orgId, segmentId);
+  if (!seg) return { error: 'Tramo no encontrado' };
+  const locked = await lockedSegmentIds(supabase, orgId, seg.case_id);
+  if (locked.has(seg.id)) return { error: 'El tramo está en una orden de compra — no se puede eliminar' };
+
+  const { count } = await supabase
+    .from('purchase_case_line_segments')
+    .select('id', { count: 'exact', head: true })
+    .eq('line_id', seg.line_id).eq('organization_id', orgId);
+  if ((count ?? 0) <= 1) return { error: 'El ítem debe conservar al menos un tramo' };
+
+  const { error } = await supabase
+    .from('purchase_case_line_segments')
+    .delete().eq('id', segmentId).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  return { success: true as const };
 }
 
 // Tanda C — Optimistic UI: las mutaciones NO hacen revalidatePath global.
@@ -172,10 +346,10 @@ export async function setUrgentAuthorization(caseId: string, note: string) {
  *  líneas con selección que aún no está en otra orden. Crea la aprobación en
  *  'review' y lockea esas líneas; el resto de la solicitud sigue editable.
  *  D1: una sola orden en revisión por vez (también garantizado en DB).
- *  C3 — scopeLineIds (selección por switches de Estrategia): la orden se
- *  genera SOLO con esas líneas; todas deben estar vivas y con selección de
- *  proveedor (si alguna tildada no tiene selección, error legible). */
-export async function requestOrderApproval(caseId: string, scopeLineIds?: string[]) {
+ *  C3 — scopeSegmentIds (selección por switches de Estrategia): la orden se
+ *  genera SOLO con esos tramos; todos deben estar vivos y con selección de
+ *  proveedor (si alguno tildado no tiene selección, error legible). */
+export async function requestOrderApproval(caseId: string, scopeSegmentIds?: string[]) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
 
@@ -196,46 +370,46 @@ export async function requestOrderApproval(caseId: string, scopeLineIds?: string
     .maybeSingle();
   if (pending) return { error: 'Ya hay una orden en revisión de Gerencia — esperá su resolución' };
 
-  const locked = await lockedLineIds(supabase, orgId, caseId);
+  const locked = await lockedSegmentIds(supabase, orgId, caseId);
   const { data: sels } = await supabase
     .from('purchase_item_selections')
-    .select('line_id, selected_option_id')
+    .select('segment_id, selected_option_id')
     .eq('case_id', caseId).eq('organization_id', orgId)
-    .not('line_id', 'is', null)
+    .not('segment_id', 'is', null)
     .not('selected_option_id', 'is', null);
   const selectedLive = new Set(
     (sels ?? [])
-      .map((s) => s.line_id as string)
+      .map((s) => s.segment_id as string)
       .filter((id) => !locked.has(id)),
   );
   let subset: string[];
-  if (scopeLineIds && scopeLineIds.length > 0) {
+  if (scopeSegmentIds && scopeSegmentIds.length > 0) {
     // C3 — el subconjunto lo define la selección de switches. Validaciones:
-    // ninguna tildada puede estar lockeada ni sin selección de proveedor.
-    const scoped = Array.from(new Set(scopeLineIds));
+    // ningún tramo tildado puede estar lockeado ni sin selección de proveedor.
+    const scoped = Array.from(new Set(scopeSegmentIds));
     const lockedTicked = scoped.filter((id) => locked.has(id));
     if (lockedTicked.length > 0) {
-      return { error: 'Hay ítems tildados que ya están en órdenes — destildalos y volvé a intentar' };
+      return { error: 'Hay tramos tildados que ya están en órdenes — destildalos y volvé a intentar' };
     }
     const withoutSel = scoped.filter((id) => !selectedLive.has(id));
     if (withoutSel.length > 0) {
-      return { error: `Hay ${withoutSel.length} ítem${withoutSel.length !== 1 ? 's' : ''} tildado${withoutSel.length !== 1 ? 's' : ''} sin proveedor seleccionado — elegí proveedor o destildalos` };
+      return { error: `Hay ${withoutSel.length} tramo${withoutSel.length !== 1 ? 's' : ''} tildado${withoutSel.length !== 1 ? 's' : ''} sin proveedor seleccionado — elegí proveedor o destildalos` };
     }
-    // Verificar que las líneas pertenezcan al caso (no se confía el scope del cliente).
-    const { data: caseLines } = await supabase
-      .from('purchase_case_lines')
+    // Verificar que los tramos pertenezcan al caso (no se confía el scope del cliente).
+    const { data: caseSegs } = await supabase
+      .from('purchase_case_line_segments')
       .select('id')
       .eq('case_id', caseId).eq('organization_id', orgId)
       .in('id', scoped);
-    if ((caseLines ?? []).length !== scoped.length) {
-      return { error: 'Alguna línea tildada no pertenece a la solicitud' };
+    if ((caseSegs ?? []).length !== scoped.length) {
+      return { error: 'Algún tramo tildado no pertenece a la solicitud' };
     }
     subset = scoped;
   } else {
     subset = Array.from(selectedLive);
   }
   if (subset.length === 0) {
-    return { error: 'No hay líneas con selección fuera de órdenes — elegí precios primero' };
+    return { error: 'No hay tramos con selección fuera de órdenes — elegí precios primero' };
   }
 
   const { data: approval, error: apErr } = await supabase
@@ -248,25 +422,37 @@ export async function requestOrderApproval(caseId: string, scopeLineIds?: string
     .single();
   if (apErr) return { error: apErr.message };
 
+  // La línea de la orden se identifica por TRAMO; line_id viaja como identidad
+  // del ítem (una orden puede llevar dos tramos de la misma línea).
+  const { data: segRows } = await supabase
+    .from('purchase_case_line_segments')
+    .select('id, line_id')
+    .eq('case_id', caseId).eq('organization_id', orgId)
+    .in('id', subset);
+  const lineBySegment = new Map((segRows ?? []).map((s) => [s.id as string, s.line_id as string]));
+
   const { error: lnErr } = await supabase
     .from('purchase_approval_lines')
-    .insert(subset.map((lineId) => ({
+    .insert(subset.map((segmentId) => ({
       organization_id: orgId, case_id: caseId,
-      approval_id: approval.id, line_id: lineId,
+      approval_id: approval.id,
+      line_id: lineBySegment.get(segmentId)!,
+      segment_id: segmentId,
     })));
   if (lnErr) {
     // No dejar la aprobación vacía colgada.
     await supabase.from('purchase_approvals').delete().eq('id', approval.id);
     return { error: lnErr.message };
   }
-  return { success: true, approval: approval as ApprovalRow, lineCount: subset.length };
+  return { success: true, approval: approval as ApprovalRow, lineCount: subset.length, segmentIds: subset };
 }
 
 // ── Opciones de proveedor (3 slots por línea) ───────────────────────────────
 
 type SaveOptionInput = {
   caseId: string;
-  lineId: string;
+  /** Tramo al que pertenece la cotización (mig 069). */
+  segmentId: string;
   slot: number;
   supplierId?: string | null;
   supplierName?: string;
@@ -289,12 +475,16 @@ export async function saveQuoteOption(input: SaveOptionInput) {
 
   if (input.slot < 1 || input.slot > 3) return { error: 'slot inválido (1-3)' };
 
-  // Guardian/MP §8 — una línea dentro de una orden (en revisión o aprobada)
+  const segment = await loadSegment(supabase, orgId, input.segmentId);
+  if (!segment || segment.case_id !== input.caseId) return { error: 'Tramo no encontrado' };
+
+  // Guardian/MP §8 — un TRAMO dentro de una orden (en revisión o aprobada)
   // congeló su contexto de precios: el slot no se edita ni server-side (si no,
-  // Gerencia aprobaría un número distinto del que está mirando).
-  const locked = await lockedLineIds(supabase, orgId, input.caseId);
-  if (locked.has(input.lineId)) {
-    return { error: 'La línea está en una orden de compra — sus precios quedaron congelados' };
+  // Gerencia aprobaría un número distinto del que está mirando). El resto de
+  // los tramos de la misma línea sigue editable.
+  const locked = await lockedSegmentIds(supabase, orgId, input.caseId);
+  if (locked.has(input.segmentId)) {
+    return { error: 'El tramo está en una orden de compra — sus precios quedaron congelados' };
   }
 
   const usdRate = input.currency === 'USD' ? (input.usdRate ?? null) : null;
@@ -303,7 +493,8 @@ export async function saveQuoteOption(input: SaveOptionInput) {
   const payload = {
     organization_id: orgId,
     case_id: input.caseId,
-    line_id: input.lineId,
+    line_id: segment.line_id,
+    segment_id: input.segmentId,
     slot: input.slot,
     supplier_id: input.supplierId || null,
     supplier_name_snapshot: input.supplierName?.trim() || null,
@@ -323,8 +514,12 @@ export async function saveQuoteOption(input: SaveOptionInput) {
 
   const { error } = await supabase
     .from('purchase_quote_options')
-    .upsert(payload, { onConflict: 'case_id,line_id,slot' });
+    .upsert(payload, { onConflict: 'case_id,segment_id,slot' });
   if (error) return { error: error.message };
+
+  // §2.g — el coeficiente de índice se congela AL COTIZAR el tramo (la primera
+  // vez) y no se recalcula nunca más. Best-effort: nunca bloquea el guardado.
+  await stampSegmentIndex(supabase, orgId, segment);
   return { success: true };
 }
 
@@ -332,16 +527,16 @@ export async function deleteQuoteOption(optionId: string) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
 
-  // Guardian/MP §8 — mismo lock que saveQuoteOption (la opción de una línea
+  // Guardian/MP §8 — mismo lock que saveQuoteOption (la opción de un tramo
   // en órdenes no se borra: es el contexto congelado de la aprobación).
   const { data: opt } = await supabase.from('purchase_quote_options')
-    .select('id, case_id, line_id')
+    .select('id, case_id, segment_id')
     .eq('id', optionId).eq('organization_id', orgId).maybeSingle();
   if (!opt) return { error: 'Opción no encontrada' };
-  if (opt.line_id) {
-    const locked = await lockedLineIds(supabase, orgId, opt.case_id);
-    if (locked.has(opt.line_id)) {
-      return { error: 'La línea está en una orden de compra — sus precios quedaron congelados' };
+  if (opt.segment_id) {
+    const locked = await lockedSegmentIds(supabase, orgId, opt.case_id);
+    if (locked.has(opt.segment_id)) {
+      return { error: 'El tramo está en una orden de compra — sus precios quedaron congelados' };
     }
   }
 
@@ -355,7 +550,8 @@ export async function deleteQuoteOption(optionId: string) {
 
 export async function setItemSelection(input: {
   caseId: string;
-  lineId: string;
+  /** Tramo sobre el que se elige proveedor (mig 069). */
+  segmentId: string;
   optionId: string | null;
   fixedManually: boolean;
   reason?: string | null;
@@ -370,10 +566,13 @@ export async function setItemSelection(input: {
   ];
   const reason = input.reason && VALID_REASONS.includes(input.reason) ? input.reason : null;
 
-  // B1 — una línea dentro de una orden (en revisión o aprobada) no se re-elige.
-  const locked = await lockedLineIds(supabase, orgId, input.caseId);
-  if (locked.has(input.lineId)) {
-    return { error: 'La línea ya está incluida en una orden de compra — no se puede re-seleccionar' };
+  const segment = await loadSegment(supabase, orgId, input.segmentId);
+  if (!segment || segment.case_id !== input.caseId) return { error: 'Tramo no encontrado' };
+
+  // B1 — un tramo dentro de una orden (en revisión o aprobada) no se re-elige.
+  const locked = await lockedSegmentIds(supabase, orgId, input.caseId);
+  if (locked.has(input.segmentId)) {
+    return { error: 'El tramo ya está incluido en una orden de compra — no se puede re-seleccionar' };
   }
 
   // A1 (mig 064) — quién/cuándo fijó, automático: se estampa al PASAR a fijado
@@ -385,7 +584,7 @@ export async function setItemSelection(input: {
     const { data: prev } = await supabase
       .from('purchase_item_selections')
       .select('fixed_manually, fixed_by, fixed_at')
-      .eq('case_id', input.caseId).eq('line_id', input.lineId)
+      .eq('case_id', input.caseId).eq('segment_id', input.segmentId)
       .eq('organization_id', orgId)
       .maybeSingle();
     if (prev?.fixed_manually && prev.fixed_at) {
@@ -400,7 +599,8 @@ export async function setItemSelection(input: {
   const payload = {
     organization_id: orgId,
     case_id: input.caseId,
-    line_id: input.lineId,
+    line_id: segment.line_id,
+    segment_id: input.segmentId,
     selected_option_id: input.optionId,
     fixed_manually: !!input.fixedManually,
     reason,
@@ -410,7 +610,7 @@ export async function setItemSelection(input: {
   };
   const { error } = await supabase
     .from('purchase_item_selections')
-    .upsert(payload, { onConflict: 'case_id,line_id' });
+    .upsert(payload, { onConflict: 'case_id,segment_id' });
   if (error) return { error: error.message };
   return { success: true };
 }
@@ -426,32 +626,32 @@ export async function applyAutoRule(
   rule: 'min_price' | 'min_lead',
   globalUsdRate?: number | null,
   scopeApprovalId?: string,
-  scopeLineIds?: string[],
+  scopeSegmentIds?: string[],
 ) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
 
-  const base = await eligibleLineFilter(supabase, orgId, caseId, scopeApprovalId);
+  const base = await eligibleSegmentFilter(supabase, orgId, caseId, scopeApprovalId);
   if (typeof base !== 'function') return base;
   // C3 — la selección por switches ACOTA (nunca amplía: se intersecta con la
-  // elegibilidad server-side, las lockeadas siguen afuera).
-  const scopeSet = scopeLineIds && scopeLineIds.length > 0 ? new Set(scopeLineIds) : null;
+  // elegibilidad server-side, los tramos lockeados siguen afuera).
+  const scopeSet = scopeSegmentIds && scopeSegmentIds.length > 0 ? new Set(scopeSegmentIds) : null;
   const eligible = scopeSet ? (id: string) => base(id) && scopeSet.has(id) : base;
 
   const { data: opts } = await supabase
     .from('purchase_quote_options')
-    .select('id, line_id, net_price_ars, lead_time_days, currency, unit_price, discount_pct, usd_rate, usd_rate_source')
-    .eq('case_id', caseId).eq('organization_id', orgId).not('line_id', 'is', null);
+    .select('id, line_id, segment_id, net_price_ars, lead_time_days, currency, unit_price, discount_pct, usd_rate, usd_rate_source')
+    .eq('case_id', caseId).eq('organization_id', orgId).not('segment_id', 'is', null);
   const { data: sels } = await supabase
     .from('purchase_item_selections')
-    .select('line_id, fixed_manually, reason')
+    .select('segment_id, fixed_manually, reason')
     .eq('case_id', caseId).eq('organization_id', orgId);
 
   // A1 — fijado = fixed_manually (el motivo es opcional): la regla no lo pisa.
   const fixed = new Set(
     (sels ?? [])
-      .filter((s) => s.fixed_manually && s.line_id)
-      .map((s) => s.line_id as string)
+      .filter((s) => s.fixed_manually && s.segment_id)
+      .map((s) => s.segment_id as string)
   );
   function effNet(o: { currency: string; unit_price: number; discount_pct: number; net_price_ars: number; usd_rate: number | null; usd_rate_source: string | null }): number {
     if (o.currency !== 'USD') return o.net_price_ars ?? 0;
@@ -460,22 +660,22 @@ export async function applyAutoRule(
     // A12 — fuente única (§7): misma conversión USD que netPriceArs (redondea a centavos).
     return netPriceArs({ unitPrice: o.unit_price ?? 0, discountPct: o.discount_pct, currency: 'USD', usdRate: globalUsdRate });
   }
-  const byLine: Record<string, { id: string; net: number; lead: number | null }[]> = {};
+  const bySegment: Record<string, { lineId: string; list: { id: string; net: number; lead: number | null }[] }> = {};
   for (const o of opts ?? []) {
-    const key = o.line_id as string;
-    if (!byLine[key]) byLine[key] = [];
-    byLine[key].push({ id: o.id, net: effNet(o), lead: o.lead_time_days });
+    const key = o.segment_id as string;
+    if (!bySegment[key]) bySegment[key] = { lineId: o.line_id as string, list: [] };
+    bySegment[key].list.push({ id: o.id, net: effNet(o), lead: o.lead_time_days });
   }
 
   // P9 — un solo upsert batcheado (todo-o-nada, ver nota histórica).
   const rows: {
-    organization_id: string; case_id: string; line_id: string;
+    organization_id: string; case_id: string; line_id: string; segment_id: string;
     selected_option_id: string; fixed_manually: boolean;
     reason: null; reason_text: null; fixed_by: null; fixed_at: null;
   }[] = [];
-  for (const [lineId, list] of Object.entries(byLine)) {
-    if (!eligible(lineId)) continue;
-    if (fixed.has(lineId)) continue;
+  for (const [segmentId, { lineId, list }] of Object.entries(bySegment)) {
+    if (!eligible(segmentId)) continue;
+    if (fixed.has(segmentId)) continue;
     if (list.length === 0) continue;
     let pick = list[0];
     if (rule === 'min_price') {
@@ -491,6 +691,7 @@ export async function applyAutoRule(
       organization_id: orgId,
       case_id: caseId,
       line_id: lineId,
+      segment_id: segmentId,
       selected_option_id: pick.id,
       fixed_manually: false,
       reason: null,
@@ -502,7 +703,7 @@ export async function applyAutoRule(
   if (rows.length > 0) {
     const { error } = await supabase
       .from('purchase_item_selections')
-      .upsert(rows, { onConflict: 'case_id,line_id' });
+      .upsert(rows, { onConflict: 'case_id,segment_id' });
     if (error) return { error: error.message };
   }
   return { success: true, updated: rows.length };
@@ -516,31 +717,31 @@ export async function applyEquilibrioRule(
   thresholdDays: number,
   globalUsdRate?: number | null,
   scopeApprovalId?: string,
-  scopeLineIds?: string[],
+  scopeSegmentIds?: string[],
 ) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
 
-  const base = await eligibleLineFilter(supabase, orgId, caseId, scopeApprovalId);
+  const base = await eligibleSegmentFilter(supabase, orgId, caseId, scopeApprovalId);
   if (typeof base !== 'function') return base;
   // C3 — mismo scope por switches que applyAutoRule (acota, nunca amplía).
-  const scopeSet = scopeLineIds && scopeLineIds.length > 0 ? new Set(scopeLineIds) : null;
+  const scopeSet = scopeSegmentIds && scopeSegmentIds.length > 0 ? new Set(scopeSegmentIds) : null;
   const eligible = scopeSet ? (id: string) => base(id) && scopeSet.has(id) : base;
 
   const { data: opts } = await supabase
     .from('purchase_quote_options')
-    .select('id, line_id, net_price_ars, lead_time_days, currency, unit_price, discount_pct, usd_rate, usd_rate_source')
-    .eq('case_id', caseId).eq('organization_id', orgId).not('line_id', 'is', null);
+    .select('id, line_id, segment_id, net_price_ars, lead_time_days, currency, unit_price, discount_pct, usd_rate, usd_rate_source')
+    .eq('case_id', caseId).eq('organization_id', orgId).not('segment_id', 'is', null);
   const { data: sels } = await supabase
     .from('purchase_item_selections')
-    .select('line_id, fixed_manually, reason')
+    .select('segment_id, fixed_manually, reason')
     .eq('case_id', caseId).eq('organization_id', orgId);
 
   // A1 — fijado = fixed_manually (el motivo es opcional): la regla no lo pisa.
   const fixed = new Set(
     (sels ?? [])
-      .filter((s) => s.fixed_manually && s.line_id)
-      .map((s) => s.line_id as string)
+      .filter((s) => s.fixed_manually && s.segment_id)
+      .map((s) => s.segment_id as string)
   );
   function effNet(o: { currency: string; unit_price: number; discount_pct: number; net_price_ars: number; usd_rate: number | null; usd_rate_source: string | null }): number {
     if (o.currency !== 'USD') return o.net_price_ars ?? 0;
@@ -548,22 +749,22 @@ export async function applyEquilibrioRule(
     if (globalUsdRate == null) return o.net_price_ars ?? 0;
     return netPriceArs({ unitPrice: o.unit_price ?? 0, discountPct: o.discount_pct, currency: 'USD', usdRate: globalUsdRate });
   }
-  const byLine: Record<string, { id: string; net: number; lead: number | null }[]> = {};
+  const bySegment: Record<string, { lineId: string; list: { id: string; net: number; lead: number | null }[] }> = {};
   for (const o of opts ?? []) {
-    const key = o.line_id as string;
-    if (!byLine[key]) byLine[key] = [];
-    byLine[key].push({ id: o.id, net: effNet(o), lead: o.lead_time_days });
+    const key = o.segment_id as string;
+    if (!bySegment[key]) bySegment[key] = { lineId: o.line_id as string, list: [] };
+    bySegment[key].list.push({ id: o.id, net: effNet(o), lead: o.lead_time_days });
   }
 
   const thr = Math.max(0, thresholdDays | 0);
   const rows: {
-    organization_id: string; case_id: string; line_id: string;
+    organization_id: string; case_id: string; line_id: string; segment_id: string;
     selected_option_id: string; fixed_manually: boolean;
     reason: null; reason_text: null; fixed_by: null; fixed_at: null;
   }[] = [];
-  for (const [lineId, list] of Object.entries(byLine)) {
-    if (!eligible(lineId)) continue;
-    if (fixed.has(lineId)) continue;
+  for (const [segmentId, { lineId, list }] of Object.entries(bySegment)) {
+    if (!eligible(segmentId)) continue;
+    if (fixed.has(segmentId)) continue;
     if (list.length === 0) continue;
     const cheapest = list.reduce((a, b) => (b.net > 0 && (a.net <= 0 || b.net < a.net) ? b : a));
     const withLead = list.filter((x) => x.lead != null);
@@ -579,6 +780,7 @@ export async function applyEquilibrioRule(
       organization_id: orgId,
       case_id: caseId,
       line_id: lineId,
+      segment_id: segmentId,
       selected_option_id: pick.id,
       fixed_manually: false,
       reason: null,
@@ -590,7 +792,7 @@ export async function applyEquilibrioRule(
   if (rows.length > 0) {
     const { error } = await supabase
       .from('purchase_item_selections')
-      .upsert(rows, { onConflict: 'case_id,line_id' });
+      .upsert(rows, { onConflict: 'case_id,segment_id' });
     if (error) return { error: error.message };
   }
   return { success: true, updated: rows.length };
@@ -603,9 +805,9 @@ export async function clearCaseSelections(caseId: string, respectFixed: boolean)
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
 
-  // B1 — las líneas dentro de órdenes (en revisión/aprobadas) no se limpian:
+  // B1 — los tramos dentro de órdenes (en revisión/aprobadas) no se limpian:
   // su selección quedó congelada con la orden.
-  const locked = await lockedLineIds(supabase, orgId, caseId);
+  const locked = await lockedSegmentIds(supabase, orgId, caseId);
 
   let q = supabase
     .from('purchase_item_selections')
@@ -613,7 +815,7 @@ export async function clearCaseSelections(caseId: string, respectFixed: boolean)
     .eq('case_id', caseId)
     .eq('organization_id', orgId);
   if (locked.size > 0) {
-    q = q.not('line_id', 'in', `(${Array.from(locked).join(',')})`);
+    q = q.not('segment_id', 'in', `(${Array.from(locked).join(',')})`);
   }
   if (respectFixed) {
     // A1 — fijado = fixed_manually (igual que applyAutoRule): se limpia sólo
@@ -645,37 +847,46 @@ export async function approveOrder(approvalId: string, globalUsdRate?: number | 
 
   const { data: apLines } = await supabase
     .from('purchase_approval_lines')
-    .select('line_id')
+    .select('segment_id')
     .eq('approval_id', approvalId).eq('organization_id', orgId);
-  const subsetIds = (apLines ?? []).map((l) => l.line_id as string);
-  if (subsetIds.length === 0) return { error: 'La orden no tiene líneas' };
+  const subsetIds = (apLines ?? [])
+    .map((l) => l.segment_id as string | null)
+    .filter((v): v is string => !!v);
+  if (subsetIds.length === 0) return { error: 'La orden no tiene tramos' };
 
   const { data: sels } = await supabase
     .from('purchase_item_selections')
-    .select('line_id, selected_option_id, reason, reason_text')
+    .select('segment_id, selected_option_id, reason, reason_text')
     .eq('case_id', caseId).eq('organization_id', orgId)
-    .in('line_id', subsetIds);
-  const valid = (sels ?? []).filter((s) => s.selected_option_id && s.line_id);
-  if (valid.length === 0) return { error: 'No hay líneas con selección en la orden' };
+    .in('segment_id', subsetIds);
+  const valid = (sels ?? []).filter((s) => s.selected_option_id && s.segment_id);
+  if (valid.length === 0) return { error: 'No hay tramos con selección en la orden' };
 
-  const optIds  = valid.map((s) => s.selected_option_id!) as string[];
-  const lineIds = valid.map((s) => s.line_id!) as string[];
-  const [{ data: opts }, { data: lines }] = await Promise.all([
+  const optIds = valid.map((s) => s.selected_option_id!) as string[];
+  const [{ data: opts }, { data: segs }] = await Promise.all([
     supabase.from('purchase_quote_options')
       .select('id, supplier_id, supplier_name_snapshot, brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days')
       .in('id', optIds),
-    supabase.from('purchase_case_lines')
-      .select('id, catalog_item_id, designation, family_code, category_name, unit_symbol, qty_total')
-      .in('id', lineIds),
+    supabase.from('purchase_case_line_segments')
+      .select('id, line_id, qty_buy, purchase_case_lines(id, catalog_item_id, designation, family_code, category_name, unit_symbol)')
+      .in('id', valid.map((s) => s.segment_id!) as string[]),
   ]);
 
-  const optMap  = new Map((opts ?? []).map((o) => [o.id, o]));
-  const lineMap = new Map((lines ?? []).map((l) => [l.id, l]));
+  const optMap = new Map((opts ?? []).map((o) => [o.id, o]));
+  type SegJoin = {
+    id: string; line_id: string; qty_buy: number;
+    purchase_case_lines: { id: string; catalog_item_id: string | null; designation: string; family_code: string | null; category_name: string | null; unit_symbol: string | null } | null;
+  };
+  const segMap = new Map(((segs ?? []) as unknown as SegJoin[]).map((s) => [s.id, s]));
 
   const rows = valid.map((s) => {
     const o = optMap.get(s.selected_option_id!);
-    const ln = lineMap.get(s.line_id!);
-    if (!o || !ln) return null;
+    const seg = segMap.get(s.segment_id!);
+    const ln = seg?.purchase_case_lines ?? null;
+    if (!o || !seg || !ln) return null;
+    // El snapshot congela la cantidad DEL TRAMO que sale a comprar (qty_buy),
+    // no la línea entera: la partición ya ocurrió al armar el tramo.
+    if (Number(seg.qty_buy) <= 0) return null;
     // Rate efectivo (semántica V1.5): 'manual' = override → rate stored;
     // 'auto'/null = sigue al global vivo → globalUsdRate, fallback stored.
     let effectiveRate: number | null = null;
@@ -703,13 +914,14 @@ export async function approveOrder(approvalId: string, globalUsdRate?: number | 
       case_id: caseId,
       approval_id: approvalId,
       line_id: ln.id,
+      segment_id: seg.id,
       budget_item_id: null,
       catalog_item_id: ln.catalog_item_id ?? null,
       designation_snapshot: ln.designation,
       family_code_snapshot: ln.family_code ?? null,
       category_name_snapshot: ln.category_name ?? null,
       unit_symbol_snapshot: ln.unit_symbol ?? null,
-      quantity_approved: ln.qty_total,
+      quantity_approved: seg.qty_buy,
       supplier_id_snapshot: o.supplier_id ?? null,
       supplier_name_snapshot: o.supplier_name_snapshot ?? null,
       brand_snapshot: o.brand ?? null,
@@ -840,6 +1052,25 @@ export async function annulOrder(approvalId: string, reason: string) {
     .eq('id', approvalId).eq('organization_id', orgId);
   if (error) return { error: error.message };
 
+  // §2.g — el tramo vuelve al saldo y su coeficiente SE DESCARTA: al rearmarlo
+  // se recalcula con el índice del momento en que se vuelva a cotizar.
+  const { data: freed } = await supabase
+    .from('purchase_approval_lines')
+    .select('segment_id')
+    .eq('approval_id', approvalId).eq('organization_id', orgId);
+  const freedIds = (freed ?? [])
+    .map((l) => l.segment_id as string | null)
+    .filter((v): v is string => !!v);
+  if (freedIds.length > 0) {
+    await supabase
+      .from('purchase_case_line_segments')
+      .update({
+        index_coefficient: null, index_applied_month: null,
+        index_base_month: null, index_code: null, quoted_at: null,
+      })
+      .in('id', freedIds).eq('organization_id', orgId);
+  }
+
   const stamp = new Date().toISOString().replace('T', ' ').slice(0, 16);
   const traceLine = `[${stamp}] Orden ${ap.order_number != null ? String(ap.order_number).padStart(2, '0') : '—'} ANULADA por ${user.id}: ${trimmed}`;
   const { data: pc } = await supabase
@@ -968,7 +1199,7 @@ export async function createPurchaseOrder(input: {
   const approvedIds = input.items.map((i) => i.approvedItemId);
   const [{ data: approvedRows }, { data: existingItems }] = await Promise.all([
     supabase.from('purchase_approved_items')
-      .select('id, line_id, approval_id, quantity_approved, designation_snapshot')
+      .select('id, line_id, segment_id, approval_id, quantity_approved, designation_snapshot')
       .in('id', approvedIds).eq('case_id', input.caseId).eq('organization_id', orgId),
     supabase.from('purchase_order_items')
       .select('approved_item_id, qty_ordered')
@@ -1035,6 +1266,8 @@ export async function createPurchaseOrder(input: {
     order_id: order.id,
     approved_item_id: it.approvedItemId,
     line_id: it.lineId ?? approvedMap.get(it.approvedItemId)?.line_id ?? null,
+    // mig 069 — el ítem del pedido consume un TRAMO concreto.
+    segment_id: approvedMap.get(it.approvedItemId)?.segment_id ?? null,
     qty_ordered: it.qty,
   }));
   const { error: itErr } = await supabase.from('purchase_order_items').insert(itemRows);
@@ -1470,6 +1703,8 @@ export type CaseDataBundle = {
   approvals: ApprovalRow[];
   approvalLines: ApprovalLineRow[];
   approved: ApprovedItemRow[];
+  /** TRAMOS del caso (mig 069) — la unidad de compra. */
+  segments: SegmentRow[];
   consultations: ConsultationRow[];
   orders: OrderRow[];
   orderItems: OrderItemRow[];
@@ -1501,6 +1736,7 @@ export async function getCaseData(
     { data: approved },
     { data: consultations },
     { data: priceIndexValues },
+    { data: segments },
   ] = await Promise.all([
     supabase.from('purchase_cases')
       .select('id, project_id, revision_id, status, request_number, urgent_authorization_at, urgent_authorization_note, approved_at, notes, base_index_month, base_index_month_source, index_code, index_mode')
@@ -1512,20 +1748,20 @@ export async function getCaseData(
       .select('id, case_id, line_id, budget_item_id, origin_kind, composite_catalog_item_id, composite_designation, composite_qty, per_unit_qty, qty, ref_unit_price_ars')
       .eq('organization_id', orgId).eq('case_id', caseId)),
     fetchAllRows<QuoteOptionRow>(() => supabase.from('purchase_quote_options')
-      .select('id, case_id, line_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
+      .select('id, case_id, line_id, segment_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
       .eq('organization_id', orgId).eq('case_id', caseId)),
     fetchAllRows<SelectionRow>(() => supabase.from('purchase_item_selections')
-      .select('id, case_id, line_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text, fixed_by, fixed_at')
+      .select('id, case_id, line_id, segment_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text, fixed_by, fixed_at')
       .eq('organization_id', orgId).eq('case_id', caseId)),
     supabase.from('purchase_approvals')
       .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, created_at')
       .eq('organization_id', orgId).eq('case_id', caseId)
       .order('created_at', { ascending: true }),
     fetchAllRows<ApprovalLineRow>(() => supabase.from('purchase_approval_lines')
-      .select('id, case_id, approval_id, line_id')
+      .select('id, case_id, approval_id, line_id, segment_id')
       .eq('organization_id', orgId).eq('case_id', caseId)),
     fetchAllRows<ApprovedItemRow>(() => supabase.from('purchase_approved_items')
-      .select('id, case_id, approval_id, line_id, budget_item_id, designation_snapshot, family_code_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, supplier_name_snapshot, brand_snapshot, currency, unit_price_approved, discount_pct_approved, net_price_ars_approved, usd_rate_used, lead_time_days_approved, approved_at, reason, reason_text, tracking_status, purchase_kind')
+      .select('id, case_id, approval_id, line_id, segment_id, budget_item_id, designation_snapshot, family_code_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, supplier_name_snapshot, brand_snapshot, currency, unit_price_approved, discount_pct_approved, net_price_ars_approved, usd_rate_used, lead_time_days_approved, approved_at, reason, reason_text, tracking_status, purchase_kind')
       .eq('organization_id', orgId).eq('case_id', caseId)
       .order('approved_at', { ascending: false })),
     supabase.from('purchase_consultations')
@@ -1536,6 +1772,9 @@ export async function getCaseData(
       .select('id, index_code, period_month, value, source, source_ref, published_at, note, loaded_at')
       .eq('organization_id', orgId)
       .order('period_month', { ascending: true }),
+    fetchAllRows<SegmentRow>(() => supabase.from('purchase_case_line_segments')
+      .select('id, case_id, line_id, seq, qty_stock, qty_buy, index_code, index_coefficient, index_base_month, index_applied_month, quoted_at, created_at')
+      .eq('organization_id', orgId).eq('case_id', caseId)),
   ]);
 
   // Hilo por línea (Tanda 3, mig 062) + adjuntos embebidos (A4, mig 064).
@@ -1557,7 +1796,7 @@ export async function getCaseData(
   const { data: orderItems } = orderIds.length
     ? await fetchAllRows<OrderItemRow>(() =>
         supabase.from('purchase_order_items')
-          .select('id, order_id, approved_item_id, line_id, qty_ordered, real_unit_price_ars, real_supplier_name, delivery_days, cancelled_at, cancel_kind, cancel_note')
+          .select('id, order_id, approved_item_id, line_id, segment_id, qty_ordered, real_unit_price_ars, real_supplier_name, delivery_days, cancelled_at, cancel_kind, cancel_note')
           .eq('organization_id', orgId).in('order_id', orderIds))
     : { data: [] as OrderItemRow[] };
   const orderItemIds = (orderItems ?? []).map((i) => i.id);
@@ -1594,6 +1833,7 @@ export async function getCaseData(
     orderInvoices: (orderInvoices ?? []) as OrderInvoiceRow[],
     lineMessages: (lineMessages ?? []) as LineMessageRow[],
     priceIndexValues: (priceIndexValues ?? []) as PriceIndexValueRow[],
+    segments: (segments ?? []) as SegmentRow[],
   };
   return { success: true as const, data };
 }

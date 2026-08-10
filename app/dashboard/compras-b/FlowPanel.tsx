@@ -31,17 +31,17 @@ export function FlowPanel(props: {
   approvalLines: ApprovalLineRow[];
   approvedActive: ApprovedItemRow[];
   orders: OrderRow[];
-  /** Líneas vivas con selección: el subconjunto que va a la próxima orden
-   *  (guardian — el optimista de "Solicitar aprobación" lockea estas líneas). */
-  liveSelectedLineIds: string[];
-  /** C3 — selección por switches de Estrategia: si hay tildados, la orden se
-   *  genera SOLO con esos (el server valida que todos tengan proveedor). */
+  /** TRAMOS vivos con selección: el subconjunto que va a la próxima orden
+   *  (guardian — el optimista de "Solicitar aprobación" los lockea ya). */
+  liveSelectedSegmentIds: string[];
+  /** C3 — selección por switches de Estrategia, ya traducida a TRAMOS: si hay
+   *  tildados, la orden se genera SOLO con esos (el server revalida). */
   strategySelection: string[];
   isPending: boolean;
   onAction: RunAction;
   globalUsdRate: number | null;
 }) {
-  const { purchaseCase, approvals, approvalLines, approvedActive, orders, liveSelectedLineIds, strategySelection, isPending, onAction, globalUsdRate } = props;
+  const { purchaseCase, approvals, approvalLines, approvedActive, orders, liveSelectedSegmentIds, strategySelection, isPending, onAction, globalUsdRate } = props;
   const mut = useContext(CaseMutateContext);
   const [showUrgent, setShowUrgent] = useState(false);
   const [urgentNote, setUrgentNote] = useState('');
@@ -102,9 +102,9 @@ export function FlowPanel(props: {
   const scopedRequest = strategySelection.length > 0;
   function handleRequest() {
     const tmpId = `tmp-approval-${Math.random().toString(36).slice(2)}`;
-    const subset = scopedRequest ? strategySelection : liveSelectedLineIds;
+    const subset = scopedRequest ? strategySelection : liveSelectedSegmentIds;
     onAction(() => requestOrderApproval(purchaseCase.id, scopedRequest ? strategySelection : undefined), () => {
-      // Guardian — el optimista lockea YA las líneas del subconjunto (chips
+      // Guardian — el optimista lockea YA los TRAMOS del subconjunto (chips
       // "En revisión", KPIs de zona viva y Estrategia reaccionan al click).
       mut.addApproval({
         id: tmpId, case_id: purchaseCase.id, order_number: null, status: 'review',

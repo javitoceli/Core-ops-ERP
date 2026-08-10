@@ -76,8 +76,7 @@ export const INDEX_CODES: IndexCodeMeta[] = [
     label: 'ICC · Materiales',
     publisher: 'INDEC',
     loadMode: 'auto',
-    autoNote:
-      'Sin serie automática disponible: la serie ICC-Materiales del catálogo oficial está discontinuada desde 10/2015. Carga manual.',
+    autoNote: 'Serie oficial del INDEC (CSV de series históricas del ICC, capítulo Materiales).',
   },
 ];
 

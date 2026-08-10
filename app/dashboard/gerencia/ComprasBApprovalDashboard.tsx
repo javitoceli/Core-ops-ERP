@@ -21,8 +21,9 @@ import {
 } from '@/lib/compras-b-strategy';
 import type {
   CaseRow as PurchaseCaseRow, CaseLineRow, QuoteOptionRow, SelectionRow, ApprovedItemRow,
-  ApprovalRow, ApprovalLineRow,
+  ApprovalRow, ApprovalLineRow, SegmentRow,
 } from '@/app/dashboard/compras-b/types';
+import { indexedRefArs } from '@/lib/priceIndex';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import type { ProjectRow, RevisionRow } from './types';
 
@@ -51,6 +52,8 @@ type Props = {
   selections: SelectionRow[];    // sólo del caso activo
   approvals: ApprovalRow[];      // órdenes de compra del caso (B1, mig 065)
   approvalLines: ApprovalLineRow[];
+  /** TRAMOS del caso (mig 069): la unidad que se aprueba. */
+  segments: SegmentRow[];
   approved: ApprovedItemRow[];   // sólo del caso activo
   usdRateInfo: UsdRateInfo;
   // Tanda C — Optimistic UI: el dueño del estado (GerenciaClient) refleja el
@@ -64,7 +67,7 @@ type Props = {
 export default function ComprasBApprovalDashboard(props: Props) {
   const {
     project, revision, purchaseCase, lines: allLines,
-    options, selections, approvals, approvalLines, approved,
+    options, selections, approvals, approvalLines, approved, segments,
     usdRateInfo, onPatchCase, onPatchApproval, onReloadCase,
   } = props;
   void onPatchCase; // B1: la resolución es por orden — el caso no cambia de estado al devolver.
@@ -90,16 +93,22 @@ export default function ComprasBApprovalDashboard(props: Props) {
     () => approvals.find((a) => a.status === 'review') ?? null,
     [approvals],
   );
-  const pendingLineIds = useMemo(() => {
+  // La orden en revisión se compone de TRAMOS (mig 069): el subconjunto que
+  // Gerencia mira son esos tramos, no las líneas enteras.
+  const pendingSegmentIds = useMemo(() => {
     if (!pendingApproval) return null;
     return new Set(
-      approvalLines.filter((l) => l.approval_id === pendingApproval.id).map((l) => l.line_id),
+      approvalLines
+        .filter((l) => l.approval_id === pendingApproval.id)
+        .map((l) => l.segment_id)
+        .filter((v): v is string => !!v),
     );
   }, [approvalLines, pendingApproval]);
-  const lines = useMemo(
-    () => (pendingLineIds ? allLines.filter((l) => pendingLineIds.has(l.id)) : allLines),
-    [allLines, pendingLineIds],
+  const reviewSegments = useMemo(
+    () => (pendingSegmentIds ? segments.filter((s) => pendingSegmentIds.has(s.id)) : segments),
+    [segments, pendingSegmentIds],
   );
+  const lineById = useMemo(() => new Map(allLines.map((l) => [l.id, l])), [allLines]);
   const approvedApprovalIds = useMemo(
     () => new Set(approvals.filter((a) => a.status === 'approved').map((a) => a.id)),
     [approvals],
@@ -122,17 +131,32 @@ export default function ComprasBApprovalDashboard(props: Props) {
     const cotizado = new Map<string, { appliedQty: number; unitPriceCotizado: number }>();
     const itemMeta = new Map<string, { designation: string; unitSymbol: string; categoryName: string }>();
     const itemIds: string[] = [];
-    for (const l of lines) {
-      cotizado.set(l.id, { appliedQty: Number(l.qty_total), unitPriceCotizado: Number(l.ref_unit_price_ars ?? 0) });
-      itemMeta.set(l.id, {
+    const cotizadoByLine = new Map<string, { appliedQty: number; unitPriceCotizado: number }>();
+    for (const sg of reviewSegments) {
+      const l = lineById.get(sg.line_id);
+      if (!l) continue;
+      // La cantidad que se aprueba es la del TRAMO (stock + compra) y la
+      // referencia es la INDEXADA con el coeficiente congelado en ese tramo —
+      // el mismo número que ve Compras B (§7: una sola vara, no dos veredictos).
+      const qty = Number(sg.qty_stock) + Number(sg.qty_buy);
+      const coef = sg.index_coefficient != null && Number(sg.index_coefficient) > 0
+        ? Number(sg.index_coefficient) : 1;
+      const unit = indexedRefArs(l.ref_unit_price_ars, coef) ?? 0;
+      cotizado.set(sg.id, { appliedQty: qty, unitPriceCotizado: unit });
+      itemMeta.set(sg.id, {
         designation: l.designation,
         unitSymbol: l.unit_symbol ?? '',
         categoryName: l.category_name ?? '—',
       });
-      itemIds.push(l.id);
+      itemIds.push(sg.id);
+      const prev = cotizadoByLine.get(l.id);
+      cotizadoByLine.set(l.id, {
+        appliedQty: (prev?.appliedQty ?? 0) + qty,
+        unitPriceCotizado: unit,
+      });
     }
-    return { cotizado, itemMeta, itemIds };
-  }, [lines]);
+    return { cotizado, itemMeta, itemIds, cotizadoByLine };
+  }, [reviewSegments, lineById]);
 
   // ── Cómputo de las 4 estrategias (paralelo, para los cards comparativos) ──
   const aggregates = useMemo(() => {
@@ -162,7 +186,9 @@ export default function ComprasBApprovalDashboard(props: Props) {
     for (const a of approvedActive) {
       const total = (a.net_price_ars_approved ?? 0) * (a.quantity_approved ?? 0);
       elegido += total;
-      const cot = a.line_id ? itemAgg.cotizado.get(a.line_id) : null;
+      const cot = a.segment_id
+        ? itemAgg.cotizado.get(a.segment_id)
+        : (a.line_id ? itemAgg.cotizadoByLine.get(a.line_id) ?? null : null);
       const cotTotal = cot ? cot.appliedQty * cot.unitPriceCotizado : 0;
       cotizado += cotTotal;
       if (cotTotal > 0 && total < cotTotal * 0.999) savings++;
@@ -175,7 +201,7 @@ export default function ComprasBApprovalDashboard(props: Props) {
     const diff = elegido - cotizado;
     const diffPct = cotizado > 0 ? (diff / cotizado) * 100 : 0;
     return { totalCotizado: cotizado, totalElegido: elegido, diff, diffPct, maxLeadDays: maxLead, itemsWithSavings: savings, itemsWithOvercost: overcost, itemsManualFixed: manualFixed, itemsCount: approvedActive.length };
-  }, [isApproved, approvedActive, itemAgg.cotizado]);
+  }, [isApproved, approvedActive, itemAgg.cotizado, itemAgg.cotizadoByLine]);
 
   // ── Lectura ejecutiva (texto simple, sin IA) ────────────────────────────
   const reading = useMemo<string[]>(() => {
@@ -236,7 +262,7 @@ export default function ComprasBApprovalDashboard(props: Props) {
       const elegido = pick ? cot.appliedQty * eff : 0;
       const diff = elegido - cotizado;
       const diffPct = cotizado > 0 ? (diff / cotizado) * 100 : 0;
-      const sel = selections.find((s) => s.line_id === id);
+      const sel = selections.find((s) => s.segment_id === id);
       out.push({
         catName: meta.categoryName,
         itemId: id,
@@ -313,7 +339,7 @@ export default function ComprasBApprovalDashboard(props: Props) {
         <div className="flex items-center gap-2">
           {pendingApproval && (
             <span className="text-[10px] rounded px-2 py-0.5 border bg-info-soft text-info border-info font-medium">
-              Orden en revisión · {lines.length} línea{lines.length !== 1 ? 's' : ''}
+              Orden en revisión · {reviewSegments.length} tramo{reviewSegments.length !== 1 ? 's' : ''}
             </span>
           )}
           <StatusBadge status={purchaseCase.status} />

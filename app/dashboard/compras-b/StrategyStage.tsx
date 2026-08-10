@@ -47,12 +47,14 @@ export function StrategyStage(props: {
   /** C3 — selección por switches (vive en CasePanel: también la usa el botón
    *  "Solicitar aprobación de orden" del panel superior). */
   strategySel: Set<string>;
+  /** Línea → id de su tramo EN COTIZACIÓN: las acciones operan sobre el tramo. */
+  openSegIdByLine: Map<string, string>;
   onSetStrategySel: (next: Set<string>) => void;
 }) {
   const {
     purchaseCase, stats, rows: allRows, lineLocks, options, selByLine, consultations, isPending, onAction,
     activeStrategy, onSetStrategy, globalUsdRate, equilibrioThreshold, onSetEquilibrioThreshold,
-    isApproved, approved, strategySel, onSetStrategySel,
+    isApproved, approved, strategySel, onSetStrategySel, openSegIdByLine,
   } = props;
   const mut = useContext(CaseMutateContext);
 
@@ -62,7 +64,11 @@ export function StrategyStage(props: {
 
   // C3 — scope efectivo de las estrategias: los tildados (vacío = todos).
   const scopeActive = strategySel.size > 0;
-  const scopeIds = scopeActive ? Array.from(strategySel) : undefined;
+  // El scope viaja al server como ids de TRAMO (la línea es sólo la etiqueta).
+  const segIdOf = (lineId: string) => openSegIdByLine.get(lineId);
+  const scopeIds = scopeActive
+    ? Array.from(strategySel).map(segIdOf).filter((v): v is string => !!v)
+    : undefined;
 
   function toggleLine(lineId: string, next: boolean) {
     const s = new Set(strategySel);
@@ -109,7 +115,8 @@ export function StrategyStage(props: {
         const isFx = !!sel.fixed_manually;
         if (respectFixed && isFx) continue;
         cleared.push({
-          id: sel.id, case_id: purchaseCase.id, line_id: r.id, budget_item_id: null,
+          id: sel.id, case_id: purchaseCase.id, line_id: r.id,
+          segment_id: segIdOf(r.id) ?? null, budget_item_id: null,
           selected_option_id: null, fixed_manually: false, reason: null, reason_text: null,
         });
       }
@@ -322,7 +329,8 @@ export function StrategyStage(props: {
       if (!pick || r.sel?.selected_option_id === pick.id) continue;
       updates.push({
         id: r.sel?.id ?? `tmp-${r.id}`,
-        case_id: purchaseCase.id, line_id: r.id, budget_item_id: null,
+        case_id: purchaseCase.id, line_id: r.id,
+        segment_id: segIdOf(r.id) ?? null, budget_item_id: null,
         selected_option_id: pick.id, fixed_manually: false,
         reason: null, reason_text: null,
       });
@@ -696,17 +704,22 @@ export function StrategyStage(props: {
                                   <button
                                     type="button"
                                     disabled={isPending}
-                                    onClick={() => onAction(() => setItemSelection({
-                                      caseId: purchaseCase.id, lineId: r.id,
-                                      optionId: null, fixedManually: false, reason: null, reasonText: null,
-                                    }), () => {
-                                      mut.upsertSelections([{
-                                        id: r.sel?.id ?? `tmp-${r.id}`,
-                                        case_id: purchaseCase.id, line_id: r.id, budget_item_id: null,
-                                        selected_option_id: null, fixed_manually: false,
-                                        reason: null, reason_text: null,
-                                      }]);
-                                    })}
+                                    onClick={() => {
+                                      const segId = segIdOf(r.id);
+                                      if (!segId) return;
+                                      onAction(() => setItemSelection({
+                                        caseId: purchaseCase.id, segmentId: segId,
+                                        optionId: null, fixedManually: false, reason: null, reasonText: null,
+                                      }), () => {
+                                        mut.upsertSelections([{
+                                          id: r.sel?.id ?? `tmp-${r.id}`,
+                                          case_id: purchaseCase.id, line_id: r.id,
+                                          segment_id: segId, budget_item_id: null,
+                                          selected_option_id: null, fixed_manually: false,
+                                          reason: null, reason_text: null,
+                                        }]);
+                                      });
+                                    }}
                                     className="w-fit text-[9px] text-faint underline hover:text-neg"
                                     title="Limpiar selección y fijación"
                                   >
@@ -766,13 +779,16 @@ export function StrategyStage(props: {
                       disabled={isPending}
                       onClick={() => {
                         setProvPick(null);
+                        const segId = segIdOf(line.id);
+                        if (!segId) return;
                         onAction(() => setItemSelection({
-                          caseId: purchaseCase.id, lineId: line.id,
+                          caseId: purchaseCase.id, segmentId: segId,
                           optionId: opt.id, fixedManually: true, reason: null, reasonText: null,
                         }), () => {
                           mut.upsertSelections([{
                             id: line.sel?.id ?? `tmp-${line.id}`,
-                            case_id: purchaseCase.id, line_id: line.id, budget_item_id: null,
+                            case_id: purchaseCase.id, line_id: line.id,
+                            segment_id: segId, budget_item_id: null,
                             selected_option_id: opt.id, fixed_manually: true,
                             reason: null, reason_text: null,
                             fixed_at: new Date().toISOString(),

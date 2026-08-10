@@ -1,40 +1,54 @@
 'use client';
 
-import { useContext, useState } from 'react';
-import { Lock, MessageSquare, Mail, StickyNote, ArrowLeftRight } from 'lucide-react';
+import { useContext, useState, type ReactNode } from 'react';
+import {
+  Lock, MessageSquare, Mail, StickyNote, ArrowLeftRight,
+  ChevronDown, ChevronRight, Package, Plus, Trash2,
+} from 'lucide-react';
 import { netPriceArs } from '@/lib/money';
 import { HoverTooltip } from '@/components/ui/HoverTooltip';
 import { Switch } from '@/components/ui/Switch';
 import AnchoredPopover from '@/components/ui/AnchoredPopover';
-import type { CaseRow, SupplierLite, CaseLineRow, QuoteOptionRow, SelectionRow, LineMessageRow } from './types';
-import { setItemSelection, saveQuoteOption, deleteQuoteOption, postCaseLineMessage, getLineAttachmentUrl, markLineReadComprasB } from './actions';
+import type {
+  CaseRow, SupplierLite, CaseLineRow, QuoteOptionRow, SelectionRow, LineMessageRow,
+  SegmentRow,
+} from './types';
+import {
+  setItemSelection, saveQuoteOption, deleteQuoteOption, postCaseLineMessage,
+  getLineAttachmentUrl, markLineReadComprasB, openSegment, deleteSegment, setSegmentQty,
+} from './actions';
 import {
   fmt, fmtUsd, usdTag, netUsdUnit, effectiveNetArs, effectiveRate, rateSourceLabel,
   isOverCotizado, isUnderCotizado, REASON_LABEL, CaseMutateContext,
-  lineLockLabel, type RunAction, type LineLock,
+  type RunAction,
 } from './caseShared';
+import {
+  segmentQty, segmentCoefficient, isSegmentLocked, segmentChip,
+  type SegmentState, type LineBalance,
+} from './segments';
+import { fmtMonthAr, indexedRefArs } from '@/lib/priceIndex';
 import { SlotEditor } from './SlotEditor';
 import { ConsultaThread, type ThreadMessage, type ThreadAttachment } from '@/components/ui/ConsultaThread';
 
-// ── ItemGridRow — una LÍNEA de la planilla congelada ────────────────────────
-// Bloque de referencia compacto (índice de consulta): Cant+Un juntas, P. cot.
-// con total apilado, Referencia = prov + marca (+candado si exigida) + obs.
-// El ancho de cada columna lo fija el colgroup compartido de PlanillaGrid.
+// ── LineRows — un ÍTEM de la planilla y sus TRAMOS (mig 069) ────────────────
+// Regla de lectura (la interfaz es prioridad de primer orden):
+//   · Un ítem con UN SOLO tramo se lee en UNA fila — la del tramo. No se
+//     duplica en maestra + hija: sería el doble de filas sin información nueva.
+//   · Con DOS O MÁS tramos aparece la fila maestra (identidad, SALDO PENDIENTE,
+//     referencia) y los tramos cuelgan indentados EN LA MISMA TABLA (mismo
+//     colgroup: nada de tabla anidada, que rompe la alineación de columnas).
+//   · El despliegue arranca abierto sólo si queda algo en cotización.
+// La zona de cotización (los 3 slots) vive SIEMPRE en la fila del tramo, así la
+// superficie de trabajo no crece al partir un ítem.
 
-type Line = CaseLineRow & { categoryName: string; subtotal: number };
+type Line = CaseLineRow & { categoryName: string; subtotal: number; refUnitIndexed: number | null };
 
-export function ItemGridRow(props: {
+const fmtQty = (q: number) => (Number.isInteger(q) ? q.toLocaleString('es-AR') : q.toFixed(2).replace('.', ','));
+
+export type EditingCell = { segmentId: string; slot: number } | null;
+
+type CommonProps = {
   line: Line;
-  options: QuoteOptionRow[];
-  selOpt: QuoteOptionRow | null;
-  selection: SelectionRow | undefined;
-  /** B1 — lock por línea: 'review' (orden en revisión) / 'order' (en Orden N).
-   *  Lockeada = visible atenuada, no editable ni re-seleccionable; el chat y la
-   *  nota siguen activos (comunicación ≠ edición). */
-  lock: LineLock | null;
-  editing: number | null;
-  onEdit: (slot: number) => void;
-  onCloseEdit: () => void;
   suppliers: SupplierLite[];
   purchaseCase: CaseRow;
   isPending: boolean;
@@ -43,56 +57,397 @@ export function ItemGridRow(props: {
   onSaveOrDelete: <T>(fn: () => Promise<T & { error?: string }>, optimistic?: () => void) => void;
   globalUsdRate: number | null;
   globalUsdMode: 'auto' | 'manual';
-  /** Hilo por línea Compras B ↔ OT (Tanda 3, mig 062). */
+  liveCoef: number;
+};
+
+export function LineRows(props: CommonProps & {
+  balance: LineBalance;
+  segStates: Map<string, SegmentState>;
+  segOrderNumber: Map<string, number | null>;
+  segClosedOn: Map<string, string>;
+  optsBySegment: Map<string, QuoteOptionRow[]>;
+  selBySegment: Map<string, SelectionRow>;
+  editing: EditingCell;
+  onEdit: (segmentId: string, slot: number) => void;
+  onCloseEdit: () => void;
   messages: LineMessageRow[];
   threadOpen: boolean;
   onToggleThread: () => void;
 }) {
-  const { line, options, selOpt, selection, lock, editing, onEdit, onCloseEdit, suppliers, purchaseCase, isPending, lockedCase: lockedCaseProp, onAction, onSaveOrDelete, globalUsdRate, globalUsdMode, messages, threadOpen, onToggleThread } = props;
+  const {
+    line, balance, segStates, segOrderNumber, segClosedOn, optsBySegment, selBySegment,
+    editing, onEdit, onCloseEdit, messages, threadOpen, onToggleThread, ...common
+  } = props;
+
+  const segments = balance.segments;
+  const multi = segments.length > 1;
+  // Apertura DERIVADA, no recordada: si queda algo por cotizar se muestra.
+  const [openOverride, setOpenOverride] = useState<boolean | null>(null);
+  const expanded = openOverride ?? balance.open != null;
+
+  const identity = (
+    <LineIdentity line={line} segmentCount={segments.length} />
+  );
+  const reference = (
+    <LineReference
+      line={line}
+      messages={messages}
+      threadOpen={threadOpen}
+      onToggleThread={onToggleThread}
+    />
+  );
+
+  if (!multi) {
+    const seg = segments[0] ?? null;
+    return (
+      <SegmentRowView
+        {...common}
+        line={line}
+        segment={seg}
+        state={seg ? segStates.get(seg.id) ?? 'quoting' : 'quoting'}
+        orderNumber={seg ? segOrderNumber.get(seg.id) ?? null : null}
+        closedOn={seg ? segClosedOn.get(seg.id) ?? null : null}
+        options={seg ? optsBySegment.get(seg.id) ?? [] : []}
+        selection={seg ? selBySegment.get(seg.id) : undefined}
+        identityCell={identity}
+        referenceCell={reference}
+        qtyCell={<QtyCell qty={seg ? segmentQty(seg) : line.qty_total} stock={seg ? Number(seg.qty_stock) : 0} unit={line.unit_symbol} />}
+        editing={editing && seg && editing.segmentId === seg.id ? editing.slot : null}
+        onEdit={(slot) => seg && onEdit(seg.id, slot)}
+        onCloseEdit={onCloseEdit}
+        canRemove={false}
+        extraRows={threadOpen ? <ThreadRow line={line} messages={messages} onAction={common.onAction} purchaseCase={common.purchaseCase} /> : null}
+        freeQty={balance.free}
+        nextSeq={(segments.at(-1)?.seq ?? 0) + 1}
+      />
+    );
+  }
+
+  return (
+    <>
+      <tr className="border-t border-line hover:bg-row-hover">
+        <td className="px-2 py-1.5 sticky left-0 bg-surface-2 z-10 border-l-2 border-l-transparent">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setOpenOverride(!expanded)}
+              aria-expanded={expanded}
+              title={expanded ? 'Ocultar tramos' : 'Ver tramos'}
+              className="shrink-0 rounded p-0.5 text-muted hover:bg-raise hover:text-fg transition-theme"
+            >
+              {expanded
+                ? <ChevronDown className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+                : <ChevronRight className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />}
+            </button>
+            {identity}
+          </div>
+        </td>
+        <td className="px-1.5 py-1.5 text-right whitespace-nowrap">
+          <div className="tabular-nums font-medium text-fg">
+            {fmtQty(balance.saldo)}
+            {line.unit_symbol && <span className="ml-1 text-[10px] text-muted">{line.unit_symbol}</span>}
+          </div>
+          <div className="text-[9px] text-faint tabular-nums">
+            {balance.saldo > 1e-9 ? `saldo de ${fmtQty(balance.qtyTotal)}` : 'completo'}
+          </div>
+        </td>
+        <td className="px-1.5 py-1.5 text-right tabular-nums border-l border-line">
+          <RefPriceCell
+            line={line}
+            coefficient={props.liveCoef}
+            qty={line.qty_total}
+            totalOverride={line.subtotal}
+          />
+        </td>
+        <td className="px-1.5 py-1.5">{reference}</td>
+        <td colSpan={4} className="px-2 py-1.5 border-l border-line text-[10px] text-faint">
+          {segments.length} tramo{segments.length !== 1 ? 's' : ''}
+          {balance.open ? ' · 1 en cotización' : ''}
+        </td>
+        <td className="px-2 py-1.5">
+          {balance.free > 1e-9 && !props.lockedCase && (
+            <OpenSegmentButton
+              line={line}
+              free={balance.free}
+              nextSeq={(segments.at(-1)?.seq ?? 0) + 1}
+              onAction={common.onAction}
+            />
+          )}
+        </td>
+      </tr>
+      {expanded && segments.map((seg) => {
+        const st = segStates.get(seg.id) ?? 'quoting';
+        return (
+          <SegmentRowView
+            key={seg.id}
+            {...common}
+            line={line}
+            segment={seg}
+            state={st}
+            orderNumber={segOrderNumber.get(seg.id) ?? null}
+            closedOn={segClosedOn.get(seg.id) ?? null}
+            options={optsBySegment.get(seg.id) ?? []}
+            selection={selBySegment.get(seg.id)}
+            identityCell={
+              <span className="pl-5 text-[10px] text-muted">Tramo {seg.seq}</span>
+            }
+            referenceCell={null}
+            qtyCell={<QtyCell qty={segmentQty(seg)} stock={Number(seg.qty_stock)} unit={line.unit_symbol} />}
+            editing={editing && editing.segmentId === seg.id ? editing.slot : null}
+            onEdit={(slot) => onEdit(seg.id, slot)}
+            onCloseEdit={onCloseEdit}
+            canRemove={st === 'quoting' && segments.length > 1}
+            extraRows={null}
+            freeQty={0}
+            nextSeq={(segments.at(-1)?.seq ?? 0) + 1}
+          />
+        );
+      })}
+      {threadOpen && (
+        <ThreadRow line={line} messages={messages} onAction={common.onAction} purchaseCase={common.purchaseCase} />
+      )}
+    </>
+  );
+}
+
+// ── Celdas compartidas ──────────────────────────────────────────────────────
+
+function LineIdentity({ line, segmentCount }: { line: Line; segmentCount: number }) {
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <div className="min-w-0 truncate font-medium text-fg" title={line.designation}>
+        {line.designation}
+      </div>
+      {line.is_component && (
+        <span
+          title="Cantidad consolidada: incluye componentes de compuestos (ver vista Por compuesto)"
+          className="shrink-0 text-[8px] rounded px-1 py-0.5 bg-raise text-muted border border-transparent cursor-help"
+        >
+          comp.
+        </span>
+      )}
+      {segmentCount > 1 && (
+        <span className="shrink-0 text-[9px] text-faint tabular-nums">{segmentCount} tramos</span>
+      )}
+    </div>
+  );
+}
+
+/** Cantidad de un tramo. El stock lleva ícono (lo que pide atención); la compra
+ *  no lleva nada (DS §6: lo normal no se señaliza). */
+function QtyCell({ qty, stock, unit }: { qty: number; stock: number; unit: string | null }) {
+  const hasStock = stock > 1e-9;
+  return (
+    <>
+      <div className="tabular-nums text-fg whitespace-nowrap">
+        {fmtQty(qty)}
+        {unit && <span className="ml-1 text-[10px] text-muted">{unit}</span>}
+      </div>
+      {hasStock && (
+        <div className="flex items-center justify-end gap-0.5 text-[9px] text-muted tabular-nums">
+          <Package className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
+          {fmtQty(stock)} stock
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Cantidad EDITABLE del tramo en cotización: es donde se parte el ítem. Bajar
+ *  la cantidad libera saldo y habilita "Abrir tramo" — la partición ocurre acá,
+ *  ANTES de cotizar, nunca después de aprobar. */
+function EditableQtyCell({ segment, line, freeQty, onAction }: {
+  segment: SegmentRow; line: Line; freeQty: number; onAction: RunAction;
+}) {
+  const mut = useContext(CaseMutateContext);
+  const [draft, setDraft] = useState<string | null>(null);
+  const current = Number(segment.qty_buy);
+  const max = current + freeQty;
+
+  function commit(raw: string) {
+    setDraft(null);
+    const value = Number(raw.replace(',', '.'));
+    if (!Number.isFinite(value) || value <= 0 || Math.abs(value - current) < 1e-9) return;
+    const qtyBuy = Math.min(value, max);
+    onAction(
+      () => setSegmentQty({ segmentId: segment.id, qtyStock: Number(segment.qty_stock), qtyBuy }),
+      () => mut.upsertSegments([{ ...segment, qty_buy: qtyBuy }]),
+    );
+  }
+
+  return (
+    <>
+      <div className="flex items-center justify-end gap-1">
+        <input
+          type="text"
+          inputMode="decimal"
+          value={draft ?? fmtQty(current)}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={(e) => commit(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+          title={`Cantidad de este tramo (máximo ${fmtQty(max)}). Bajarla libera saldo para abrir otro tramo.`}
+          className="w-16 rounded-input border border-line-2 bg-inset px-1 py-0.5 text-right text-[11px] tabular-nums text-fg transition-theme focus:outline-none focus:border-accent"
+        />
+        {line.unit_symbol && <span className="text-[10px] text-muted">{line.unit_symbol}</span>}
+      </div>
+      {Number(segment.qty_stock) > 1e-9 && (
+        <div className="flex items-center justify-end gap-0.5 text-[9px] text-muted tabular-nums">
+          <Package className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
+          {fmtQty(Number(segment.qty_stock))} stock
+        </div>
+      )}
+    </>
+  );
+}
+
+/** FASE 5.e — referencia INDEXADA arriba (la que gobierna) y original con su
+ *  mes debajo, en la MISMA columna. Cero columnas nuevas. */
+function RefPriceCell({ line, coefficient, qty, totalOverride }: {
+  line: Line; coefficient: number; qty: number; totalOverride?: number;
+}) {
+  if (line.ref_unit_price_ars == null) return <span className="text-faint">—</span>;
+  const indexed = indexedRefArs(line.ref_unit_price_ars, coefficient) ?? 0;
+  const moved = Math.abs(coefficient - 1) > 0.0005;
+  return (
+    <>
+      <div className="flex items-baseline justify-between gap-1">
+        <span className="shrink-0 text-[8px] text-faint">uni:</span>
+        <span className="text-fg font-medium">{fmt(indexed)}</span>
+      </div>
+      {moved && (
+        <div className="flex items-baseline justify-between gap-1">
+          <span className="shrink-0 text-[8px] text-faint">{fmtMonthAr(line.ref_price_date)}:</span>
+          <span className="text-[9px] text-faint">{fmt(line.ref_unit_price_ars)}</span>
+        </div>
+      )}
+      {line.ref_currency === 'USD' && line.ref_unit_price_usd != null && (
+        <div className="text-[8px] text-faint">({usdTag(line.ref_unit_price_usd)})</div>
+      )}
+      <div className="flex items-baseline justify-between gap-1">
+        <span className="shrink-0 text-[8px] text-faint">tot:</span>
+        <span className="text-[9px] text-faint italic">{fmt(totalOverride ?? indexed * qty)}</span>
+      </div>
+    </>
+  );
+}
+
+function OpenSegmentButton({ line, free, nextSeq, onAction }: {
+  line: Line; free: number; nextSeq: number; onAction: RunAction;
+}) {
+  const mut = useContext(CaseMutateContext);
+  return (
+    <button
+      type="button"
+      onClick={() => onAction(
+        () => openSegment({ caseId: line.case_id, lineId: line.id }),
+        () => mut.upsertSegments([{
+          id: `tmp-seg-${line.id}-${nextSeq}`,
+          case_id: line.case_id, line_id: line.id, seq: nextSeq,
+          qty_stock: 0, qty_buy: free,
+          index_code: null, index_coefficient: null,
+          index_base_month: null, index_applied_month: null,
+          quoted_at: null, created_at: new Date().toISOString(),
+        }]),
+      )}
+      title={`Abrir un tramo nuevo por el saldo sin asignar (${fmtQty(free)} ${line.unit_symbol ?? ''})`}
+      className="inline-flex items-center gap-1 rounded-chip border border-line-2 bg-surface-2 px-1.5 py-0.5 text-[9px] text-muted transition-theme hover:border-accent hover:text-accent-ink"
+    >
+      <Plus className="h-3 w-3" strokeWidth={2} aria-hidden />
+      Abrir tramo
+    </button>
+  );
+}
+
+// ── Fila de TRAMO (la zona de trabajo) ──────────────────────────────────────
+
+function SegmentRowView(props: CommonProps & {
+  segment: SegmentRow | null;
+  state: SegmentState;
+  orderNumber: number | null;
+  closedOn: string | null;
+  options: QuoteOptionRow[];
+  selection: SelectionRow | undefined;
+  identityCell: ReactNode;
+  referenceCell: ReactNode;
+  qtyCell: ReactNode;
+  editing: number | null;
+  onEdit: (slot: number) => void;
+  onCloseEdit: () => void;
+  canRemove: boolean;
+  extraRows: ReactNode;
+  /** Cantidad del ítem que todavía no entró en ningún tramo (0 = no ofrecer). */
+  freeQty: number;
+  nextSeq: number;
+}) {
+  const {
+    line, segment, state, orderNumber, closedOn, options, selection,
+    identityCell, referenceCell, qtyCell, editing, onEdit, onCloseEdit,
+    canRemove, extraRows, freeQty, nextSeq,
+    suppliers, purchaseCase, isPending, lockedCase: lockedCaseProp,
+    onAction, onSaveOrDelete, globalUsdRate, globalUsdMode, liveCoef,
+  } = props;
   const mut = useContext(CaseMutateContext);
 
-  // La línea en una orden queda no-editable (lock por línea, B1).
-  const lockedCase = lockedCaseProp || lock != null;
+  const segLocked = isSegmentLocked(state);
+  const lockedCase = lockedCaseProp || segLocked || !segment;
 
-  // A2 — popover de motivo del fijado (opcional, sólo visible en sobrecosto).
   const [reasonAnchor, setReasonAnchor] = useState<HTMLElement | null>(null);
   const [reasonDraft, setReasonDraft] = useState<string>('');
   const [reasonTextDraft, setReasonTextDraft] = useState<string>('');
-  // A4 — cache local de URLs firmadas por adjunto (persisten al reconciliar) +
-  // error inline del hilo.
-  const [attUrlById, setAttUrlById] = useState<Record<string, string>>({});
-  const [threadErr, setThreadErr] = useState<string | null>(null);
 
-  // No-leído = mensajes de OT posteriores al sello de lectura de Compras B.
-  const unreadCount = messages.filter((m) =>
-    m.author_role === 'ot'
-    && (!line.last_read_compras_b_at || m.created_at > line.last_read_compras_b_at)
-  ).length;
+  const selOpt = options.find((o) => o.id === selection?.selected_option_id) ?? null;
 
-  function handleToggleThread() {
-    if (!threadOpen && unreadCount > 0) {
-      // Leer apaga la señal al instante (optimista); el server sella en
-      // background. Sin reload: leer no cambia datos para otros (patrón 056).
-      mut.patchLine(line.id, { last_read_compras_b_at: new Date().toISOString() });
-      void markLineReadComprasB([line.id]);
-    }
-    onToggleThread();
-  }
-
-  // Menor neto efectivo entre slots — PISTA (★) y gate del motivo de fijación,
-  // nunca etiqueta de alarma (el sobrecosto se mide contra el P. cotizado).
+  // Menor neto efectivo entre slots — PISTA (★), nunca alarma.
   const minNet = options.reduce((m, o) => {
     const eff = effectiveNetArs(o, globalUsdRate);
     return eff > 0 && (m === 0 || eff < m) ? eff : m;
   }, 0);
 
+  const segQty = segment ? segmentQty(segment) : line.qty_total;
+  // Un tramo ya cotizado compara contra SU coeficiente congelado; uno vivo, con
+  // el vigente de la solicitud (se mueve al tocar el índice, sin recarga).
+  const coef = segmentCoefficient(segment, liveCoef);
+  const refUnit = indexedRefArs(line.ref_unit_price_ars, coef) ?? 0;
   const selEff = selOpt ? effectiveNetArs(selOpt, globalUsdRate) : 0;
-  const refUnit = line.ref_unit_price_ars;
-  // Selección por encima de lo cotizado → fila señalizada (rojo suave). Lo que
-  // mejora no se marca: el estado bueno es silencioso.
-  const overCotizado = !!selOpt && isOverCotizado(selEff, refUnit ?? 0);
+  const overCotizado = !!selOpt && isOverCotizado(selEff, refUnit);
 
-  // Badge 1: prices count (independent of selection)
+  const isEditing = editing !== null;
+
+  function quickSelect(optId: string, next: boolean) {
+    if (!segment) return;
+    onAction(() => setItemSelection({
+      caseId: purchaseCase.id, segmentId: segment.id,
+      optionId: next ? optId : null,
+      fixedManually: next, reason: null, reasonText: null,
+    }), () => {
+      mut.upsertSelections([{
+        id: selection?.id ?? `tmp-${segment.id}`,
+        case_id: purchaseCase.id, line_id: line.id, segment_id: segment.id, budget_item_id: null,
+        selected_option_id: next ? optId : null, fixed_manually: next,
+        reason: null, reason_text: null,
+        fixed_at: next ? new Date().toISOString() : null,
+      }]);
+    });
+  }
+
+  function saveFixReason() {
+    if (!segment || !selection?.selected_option_id) { setReasonAnchor(null); return; }
+    const optionId = selection.selected_option_id;
+    const reason = reasonDraft || null;
+    const reasonText = reasonTextDraft.trim() || null;
+    setReasonAnchor(null);
+    onAction(() => setItemSelection({
+      caseId: purchaseCase.id, segmentId: segment.id,
+      optionId, fixedManually: true, reason, reasonText,
+    }), () => {
+      mut.upsertSelections([{ ...(selection as SelectionRow), reason, reason_text: reasonText }]);
+    });
+  }
+
+  // §5 — UN SOLO chip de estado por fila de tramo (etiqueta de segments.ts, no
+  // inventada acá). Un tramo congelado no muestra contadores de cotización.
+  const stateChip = state === 'quoting' ? null : segmentChip(state, orderNumber);
+
   const priceBadge = (() => {
     const n = options.length;
     if (n === 0) return { label: '0 prov.', cls: 'bg-raise text-faint border-line' };
@@ -101,246 +456,35 @@ export function ItemGridRow(props: {
     return { label: '3 prov.', cls: 'bg-accent-soft text-accent-ink border-accent' };
   })();
 
-  // Badge 2: modo de selección — sobrecosto/ahorro SIEMPRE vs P. cotizado de la
-  // línea (la comparación entre slots no lleva alarma). A1: fijado =
-  // fixed_manually (motivo opcional).
   const selBadge = (() => {
     if (!selection?.selected_option_id) {
-      return options.length > 0
-        ? { label: 'Sin sel.', cls: 'bg-warn-soft text-warn border-warn' }
-        : null;
+      return options.length > 0 ? { label: 'Sin sel.', cls: 'bg-warn-soft text-warn border-warn' } : null;
     }
-    if (selection.fixed_manually)
-      return { label: 'Fijado', cls: 'bg-info-violet-soft text-info-violet border-transparent' };
-    if (overCotizado)
-      return { label: 'Sobrecosto', cls: 'bg-neg-soft text-neg border-neg' };
-    if (selOpt && isUnderCotizado(selEff, refUnit ?? 0))
-      return { label: 'Ahorro', cls: 'bg-accent-soft text-accent-ink border-accent' };
+    if (selection.fixed_manually) return { label: 'Fijado', cls: 'bg-info-violet-soft text-info-violet border-transparent' };
+    if (overCotizado) return { label: 'Sobrecosto', cls: 'bg-neg-soft text-neg border-neg' };
+    if (selOpt && isUnderCotizado(selEff, refUnit)) return { label: 'Ahorro', cls: 'bg-accent-soft text-accent-ink border-accent' };
     return { label: 'OK', cls: 'bg-info-soft text-info border-info' };
   })();
 
-  const isEditing = editing !== null;
-  const fmtQty = (q: number) => Number.isInteger(q) ? q.toLocaleString('es-AR') : q.toFixed(2).replace('.', ',');
-
-  // A1 — el toggle del slot SELECCIONA Y FIJA: la selección del usuario es
-  // jerarquía "fijado" (las estrategias no la pisan; se limpia con "Limpiar
-  // selecciones" o el "Limpiar" individual). Cambiar de slot mueve el fijado;
-  // apagar el toggle activo lo limpia. Quién/cuándo fijó lo estampa el server
-  // (mig 064). Sin popup de motivo: el motivo es opcional y vive en el chip
-  // "+ motivo" de la celda de selección cuando hay sobrecosto (A2).
-  function quickSelect(optId: string, next: boolean) {
-    onAction(() => setItemSelection({
-      caseId: purchaseCase.id, lineId: line.id,
-      optionId: next ? optId : null,
-      fixedManually: next, reason: null, reasonText: null,
-    }), () => {
-      mut.upsertSelections([{
-        id: selection?.id ?? `tmp-${line.id}`,
-        case_id: purchaseCase.id, line_id: line.id, budget_item_id: null,
-        selected_option_id: next ? optId : null, fixed_manually: next,
-        reason: null, reason_text: null,
-        fixed_at: next ? new Date().toISOString() : null,
-      }]);
-    });
-  }
-
-  // A2 — guardar el motivo del fijado (opcional; nunca bloquea). Preserva la
-  // opción fijada; el server conserva quién/cuándo fijó originalmente.
-  function saveFixReason() {
-    if (!selection?.selected_option_id) { setReasonAnchor(null); return; }
-    const optionId = selection.selected_option_id;
-    const reason = reasonDraft || null;
-    const reasonText = reasonTextDraft.trim() || null;
-    setReasonAnchor(null);
-    onAction(() => setItemSelection({
-      caseId: purchaseCase.id, lineId: line.id,
-      optionId, fixedManually: true, reason, reasonText,
-    }), () => {
-      mut.upsertSelections([{
-        ...(selection as SelectionRow),
-        reason, reason_text: reasonText,
-      }]);
-    });
-  }
-
-  // A4 — enviar mensaje del hilo con adjuntos (patrón PedidoDrawer de Compras
-  // A): optimista con object URLs; el server devuelve las URLs firmadas que se
-  // cachean para que el thumbnail sobreviva a la reconciliación.
-  function sendThreadMessage(body: string, files: File[]) {
-    const tmpId = `tmp-msg-${Math.random().toString(36).slice(2)}`;
-    const tmp: LineMessageRow = {
-      id: tmpId,
-      case_id: purchaseCase.id,
-      line_id: line.id,
-      author_role: 'compras_b',
-      body,
-      created_at: new Date().toISOString(),
-      attachments: files.map((f, i) => ({
-        id: `${tmpId}-a${i}`, file_name: f.name, mime_type: f.type,
-        storage_path: '', url: URL.createObjectURL(f),
-      })),
-    };
-    const fd = new FormData();
-    fd.set('caseId', purchaseCase.id);
-    fd.set('lineId', line.id);
-    fd.set('body', body);
-    for (const f of files) fd.append('files', f);
-    setThreadErr(null);
-    onAction(async () => {
-      const r = await postCaseLineMessage(fd);
-      if ('success' in r && r.message.attachments?.length) {
-        setAttUrlById((prev) => {
-          const next = { ...prev };
-          for (const a of r.message.attachments!) if (a.url) next[a.id] = a.url;
-          return next;
-        });
-      }
-      return r;
-    }, () => mut.addLineMessage(tmp));
-  }
-
-  // Abre un adjunto ya guardado (sin url): pide la URL firmada y la cachea.
-  async function openAttachment(att: ThreadAttachment) {
-    if (att.url) { window.open(att.url, '_blank', 'noopener'); return; }
-    const res = await getLineAttachmentUrl(att.id);
-    if ('error' in res) { setThreadErr(res.error); return; }
-    setAttUrlById((prev) => ({ ...prev, [att.id]: res.url }));
-    window.open(res.url, '_blank', 'noopener');
-  }
-
   return (
     <>
-      {/* Á3.6 — el tinte de sobrecosto se mantiene también en hover: la fila en
-          rojo no recibe hover gris que lo pise. B1 — la línea dentro de una
-          orden va ATENUADA (visible, no editable). */}
-      <tr className={`border-t border-line ${lock ? 'opacity-55' : ''} ${overCotizado ? 'bg-neg-soft' : 'hover:bg-row-hover'}`}>
+      <tr className={`border-t border-line ${state === 'closed' ? 'text-muted' : ''} ${segLocked && state !== 'closed' ? 'opacity-55' : ''} ${overCotizado ? 'bg-neg-soft' : 'hover:bg-row-hover'}`}>
         <td
           className={`px-2 py-1.5 sticky left-0 bg-surface-2 z-10 border-l-2 ${overCotizado ? 'border-l-neg' : 'border-l-transparent'}`}
-          // Á3.7/A6 — sticky necesita fondo opaco: neg-soft (translúcido) se
-          // lamina sobre surface-2 para que el rojo sea uniforme punta a punta.
           style={overCotizado ? { background: 'linear-gradient(0deg, var(--neg-soft), var(--neg-soft)), var(--surface-2)' } : undefined}
         >
-          <div className="flex items-center gap-1.5">
-            <div className="font-medium text-fg truncate" title={line.designation}>
-              {line.designation}
-            </div>
-            {line.is_component && (
-              <span
-                title="Cantidad consolidada: incluye componentes de compuestos (ver vista Por compuesto)"
-                className="shrink-0 text-[8px] rounded px-1 py-0.5 bg-raise text-muted border border-transparent cursor-help"
-              >
-                comp.
-              </span>
-            )}
-          </div>
+          {identityCell}
         </td>
-        <td className="px-1.5 py-1.5 text-right tabular-nums text-fg whitespace-nowrap">
-          {fmtQty(line.qty_total)}
-          {line.unit_symbol && <span className="ml-1 text-[10px] text-muted">{line.unit_symbol}</span>}
+        <td className="px-1.5 py-1.5 text-right">
+          {segment && state === 'quoting' && !lockedCaseProp
+            ? <EditableQtyCell segment={segment} line={line} freeQty={freeQty} onAction={onAction} />
+            : qtyCell}
         </td>
-        {/* Zona referencia congelada — índice compacto, no zona de trabajo.
-            Orden: unitario (destacado) → USD si aplica → total. Rótulos suaves
-            a la izquierda ("uni:"/"tot:"), valores alineados a la derecha. */}
         <td className="px-1.5 py-1.5 text-right tabular-nums border-l border-line">
-          {line.ref_unit_price_ars != null ? (
-            <>
-              <div className="flex items-baseline justify-between gap-1">
-                <span className="shrink-0 text-[8px] text-faint">uni:</span>
-                <span className="text-fg font-medium">{fmt(line.ref_unit_price_ars)}</span>
-              </div>
-              {line.ref_currency === 'USD' && line.ref_unit_price_usd != null && (
-                <div className="text-[8px] text-faint">({usdTag(line.ref_unit_price_usd)})</div>
-              )}
-              <div className="flex items-baseline justify-between gap-1">
-                <span className="shrink-0 text-[8px] text-faint">tot:</span>
-                <span className="text-[9px] text-faint italic">{fmt(line.subtotal)}</span>
-              </div>
-            </>
-          ) : (
-            <span className="text-faint">—</span>
-          )}
+          <RefPriceCell line={line} coefficient={coef} qty={segQty} />
         </td>
-        {/* Referencia: PROVEEDOR arriba, MARCA abajo — el tooltip identifica
-            cuál es cuál en el apilado. A la derecha, en columna fija alineada
-            entre filas: NOTA (observación heredada, leer) + GLOBO (chat,
-            conversar) — Á3.1/Á3.3. */}
-        <td className="px-1.5 py-1.5">
-          <div className="flex items-center gap-1.5">
-            <div className="min-w-0 flex-1">
-              <div
-                className="text-[10px] text-faint truncate cursor-help"
-                title={line.ref_supplier_name ? `Proveedor: ${line.ref_supplier_name}` : 'Proveedor: —'}
-              >
-                {line.ref_supplier_name ?? '—'}
-              </div>
-              <div className="min-w-0">
-                {line.brand ? (
-                  line.brand_locked ? (
-                    <span
-                      className="inline-flex max-w-full min-w-0 cursor-help items-center gap-0.5 text-[10px] text-info-violet"
-                      title={`Marca: ${line.brand} — exigida por cotización; cargar un reemplazo es una acción consciente`}
-                    >
-                      <Lock className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
-                      <span className="truncate">{line.brand}</span>
-                    </span>
-                  ) : (
-                    <span className="block min-w-0 truncate cursor-help text-[10px] text-faint" title={`Marca: ${line.brand}`}>{line.brand}</span>
-                  )
-                ) : null}
-              </div>
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              {/* Nota (sólo lectura): apagada sin observación; ámbar si la línea
-                  trae observación heredada (patrón NoteIcon de Compras A). */}
-              {line.notes ? (
-                <HoverTooltip label={line.notes}>
-                  <StickyNote
-                    className="h-4 w-4 shrink-0 cursor-help text-warn [filter:drop-shadow(0_0_4px_color-mix(in_srgb,var(--warn)_50%,transparent))]"
-                    strokeWidth={2}
-                    aria-label="Observación del ítem"
-                  />
-                </HoverTooltip>
-              ) : (
-                // A5 — vacía = trazo gris muy suave y FINO en los 3 temas.
-                // OJO: text-faint/30 no atenúa (el token es var() cruda, el
-                // modificador de alpha de Tailwind se ignora en silencio) →
-                // opacidad a nivel elemento + stroke fino.
-                <StickyNote className="h-4 w-4 shrink-0 text-faint opacity-30" strokeWidth={1.5} aria-label="Sin observación" />
-              )}
-              {/* Chat por ítem — patrón ConsultIconButton de Compras A. C2 —
-                  semántica del badge: gris = sin hilo; verde SIN número = hilo
-                  activo sin no-leídos; el NÚMERO aparece SOLO con mensajes no
-                  leídos del otro lado (al abrir el hilo desaparece y queda el
-                  verde). El total de mensajes no se cuenta. */}
-              <button
-                type="button"
-                onClick={handleToggleThread}
-                title={unreadCount > 0
-                  ? `Consulta con Oficina Técnica — ${unreadCount} mensaje${unreadCount !== 1 ? 's' : ''} sin leer`
-                  : messages.length > 0
-                    ? 'Consulta con Oficina Técnica — abrir hilo'
-                    : 'Consultar a Oficina Técnica sobre este ítem'}
-                className={[
-                  'relative grid h-7 w-7 shrink-0 place-items-center rounded-input border transition-theme',
-                  unreadCount > 0
-                    ? 'border-info bg-info-soft text-info motion-safe:animate-breathe-novelty'
-                    : threadOpen || messages.length > 0
-                      ? 'border-accent bg-accent-soft text-accent-ink'
-                      : 'border-line-2 bg-surface-2 text-faint hover:text-fg',
-                ].join(' ')}
-              >
-                {messages.length > 0
-                  ? <Mail className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-                  : <MessageSquare className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />}
-                {unreadCount > 0 && (
-                  <span className="absolute -right-1 -top-1 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-info px-0.5 text-[8px] font-bold tabular-nums text-bg">
-                    {unreadCount}
-                  </span>
-                )}
-              </button>
-            </div>
-          </div>
-        </td>
+        <td className="px-1.5 py-1.5">{referenceCell}</td>
+
         {[1, 2, 3].map((slot) => {
           const opt = options.find((o) => o.slot === slot);
           const eff = opt ? effectiveNetArs(opt, globalUsdRate) : 0;
@@ -351,17 +495,10 @@ export function ItemGridRow(props: {
           return (
             <td
               key={slot}
-              // A6 — fila en sobrecosto: TODAS las celdas van con el mismo rojo
-              // suave (pisa el verde de selección; el hover no lo apaga) y el
-              // slot elegido causante lleva un recuadro fino rojo. El ring de
-              // edición (info) gana mientras se edita.
-              // C2 — línea en órdenes: además del atenuado, la zona de slots
-              // lleva el rayado del "ya pedido" de OT (sent-texture, misma
-              // señal §7) + cursor not-allowed — inconfundible de un vistazo.
               className={[
                 'px-2 py-1.5 border-l border-line',
-                lock
-                  ? 'sent-texture cursor-not-allowed'
+                segLocked
+                  ? (state === 'closed' ? 'cursor-not-allowed' : 'sent-texture cursor-not-allowed')
                   : [
                       'cursor-pointer',
                       overCotizado ? 'bg-neg-soft' : 'hover:bg-row-hover',
@@ -370,9 +507,6 @@ export function ItemGridRow(props: {
                       isEditingThis ? `ring-2 ring-info ring-inset ${overCotizado ? '' : 'bg-info-soft'}` : '',
                     ].join(' '),
               ].join(' ')}
-              // C1 — click en el header del slot alterna maximizar/minimizar el
-              // editor (el borrador se conserva en memoria; guardar sólo con el
-              // botón). "Cerrar ✕" explícito sigue existiendo en el editor.
               onClick={() => {
                 if (lockedCase) return;
                 if (isEditingThis) onCloseEdit();
@@ -380,27 +514,21 @@ export function ItemGridRow(props: {
               }}
             >
               {opt ? (
-                // Á3.4 — layout de filas FIJAS (idéntico entre los 3 slots y entre
-                // filas): proveedor / marca / precio ARS / plazo. Las líneas sin
-                // dato pintan "—" para no desalinear. El detalle USD completo
-                // (bruto, desc., neto, tasa y su origen) vive en el tooltip.
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-1">
                     <div className="min-w-0 flex-1 truncate font-medium text-fg">{opt.supplier_name_snapshot ?? '—'}</div>
-                    {/* Á3.5 — toggle de selección directa (sin abrir el form). */}
                     <span onClick={(e) => e.stopPropagation()} className="shrink-0">
                       <Switch
                         checked={!!isSel}
                         disabled={isPending || lockedCase}
                         onChange={(next) => quickSelect(opt.id, next)}
-                        title={isSel ? 'Seleccionado — click para quitar la selección' : 'Seleccionar este proveedor para la línea'}
+                        title={isSel ? 'Seleccionado — click para quitar la selección' : 'Seleccionar este proveedor para el tramo'}
                       />
                     </span>
                   </div>
                   <div className="min-h-[14px] text-[9px] text-muted truncate">
                     {opt.alt_brand ? (
                       line.brand_locked ? (
-                        // Chip naranja SOLO para reemplazo sobre marca exigida (Á3.5).
                         <span
                           className="inline-flex max-w-full items-center gap-0.5 rounded-chip border border-warn bg-warn-soft px-1 text-warn"
                           title={`Reemplaza la marca exigida (${line.brand})`}
@@ -433,24 +561,20 @@ export function ItemGridRow(props: {
                   </div>
                 </div>
               ) : (
-                <span className="text-[10px] text-faint italic">+ cargar</span>
+                <span className="text-[10px] text-faint italic">{segLocked ? '' : '+ cargar'}</span>
               )}
             </td>
           );
         })}
-        {/* C2 — SELECCIÓN separada de los slots: divisor vertical más fuerte
-            (border-l-2 line-2) + tono propio de la celda — se distingue sin
-            mirar el encabezado. C2 — lockeada: mismo rayado sent-texture. */}
-        <td className={`px-2 py-1.5 border-l-2 border-line-2 ${lock ? 'sent-texture cursor-not-allowed' : overCotizado ? 'bg-neg-soft' : 'bg-accent-soft'}`}>
+
+        <td className={`px-2 py-1.5 border-l-2 border-line-2 ${segLocked && state !== 'closed' ? 'sent-texture cursor-not-allowed' : overCotizado ? 'bg-neg-soft' : 'bg-accent-soft'}`}>
           {selOpt ? (
             <div className="space-y-0.5">
               <div className="font-medium text-fg truncate">{selOpt.supplier_name_snapshot ?? '—'}</div>
-              <div className="text-[10px] tabular-nums text-fg">
-                {fmt(selEff * line.qty_total)}
-              </div>
+              <div className="text-[10px] tabular-nums text-fg">{fmt(selEff * segQty)}</div>
               {selOpt.currency === 'USD' && (
                 <div className="text-[9px] tabular-nums text-faint">
-                  ({usdTag(netUsdUnit(selOpt) * line.qty_total)} · {rateSourceLabel(selOpt, globalUsdMode)})
+                  ({usdTag(netUsdUnit(selOpt) * segQty)} · {rateSourceLabel(selOpt, globalUsdMode)})
                 </div>
               )}
               {selection?.fixed_manually && (
@@ -458,8 +582,6 @@ export function ItemGridRow(props: {
                   <span className="text-[9px] text-info-violet">
                     Fijado{selection.reason ? `: ${REASON_LABEL[selection.reason]}` : ''}
                   </span>
-                  {/* A2 — motivo OPCIONAL, sólo cuando el fijado queda en
-                      sobrecosto vs cotizado. Nunca bloquea. */}
                   {overCotizado && !lockedCase && (
                     <button
                       type="button"
@@ -513,37 +635,38 @@ export function ItemGridRow(props: {
             </AnchoredPopover>
           )}
         </td>
+
         <td className="px-2 py-1.5">
           <div className="flex flex-col gap-0.5">
-            {/* B1 — la señal de lock manda: "En revisión" / "En Orden N". */}
-            {lock && (
-              <span
-                className={`text-[9px] rounded px-1.5 py-0.5 border w-fit font-medium ${
-                  lock.kind === 'review'
-                    ? 'bg-info-soft text-info border-info'
-                    : 'bg-accent-soft text-accent-ink border-accent'
-                }`}
-                title={lock.kind === 'review'
-                  ? 'La línea está en una orden en revisión de Gerencia — congelada hasta su resolución'
-                  : 'La línea ya pertenece a una orden de compra aprobada — precio congelado'}
-              >
-                {lineLockLabel(lock)}
-              </span>
+            {stateChip ? (
+              <>
+                <span className={`text-[9px] rounded px-1.5 py-0.5 border w-fit font-medium ${stateChip.cls}`}>
+                  {stateChip.label}
+                </span>
+                {state === 'closed' && closedOn && (
+                  <span className="text-[9px] text-faint tabular-nums">
+                    pagado {new Date(closedOn).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: '2-digit' })}
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                <span className={`text-[9px] rounded px-1.5 py-0.5 border w-fit ${priceBadge.cls}`}>{priceBadge.label}</span>
+                {selBadge && <span className={`text-[9px] rounded px-1.5 py-0.5 border w-fit ${selBadge.cls}`}>{selBadge.label}</span>}
+              </>
             )}
-            <span className={`text-[9px] rounded px-1.5 py-0.5 border w-fit ${priceBadge.cls}`}>{priceBadge.label}</span>
-            {selBadge && <span className={`text-[9px] rounded px-1.5 py-0.5 border w-fit ${selBadge.cls}`}>{selBadge.label}</span>}
           </div>
-          {!lock && selection?.selected_option_id && (
+          {!segLocked && selection?.selected_option_id && segment && (
             <button
               type="button"
               disabled={isPending || lockedCase}
               onClick={() => onAction(() => setItemSelection({
-                caseId: purchaseCase.id, lineId: line.id,
+                caseId: purchaseCase.id, segmentId: segment.id,
                 optionId: null, fixedManually: false, reason: null, reasonText: null,
               }), () => {
                 mut.upsertSelections([{
-                  id: selection?.id ?? `tmp-${line.id}`,
-                  case_id: purchaseCase.id, line_id: line.id, budget_item_id: null,
+                  id: selection?.id ?? `tmp-${segment.id}`,
+                  case_id: purchaseCase.id, line_id: line.id, segment_id: segment.id, budget_item_id: null,
                   selected_option_id: null, fixed_manually: false, reason: null, reason_text: null,
                 }]);
               })}
@@ -553,13 +676,33 @@ export function ItemGridRow(props: {
               Limpiar
             </button>
           )}
+          {freeQty > 1e-9 && !lockedCaseProp && (
+            <div className="mt-1">
+              <OpenSegmentButton line={line} free={freeQty} nextSeq={nextSeq} onAction={onAction} />
+            </div>
+          )}
+          {canRemove && segment && (
+            <button
+              type="button"
+              onClick={() => onAction(
+                () => deleteSegment(segment.id),
+                () => mut.removeSegment(segment.id),
+              )}
+              title="Eliminar el tramo — su cantidad vuelve al saldo del ítem"
+              className="mt-1 inline-flex items-center gap-0.5 text-[9px] text-faint hover:text-neg"
+            >
+              <Trash2 className="h-3 w-3" strokeWidth={2} aria-hidden />
+              Quitar tramo
+            </button>
+          )}
         </td>
       </tr>
-      {isEditing && editing != null && (
+
+      {isEditing && editing != null && segment && (
         <tr>
           <td colSpan={9} className="bg-inset px-4 py-3 border-t border-line">
             <SlotEditor
-              key={`${line.id}-slot-${editing}`}
+              key={`${segment.id}-slot-${editing}`}
               slot={editing}
               option={options.find((o) => o.slot === editing)}
               line={line}
@@ -570,18 +713,16 @@ export function ItemGridRow(props: {
               lockedCase={lockedCase}
               minNet={minNet}
               onSave={(payload) => {
-                // §3.1 — reflejo INMEDIATO del precio guardado (espejo exacto de
-                // lo que el server va a escribir; lib/money para el neto, §7).
                 const existing = options.find((o) => o.slot === editing);
                 const usdRate = payload.currency === 'USD' ? (payload.usdRate ?? null) : null;
                 onSaveOrDelete(() => saveQuoteOption({
                   caseId: purchaseCase.id,
-                  lineId: line.id,
+                  segmentId: segment.id,
                   slot: editing,
                   ...payload,
                 }), () => mut.upsertOptions([{
-                  id: existing?.id ?? `tmp-${line.id}-${editing}`,
-                  case_id: purchaseCase.id, line_id: line.id, budget_item_id: null,
+                  id: existing?.id ?? `tmp-${segment.id}-${editing}`,
+                  case_id: purchaseCase.id, line_id: line.id, segment_id: segment.id, budget_item_id: null,
                   slot: editing,
                   supplier_id: payload.supplierId ?? null,
                   supplier_name_snapshot: payload.supplierName?.trim() || null,
@@ -614,36 +755,181 @@ export function ItemGridRow(props: {
           </td>
         </tr>
       )}
-      {threadOpen && (
-        <tr>
-          <td colSpan={9} className="bg-inset px-4 py-3 border-t border-line">
-            <div className="max-w-2xl">
-              <p className="text-[10px] font-semibold text-info mb-0.5">
-                Consulta a Oficina Técnica — {line.designation}
-              </p>
-              <ConsultaThread
-                messages={messages.map((m): ThreadMessage => ({
-                  id: m.id,
-                  // Display compartido del hilo: compras_b se pinta como 'compras'.
-                  authorRole: m.author_role === 'compras_b' ? 'compras' : 'ot',
-                  body: m.body,
-                  createdAt: m.created_at,
-                  attachments: m.attachments?.map((a): ThreadAttachment => ({
-                    id: a.id, name: a.file_name, mimeType: a.mime_type,
-                    url: a.url ?? attUrlById[a.id] ?? null,
-                  })),
-                }))}
-                canPost
-                canAttach
-                onSend={sendThreadMessage}
-                onOpenAttachment={openAttachment}
-                error={threadErr}
-                placeholder="Preguntale a Oficina Técnica sobre este ítem…"
-              />
-            </div>
-          </td>
-        </tr>
-      )}
+      {extraRows}
     </>
+  );
+}
+
+// ── Referencia congelada del ítem + comunicación (nota y chat) ──────────────
+
+function LineReference({ line, messages, threadOpen, onToggleThread }: {
+  line: Line;
+  messages: LineMessageRow[];
+  threadOpen: boolean;
+  onToggleThread: () => void;
+}) {
+  const mut = useContext(CaseMutateContext);
+  const unreadCount = messages.filter((m) =>
+    m.author_role === 'ot'
+    && (!line.last_read_compras_b_at || m.created_at > line.last_read_compras_b_at)
+  ).length;
+
+  function handleToggleThread() {
+    if (!threadOpen && unreadCount > 0) {
+      mut.patchLine(line.id, { last_read_compras_b_at: new Date().toISOString() });
+      void markLineReadComprasB([line.id]);
+    }
+    onToggleThread();
+  }
+
+  return (
+    <div className="flex items-center gap-1.5">
+      <div className="min-w-0 flex-1">
+        <div
+          className="text-[10px] text-faint truncate cursor-help"
+          title={line.ref_supplier_name ? `Proveedor: ${line.ref_supplier_name}` : 'Proveedor: —'}
+        >
+          {line.ref_supplier_name ?? '—'}
+        </div>
+        <div className="min-w-0">
+          {line.brand ? (
+            line.brand_locked ? (
+              <span
+                className="inline-flex max-w-full min-w-0 cursor-help items-center gap-0.5 text-[10px] text-info-violet"
+                title={`Marca: ${line.brand} — exigida por cotización; cargar un reemplazo es una acción consciente`}
+              >
+                <Lock className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
+                <span className="truncate">{line.brand}</span>
+              </span>
+            ) : (
+              <span className="block min-w-0 truncate cursor-help text-[10px] text-faint" title={`Marca: ${line.brand}`}>{line.brand}</span>
+            )
+          ) : null}
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        {line.notes ? (
+          <HoverTooltip label={line.notes}>
+            <StickyNote
+              className="h-4 w-4 shrink-0 cursor-help text-warn [filter:drop-shadow(0_0_4px_color-mix(in_srgb,var(--warn)_50%,transparent))]"
+              strokeWidth={2}
+              aria-label="Observación del ítem"
+            />
+          </HoverTooltip>
+        ) : (
+          <StickyNote className="h-4 w-4 shrink-0 text-faint opacity-30" strokeWidth={1.5} aria-label="Sin observación" />
+        )}
+        <button
+          type="button"
+          onClick={handleToggleThread}
+          title={unreadCount > 0
+            ? `Consulta con Oficina Técnica — ${unreadCount} mensaje${unreadCount !== 1 ? 's' : ''} sin leer`
+            : messages.length > 0
+              ? 'Consulta con Oficina Técnica — abrir hilo'
+              : 'Consultar a Oficina Técnica sobre este ítem'}
+          className={[
+            'relative grid h-7 w-7 shrink-0 place-items-center rounded-input border transition-theme',
+            unreadCount > 0
+              ? 'border-info bg-info-soft text-info motion-safe:animate-breathe-novelty'
+              : threadOpen || messages.length > 0
+                ? 'border-accent bg-accent-soft text-accent-ink'
+                : 'border-line-2 bg-surface-2 text-faint hover:text-fg',
+          ].join(' ')}
+        >
+          {messages.length > 0
+            ? <Mail className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+            : <MessageSquare className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />}
+          {unreadCount > 0 && (
+            <span className="absolute -right-1 -top-1 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-info px-0.5 text-[8px] font-bold tabular-nums text-bg">
+              {unreadCount}
+            </span>
+          )}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Hilo por línea (fila colSpan; excluyente con el editor de slot) ─────────
+
+function ThreadRow({ line, messages, onAction, purchaseCase }: {
+  line: Line;
+  messages: LineMessageRow[];
+  onAction: RunAction;
+  purchaseCase: CaseRow;
+}) {
+  const mut = useContext(CaseMutateContext);
+  const [attUrlById, setAttUrlById] = useState<Record<string, string>>({});
+  const [threadErr, setThreadErr] = useState<string | null>(null);
+
+  function sendThreadMessage(body: string, files: File[]) {
+    const tmpId = `tmp-msg-${Math.random().toString(36).slice(2)}`;
+    const tmp: LineMessageRow = {
+      id: tmpId,
+      case_id: purchaseCase.id,
+      line_id: line.id,
+      author_role: 'compras_b',
+      body,
+      created_at: new Date().toISOString(),
+      attachments: files.map((f, i) => ({
+        id: `${tmpId}-a${i}`, file_name: f.name, mime_type: f.type,
+        storage_path: '', url: URL.createObjectURL(f),
+      })),
+    };
+    const fd = new FormData();
+    fd.set('caseId', purchaseCase.id);
+    fd.set('lineId', line.id);
+    fd.set('body', body);
+    for (const f of files) fd.append('files', f);
+    setThreadErr(null);
+    onAction(async () => {
+      const r = await postCaseLineMessage(fd);
+      if ('success' in r && r.message.attachments?.length) {
+        setAttUrlById((prev) => {
+          const next = { ...prev };
+          for (const a of r.message.attachments!) if (a.url) next[a.id] = a.url;
+          return next;
+        });
+      }
+      return r;
+    }, () => mut.addLineMessage(tmp));
+  }
+
+  async function openAttachment(att: ThreadAttachment) {
+    if (att.url) { window.open(att.url, '_blank', 'noopener'); return; }
+    const res = await getLineAttachmentUrl(att.id);
+    if ('error' in res) { setThreadErr(res.error); return; }
+    setAttUrlById((prev) => ({ ...prev, [att.id]: res.url }));
+    window.open(res.url, '_blank', 'noopener');
+  }
+
+  return (
+    <tr>
+      <td colSpan={9} className="bg-inset px-4 py-3 border-t border-line">
+        <div className="max-w-2xl">
+          <p className="text-[10px] font-semibold text-info mb-0.5">
+            Consulta a Oficina Técnica — {line.designation}
+          </p>
+          <ConsultaThread
+            messages={messages.map((m): ThreadMessage => ({
+              id: m.id,
+              authorRole: m.author_role === 'compras_b' ? 'compras' : 'ot',
+              body: m.body,
+              createdAt: m.created_at,
+              attachments: m.attachments?.map((a): ThreadAttachment => ({
+                id: a.id, name: a.file_name, mimeType: a.mime_type,
+                url: a.url ?? attUrlById[a.id] ?? null,
+              })),
+            }))}
+            canPost
+            canAttach
+            onSend={sendThreadMessage}
+            onOpenAttachment={openAttachment}
+            error={threadErr}
+            placeholder="Preguntale a Oficina Técnica sobre este ítem…"
+          />
+        </div>
+      </td>
+    </tr>
   );
 }

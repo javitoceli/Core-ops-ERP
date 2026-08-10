@@ -14,7 +14,7 @@ import type {
 } from './types';
 import type {
   CaseRow as PurchaseCaseRow, CaseLineRow, QuoteOptionRow, SelectionRow,
-  ApprovedItemRow, ApprovalRow, ApprovalLineRow, SupplierLite,
+  ApprovedItemRow, ApprovalRow, ApprovalLineRow, SupplierLite, SegmentRow,
 } from '@/app/dashboard/compras-b/types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 
@@ -57,6 +57,8 @@ export default function GerenciaClient(props: {
   selections: SelectionRow[];
   approvals: ApprovalRow[];
   approvalLines: ApprovalLineRow[];
+  /** TRAMOS (mig 069): la unidad de compra que aprueba Gerencia. */
+  segments: SegmentRow[];
   approved: ApprovedItemRow[];
   suppliers: SupplierLite[];
   usdRateInfo: UsdRateInfo;
@@ -81,6 +83,7 @@ export default function GerenciaClient(props: {
   const [selections, setSelections]       = useState(props.selections);
   const [approvals, setApprovals]         = useState(props.approvals);
   const [approvalLines, setApprovalLines] = useState(props.approvalLines);
+  const [segments, setSegments]           = useState(props.segments);
   const [approved, setApproved]           = useState(props.approved);
   useEffect(() => { setPurchaseCases(props.purchaseCases); }, [props.purchaseCases]);
   useEffect(() => { setCaseLines(props.caseLines); }, [props.caseLines]);
@@ -88,6 +91,7 @@ export default function GerenciaClient(props: {
   useEffect(() => { setSelections(props.selections); }, [props.selections]);
   useEffect(() => { setApprovals(props.approvals); }, [props.approvals]);
   useEffect(() => { setApprovalLines(props.approvalLines); }, [props.approvalLines]);
+  useEffect(() => { setSegments(props.segments); }, [props.segments]);
   useEffect(() => { setApproved(props.approved); }, [props.approved]);
 
   const patchCase = useCallback((caseId: string, patch: Partial<PurchaseCaseRow>) => {
@@ -140,6 +144,7 @@ export default function GerenciaClient(props: {
       setSelections((prev) => [...prev.filter((s) => s.case_id !== caseId), ...d.selections]);
       setApprovals((prev) => [...prev.filter((a) => a.case_id !== caseId), ...d.approvals]);
       setApprovalLines((prev) => [...prev.filter((l) => l.case_id !== caseId), ...d.approvalLines]);
+      setSegments((prev) => [...prev.filter((s) => s.case_id !== caseId), ...d.segments]);
       setApproved((prev) => [...prev.filter((a) => a.case_id !== caseId), ...d.approved]);
     } catch {
       setSyncError('No se pudo sincronizar el caso con el servidor — recargá la página.');
@@ -293,6 +298,7 @@ export default function GerenciaClient(props: {
               selections={selections.filter((s) => s.case_id === selectedCase.id)}
               approvals={approvals.filter((a) => a.case_id === selectedCase.id)}
               approvalLines={approvalLines.filter((l) => l.case_id === selectedCase.id)}
+              segments={segments.filter((s) => s.case_id === selectedCase.id)}
               approved={approved.filter((a) => a.case_id === selectedCase.id)}
               usdRateInfo={usdRateInfo}
               onPatchCase={patchCase}
@@ -457,6 +463,7 @@ export default function GerenciaClient(props: {
                   selections={selections.filter((s) => s.case_id === selectedCase.id)}
                   approvals={approvals.filter((a) => a.case_id === selectedCase.id)}
                   approvalLines={approvalLines.filter((l) => l.case_id === selectedCase.id)}
+                  segments={segments.filter((s) => s.case_id === selectedCase.id)}
                   approved={approved.filter((a) => a.case_id === selectedCase.id)}
                   usdRateInfo={usdRateInfo}
                   onPatchCase={patchCase}

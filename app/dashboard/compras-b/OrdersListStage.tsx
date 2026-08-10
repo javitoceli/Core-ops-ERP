@@ -235,6 +235,7 @@ function OrderBlock(props: {
       order_id: tmpOrderId,
       approved_item_id: r.a.id,
       line_id: r.a.line_id,
+      segment_id: r.a.segment_id ?? null,
       qty_ordered: r.qty,
       real_unit_price_ars: null,
       real_supplier_name: null,

@@ -11,7 +11,7 @@ import type {
   QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
   ApprovalRow, ApprovalLineRow,
   OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
-  PriceIndexValueRow,
+  PriceIndexValueRow, SegmentRow,
 } from './types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import {
@@ -20,6 +20,13 @@ import {
   type CaseNavRequest, type CaseStageKey,
 } from './caseShared';
 import { approvedItemTotal } from './ordersShared';
+import {
+  deriveSegmentContext, lineBalance, lineIndexedTotal, segmentQty, segmentCoefficient,
+  type LineBalance,
+} from './segments';
+import {
+  monthKey, resolveCoefficient, DEFAULT_INDEX_CODE, DEFAULT_INDEX_MODE,
+} from '@/lib/priceIndex';
 import { FlowPanel } from './FlowPanel';
 import { PricingStage, type LineRow } from './PricingStage';
 import { StrategyStage } from './StrategyStage';
@@ -52,6 +59,8 @@ type Props = {
   orderArrivals: OrderArrivalRow[];
   orderInvoices: OrderInvoiceRow[];
   lineMessages: LineMessageRow[];
+  /** TRAMOS del caso (mig 069) — la unidad de compra. */
+  segments: SegmentRow[];
   /** Serie de índice de la org (mig 068) — alimenta la tarjeta de indexación. */
   priceIndexValues: PriceIndexValueRow[];
   focusMode: boolean;
@@ -71,7 +80,7 @@ export default function CasePanel(props: Props) {
   const {
     project, revision, purchaseCase, suppliers, lines, origins,
     options, selections, approvals, approvalLines, approved, consultations,
-    orders, orderItems, orderArrivals, orderInvoices, lineMessages, priceIndexValues,
+    orders, orderItems, orderArrivals, orderInvoices, lineMessages, segments, priceIndexValues,
     focusMode, onToggleFocus, usdRateInfo, caseMutate,
     stage, onStageChange, navRequest, onBack,
   } = props;
@@ -95,16 +104,67 @@ export default function CasePanel(props: Props) {
   // Gerencia; 'order' = ya en la Orden N (atenuada, no editable). El resto de
   // la solicitud SIGUE VIVO — no hay lock global salvo cerrado/reemplazado.
   const approvalById = useMemo(() => new Map(approvals.map((a) => [a.id, a])), [approvals]);
+
+  // ── TRAMOS (T2, mig 069) ─────────────────────────────────────────────────
+  // Estado del tramo y saldo de la línea: TODO derivado (MP §8). El lock dejó
+  // de ser por línea — una línea con un tramo cerrado y otro en cotización
+  // sigue viva.
+  const segCtx = useMemo(
+    () => deriveSegmentContext(segments, approvals, approvalLines, orders, orderItems),
+    [segments, approvals, approvalLines, orders, orderItems],
+  );
+  const balByLine = useMemo(() => {
+    const m = new Map<string, LineBalance>();
+    for (const l of lines) m.set(l.id, lineBalance(l, segments, segCtx.state));
+    return m;
+  }, [lines, segments, segCtx]);
+  /** Línea → id de su tramo EN COTIZACIÓN (el que reciben las acciones). */
+  const openSegIdByLine = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const [lineId, bal] of balByLine) if (bal.open) m.set(lineId, bal.open.id);
+    return m;
+  }, [balByLine]);
+
+  // Coeficiente VIGENTE de la solicitud: se recalcula en vivo al mover el mes
+  // base o el valor del índice desde la tarjeta de cabecera (sin recarga).
+  const liveCoef = useMemo(() => {
+    const points = priceIndexValues.map((v) => ({
+      indexCode: v.index_code,
+      periodMonth: monthKey(v.period_month),
+      value: Number(v.value),
+      source: v.source,
+      publishedAt: v.published_at,
+      note: v.note,
+    }));
+    return resolveCoefficient({
+      points,
+      code: purchaseCase.index_code ?? DEFAULT_INDEX_CODE,
+      baseMonth: purchaseCase.base_index_month,
+      appliedMonth: monthKey(new Date()),
+      mode: purchaseCase.index_mode ?? DEFAULT_INDEX_MODE,
+    }).coefficient;
+  }, [priceIndexValues, purchaseCase.index_code, purchaseCase.base_index_month, purchaseCase.index_mode]);
+
+  // El lock que ve la LÍNEA es el de su tramo más avanzado cuando ya no le
+  // queda nada en cotización; con saldo vivo, la línea sigue trabajable.
   const lineLocks = useMemo(() => {
     const m = new Map<string, LineLock>();
-    for (const al of approvalLines) {
-      const ap = approvalById.get(al.approval_id);
-      if (!ap) continue;
-      if (ap.status === 'approved') m.set(al.line_id, { kind: 'order', orderNumber: ap.order_number });
-      else if (ap.status === 'review' && !m.has(al.line_id)) m.set(al.line_id, { kind: 'review' });
+    for (const l of lines) {
+      const bal = balByLine.get(l.id);
+      if (!bal || bal.open) continue;   // tiene tramo vivo → no está lockeada
+      let lock: LineLock | null = null;
+      for (const s of bal.segments) {
+        const st = segCtx.state.get(s.id);
+        if (st === 'approved' || st === 'closed') {
+          lock = { kind: 'order', orderNumber: segCtx.orderNumber.get(s.id) ?? null };
+          break;
+        }
+        if (st === 'review' && !lock) lock = { kind: 'review' };
+      }
+      if (lock) m.set(l.id, lock);
     }
     return m;
-  }, [approvalLines, approvalById]);
+  }, [lines, balByLine, segCtx]);
   // Ítems congelados de órdenes VIGENTES (anuladas quedan como historial).
   const approvedActive = useMemo(
     () => approved.filter((a) => {
@@ -119,12 +179,24 @@ export default function CasePanel(props: Props) {
   const isApproved = lines.length > 0 && lines.every((l) => lineLocks.get(l.id)?.kind === 'order');
 
   // ── Líneas ordenadas por impacto económico (categoría desc, línea desc) ──
+  // La REFERENCIA que gobierna es la INDEXADA: precio congelado × coeficiente.
+  // Un tramo que ya cotizó usa el coeficiente que quedó pegado a él; los vivos
+  // siguen al vigente de la solicitud, así que mover el índice actualiza la
+  // pantalla al instante y los tramos cerrados no se tocan.
   const rows: LineRow[] = useMemo(() => {
-    const list: LineRow[] = lines.map((l) => ({
-      ...l,
-      categoryName: l.category_name ?? '—',
-      subtotal: l.ref_unit_price_ars != null ? l.qty_total * l.ref_unit_price_ars : 0,
-    }));
+    const list: LineRow[] = lines.map((l) => {
+      const bal = balByLine.get(l.id);
+      const coef = segmentCoefficient(bal?.open, liveCoef);
+      const refUnitIndexed = l.ref_unit_price_ars != null ? l.ref_unit_price_ars * coef : null;
+      return {
+        ...l,
+        categoryName: l.category_name ?? '—',
+        refUnitIndexed,
+        // El total NO re-indexa lo ya cotizado: suma tramo por tramo con el
+        // coeficiente de cada uno (MP §8) + lo sin asignar al vigente.
+        subtotal: bal ? lineIndexedTotal(l.ref_unit_price_ars, bal, liveCoef) : 0,
+      };
+    });
     const catTotal = new Map<string, number>();
     for (const r of list) catTotal.set(r.categoryName, (catTotal.get(r.categoryName) ?? 0) + r.subtotal);
     list.sort((a, b) => {
@@ -134,7 +206,7 @@ export default function CasePanel(props: Props) {
       return b.subtotal - a.subtotal;
     });
     return list;
-  }, [lines]);
+  }, [lines, balByLine, liveCoef]);
 
   // Total de referencia cubierto por precios + brecha visible (líneas sin precio).
   const totalMaterial = rows.reduce((s, r) => s + r.subtotal, 0);
@@ -144,7 +216,13 @@ export default function CasePanel(props: Props) {
   // (las que están en órdenes ya tienen su total congelado en el bloque de la
   // orden). liveRows = zona de trabajo viva.
   const liveRows = useMemo(() => rows.filter((r) => !lineLocks.has(r.id)), [rows, lineLocks]);
-  const liveMaterial = liveRows.reduce((s, r) => s + r.subtotal, 0);
+  // Material vivo = la cantidad del tramo abierto de cada línea a referencia
+  // vigente (no la línea entera: lo ya comprometido tiene su total congelado).
+  const liveMaterial = liveRows.reduce((s, r) => {
+    const openSeg = balByLine.get(r.id)?.open;
+    const qty = openSeg ? segmentQty(openSeg) : 0;
+    return s + (r.refUnitIndexed != null ? qty * r.refUnitIndexed : 0);
+  }, 0);
   const orderedLinesCount = rows.length - liveRows.length;
 
   // C3 — selección por switches de la Estrategia: acota las estrategias
@@ -165,21 +243,38 @@ export default function CasePanel(props: Props) {
     });
   }, [liveRows]);
 
-  const selByLine = useMemo(() => {
+  // Cotizaciones y selección cuelgan del TRAMO (mig 069).
+  const selBySegment = useMemo(() => {
     const m = new Map<string, SelectionRow>();
-    for (const s of selections) if (s.line_id) m.set(s.line_id, s);
+    for (const s of selections) if (s.segment_id) m.set(s.segment_id, s);
     return m;
   }, [selections]);
-  const optsByLine = useMemo(() => {
+  const optsBySegment = useMemo(() => {
     const m = new Map<string, QuoteOptionRow[]>();
     for (const o of options) {
-      if (!o.line_id) continue;
-      if (!m.has(o.line_id)) m.set(o.line_id, []);
-      m.get(o.line_id)!.push(o);
+      if (!o.segment_id) continue;
+      if (!m.has(o.segment_id)) m.set(o.segment_id, []);
+      m.get(o.segment_id)!.push(o);
     }
     for (const arr of m.values()) arr.sort((a, b) => a.slot - b.slot);
     return m;
   }, [options]);
+  // Vistas de trabajo (Estrategia / resumen vivo): lo del tramo EN COTIZACIÓN.
+  const selByLine = useMemo(() => {
+    const m = new Map<string, SelectionRow>();
+    for (const [lineId, bal] of balByLine) {
+      const sel = bal.open ? selBySegment.get(bal.open.id) : undefined;
+      if (sel) m.set(lineId, sel);
+    }
+    return m;
+  }, [balByLine, selBySegment]);
+  const optsByLine = useMemo(() => {
+    const m = new Map<string, QuoteOptionRow[]>();
+    for (const [lineId, bal] of balByLine) {
+      m.set(lineId, bal.open ? (optsBySegment.get(bal.open.id) ?? []) : []);
+    }
+    return m;
+  }, [balByLine, optsBySegment]);
 
   // Stats agregados vivos — SOLO líneas fuera de órdenes (B2: el resumen de
   // estrategia opera sobre lo aún no ordenado; el avance se mide contra el
@@ -194,20 +289,23 @@ export default function CasePanel(props: Props) {
     let promoCount = 0;
     for (const r of liveRows) {
       const sel = selByLine.get(r.id);
-      if (sel?.selected_option_id) {
+      const openSeg = balByLine.get(r.id)?.open ?? null;
+      const segQty = openSeg ? segmentQty(openSeg) : 0;
+      const cotSeg = r.refUnitIndexed != null ? segQty * r.refUnitIndexed : 0;
+      if (sel?.selected_option_id && openSeg) {
         const opt = options.find((o) => o.id === sel.selected_option_id);
         if (opt) {
-          pricedSubtotal += r.subtotal;
+          pricedSubtotal += cotSeg;
           const effOpt = effectiveNetArs(opt, globalUsdRate);
-          const selSub = r.qty_total * effOpt;
+          const selSub = segQty * effOpt;
           selectedTotal += selSub;
           if (sel.fixed_manually) manualFixCount++;
           if (sel.reason === 'marca_obligatoria') mandatoryBrandCount++;
           if (sel.reason === 'promo_valida' || sel.reason === 'urgencia') promoCount++;
           // Sobrecosto/ahorro SIEMPRE vs el P. cotizado de referencia de la
           // línea — la comparación entre slots no lleva etiqueta de alarma.
-          if (isUnderCotizado(selSub, r.subtotal)) savingCount++;
-          if (isOverCotizado(selSub, r.subtotal)) overcostCount++;
+          if (isUnderCotizado(selSub, cotSeg)) savingCount++;
+          if (isOverCotizado(selSub, cotSeg)) overcostCount++;
         }
       }
     }
@@ -219,7 +317,7 @@ export default function CasePanel(props: Props) {
       diffPct: pricedSubtotal > 0 ? ((selectedTotal - pricedSubtotal) / pricedSubtotal) * 100 : 0,
       manualFixCount, mandatoryBrandCount, overcostCount, savingCount, promoCount,
     };
-  }, [liveRows, selByLine, options, liveMaterial, globalUsdRate]);
+  }, [liveRows, selByLine, balByLine, options, liveMaterial, globalUsdRate]);
 
   // Estadísticas DESDE EL SNAPSHOT APROBADO (congeladas; sin dólar vivo).
   const approvedStats = useMemo(() => {
@@ -493,8 +591,13 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
         approvalLines={approvalLines}
         approvedActive={approvedActive}
         orders={orders}
-        liveSelectedLineIds={liveRows.filter((r) => selByLine.get(r.id)?.selected_option_id).map((r) => r.id)}
-        strategySelection={Array.from(strategySel)}
+        liveSelectedSegmentIds={liveRows
+          .filter((r) => selByLine.get(r.id)?.selected_option_id)
+          .map((r) => openSegIdByLine.get(r.id))
+          .filter((v): v is string => !!v)}
+        strategySelection={Array.from(strategySel)
+          .map((id) => openSegIdByLine.get(id))
+          .filter((v): v is string => !!v)}
         isPending={isPending}
         onAction={runAction}
         globalUsdRate={globalUsdRate}
@@ -592,8 +695,13 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           origins={origins}
           purchaseCase={purchaseCase}
           suppliers={suppliers}
-          optsByLine={optsByLine}
-          selByLine={selByLine}
+          optsBySegment={optsBySegment}
+          selBySegment={selBySegment}
+          segStates={segCtx.state}
+          segOrderNumber={segCtx.orderNumber}
+          segClosedOn={segCtx.closedOn}
+          balByLine={balByLine}
+          liveCoef={liveCoef}
           lineLocks={lineLocks}
           isPending={isPending}
           onAction={runAction}
@@ -604,7 +712,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           globalUsdMode={usdMode}
           equilibrioThreshold={equilibrioThreshold}
           lineMessages={lineMessages}
-          strategyScopeIds={Array.from(strategySel)}
+          strategyScopeIds={Array.from(strategySel).map((id) => openSegIdByLine.get(id)).filter((v): v is string => !!v)}
         />
       )}
       {stage === 'strategy' && (
@@ -627,6 +735,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           approved={approvedActive}
           strategySel={strategySel}
           onSetStrategySel={setStrategySel}
+          openSegIdByLine={openSegIdByLine}
         />
       )}
       {stage === 'orders' && (

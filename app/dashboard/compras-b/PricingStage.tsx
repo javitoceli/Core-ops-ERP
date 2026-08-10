@@ -9,7 +9,8 @@ import type {
 } from './types';
 import { applyAutoRule, applyEquilibrioRule } from './actions';
 import { fmt, type RunAction, type LineLock } from './caseShared';
-import { ItemGridRow } from './ItemGridRow';
+import { LineRows, type EditingCell } from './ItemGridRow';
+import type { SegmentState, LineBalance } from './segments';
 
 // ── ETAPA 1: CARGA DE PRECIOS ───────────────────────────────────────────────
 // Planilla congelada del caso con DOS vistas sobre el mismo dato:
@@ -20,7 +21,13 @@ import { ItemGridRow } from './ItemGridRow';
 // (estrategia con selecciones; planilla de compras de la Tanda 2).
 // La brecha referencia-cubierta vs sin-precio se muestra arriba (no se maquilla).
 
-export type LineRow = CaseLineRow & { categoryName: string; subtotal: number };
+// `refUnitIndexed` = referencia congelada × coeficiente vigente del ítem; es la
+// que gobierna la comparación. `subtotal` deriva de ella (T2/T3).
+export type LineRow = CaseLineRow & {
+  categoryName: string;
+  subtotal: number;
+  refUnitIndexed: number | null;
+};
 
 type ViewKey = 'categoria' | 'compuesto';
 
@@ -50,9 +57,16 @@ export function PricingStage(props: {
   origins: CaseLineOriginRow[];
   purchaseCase: CaseRow;
   suppliers: SupplierLite[];
-  optsByLine: Map<string, QuoteOptionRow[]>;
-  selByLine: Map<string, SelectionRow>;
-  /** B1 — locks por línea: 'review' (orden en revisión) / 'order' (en Orden N). */
+  /** Cotizaciones y selección cuelgan del TRAMO (mig 069). */
+  optsBySegment: Map<string, QuoteOptionRow[]>;
+  selBySegment: Map<string, SelectionRow>;
+  segStates: Map<string, SegmentState>;
+  segOrderNumber: Map<string, number | null>;
+  segClosedOn: Map<string, string>;
+  balByLine: Map<string, LineBalance>;
+  /** Coeficiente vigente de la solicitud (los tramos ya cotizados usan el suyo). */
+  liveCoef: number;
+  /** Línea sin nada en cotización: 'review' / 'order' (atenuada, no editable). */
   lineLocks: Map<string, LineLock>;
   isPending: boolean;
   onAction: RunAction;
@@ -68,7 +82,8 @@ export function PricingStage(props: {
   strategyScopeIds: string[];
 }) {
   const {
-    rows, origins, purchaseCase, suppliers, optsByLine, selByLine, lineLocks,
+    rows, origins, purchaseCase, suppliers, optsBySegment, selBySegment,
+    segStates, segOrderNumber, segClosedOn, balByLine, liveCoef, lineLocks,
     isPending, onAction, criticalPending, activeStrategy, caseId, globalUsdRate,
     globalUsdMode, equilibrioThreshold, lineMessages, strategyScopeIds,
   } = props;
@@ -202,9 +217,13 @@ export function PricingStage(props: {
           key={g.label}
           label={g.label}
           items={g.items}
-          optsByLine={optsByLine}
-          selByLine={selByLine}
-          lineLocks={lineLocks}
+          optsBySegment={optsBySegment}
+          selBySegment={selBySegment}
+          segStates={segStates}
+          segOrderNumber={segOrderNumber}
+          segClosedOn={segClosedOn}
+          balByLine={balByLine}
+          liveCoef={liveCoef}
           suppliers={suppliers}
           purchaseCase={purchaseCase}
           isPending={isPending}
@@ -245,9 +264,13 @@ export function PricingStage(props: {
 function PlanillaGrid(props: {
   label: string;
   items: LineRow[];
-  optsByLine: Map<string, QuoteOptionRow[]>;
-  selByLine: Map<string, SelectionRow>;
-  lineLocks: Map<string, LineLock>;
+  optsBySegment: Map<string, QuoteOptionRow[]>;
+  selBySegment: Map<string, SelectionRow>;
+  segStates: Map<string, SegmentState>;
+  segOrderNumber: Map<string, number | null>;
+  segClosedOn: Map<string, string>;
+  balByLine: Map<string, LineBalance>;
+  liveCoef: number;
   suppliers: SupplierLite[];
   purchaseCase: CaseRow;
   isPending: boolean;
@@ -258,10 +281,11 @@ function PlanillaGrid(props: {
   msgsByLine: Map<string, LineMessageRow[]>;
 }) {
   const {
-    label, items, optsByLine, selByLine, lineLocks, suppliers, purchaseCase, isPending,
+    label, items, optsBySegment, selBySegment, segStates,
+    segOrderNumber, segClosedOn, balByLine, liveCoef, suppliers, purchaseCase, isPending,
     onAction, rawOnAction, globalUsdRate, globalUsdMode, msgsByLine,
   } = props;
-  const [editing, setEditing] = useState<{ lineId: string; slot: number } | null>(null);
+  const [editing, setEditing] = useState<EditingCell>(null);
   // Hilo por línea abierto (uno por grupo; el ícono de la fila alterna).
   const [threadOpen, setThreadOpen] = useState<string | null>(null);
 
@@ -298,19 +322,20 @@ function PlanillaGrid(props: {
           </thead>
           <tbody>
             {items.map((line) => {
-              const opts = optsByLine.get(line.id) ?? [];
-              const sel = selByLine.get(line.id);
-              const selOpt = opts.find((o) => o.id === sel?.selected_option_id);
+              const balance = balByLine.get(line.id);
+              if (!balance) return null;
               return (
-                <ItemGridRow
+                <LineRows
                   key={line.id}
                   line={line}
-                  options={opts}
-                  selOpt={selOpt ?? null}
-                  selection={sel}
-                  lock={lineLocks.get(line.id) ?? null}
-                  editing={editing && editing.lineId === line.id ? editing.slot : null}
-                  onEdit={(slot) => setEditing({ lineId: line.id, slot })}
+                  balance={balance}
+                  segStates={segStates}
+                  segOrderNumber={segOrderNumber}
+                  segClosedOn={segClosedOn}
+                  optsBySegment={optsBySegment}
+                  selBySegment={selBySegment}
+                  editing={editing}
+                  onEdit={(segmentId, slot) => setEditing({ segmentId, slot })}
                   onCloseEdit={() => setEditing(null)}
                   suppliers={suppliers}
                   purchaseCase={purchaseCase}
@@ -320,6 +345,7 @@ function PlanillaGrid(props: {
                   onSaveOrDelete={onAction}
                   globalUsdRate={globalUsdRate}
                   globalUsdMode={globalUsdMode}
+                  liveCoef={liveCoef}
                   messages={msgsByLine.get(line.id) ?? []}
                   threadOpen={threadOpen === line.id}
                   onToggleThread={() => setThreadOpen((prev) => (prev === line.id ? null : line.id))}

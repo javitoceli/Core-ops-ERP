@@ -1,4 +1,4 @@
-# CURRENT_STATE — Core Ops ERP · foto al 2026-08-09
+# CURRENT_STATE — Core Ops ERP · foto al 2026-08-10
 
 ---
 
@@ -646,7 +646,8 @@ coherente:
 |---|---|---|
 | **Obra** | `projects` + `budget_revisions` | La revisión `aceptada_cliente` habilita la compra. |
 | **Solicitud de compra** | `purchase_cases` (+ `purchase_case_lines`, `purchase_case_line_origins`) | Nombre interno viejo: nació como "caso". Numerada por `request_number`, única por `(revision_id, request_number)`. |
-| **Orden de compra** | `purchase_approvals` (+ `purchase_approval_lines`, `purchase_approved_items`) | Es la entidad **nueva**: lo que Gerencia aprueba. |
+| **Tramo** | `purchase_case_line_segments` | La **unidad de compra**: N por línea. Se cotiza, se aprueba y se paga por tramo. |
+| **Orden de compra** | `purchase_approvals` (+ `purchase_approval_lines`, `purchase_approved_items`) | Es la entidad **nueva**: lo que Gerencia aprueba. Se compone de **tramos**. |
 | **Pedido** | `purchase_orders` (+ `_items`, `_arrivals`, `_invoices`) | Nombre interno viejo: la tabla se creó cuando "orden" significaba pedido al proveedor. |
 
 **1 · La planilla congelada.** Al crear la Solicitud, `caseFreeze.ts` **explota los
@@ -661,30 +662,53 @@ visible. La marca exigida viaja a la línea en `brand_locked`.
 Es un **snapshot declarado**: la planilla no se recalcula sola. El pin de precio se resuelve
 con la regla de competencia de §3.3, con lock de marca y proveedor, y el USD por tasa viva.
 
-**2 · Cotizar y elegir.** Compras carga hasta tres opciones por línea
-(`purchase_quote_options`) y elige una (`purchase_item_selections`). Una selección puede
-quedar **fijada** (`fixed_manually`, con `fixed_by`/`fixed_at`): fijado gana siempre sobre
-cualquier estrategia automática. El motivo es opcional y sólo se pide, como chip discreto,
-cuando el fijado queda en sobrecosto contra el precio cotizado.
+**2 · El TRAMO, unidad de compra (mig 069).** Cada línea nace con un tramo abierto por su
+cantidad completa y se compra en **N tramos sucesivos**, que pueden estar separados por
+meses. Un tramo lleva su cantidad partida en `qty_stock` (se cubre con stock, no sale de
+caja) y `qty_buy` (se compra) — **conviven en el mismo tramo**, no son tramos distintos — y
+el **coeficiente de índice congelado** al cotizarlo. Bajar la cantidad del tramo en
+cotización libera saldo y habilita abrir el siguiente: **la partición ocurre antes de
+cotizar**, nunca después de aprobar.
 
-**3 · Pedir aprobación.** "Solicitar aprobación de orden" crea una **Orden de compra** en
-estado `review` con el subconjunto de líneas elegidas, que quedan **lockeadas** (sus slots y
-su selección no se editan, ni por UI ni por API; el chat y la nota siguen activos). La DB
-garantiza **una sola orden en revisión por solicitud** (índice único parcial).
+Lo que **no** se persiste: el **estado del tramo** (En cotización / En revisión / Orden NN /
+Cerrado) y el **saldo pendiente** de la línea (`qty_total − Σ tramos comprometidos`) se
+derivan en `segments.ts`, igual que el estado del pedido. Un ítem está completo cuando su
+saldo llega a cero. Sólo puede haber **un tramo en cotización por línea** a la vez.
 
-**4 · Gerencia decide.** Aprobar sella `approved`, asigna el **número de orden en ese
-momento**, la fecha y el **dólar del momento**, y congela los ítems en
-`purchase_approved_items` (con trigger de inmutabilidad). Devolver la deja `returned` con
-comentario y libera las líneas. Anular (`annulled`) sólo es posible si la orden no tiene
-pedidos, exige motivo y devuelve las líneas a vivas; el snapshot queda como historial. Todos
-los consumidores filtran por órdenes `approved`.
+En la planilla, un ítem con un solo tramo se lee en **una fila**; con dos o más aparece la
+fila maestra (identidad, saldo pendiente, referencia) y los tramos cuelgan indentados en la
+misma tabla, con el mismo `colgroup`. La zona de cotización vive siempre en la fila del
+tramo.
 
-**5 · Pedir al proveedor.** Sobre una orden aprobada se generan **Pedidos**
+**3 · Cotizar y elegir.** Compras carga hasta tres opciones **por tramo**
+(`purchase_quote_options.segment_id`) y elige una (`purchase_item_selections.segment_id`).
+Una selección puede quedar **fijada** (`fixed_manually`, con `fixed_by`/`fixed_at`): fijado
+gana siempre sobre cualquier estrategia automática. El motivo es opcional y sólo se pide,
+como chip discreto, cuando el fijado queda en sobrecosto contra el precio cotizado. Al
+guardar el primer precio de un tramo se **congela su coeficiente de índice**, que ya no se
+recalcula al aprobar ni al pagar; si la orden se anula, el tramo vuelve al saldo y el
+coeficiente se descarta.
+
+**4 · Pedir aprobación.** "Solicitar aprobación de orden" crea una **Orden de compra** en
+estado `review` con el subconjunto de **tramos** elegidos, que quedan **lockeados** (sus
+slots y su selección no se editan, ni por UI ni por API; el chat y la nota siguen activos, y
+los otros tramos de la misma línea siguen vivos). La DB garantiza **una sola orden en
+revisión por solicitud** (índice único parcial).
+
+**5 · Gerencia decide.** Aprobar sella `approved`, asigna el **número de orden en ese
+momento**, la fecha y el **dólar del momento**, y congela un ítem por **tramo** en
+`purchase_approved_items` — con `quantity_approved` = la cantidad a comprar del tramo, no la
+línea entera — bajo el trigger de inmutabilidad. Devolver la deja `returned` con comentario y
+libera los tramos. Anular (`annulled`) sólo es posible si la orden no tiene pedidos, exige
+motivo y devuelve los tramos a vivos; el snapshot queda como historial. Todos los
+consumidores filtran por órdenes `approved`.
+
+**6 · Pedir al proveedor.** Sobre una orden aprobada se generan **Pedidos**
 (`purchase_orders`), posiblemente multi-proveedor, con la cantidad a pedir por ítem
 (default = pendiente) validada server-side contra el pendiente real. Un pedido se nombra por
 su contenido. La primera orden aprobada lleva la solicitud a estado `tracking`.
 
-**6 · Ejecutar el pedido.** El estado del pedido es **derivado**, nunca almacenado como
+**7 · Ejecutar el pedido.** El estado del pedido es **derivado**, nunca almacenado como
 doble verdad: Creado → Pagado → Llegó parcial → Completado, a partir de `paid_at` y de las
 llegadas (`purchase_order_arrivals`, siempre reversibles). El **reprecio por ítem**
 (`real_unit_price_ars`) registra lo que realmente se pagó cuando difiere de lo aprobado, y
@@ -692,8 +716,8 @@ las facturas se adjuntan al pedido o a un ítem concreto. El costo real acumulad
 (`orderRealTotal` = Σ cantidad × precio real ?? aprobado) alimenta el Resumen de compra.
 
 **Estados de la solicitud.** `pending_pricing` significa "trabajando"; `tracking`, "tiene al
-menos una orden aprobada" — el lock es **por línea, nunca global**, así que la planilla sigue
-editable para lo que está vivo. Sólo `closed` y `superseded` bloquean la planilla entera.
+menos una orden aprobada" — el lock es **por tramo, nunca global ni por línea**, así que una
+línea con un tramo cerrado y otro en cotización sigue trabajable. Sólo `closed` y `superseded` bloquean la planilla entera.
 `strategy_review` y `strategy_approved` son **legacy**: quedaron del flujo de aprobación del
 caso completo y ya no se escriben.
 
@@ -785,20 +809,32 @@ envejece un precio del **catálogo** al elegirlo como referencia, *antes* del co
 actualiza una referencia **ya congelada**, *después*. Son dos coeficientes distintos y
 cerrar el pendiente de §5.2 con este índice lo aplicaría dos veces.
 
-**Alcance hoy:** la tarjeta de índice de la cabecera de la solicitud carga la serie, fija
-código/modo/mes base y muestra el coeficiente. **Ningún cálculo de la planilla la usa
-todavía** — el sobrecosto se sigue midiendo contra la referencia congelada sin indexar.
+**Quién usa el coeficiente.** La referencia **indexada** es la que gobierna la comparación
+en pantalla: la fila muestra el precio indexado arriba y el original con su mes debajo, en la
+misma columna (sin columnas nuevas), y el sobrecosto/ahorro se mide contra el indexado, tanto
+en Compras B como en el dashboard de Gerencia. Un tramo **ya cotizado** usa el coeficiente
+congelado en él; uno vivo sigue al vigente de la solicitud, así que mover el mes base o el
+valor del índice **actualiza la pantalla al instante, sin recarga**, y los tramos cerrados no
+se tocan. El total de una línea se suma tramo por tramo con el coeficiente de cada uno.
+
+**Carga automática del ICC.** Operativa desde el CSV de series históricas del INDEC
+(`/ftp/cuadros/economia/indice_icc_general_capitulos.csv`, enlazado en Nivel4-Tema-3-5-33):
+`periodo;nivel_general_aperturas;indice_icc`, separador `;`, decimal con coma, base
+ene-2022 = 100, una fila por capítulo. Se filtra `materiales`. Verificado el 2026-08-09:
+54 meses hasta 06/2026, con +1,81 % de junio sobre mayo — el mismo dato que informa INDEC.
+La URL es configurable por entorno (`ICC_MATERIALES_CSV_URL`) y la carga no es dependencia
+dura: si la descarga falla, la app sigue con el último valor cargado y lo dice.
 
 ---
 
-## 4. Migraciones aplicadas (001 → 068)
+## 4. Migraciones aplicadas (001 → 069)
 
-Las 68 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo tres
+Las 69 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo tres
 excepciones declaradas: **022** (reversa quirúrgica de la 021), **031** (drop de
 `catalog_families.code`, sin uso) y **066** (drop de la capa de ejecución por bloques de la
 016, muerta y verificada en cero filas antes del drop).
 
-**Tracking del remoto verificado en 001 → 068 continuo**, coincidente con los archivos. El
+**Tracking del remoto verificado en 001 → 069 continuo**, coincidente con los archivos. El
 tracking local lo reconstruye `npm run db:reset`.
 
 | Bloque | Qué introduce |
@@ -821,7 +857,8 @@ tracking local lo reconstruye `npm run db:reset`.
 | **065** | Reestructura Solicitud → Orden → Pedido: `purchase_approvals` + `purchase_approval_lines`, numeración de solicitud, y las columnas de pago, proveedor real y reprecio del pedido. |
 | **066** | Drop de `purchase_execution_batches` / `purchase_execution_batch_items` y sus 3 enums. |
 | **067** | Seguimiento por ítem del pedido: proveedor real, días de entrega, cancelación/devolución y factura asociable a un ítem. |
-| **068** | Serie mensual de índices (`price_index_values`, RLS + realtime) y mes base / código / modo de indexación en la solicitud. Sin efecto sobre ningún cálculo vigente. |
+| **068** | Serie mensual de índices (`price_index_values`, RLS + realtime) y mes base / código / modo de indexación en la solicitud. |
+| **069** | El **TRAMO** como unidad de compra: `purchase_case_line_segments` (RLS + realtime) y `segment_id` en cotizaciones, selección, líneas de orden, ítems congelados e ítems de pedido. Los únicos por línea (`pqo_case_line_slot_uq`, `pis_case_line_uq`, `(approval_id, line_id)`) se reemplazan por sus equivalentes por tramo. Migra los datos demo existentes: un tramo por `purchase_order_item`, coeficiente 1.00, y el remanente vuelve al saldo. |
 
 > **Excepciones autorizadas a "no tocar `_compute_recipe_impl`":** 035, 043, 044, 054, 058 y
 > 063 la reescriben con `CREATE OR REPLACE` y comportamiento compatible. 046, 048 y 049 sólo
@@ -832,6 +869,11 @@ tracking local lo reconstruye `npm run db:reset`.
 ## 5. Pendientes y deuda técnica abiertos
 
 ### 5.1 Verificación pendiente
+
+0. **Suite E2E suspendida por pedido del usuario** desde el rediseño por tramos: no se
+   escriben, actualizan ni corren specs hasta nuevo aviso. Los 12 specs siguen keyeando por
+   línea (`tests/e2e/*`, `tests/e2e/helpers/db.ts`) y quedarán rojos cuando se retomen; la
+   validación por tanda es `lint` + `lint:criterio` + `tsc` + `build`.
 
 1. **Smoke del usuario en los 3 temas** — Compras B completa (nav nueva, planilla,
    estrategia, órdenes, tablero de pedidos, Resumen, exports) y Compras A · Solicitudes.

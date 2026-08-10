@@ -8,7 +8,7 @@ import { COMPRAS_B_ATTACHMENTS_EMBED } from '@/lib/consultaAttachments';
 import { perfStart } from '@/lib/perf';
 import type {
   CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
-  ApprovalRow, ApprovalLineRow,
+  ApprovalRow, ApprovalLineRow, SegmentRow,
   OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
 } from '../types';
 
@@ -110,7 +110,7 @@ export default async function ComprasBPage({ params }: {
       ? fetchAllRows<QuoteOptionRow>(() =>
           supabase
             .from('purchase_quote_options')
-            .select('id, case_id, line_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
+            .select('id, case_id, line_id, segment_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
             .eq('organization_id', orgId)
             .in('case_id', caseIds),
         )
@@ -119,7 +119,7 @@ export default async function ComprasBPage({ params }: {
       ? fetchAllRows<SelectionRow>(() =>
           supabase
             .from('purchase_item_selections')
-            .select('id, case_id, line_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text, fixed_by, fixed_at')
+            .select('id, case_id, line_id, segment_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text, fixed_by, fixed_at')
             .eq('organization_id', orgId)
             .in('case_id', caseIds),
         )
@@ -138,14 +138,14 @@ export default async function ComprasBPage({ params }: {
       ? fetchAllRows<ApprovalLineRow>(() =>
           supabase
             .from('purchase_approval_lines')
-            .select('id, case_id, approval_id, line_id')
+            .select('id, case_id, approval_id, line_id, segment_id')
             .eq('organization_id', orgId)
             .in('case_id', caseIds),
         )
       : Promise.resolve({ data: [] as ApprovalLineRow[], error: null }),
     supabase
       .from('purchase_approved_items')
-      .select('id, case_id, approval_id, line_id, budget_item_id, designation_snapshot, family_code_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, supplier_name_snapshot, brand_snapshot, currency, unit_price_approved, discount_pct_approved, net_price_ars_approved, usd_rate_used, lead_time_days_approved, approved_at, reason, reason_text, tracking_status, purchase_kind')
+      .select('id, case_id, approval_id, line_id, segment_id, budget_item_id, designation_snapshot, family_code_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, supplier_name_snapshot, brand_snapshot, currency, unit_price_approved, discount_pct_approved, net_price_ars_approved, usd_rate_used, lead_time_days_approved, approved_at, reason, reason_text, tracking_status, purchase_kind')
       .eq('organization_id', orgId)
       .order('approved_at', { ascending: false }),
     supabase
@@ -172,7 +172,7 @@ export default async function ComprasBPage({ params }: {
     ? await fetchAllRows<OrderItemRow>(() =>
         supabase
           .from('purchase_order_items')
-          .select('id, order_id, approved_item_id, line_id, qty_ordered, real_unit_price_ars, real_supplier_name, delivery_days, cancelled_at, cancel_kind, cancel_note')
+          .select('id, order_id, approved_item_id, line_id, segment_id, qty_ordered, real_unit_price_ars, real_supplier_name, delivery_days, cancelled_at, cancel_kind, cancel_note')
           .eq('organization_id', orgId)
           .in('order_id', orderIds),
       )
@@ -200,6 +200,17 @@ export default async function ComprasBPage({ params }: {
         )
       : Promise.resolve({ data: [] as OrderInvoiceRow[] }),
   ]);
+  // TRAMOS de todas las solicitudes visibles (mig 069): la unidad de compra.
+  const { data: segments } = caseIds.length
+    ? await fetchAllRows<SegmentRow>(() =>
+        supabase
+          .from('purchase_case_line_segments')
+          .select('id, case_id, line_id, seq, qty_stock, qty_buy, index_code, index_coefficient, index_base_month, index_applied_month, quoted_at, created_at')
+          .eq('organization_id', orgId)
+          .in('case_id', caseIds),
+      )
+    : { data: [] as SegmentRow[] };
+
   // Hilo por línea Compras B ↔ OT (Tanda 3, mig 062).
   const { data: lineMessages } = caseIds.length
     ? await fetchAllRows<LineMessageRow>(() =>
@@ -237,6 +248,7 @@ export default async function ComprasBPage({ params }: {
       orderArrivals={orderArrivals ?? []}
       orderInvoices={orderInvoices ?? []}
       lineMessages={lineMessages ?? []}
+      segments={segments ?? []}
       priceIndexValues={priceIndexValues ?? []}
       usdRateInfo={usdRateInfo}
     />

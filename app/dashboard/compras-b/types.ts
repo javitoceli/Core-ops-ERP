@@ -72,6 +72,29 @@ export type ApprovalLineRow = {
   case_id: string;
   approval_id: string;
   line_id: string;
+  /** Tramo aprobado (mig 069). Null sólo en filas legacy pre-tramos. */
+  segment_id: string | null;
+};
+
+// ── TRAMO (mig 069) ─────────────────────────────────────────────────────────
+// La unidad de compra. N por línea. `qty_stock` y `qty_buy` conviven en el
+// mismo tramo: total del tramo = suma de las dos. El ESTADO no se persiste (se
+// deriva de dónde está el tramo, ver segments.ts) y el SALDO de la línea
+// tampoco (qty_total − Σ tramos resueltos).
+export type SegmentRow = {
+  id: string;
+  case_id: string;
+  line_id: string;
+  seq: number;
+  qty_stock: number;
+  qty_buy: number;
+  /** Coeficiente de índice CONGELADO al cotizar el tramo (mig 068/069). */
+  index_code: string | null;
+  index_coefficient: number | null;
+  index_base_month: string | null;
+  index_applied_month: string | null;
+  quoted_at: string | null;
+  created_at: string;
 };
 
 export type SupplierLite = { id: string; name: string };
@@ -156,7 +179,9 @@ export type CaseLineOriginRow = {
 export type QuoteOptionRow = {
   id: string;
   case_id: string;
-  line_id: string | null;              // clave vigente; null sólo en filas legacy
+  line_id: string | null;              // identidad del ítem (se conserva)
+  /** Clave vigente desde la mig 069: la cotización cuelga del TRAMO. */
+  segment_id: string | null;
   budget_item_id: string | null;       // legacy (pre-059)
   slot: number;
   supplier_id: string | null;
@@ -179,6 +204,8 @@ export type SelectionRow = {
   id: string;
   case_id: string;
   line_id: string | null;
+  /** Clave vigente desde la mig 069: la selección es POR TRAMO. */
+  segment_id: string | null;
   budget_item_id: string | null;
   selected_option_id: string | null;
   /** A1 (mig 064): fijado = fixed_manually (el motivo es OPCIONAL — A2 — y ya
@@ -196,6 +223,10 @@ export type ApprovedItemRow = {
   /** Orden de compra a la que pertenece el ítem congelado (mig 065; null sólo legacy). */
   approval_id: string | null;
   line_id: string | null;
+  /** Tramo cuyo snapshot congela esta fila (mig 069). Null en filas legacy
+   *  cuya línea quedó partida en varios tramos: ahí el precio congelado del
+   *  tramo se resuelve por (approval_id, line_id). */
+  segment_id: string | null;
   budget_item_id: string | null;
   designation_snapshot: string;
   family_code_snapshot: string | null;
@@ -246,6 +277,8 @@ export type OrderItemRow = {
   order_id: string;
   approved_item_id: string;
   line_id: string | null;
+  /** Tramo que este ítem del pedido consume (mig 069). */
+  segment_id: string | null;
   qty_ordered: number;
   /** Reprecio B6: precio unitario real pagado (null = se mantuvo el aprobado). */
   real_unit_price_ars: number | null;

@@ -110,7 +110,7 @@ export async function refreshAutoIndexSeries(indexCode: string) {
     period_month: p.periodMonth,
     value: p.value,
     source: 'auto' as const,
-    source_ref: result.seriesId,
+    source_ref: result.sourceRef,
     loaded_by: user.id,
     loaded_at: new Date().toISOString(),
   }));

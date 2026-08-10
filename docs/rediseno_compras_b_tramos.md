@@ -978,6 +978,16 @@ se comportan igual que antes; Optimistic UI intacto en cada mutación.
 
 ### T3 · Referencia indexada + visibilidad de control
 
+> **Absorbida por T2.** El pedido de ejecución de T2 exigió que al mover el mes
+> base o el valor del índice **todos los precios de referencia indexados de los
+> ítems vivos se actualicen en pantalla sin recarga**; sin la referencia indexada
+> en la grilla ese requisito no tiene sobre qué actuar. Entró completa dentro de
+> T2 (fila con indexado arriba + original con su mes debajo, comparación contra
+> el indexado en Compras B y en el dashboard de Gerencia, total de la línea
+> sumado tramo por tramo con el coeficiente de cada uno). Lo único de T3 que NO
+> entró es el rediseño de las tarjetas de Gerencia, que está fuera de alcance por
+> decisión del usuario.
+
 **Alcance.** El coeficiente entra en el cálculo. Puntos 2 y 8 del modelo.
 
 **Migración.** Ninguna (T1 y T2 ya dejaron las columnas).

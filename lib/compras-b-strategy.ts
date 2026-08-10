@@ -38,8 +38,8 @@ export function effectiveNetArs(opt: QuoteOptionRow, globalRate: number | null):
   return netUsdUnit(opt) * rate;
 }
 
-/** Pick the option for a given LINE (mig 059: la unidad es la línea de la
- *  planilla congelada) according to the strategy.
+/** Elige la opción de un TRAMO (mig 069: la unidad de compra es el tramo)
+ *  según la estrategia.
  *  - Respects fixed_manually (always wins; A1 mig 064 — el motivo es opcional).
  *  - 'proposal' uses the stored selection.
  *  - 'min_price' picks lowest effective ARS.
@@ -48,14 +48,14 @@ export function effectiveNetArs(opt: QuoteOptionRow, globalRate: number | null):
  *    else cheapest. Fallback: cheapest if data insufficient.
  */
 export function pickOptionForStrategy(
-  lineId: string,
+  segmentId: string,
   strategy: StrategyKind,
   options: QuoteOptionRow[],
   selections: SelectionRow[],
   globalRate: number | null,
   thresholdDays: number,
 ): QuoteOptionRow | null {
-  const sel = selections.find((s) => s.line_id === lineId);
+  const sel = selections.find((s) => s.segment_id === segmentId);
   // Fijado manual (toggle A1): siempre se respeta; el motivo es opcional.
   if (sel?.fixed_manually && sel.selected_option_id) {
     return options.find((o) => o.id === sel.selected_option_id) ?? null;
@@ -65,7 +65,7 @@ export function pickOptionForStrategy(
       ? options.find((o) => o.id === sel.selected_option_id) ?? null
       : null;
   }
-  const opts = options.filter((o) => o.line_id === lineId);
+  const opts = options.filter((o) => o.segment_id === segmentId);
   if (opts.length === 0) return null;
 
   const cheapest = opts.reduce((a, b) => {
@@ -104,9 +104,9 @@ export type StrategyAggregate = {
   picks: Map<string, QuoteOptionRow | null>;
 };
 
-/** Compute aggregate stats for a given strategy across all lines.
- *  `cotizadoByItem` provides (qty_total, ref_unit_price_ars) per line id —
- *  multiplicadores ya aplicados y referencia congelada (purchase_case_lines). */
+/** Agregado de una estrategia sobre un conjunto de TRAMOS.
+ *  `cotizadoByItem` trae (cantidad del tramo, referencia unitaria vigente) por
+ *  id de tramo — multiplicadores ya aplicados y referencia de la línea. */
 export function computeStrategyAggregate(
   itemIds: string[],
   cotizadoByItem: Map<string, { appliedQty: number; unitPriceCotizado: number }>,
@@ -130,7 +130,7 @@ export function computeStrategyAggregate(
     const cotTotal = cot ? cot.appliedQty * cot.unitPriceCotizado : 0;
     totalCotizado += cotTotal;
 
-    const sel = selections.find((s) => s.line_id === id);
+    const sel = selections.find((s) => s.segment_id === id);
     const isFixed = !!sel?.fixed_manually;
     if (isFixed) manualFixed++;
 

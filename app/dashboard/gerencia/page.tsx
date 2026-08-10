@@ -8,7 +8,7 @@ import type {
 } from './types';
 import type {
   CaseRow as PurchaseCaseRow, CaseLineRow, QuoteOptionRow, SelectionRow,
-  ApprovedItemRow, ApprovalRow, ApprovalLineRow, SupplierLite,
+  ApprovedItemRow, ApprovalRow, ApprovalLineRow, SupplierLite, SegmentRow,
 } from '@/app/dashboard/compras-b/types';
 import { fetchOfficialUsdRate } from '@/lib/usd-rate';
 import { perfStart } from '@/lib/perf';
@@ -52,6 +52,7 @@ export default async function GerenciaPage() {
     { data: approvalLinesRaw },
     { data: approvedRaw },
     { data: suppliersRaw },
+    { data: segmentsRaw },
     usdRateInfo,
   ] = await Promise.all([
     supabase
@@ -89,7 +90,7 @@ export default async function GerenciaPage() {
       .eq('organization_id', orgId),
     supabase
       .from('purchase_cases')
-      .select('id, project_id, revision_id, status, request_number, urgent_authorization_at, urgent_authorization_note, approved_at, notes')
+      .select('id, project_id, revision_id, status, request_number, urgent_authorization_at, urgent_authorization_note, approved_at, notes, base_index_month, base_index_month_source, index_code, index_mode')
       .eq('organization_id', orgId),
     fetchAllRows(() =>
       supabase
@@ -100,12 +101,12 @@ export default async function GerenciaPage() {
     fetchAllRows(() =>
       supabase
         .from('purchase_quote_options')
-        .select('id, case_id, line_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
+        .select('id, case_id, line_id, segment_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
         .eq('organization_id', orgId),
     ),
     supabase
       .from('purchase_item_selections')
-      .select('id, case_id, line_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text')
+      .select('id, case_id, line_id, segment_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text')
       .eq('organization_id', orgId),
     fetchAllRows(() =>
       supabase
@@ -117,12 +118,12 @@ export default async function GerenciaPage() {
     fetchAllRows(() =>
       supabase
         .from('purchase_approval_lines')
-        .select('id, case_id, approval_id, line_id')
+        .select('id, case_id, approval_id, line_id, segment_id')
         .eq('organization_id', orgId),
     ),
     supabase
       .from('purchase_approved_items')
-      .select('id, case_id, approval_id, line_id, budget_item_id, designation_snapshot, family_code_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, supplier_name_snapshot, brand_snapshot, currency, unit_price_approved, discount_pct_approved, net_price_ars_approved, usd_rate_used, lead_time_days_approved, approved_at, reason, reason_text, tracking_status, purchase_kind')
+      .select('id, case_id, approval_id, line_id, segment_id, budget_item_id, designation_snapshot, family_code_snapshot, category_name_snapshot, unit_symbol_snapshot, quantity_approved, supplier_name_snapshot, brand_snapshot, currency, unit_price_approved, discount_pct_approved, net_price_ars_approved, usd_rate_used, lead_time_days_approved, approved_at, reason, reason_text, tracking_status, purchase_kind')
       .eq('organization_id', orgId),
     supabase
       .from('suppliers')
@@ -130,6 +131,12 @@ export default async function GerenciaPage() {
       .eq('organization_id', orgId)
       .eq('active', true)
       .order('name'),
+    fetchAllRows(() =>
+      supabase
+        .from('purchase_case_line_segments')
+        .select('id, case_id, line_id, seq, qty_stock, qty_buy, index_code, index_coefficient, index_base_month, index_applied_month, quoted_at, created_at')
+        .eq('organization_id', orgId),
+    ),
     fetchOfficialUsdRate(),
   ]);
   t.end(
@@ -154,6 +161,7 @@ export default async function GerenciaPage() {
       approvalLines={(approvalLinesRaw ?? []) as ApprovalLineRow[]}
       approved={(approvedRaw ?? []) as ApprovedItemRow[]}
       suppliers={(suppliersRaw ?? []) as SupplierLite[]}
+      segments={(segmentsRaw ?? []) as SegmentRow[]}
       usdRateInfo={usdRateInfo}
     />
   );

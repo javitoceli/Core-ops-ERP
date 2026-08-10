@@ -3,7 +3,7 @@
 import { createContext } from 'react';
 import type {
   CaseRow, CaseLineRow, QuoteOptionRow, SelectionRow, ConsultationRow,
-  ApprovalRow, PriceIndexValueRow,
+  ApprovalRow, PriceIndexValueRow, SegmentRow,
   OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
 } from './types';
 
@@ -73,17 +73,13 @@ export const REASON_LABEL: Record<string, string> = {
   otro:                'Otro',
 };
 
-// ── Locks por línea (reestructura B1) ────────────────────────────────────────
-// 'review' = la línea está en una orden EN REVISIÓN de Gerencia (congelada a la
-// espera); 'order' = ya pertenece a la Orden N aprobada (atenuada, no editable,
-// no re-ordenable). Derivado de purchase_approvals + purchase_approval_lines.
+// ── Lock de la LÍNEA (reestructura B1, re-derivado en T2) ────────────────────
+// Desde la mig 069 el lock real es POR TRAMO. Esto queda como estado de la
+// línea COMPLETA: sólo se lockea cuando ya no le queda ningún tramo en
+// cotización ('review' = su tramo espera a Gerencia; 'order' = todo en órdenes
+// aprobadas). Lo usan los filtros de la planilla y la zona viva de Estrategia.
+// La ETIQUETA del estado vive en `segments.segmentChip` — fuente única (MP §5).
 export type LineLock = { kind: 'review' } | { kind: 'order'; orderNumber: number | null };
-
-export function lineLockLabel(lock: LineLock): string {
-  return lock.kind === 'review'
-    ? 'En revisión'
-    : `En Orden ${lock.orderNumber != null ? String(lock.orderNumber).padStart(2, '0') : '—'}`;
-}
 
 // ── Navegación en cascada (B8) ───────────────────────────────────────────────
 // El rail (obra → solicitud → órdenes → pedidos) navega la interfaz al contexto
@@ -129,8 +125,12 @@ export type CaseMutateApi = {
   addLineMessage: (m: LineMessageRow) => void;
   patchLine: (lineId: string, patch: Partial<CaseLineRow>) => void;
   // Órdenes de compra (aprobaciones parciales, B1) — reflejo optimista.
-  addApproval: (a: ApprovalRow, lineIds: string[]) => void;
+  /** T2 — la orden se arma con TRAMOS (mig 069). */
+  addApproval: (a: ApprovalRow, segmentIds: string[]) => void;
   patchApproval: (id: string, patch: Partial<ApprovalRow>) => void;
+  /** Tramos (T2, mig 069) — reflejo optimista del alta/edición del tramo. */
+  upsertSegments: (rows: SegmentRow[]) => void;
+  removeSegment: (id: string) => void;
   /** Serie de índice (T1, mig 068) — reflejo optimista de la carga manual. */
   upsertIndexValues: (rows: PriceIndexValueRow[]) => void;
   removeIndexValue: (code: string, month: string, source: 'auto' | 'manual') => void;
@@ -145,6 +145,7 @@ const noopMutate: CaseMutateApi = {
   addInvoices: () => {}, removeInvoice: () => {},
   addLineMessage: () => {}, patchLine: () => {},
   addApproval: () => {}, patchApproval: () => {},
+  upsertSegments: () => {}, removeSegment: () => {},
   upsertIndexValues: () => {}, removeIndexValue: () => {},
   reloadCase: async () => {},
 };

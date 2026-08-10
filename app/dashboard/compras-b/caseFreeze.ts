@@ -605,6 +605,25 @@ export async function freezeCaseLines(
   const { error: origErr } = await supabase.from('purchase_case_line_origins').insert(originRows);
   if (origErr) return { error: origErr.message };
 
+  // 5-bis. TRAMO 1 por línea (mig 069): la unidad de compra nace con el ítem,
+  // abierto y por la cantidad completa. Partirlo en más tramos es una decisión
+  // posterior del usuario, ANTES de cotizar cada uno.
+  const segmentRows = (lineRows as { id: string; qty_total: number }[])
+    .filter((l) => Number(l.qty_total) > 0)
+    .map((l) => ({
+      organization_id: orgId,
+      case_id: caseId,
+      line_id: l.id,
+      seq: 1,
+      qty_stock: 0,
+      qty_buy: l.qty_total,
+    }));
+  if (segmentRows.length > 0) {
+    const { error: segErr } = await supabase
+      .from('purchase_case_line_segments').insert(segmentRows);
+    if (segErr) return { error: segErr.message };
+  }
+
   // 6. Backfill legacy (opciones/selecciones/aprobados pre-059 keyed por
   // budget_item): sólo la instancia primaria de cada línea directa, para no
   // chocar el unique (case, line, slot) con duplicados de siblings V1.3.
@@ -620,13 +639,27 @@ export async function freezeCaseLines(
     for (const r of (data ?? []) as { budget_item_id: string }[]) legacyIds.add(r.budget_item_id);
   }
   if (legacyIds.size > 0) {
+    // mig 069 — el re-key legacy va hasta el TRAMO: la UI y las reglas filtran
+    // por segment_id, así que dejarlas sólo con line_id las volvería invisibles.
+    const { data: seg1 } = await supabase
+      .from('purchase_case_line_segments')
+      .select('id, line_id')
+      .eq('organization_id', orgId).eq('case_id', caseId).eq('seq', 1);
+    const segIdByLine = new Map(
+      ((seg1 ?? []) as { id: string; line_id: string }[]).map((s) => [s.line_id, s.id]),
+    );
     const usedLines = new Set<string>();
     for (const [budgetItemId, lineId] of lineIdByBudgetItem) {
       if (!legacyIds.has(budgetItemId) || usedLines.has(lineId)) continue;
       usedLines.add(lineId);
+      const segmentId = segIdByLine.get(lineId) ?? null;
       for (const table of LEGACY_TABLES) {
+        const patch: Record<string, string | null> = { line_id: lineId };
+        // purchase_approved_items no participa del re-key a tramo: su tramo lo
+        // fija approveOrder al congelar (acá sólo se recupera la identidad).
+        if (segmentId && table !== 'purchase_approved_items') patch.segment_id = segmentId;
         await supabase.from(table)
-          .update({ line_id: lineId })
+          .update(patch)
           .eq('organization_id', orgId).eq('case_id', caseId)
           .eq('budget_item_id', budgetItemId).is('line_id', null);
       }
