@@ -88,11 +88,19 @@ export type SegmentRow = {
   seq: number;
   qty_stock: number;
   qty_buy: number;
-  /** Coeficiente de índice CONGELADO al cotizar el tramo (mig 068/069). */
+  /** Registro SELLADO de indexación (mig 070): se estampa al ENVIAR el tramo a
+   *  aprobación — no al cotizar. NULL = tramo vivo (usa el coeficiente vigente
+   *  de la solicitud, calculado al vuelo). Se descarta si la orden se devuelve
+   *  o se anula; nunca se recalcula una vez aprobado/pagado. */
   index_code: string | null;
+  index_mode: 'auto' | 'manual' | null;
   index_coefficient: number | null;
   index_base_month: string | null;
   index_applied_month: string | null;
+  /** Valores de índice de ambos extremos al sellar (null en sellos pre-070). */
+  index_base_value: number | null;
+  index_applied_value: number | null;
+  index_sealed_at: string | null;
   quoted_at: string | null;
   created_at: string;
 };
@@ -198,6 +206,11 @@ export type QuoteOptionRow = {
   availability: string | null;
   notes: string | null;
   price_date: string;
+  /** T4 (mig 071): true = precio HEREDADO del tramo anterior, sin validar. No
+   *  cuenta como cotización válida y bloquea el envío a aprobación. Se limpia
+   *  al confirmar o al escribir un precio encima; price_date conserva la fecha
+   *  de carga ORIGINAL (la antigüedad visible se cuenta desde ahí). */
+  inherited_pending: boolean;
 };
 
 export type SelectionRow = {

@@ -178,16 +178,17 @@ export function segmentsByLine(segments: SegmentRow[]): Map<string, SegmentRow[]
 }
 
 /**
- * Coeficiente que gobierna un tramo:
- *   · si ya cotizó, el que quedó CONGELADO en él (no se recalcula nunca);
- *   · si sigue vivo sin cotizar, el VIGENTE de la solicitud (se mueve en vivo
- *     con la tarjeta de índice).
- * Ese es el corte exacto del modelo: los tramos cerrados no se tocan.
+ * Coeficiente que gobierna un tramo (ciclo de vida A.0, mig 070):
+ *   · SELLADO (enviado a aprobación, aprobado o pagado): el que quedó sellado
+ *     en él al ENVIAR — no se recalcula nunca; se descarta si la orden se
+ *     devuelve o se anula (el tramo vuelve a vivo).
+ *   · VIVO (en cotización, incluso con proveedores cargados y elegido): el
+ *     VIGENTE de la solicitud, que se mueve en vivo con la tarjeta de índice.
  */
 export function segmentCoefficient(
   segment: Pick<SegmentRow, 'index_coefficient'> | null | undefined,
   liveCoefficient: number,
 ): number {
-  const frozen = segment?.index_coefficient;
-  return frozen != null && Number(frozen) > 0 ? Number(frozen) : liveCoefficient;
+  const sealed = segment?.index_coefficient;
+  return sealed != null && Number(sealed) > 0 ? Number(sealed) : liveCoefficient;
 }

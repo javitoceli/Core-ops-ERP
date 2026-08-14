@@ -138,9 +138,12 @@ export function StrategyStage(props: {
       const selOpt = sel?.selected_option_id
         ? opts.find((o) => o.id === sel.selected_option_id) ?? null
         : null;
+      // C.2 (T4) — un heredado sin validar NO compite como menor precio/plazo:
+      // mismo criterio que las reglas del server (no es cotización válida).
+      const validOpts = opts.filter((o) => !o.inherited_pending);
       // cheapest = menor neto efectivo (>0)
-      const cheapest = opts.length > 0
-        ? opts.reduce((a, b) => {
+      const cheapest = validOpts.length > 0
+        ? validOpts.reduce((a, b) => {
             const an = effectiveNetArs(a, globalUsdRate);
             const bn = effectiveNetArs(b, globalUsdRate);
             if (an <= 0) return b;
@@ -149,7 +152,7 @@ export function StrategyStage(props: {
           })
         : null;
       // fastest = menor lead_time (sólo entre los que tienen lead)
-      const withLead = opts.filter((o) => o.lead_time_days != null);
+      const withLead = validOpts.filter((o) => o.lead_time_days != null);
       const fastest = withLead.length > 0
         ? withLead.reduce((a, b) => ((b.lead_time_days as number) < (a.lead_time_days as number) ? b : a))
         : null;

@@ -16,6 +16,7 @@ import type {
 import {
   setItemSelection, saveQuoteOption, deleteQuoteOption, postCaseLineMessage,
   getLineAttachmentUrl, markLineReadComprasB, openSegment, deleteSegment, setSegmentQty,
+  confirmInheritedOption,
 } from './actions';
 import {
   fmt, fmtUsd, usdTag, netUsdUnit, effectiveNetArs, effectiveRate, rateSourceLabel,
@@ -26,7 +27,9 @@ import {
   segmentQty, segmentCoefficient, isSegmentLocked, segmentChip,
   type SegmentState, type LineBalance,
 } from './segments';
-import { fmtMonthAr, indexedRefArs } from '@/lib/priceIndex';
+import {
+  fmtMonthAr, indexedRefArs, indexCodeMeta, monthKey, monthsBetween, DEFAULT_INDEX_CODE,
+} from '@/lib/priceIndex';
 import { SlotEditor } from './SlotEditor';
 import { ConsultaThread, type ThreadMessage, type ThreadAttachment } from '@/components/ui/ConsultaThread';
 
@@ -44,6 +47,14 @@ import { ConsultaThread, type ThreadMessage, type ThreadAttachment } from '@/com
 type Line = CaseLineRow & { categoryName: string; subtotal: number; refUnitIndexed: number | null };
 
 const fmtQty = (q: number) => (Number.isInteger(q) ? q.toLocaleString('es-AR') : q.toFixed(2).replace('.', ','));
+
+/** C.3 (T4) — antigüedad de un precio heredado, contada desde que se CARGÓ en
+ *  el tramo anterior (price_date viaja intacto en la herencia). En la fila. */
+function inheritedAgeLabel(priceDate: string): string {
+  const n = Math.max(0, monthsBetween(monthKey(priceDate), monthKey(new Date())));
+  if (n === 0) return 'cotizado este mes';
+  return `cotizado hace ${n} mes${n !== 1 ? 'es' : ''}`;
+}
 
 export type EditingCell = { segmentId: string; slot: number } | null;
 
@@ -85,6 +96,17 @@ export function LineRows(props: CommonProps & {
   const [openOverride, setOpenOverride] = useState<boolean | null>(null);
   const expanded = openOverride ?? balance.open != null;
 
+  // C.1 (T4) — fuente de la herencia al abrir un tramo nuevo: las cotizaciones
+  // del ÚLTIMO tramo (mayor seq) que tenga alguna. Va al botón para que el
+  // reflejo optimista muestre los heredados al instante (el server copia igual).
+  const inheritSrcOpts = (() => {
+    for (let i = segments.length - 1; i >= 0; i--) {
+      const list = optsBySegment.get(segments[i].id) ?? [];
+      if (list.length > 0) return list;
+    }
+    return [] as QuoteOptionRow[];
+  })();
+
   const identity = (
     <LineIdentity line={line} segmentCount={segments.length} />
   );
@@ -119,6 +141,7 @@ export function LineRows(props: CommonProps & {
         extraRows={threadOpen ? <ThreadRow line={line} messages={messages} onAction={common.onAction} purchaseCase={common.purchaseCase} /> : null}
         freeQty={balance.free}
         nextSeq={(segments.at(-1)?.seq ?? 0) + 1}
+        inheritOptions={inheritSrcOpts}
       />
     );
   }
@@ -170,6 +193,7 @@ export function LineRows(props: CommonProps & {
               line={line}
               free={balance.free}
               nextSeq={(segments.at(-1)?.seq ?? 0) + 1}
+              inheritOptions={inheritSrcOpts}
               onAction={common.onAction}
             />
           )}
@@ -200,6 +224,7 @@ export function LineRows(props: CommonProps & {
             extraRows={null}
             freeQty={0}
             nextSeq={(segments.at(-1)?.seq ?? 0) + 1}
+            inheritOptions={inheritSrcOpts}
           />
         );
       })}
@@ -331,25 +356,42 @@ function RefPriceCell({ line, coefficient, qty, totalOverride }: {
   );
 }
 
-function OpenSegmentButton({ line, free, nextSeq, onAction }: {
-  line: Line; free: number; nextSeq: number; onAction: RunAction;
+function OpenSegmentButton({ line, free, nextSeq, inheritOptions, onAction }: {
+  line: Line; free: number; nextSeq: number;
+  /** C.1 (T4) — cotizaciones del último tramo con precios: el reflejo optimista
+   *  las muestra como heredadas al instante (el server copia lo mismo). */
+  inheritOptions: QuoteOptionRow[];
+  onAction: RunAction;
 }) {
   const mut = useContext(CaseMutateContext);
   return (
     <button
       type="button"
-      onClick={() => onAction(
-        () => openSegment({ caseId: line.case_id, lineId: line.id }),
-        () => mut.upsertSegments([{
-          id: `tmp-seg-${line.id}-${nextSeq}`,
-          case_id: line.case_id, line_id: line.id, seq: nextSeq,
-          qty_stock: 0, qty_buy: free,
-          index_code: null, index_coefficient: null,
-          index_base_month: null, index_applied_month: null,
-          quoted_at: null, created_at: new Date().toISOString(),
-        }]),
-      )}
-      title={`Abrir un tramo nuevo por el saldo sin asignar (${fmtQty(free)} ${line.unit_symbol ?? ''})`}
+      onClick={() => {
+        const tmpSegId = `tmp-seg-${line.id}-${nextSeq}`;
+        onAction(
+          () => openSegment({ caseId: line.case_id, lineId: line.id }),
+          () => {
+            mut.upsertSegments([{
+              id: tmpSegId,
+              case_id: line.case_id, line_id: line.id, seq: nextSeq,
+              qty_stock: 0, qty_buy: free,
+              index_code: null, index_mode: null, index_coefficient: null,
+              index_base_month: null, index_applied_month: null,
+              index_base_value: null, index_applied_value: null,
+              index_sealed_at: null,
+              quoted_at: null, created_at: new Date().toISOString(),
+            }]);
+            if (inheritOptions.length > 0) {
+              mut.upsertOptions(inheritOptions.map((o) => ({
+                ...o, id: `tmp-inh-${tmpSegId}-${o.slot}`,
+                segment_id: tmpSegId, inherited_pending: true,
+              })));
+            }
+          },
+        );
+      }}
+      title={`Abrir un tramo nuevo por el saldo sin asignar (${fmtQty(free)} ${line.unit_symbol ?? ''})${inheritOptions.length > 0 ? ` — hereda los ${inheritOptions.length} proveedor${inheritOptions.length !== 1 ? 'es' : ''} del tramo anterior, sin validar` : ''}`}
       className="inline-flex items-center gap-1 rounded-chip border border-line-2 bg-surface-2 px-1.5 py-0.5 text-[9px] text-muted transition-theme hover:border-accent hover:text-accent-ink"
     >
       <Plus className="h-3 w-3" strokeWidth={2} aria-hidden />
@@ -378,11 +420,13 @@ function SegmentRowView(props: CommonProps & {
   /** Cantidad del ítem que todavía no entró en ningún tramo (0 = no ofrecer). */
   freeQty: number;
   nextSeq: number;
+  /** C.1 (T4) — fuente de herencia para "Abrir tramo" (ver OpenSegmentButton). */
+  inheritOptions: QuoteOptionRow[];
 }) {
   const {
     line, segment, state, orderNumber, closedOn, options, selection,
     identityCell, referenceCell, qtyCell, editing, onEdit, onCloseEdit,
-    canRemove, extraRows, freeQty, nextSeq,
+    canRemove, extraRows, freeQty, nextSeq, inheritOptions,
     suppliers, purchaseCase, isPending, lockedCase: lockedCaseProp,
     onAction, onSaveOrDelete, globalUsdRate, globalUsdMode, liveCoef,
   } = props;
@@ -404,9 +448,16 @@ function SegmentRowView(props: CommonProps & {
   }, 0);
 
   const segQty = segment ? segmentQty(segment) : line.qty_total;
-  // Un tramo ya cotizado compara contra SU coeficiente congelado; uno vivo, con
-  // el vigente de la solicitud (se mueve al tocar el índice, sin recarga).
+  // Un tramo SELLADO (enviado a aprobación en adelante) compara contra SU
+  // coeficiente sellado; uno vivo, con el vigente de la solicitud (se mueve al
+  // tocar el índice, sin recarga — incluso con proveedores ya cargados).
   const coef = segmentCoefficient(segment, liveCoef);
+  // B.3 — tramo sellado bajo un código de índice distinto del vigente: marca
+  // fina con el detalle al pasar el cursor (sólo sellados; los vivos usan
+  // siempre el vigente y no pueden divergir).
+  const caseIndexCode = purchaseCase.index_code ?? DEFAULT_INDEX_CODE;
+  const sealedOtherCode = segLocked && segment?.index_code != null && segment.index_code !== caseIndexCode
+    ? segment.index_code : null;
   const refUnit = indexedRefArs(line.ref_unit_price_ars, coef) ?? 0;
   const selEff = selOpt ? effectiveNetArs(selOpt, globalUsdRate) : 0;
   const overCotizado = !!selOpt && isOverCotizado(selEff, refUnit);
@@ -428,6 +479,15 @@ function SegmentRowView(props: CommonProps & {
         fixed_at: next ? new Date().toISOString() : null,
       }]);
     });
+  }
+
+  // C.2 (T4) — validar un heredado sin tocarlo: un click, sin diálogo. La vía
+  // equivalente es escribir un precio encima desde el editor del slot.
+  function confirmInherited(opt: QuoteOptionRow) {
+    onAction(
+      () => confirmInheritedOption(opt.id),
+      () => mut.upsertOptions([{ ...opt, inherited_pending: false }]),
+    );
   }
 
   function saveFixReason() {
@@ -482,6 +542,15 @@ function SegmentRowView(props: CommonProps & {
         </td>
         <td className="px-1.5 py-1.5 text-right tabular-nums border-l border-line">
           <RefPriceCell line={line} coefficient={coef} qty={segQty} />
+          {sealedOtherCode && segment && (
+            <HoverTooltip
+              label={`Sellado bajo ${indexCodeMeta(sealedOtherCode).label} · coeficiente ×${Number(segment.index_coefficient ?? 1).toLocaleString('es-AR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} (base ${fmtMonthAr(segment.index_base_month)} → aplicado ${fmtMonthAr(segment.index_applied_month)}). El índice vigente de la solicitud es ${indexCodeMeta(caseIndexCode).label}; el sello no se recalcula.`}
+            >
+              <span className="text-[8px] text-faint underline decoration-dotted underline-offset-2 cursor-help">
+                ≠ {indexCodeMeta(sealedOtherCode).label}
+              </span>
+            </HoverTooltip>
+          )}
         </td>
         <td className="px-1.5 py-1.5">{referenceCell}</td>
 
@@ -516,7 +585,7 @@ function SegmentRowView(props: CommonProps & {
               {opt ? (
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-1">
-                    <div className="min-w-0 flex-1 truncate font-medium text-fg">{opt.supplier_name_snapshot ?? '—'}</div>
+                    <div className={`min-w-0 flex-1 truncate font-medium ${opt.inherited_pending ? 'text-muted' : 'text-fg'}`}>{opt.supplier_name_snapshot ?? '—'}</div>
                     <span onClick={(e) => e.stopPropagation()} className="shrink-0">
                       <Switch
                         checked={!!isSel}
@@ -543,7 +612,9 @@ function SegmentRowView(props: CommonProps & {
                       opt.brand || '—'
                     )}
                   </div>
-                  <div className="text-[10px] tabular-nums text-fg font-medium">
+                  {/* C.5 — el precio heredado sin validar se distingue a simple
+                      vista (atenuado + itálica), sin color fuerte ni íconos. */}
+                  <div className={`text-[10px] tabular-nums ${opt.inherited_pending ? 'text-muted italic' : 'text-fg font-medium'}`}>
                     {fmt(eff)}
                     {isMin && <span className="ml-1 text-accent-ink">★</span>}
                     {opt.currency === 'USD' && (
@@ -556,9 +627,28 @@ function SegmentRowView(props: CommonProps & {
                       </HoverTooltip>
                     )}
                   </div>
-                  <div className="min-h-[13px] text-[9px] text-faint">
-                    {opt.lead_time_days != null ? `${opt.lead_time_days}d` : '—'}
-                  </div>
+                  {opt.inherited_pending && !segLocked ? (
+                    // C.3 — antigüedad EN LA FILA + validación de un click (C.5:
+                    // confirmar tres líneas toma segundos).
+                    <div className="flex items-center justify-between gap-1 text-[9px]">
+                      <span className="truncate text-faint italic">{inheritedAgeLabel(opt.price_date)}</span>
+                      {/* Una fila tmp (herencia optimista en vuelo) todavía no
+                          existe en el server: se confirma al llegar su id real. */}
+                      <button
+                        type="button"
+                        disabled={isPending || lockedCase || opt.id.startsWith('tmp-')}
+                        onClick={(e) => { e.stopPropagation(); confirmInherited(opt); }}
+                        className="shrink-0 text-accent-ink underline underline-offset-2 hover:brightness-110 disabled:opacity-50"
+                        title="Validar este precio heredado como cotización de este tramo (no cambia el precio ni su fecha). Para actualizarlo, abrí el slot y escribí el precio nuevo."
+                      >
+                        Confirmar
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="min-h-[13px] text-[9px] text-faint">
+                      {opt.lead_time_days != null ? `${opt.lead_time_days}d` : '—'}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <span className="text-[10px] text-faint italic">{segLocked ? '' : '+ cargar'}</span>
@@ -678,7 +768,7 @@ function SegmentRowView(props: CommonProps & {
           )}
           {freeQty > 1e-9 && !lockedCaseProp && (
             <div className="mt-1">
-              <OpenSegmentButton line={line} free={freeQty} nextSeq={nextSeq} onAction={onAction} />
+              <OpenSegmentButton line={line} free={freeQty} nextSeq={nextSeq} inheritOptions={inheritOptions} onAction={onAction} />
             </div>
           )}
           {canRemove && segment && (
@@ -740,7 +830,10 @@ function SegmentRowView(props: CommonProps & {
                   lead_time_days: payload.leadTimeDays ?? null,
                   availability: payload.availability?.trim() || null,
                   notes: payload.notes?.trim() || null,
-                  price_date: existing?.price_date ?? new Date().toISOString().slice(0, 10),
+                  // El server re-fecha SIEMPRE al guardar (price_date = hoy);
+                  // mismo reflejo acá. Sobre un heredado además lo valida (C.2).
+                  price_date: new Date().toISOString().slice(0, 10),
+                  inherited_pending: false,
                 }]));
               }}
               onDelete={(id) => onSaveOrDelete(

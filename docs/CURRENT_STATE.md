@@ -1,4 +1,4 @@
-# CURRENT_STATE — Core Ops ERP · foto al 2026-08-10
+# CURRENT_STATE — Core Ops ERP · foto al 2026-08-13
 
 ---
 
@@ -665,10 +665,21 @@ con la regla de competencia de §3.3, con lock de marca y proveedor, y el USD po
 **2 · El TRAMO, unidad de compra (mig 069).** Cada línea nace con un tramo abierto por su
 cantidad completa y se compra en **N tramos sucesivos**, que pueden estar separados por
 meses. Un tramo lleva su cantidad partida en `qty_stock` (se cubre con stock, no sale de
-caja) y `qty_buy` (se compra) — **conviven en el mismo tramo**, no son tramos distintos — y
-el **coeficiente de índice congelado** al cotizarlo. Bajar la cantidad del tramo en
-cotización libera saldo y habilita abrir el siguiente: **la partición ocurre antes de
-cotizar**, nunca después de aprobar.
+caja) y `qty_buy` (se compra) — **conviven en el mismo tramo**, no son tramos distintos.
+Mientras está en cotización su coeficiente de índice es **vivo** (no se persiste; lo
+gobierna la tarjeta de índice de la solicitud) y se **sella al enviarlo a aprobación**
+(mig 070, ver §3.8). Bajar la cantidad del tramo en cotización libera saldo y habilita
+abrir el siguiente: **la partición ocurre antes de cotizar**, nunca después de aprobar.
+
+Al abrir un tramo nuevo sobre una línea que ya tuvo tramos, el nuevo **hereda los
+proveedores y sus precios** del último tramo con cotizaciones, en estado *heredado sin
+validar* (mig 071): atenuados e itálicos en el slot, con la antigüedad visible en la fila
+("cotizado hace N meses", contada desde `price_date`, que viaja intacto en la copia). La
+**selección no se hereda** — la decisión de compra es la decisión del tramo. Un heredado se
+valida confirmándolo (un click, no cambia precio ni fecha) o escribiendo un precio encima
+(pasa a cotización de este tramo, con fecha nueva); también puede eliminarse. Mientras haya
+heredados sin validar, el tramo **no puede enviarse a aprobación** (botón bloqueado con el
+motivo + revalidación server-side) y las reglas automáticas no los eligen.
 
 Lo que **no** se persiste: el **estado del tramo** (En cotización / En revisión / Orden NN /
 Cerrado) y el **saldo pendiente** de la línea (`qty_total − Σ tramos comprometidos`) se
@@ -684,24 +695,26 @@ tramo.
 (`purchase_quote_options.segment_id`) y elige una (`purchase_item_selections.segment_id`).
 Una selección puede quedar **fijada** (`fixed_manually`, con `fixed_by`/`fixed_at`): fijado
 gana siempre sobre cualquier estrategia automática. El motivo es opcional y sólo se pide,
-como chip discreto, cuando el fijado queda en sobrecosto contra el precio cotizado. Al
-guardar el primer precio de un tramo se **congela su coeficiente de índice**, que ya no se
-recalcula al aprobar ni al pagar; si la orden se anula, el tramo vuelve al saldo y el
-coeficiente se descarta.
+como chip discreto, cuando el fijado queda en sobrecosto contra el precio cotizado. Cotizar
+**no** persiste nada del índice: el tramo sigue vivo y su referencia se mueve con la tarjeta.
 
 **4 · Pedir aprobación.** "Solicitar aprobación de orden" crea una **Orden de compra** en
 estado `review` con el subconjunto de **tramos** elegidos, que quedan **lockeados** (sus
 slots y su selección no se editan, ni por UI ni por API; el chat y la nota siguen activos, y
-los otros tramos de la misma línea siguen vivos). La DB garantiza **una sola orden en
-revisión por solicitud** (índice único parcial).
+los otros tramos de la misma línea siguen vivos). En esa misma transición de envío se
+**sella el coeficiente de índice** de cada tramo del subconjunto (código, modo, mes base,
+mes aplicado y el valor de índice de ambos extremos — mig 070): Gerencia revisa un número
+que no se mueve mientras decide. La DB garantiza **una sola orden en revisión por
+solicitud** (índice único parcial).
 
 **5 · Gerencia decide.** Aprobar sella `approved`, asigna el **número de orden en ese
 momento**, la fecha y el **dólar del momento**, y congela un ítem por **tramo** en
 `purchase_approved_items` — con `quantity_approved` = la cantidad a comprar del tramo, no la
-línea entera — bajo el trigger de inmutabilidad. Devolver la deja `returned` con comentario y
-libera los tramos. Anular (`annulled`) sólo es posible si la orden no tiene pedidos, exige
-motivo y devuelve los tramos a vivos; el snapshot queda como historial. Todos los
-consumidores filtran por órdenes `approved`.
+línea entera — bajo el trigger de inmutabilidad. Devolver la deja `returned` con comentario,
+libera los tramos y **descarta su sello de índice** (vuelven a vivos, gobernados por el
+vigente). Anular (`annulled`) sólo es posible si la orden no tiene pedidos, exige motivo y
+devuelve los tramos a vivos, también descartando el sello; el snapshot queda como historial.
+Todos los consumidores filtran por órdenes `approved`.
 
 **6 · Pedir al proveedor.** Sobre una orden aprobada se generan **Pedidos**
 (`purchase_orders`), posiblemente multi-proveedor, con la cantidad a pedir por ítem
@@ -787,13 +800,21 @@ mes publicado anterior y se reporta el atraso (misma degradación que la tasa vi
 `auto` y `manual` conviven para el mismo mes; el modo activo de la solicitud decide cuál
 gobierna y la tarjeta muestra los dos. RLS por organización y publicada a realtime.
 
-**Códigos vigentes:** `CAC_MATERIALES` (CAMARCO, carga manual) e `ICC_MATERIALES` (INDEC).
-El automático del ICC está **desactivado por falta de fuente**: verificado el 2026-08-09
-contra `apis.datos.gob.ar`, la única serie ICC-Materiales publicada
-(`109.3_I1M_1993_A_19`) está discontinuada desde 10/2015, y las series "ICC" vigentes del
-catálogo pertenecen al **Índice de Confianza del Consumidor** (colisión de sigla). El
-cliente de carga automática existe y funciona (`lib/priceIndexSource.ts`); lo único que le
-falta es un id de serie válido, que **no se inventa**.
+**Códigos vigentes:** `CAC_MATERIALES` (CAMARCO, carga manual) e `ICC_MATERIALES` (INDEC,
+carga automática desde el CSV oficial — ver "Carga automática del ICC" más abajo). La API
+`apis.datos.gob.ar` quedó **descartada como fuente**: verificado el 2026-08-09, su única
+serie ICC-Materiales (`109.3_I1M_1993_A_19`) está discontinuada desde 10/2015 y las series
+"ICC" vigentes de ese catálogo pertenecen al **Índice de Confianza del Consumidor**
+(colisión de sigla). No se usa ninguna serie de esa API para el ICC.
+
+**El cociente no mezcla nada sin decirlo.** `resolveCoefficient` ancla el `index_code` en el
+resultado y valida que numerador y denominador salgan de la **misma serie** (si no, degrada a
+1 en vez de mezclar bases — CAC e ICC tienen bases distintas y un cociente mixto daría un
+número plausible y falso). Si el mes base y el aplicado se resolvieron de **orígenes
+distintos** (auto/manual), el resultado lo reporta (`mixedSource`) y la tarjeta lo dice
+("base manual · aplicado automático") — señal, no bloqueo. Cuando el coeficiente **no se
+calculó** (sin mes base / sin serie / sin dato del base) la tarjeta muestra un guion, nunca
+"0%": un porcentaje sólo aparece si hubo cálculo.
 
 **Mes base:** `purchase_cases.base_index_month`, poblado desde `budget_revisions.emitted_at`
 (el sello del envío al cliente, que se reescribe en cada reenvío ⇒ es el mes del **último**
@@ -809,13 +830,24 @@ envejece un precio del **catálogo** al elegirlo como referencia, *antes* del co
 actualiza una referencia **ya congelada**, *después*. Son dos coeficientes distintos y
 cerrar el pendiente de §5.2 con este índice lo aplicaría dos veces.
 
+**Ciclo de vida del coeficiente (mig 070).** Un tramo **en cotización** usa el coeficiente
+**vivo** de la solicitud, que no se persiste: cambiar el código, el modo, el mes base o un
+valor cargado recalcula **toda la planilla viva al instante, sin recarga** — incluidos los
+tramos con proveedores cargados y elegido. El coeficiente se **sella al enviar** el tramo a
+aprobación (registro completo: código, modo, meses y valores de ambos extremos, en
+`purchase_case_line_segments.index_*`), se **descarta** si Gerencia devuelve la orden o si
+se anula (el tramo vuelve a vivo), y una vez aprobado/pagado **nunca se recalcula**, ni
+aunque cambie la configuración de índice de la solicitud.
+
 **Quién usa el coeficiente.** La referencia **indexada** es la que gobierna la comparación
 en pantalla: la fila muestra el precio indexado arriba y el original con su mes debajo, en la
 misma columna (sin columnas nuevas), y el sobrecosto/ahorro se mide contra el indexado, tanto
-en Compras B como en el dashboard de Gerencia. Un tramo **ya cotizado** usa el coeficiente
-congelado en él; uno vivo sigue al vigente de la solicitud, así que mover el mes base o el
-valor del índice **actualiza la pantalla al instante, sin recarga**, y los tramos cerrados no
-se tocan. El total de una línea se suma tramo por tramo con el coeficiente de cada uno.
+en Compras B como en el dashboard de Gerencia (que lee el sello del tramo — misma vara). El
+total de una línea se suma tramo por tramo con el coeficiente de cada uno. Un tramo sellado
+bajo un **código distinto** del vigente lleva una marca fina en su fila (`≠ CAC · Materiales`)
+con el detalle del sello al pasar el cursor; cambiar el código de la solicitud con tramos
+sellados bajo otro pide **confirmación previa** indicando cuántos son (los vivos no cuentan:
+se recalculan solos y es lo esperado).
 
 **Carga automática del ICC.** Operativa desde el CSV de series históricas del INDEC
 (`/ftp/cuadros/economia/indice_icc_general_capitulos.csv`, enlazado en Nivel4-Tema-3-5-33):
@@ -827,14 +859,14 @@ dura: si la descarga falla, la app sigue con el último valor cargado y lo dice.
 
 ---
 
-## 4. Migraciones aplicadas (001 → 069)
+## 4. Migraciones aplicadas (001 → 071)
 
-Las 69 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo tres
+Las 71 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo tres
 excepciones declaradas: **022** (reversa quirúrgica de la 021), **031** (drop de
 `catalog_families.code`, sin uso) y **066** (drop de la capa de ejecución por bloques de la
 016, muerta y verificada en cero filas antes del drop).
 
-**Tracking del remoto verificado en 001 → 069 continuo**, coincidente con los archivos. El
+**Tracking del remoto verificado en 001 → 071 continuo**, coincidente con los archivos. El
 tracking local lo reconstruye `npm run db:reset`.
 
 | Bloque | Qué introduce |
@@ -859,6 +891,8 @@ tracking local lo reconstruye `npm run db:reset`.
 | **067** | Seguimiento por ítem del pedido: proveedor real, días de entrega, cancelación/devolución y factura asociable a un ítem. |
 | **068** | Serie mensual de índices (`price_index_values`, RLS + realtime) y mes base / código / modo de indexación en la solicitud. |
 | **069** | El **TRAMO** como unidad de compra: `purchase_case_line_segments` (RLS + realtime) y `segment_id` en cotizaciones, selección, líneas de orden, ítems congelados e ítems de pedido. Los únicos por línea (`pqo_case_line_slot_uq`, `pis_case_line_uq`, `(approval_id, line_id)`) se reemplazan por sus equivalentes por tramo. Migra los datos demo existentes: un tramo por `purchase_order_item`, coeficiente 1.00, y el remanente vuelve al saldo. |
+| **070** | Ciclo de vida del coeficiente: vivo en cotización, **sellado al enviar** a aprobación. Columnas del registro sellado en el tramo (`index_mode`, `index_base_value`, `index_applied_value`, `index_sealed_at`); limpia el coeficiente de los tramos vivos del demo y completa código/modo/sello en los sellados. |
+| **071** | Herencia de proveedores entre tramos: `purchase_quote_options.inherited_pending` (precio heredado sin validar, con índice parcial para el gate del envío). |
 
 > **Excepciones autorizadas a "no tocar `_compute_recipe_impl`":** 035, 043, 044, 054, 058 y
 > 063 la reescriben con `CREATE OR REPLACE` y comportamiento compatible. 046, 048 y 049 sólo

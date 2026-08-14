@@ -190,6 +190,15 @@ definidas una sola vez en `app/dashboard/compras-b/segments.ts`
 El **saldo pendiente** de la línea (`qty_total − Σ tramos comprometidos`) también
 es derivado: un ítem está completo cuando llega a cero.
 
+El **coeficiente de índice** del tramo sigue el mismo corte (mig 070): mientras
+el tramo está **en cotización** el coeficiente es **VIVO** —no se persiste; lo
+gobierna la configuración de índice vigente de la solicitud y toda la planilla
+viva se recalcula al instante al moverla—. Se **SELLA al ENVIAR** el tramo a
+aprobación (no al cotizar): Gerencia revisa un número que no se mueve. El sello
+persiste código, modo, meses y el valor de índice de ambos extremos; se
+**descarta** si la orden se devuelve o se anula (el tramo vuelve a vivo) y
+**nunca se recalcula** una vez aprobado/pagado.
+
 **Etiqueta eliminada.** Se elimina la etiqueta combinada "Manual OT modificado
 oficial". Cuando Compras valida un precio Manual OT mediante consulta a proveedor
 real, el ítem transiciona a "Actualizado" sin conservar rastro de la combinación.

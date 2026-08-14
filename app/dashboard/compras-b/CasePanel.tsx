@@ -125,8 +125,11 @@ export default function CasePanel(props: Props) {
     return m;
   }, [balByLine]);
 
-  // Coeficiente VIGENTE de la solicitud: se recalcula en vivo al mover el mes
-  // base o el valor del índice desde la tarjeta de cabecera (sin recarga).
+  // Coeficiente VIGENTE de la solicitud (A.0.1): gobierna TODOS los tramos en
+  // cotización — incluidos los que ya tienen proveedores y elegido — y se
+  // recalcula en vivo al mover código, modo, mes base o un valor del índice
+  // desde la tarjeta de cabecera (sin recarga). El coeficiente del tramo se
+  // SELLA recién al enviarlo a aprobación.
   const liveCoef = useMemo(() => {
     const points = priceIndexValues.map((v) => ({
       indexCode: v.index_code,
@@ -180,9 +183,9 @@ export default function CasePanel(props: Props) {
 
   // ── Líneas ordenadas por impacto económico (categoría desc, línea desc) ──
   // La REFERENCIA que gobierna es la INDEXADA: precio congelado × coeficiente.
-  // Un tramo que ya cotizó usa el coeficiente que quedó pegado a él; los vivos
-  // siguen al vigente de la solicitud, así que mover el índice actualiza la
-  // pantalla al instante y los tramos cerrados no se tocan.
+  // Un tramo SELLADO (enviado a aprobación en adelante) usa el coeficiente que
+  // quedó sellado en él; los vivos siguen al vigente de la solicitud, así que
+  // mover el índice actualiza la pantalla al instante sin tocar lo sellado.
   const rows: LineRow[] = useMemo(() => {
     const list: LineRow[] = lines.map((l) => {
       const bal = balByLine.get(l.id);
@@ -242,6 +245,14 @@ export default function CasePanel(props: Props) {
       return changed ? next : prev;
     });
   }, [liveRows]);
+
+  // C.2 (T4) — tramos con precios HEREDADOS sin validar: bloquean el envío a
+  // aprobación (el server revalida; acá se deshabilita el botón con el motivo).
+  const inheritedPendingSegments = useMemo(() => {
+    const s = new Set<string>();
+    for (const o of options) if (o.inherited_pending && o.segment_id) s.add(o.segment_id);
+    return s;
+  }, [options]);
 
   // Cotizaciones y selección cuelgan del TRAMO (mig 069).
   const selBySegment = useMemo(() => {
@@ -598,6 +609,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
         strategySelection={Array.from(strategySel)
           .map((id) => openSegIdByLine.get(id))
           .filter((v): v is string => !!v)}
+        inheritedPendingSegmentIds={inheritedPendingSegments}
         isPending={isPending}
         onAction={runAction}
         globalUsdRate={globalUsdRate}
@@ -658,6 +670,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
       <PriceIndexPanel
         purchaseCase={purchaseCase}
         values={priceIndexValues}
+        segments={segments}
         isApproved={isApproved}
         onAction={runAction}
         mutate={caseMutate}

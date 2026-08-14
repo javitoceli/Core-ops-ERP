@@ -37,11 +37,14 @@ export function FlowPanel(props: {
   /** C3 — selección por switches de Estrategia, ya traducida a TRAMOS: si hay
    *  tildados, la orden se genera SOLO con esos (el server revalida). */
   strategySelection: string[];
+  /** C.2 (T4) — tramos con precios heredados sin validar: mientras el
+   *  subconjunto a enviar incluya alguno, el envío se bloquea con el motivo. */
+  inheritedPendingSegmentIds: Set<string>;
   isPending: boolean;
   onAction: RunAction;
   globalUsdRate: number | null;
 }) {
-  const { purchaseCase, approvals, approvalLines, approvedActive, orders, liveSelectedSegmentIds, strategySelection, isPending, onAction, globalUsdRate } = props;
+  const { purchaseCase, approvals, approvalLines, approvedActive, orders, liveSelectedSegmentIds, strategySelection, inheritedPendingSegmentIds, isPending, onAction, globalUsdRate } = props;
   const mut = useContext(CaseMutateContext);
   const [showUrgent, setShowUrgent] = useState(false);
   const [urgentNote, setUrgentNote] = useState('');
@@ -100,6 +103,10 @@ export function FlowPanel(props: {
   // subconjunto (el server valida que todo tildado tenga selección de
   // proveedor); sin tildados, con todas las líneas vivas con selección.
   const scopedRequest = strategySelection.length > 0;
+  // C.2 (T4) — heredados sin validar dentro del subconjunto a enviar: el botón
+  // se bloquea con el motivo (el server revalida por si el cliente quedó viejo).
+  const requestSubset = scopedRequest ? strategySelection : liveSelectedSegmentIds;
+  const inheritedBlocked = requestSubset.filter((id) => inheritedPendingSegmentIds.has(id)).length;
   function handleRequest() {
     const tmpId = `tmp-approval-${Math.random().toString(36).slice(2)}`;
     const subset = scopedRequest ? strategySelection : liveSelectedSegmentIds;
@@ -146,13 +153,15 @@ export function FlowPanel(props: {
             <Button
               variant="primary"
               size="sm"
-              disabled={isPending || !!pending || isClosed}
+              disabled={isPending || !!pending || isClosed || inheritedBlocked > 0}
               onClick={handleRequest}
               title={pending
                 ? 'Ya hay una orden en revisión de Gerencia — esperá su resolución'
-                : scopedRequest
-                  ? `Envía a Gerencia los ${strategySelection.length} ítems tildados en Estrategia (todos deben tener proveedor seleccionado)`
-                  : 'Envía a Gerencia las líneas con selección que aún no están en órdenes'}
+                : inheritedBlocked > 0
+                  ? `Hay precios heredados sin validar en ${inheritedBlocked} tramo${inheritedBlocked !== 1 ? 's' : ''} — confirmalos, reescribilos o eliminá esas líneas antes de enviar`
+                  : scopedRequest
+                    ? `Envía a Gerencia los ${strategySelection.length} ítems tildados en Estrategia (todos deben tener proveedor seleccionado)`
+                    : 'Envía a Gerencia las líneas con selección que aún no están en órdenes'}
             >
               {pending
                 ? '… orden en revisión'

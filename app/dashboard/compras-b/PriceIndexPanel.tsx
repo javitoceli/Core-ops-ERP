@@ -7,12 +7,17 @@
 //
 //   índice(mes aplicado) ÷ índice(mes base) = porcentaje
 //
-// En T1 la tarjeta es INFORMATIVA: ningún cálculo de la planilla la usa todavía
-// (el coeficiente entra en la comparación en T3). Lo que sí hace es cargar la
-// serie y fijar mes base / código / modo.
+// Esta tarjeta GOBIERNA el coeficiente vigente de la solicitud: cambiar código,
+// modo, mes base o un valor cargado recalcula EN VIVO toda la planilla (los
+// tramos en cotización no persisten coeficiente — A.0.1). Los tramos SELLADOS
+// (enviados a aprobación en adelante) no se mueven; por eso cambiar el CÓDIGO
+// con tramos sellados bajo otro pide confirmación previa (B.5).
 //
 // Criterio visual (Design System): una sola tira densa, tokens semánticos, sin
 // badges apilados, números tabulares, y el porcentaje como único número grande.
+// El porcentaje sólo se muestra cuando el coeficiente se CALCULÓ (B.4): en las
+// degradaciones a 1 va un guion — "0%" sería indistinguible de un índice al
+// día sin variación.
 
 import { useMemo, useState } from 'react';
 import { CalendarCog, Download, Pencil, Trash2 } from 'lucide-react';
@@ -20,11 +25,12 @@ import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import {
   INDEX_CODES, DEFAULT_INDEX_CODE, DEFAULT_INDEX_MODE,
-  addMonths, coefficientPct, coefficientStatusLabel, fmtMonthAr, indexCodeMeta,
+  addMonths, coefficientComputed, coefficientPct, coefficientStatusLabel,
+  fmtMonthAr, indexCodeMeta, mixedSourceLabel,
   monthKey, monthsBetween, resolveCoefficient, seriesFor,
   type IndexSourceKind, type PriceIndexPoint,
 } from '@/lib/priceIndex';
-import type { CaseRow, PriceIndexValueRow } from './types';
+import type { CaseRow, PriceIndexValueRow, SegmentRow } from './types';
 import { pctStr, type RunAction, type CaseMutateApi } from './caseShared';
 import {
   savePriceIndexValue, deletePriceIndexValue, setCaseIndexSettings,
@@ -57,18 +63,23 @@ function toPoints(rows: PriceIndexValueRow[]): PriceIndexPoint[] {
 type Props = {
   purchaseCase: CaseRow;
   values: PriceIndexValueRow[];
+  /** TRAMOS del caso: la tarjeta cuenta los sellados bajo otro código (B.5). */
+  segments: SegmentRow[];
   /** Congelado = la solicitud ya no admite cambios de indexación. */
   isApproved: boolean;
   onAction: RunAction;
   mutate: CaseMutateApi;
 };
 
-export function PriceIndexPanel({ purchaseCase, values, isApproved, onAction, mutate }: Props) {
+export function PriceIndexPanel({ purchaseCase, values, segments, isApproved, onAction, mutate }: Props) {
   const [editingBase, setEditingBase] = useState(false);
   const [loadOpen, setLoadOpen] = useState(false);
+  // B.5 — código destino pendiente de confirmación (hay tramos sellados bajo otro).
+  const [codeConfirm, setCodeConfirm] = useState<string | null>(null);
 
-  // Mes aplicado = mes corriente. El coeficiente del TRAMO se congelará al
-  // cotizarlo (T2); acá se muestra el vigente de la solicitud.
+  // Mes aplicado = mes corriente. Lo que se muestra acá es el coeficiente
+  // VIGENTE, el que gobierna los tramos en cotización; los sellados llevan el
+  // suyo propio y no se mueven.
   const [appliedMonth] = useState(() => monthKey(new Date()));
 
   const code = purchaseCase.index_code ?? DEFAULT_INDEX_CODE;
@@ -85,7 +96,22 @@ export function PriceIndexPanel({ purchaseCase, values, isApproved, onAction, mu
 
   const pct = coefficientPct(coef.coefficient);
   const degraded = coef.status !== 'ok';
+  // B.4 — sin cálculo real no hay porcentaje que mostrar.
+  const computed = coefficientComputed(coef);
+  // B.2 — base y aplicado de orígenes distintos: señal visible, no bloqueo.
+  const mixed = mixedSourceLabel(coef);
   const baseMonth = purchaseCase.base_index_month ? monthKey(purchaseCase.base_index_month) : null;
+
+  // B.5 — tramos SELLADOS (coeficiente persistido) bajo un código distinto del
+  // destino: el cambio de código pide confirmación indicando cuántos son.
+  const sealedUnderOther = (target: string) =>
+    segments.filter((s) => s.index_coefficient != null && s.index_code !== target).length;
+
+  const handleCodeChange = (target: string) => {
+    if (target === code) return;
+    if (sealedUnderOther(target) > 0) setCodeConfirm(target);
+    else setSettings({ indexCode: target });
+  };
 
   const setSettings = (patch: Parameters<typeof setCaseIndexSettings>[1]) => {
     onAction(
@@ -109,7 +135,7 @@ export function PriceIndexPanel({ purchaseCase, values, isApproved, onAction, mu
         <select
           value={code}
           disabled={isApproved}
-          onChange={(e) => setSettings({ indexCode: e.target.value })}
+          onChange={(e) => handleCodeChange(e.target.value)}
           className="rounded-input border border-line-2 bg-inset px-2 py-1 text-ui-sm text-fg transition-theme focus:outline-none focus:border-accent disabled:opacity-60"
         >
           {INDEX_CODES.map((m) => (
@@ -186,17 +212,31 @@ export function PriceIndexPanel({ purchaseCase, values, isApproved, onAction, mu
         </div>
         <span className="text-ui-sm text-faint">=</span>
         <div className="leading-none">
-          <p className={`text-lg font-semibold tabular-nums ${degraded ? 'text-muted' : pct > 0.05 ? 'text-warn' : pct < -0.05 ? 'text-pos' : 'text-fg'}`}>
-            {signedPct(pct)}
+          {/* B.4 — el porcentaje sólo existe si el coeficiente se CALCULÓ; en
+              las degradaciones a 1 va un guion (el texto de estado dice por qué). */}
+          <p className={`text-lg font-semibold tabular-nums ${!computed ? 'text-faint' : degraded ? 'text-muted' : pct > 0.05 ? 'text-warn' : pct < -0.05 ? 'text-pos' : 'text-fg'}`}>
+            {computed ? signedPct(pct) : '—'}
           </p>
-          <p className="mt-1 text-ui-label text-faint tabular-nums">
-            × {coef.coefficient.toLocaleString('es-AR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}
-          </p>
+          {computed && (
+            <p className="mt-1 text-ui-label text-faint tabular-nums">
+              × {coef.coefficient.toLocaleString('es-AR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}
+            </p>
+          )}
         </div>
       </div>
 
-      {/* Estado + carga. Un solo texto de estado: al día / atrasado / falta dato. */}
+      {/* Estado + carga. Un solo texto de estado: al día / atrasado / falta dato.
+          B.2 — si base y aplicado salieron de orígenes distintos, se dice cuál
+          es cuál (con un manual puesto para neutralizar, ese cociente engaña). */}
       <div className="ml-auto flex items-center gap-3">
+        {mixed && (
+          <span
+            className="text-ui-label text-warn"
+            title="El mes base y el mes aplicado se resolvieron de orígenes distintos (auto/manual). El cociente mezcla las dos fuentes — revisá que sea intencional."
+          >
+            {mixed}
+          </span>
+        )}
         <span className={`text-ui-label ${degraded ? 'text-warn' : 'text-faint'}`}>
           {coefficientStatusLabel(coef)}
           {!degraded && ` · ${meta.publisher}`}
@@ -223,6 +263,39 @@ export function PriceIndexPanel({ purchaseCase, values, isApproved, onAction, mu
           onAction={onAction}
           mutate={mutate}
         />
+      )}
+
+      {/* B.5 — confirmación previa al cambio de código con tramos sellados bajo
+          otro. Aviso puntual sobre una acción explícita, no cartel permanente. */}
+      {codeConfirm && (
+        <Modal onClose={() => setCodeConfirm(null)} ariaLabel="Confirmar cambio de índice">
+          <div className="w-[min(94vw,440px)] rounded-modal border border-line bg-surface shadow-modal">
+            <div className="border-b border-line px-4 py-3">
+              <h2 className="text-ui-heading font-semibold text-fg">Cambiar el índice de la solicitud</h2>
+            </div>
+            <div className="px-4 py-3 space-y-1.5">
+              <p className="text-ui-sm text-fg">
+                {(() => { const n = sealedUnderOther(codeConfirm); return (
+                  <>Hay <strong className="tabular-nums">{n}</strong> tramo{n !== 1 ? 's' : ''} sellado{n !== 1 ? 's' : ''} bajo otro índice.</>
+                ); })()}
+              </p>
+              <p className="text-ui-label text-muted">
+                Cambiar a {indexCodeMeta(codeConfirm).label} no los recalcula: quedan sellados con su
+                coeficiente y marcados en la planilla. Los tramos en cotización pasan a usar el índice nuevo.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-line px-4 py-3">
+              <Button variant="secondary" size="sm" onClick={() => setCodeConfirm(null)}>Cancelar</Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => { const target = codeConfirm; setCodeConfirm(null); setSettings({ indexCode: target }); }}
+              >
+                Cambiar a {indexCodeMeta(codeConfirm).label}
+              </Button>
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   );

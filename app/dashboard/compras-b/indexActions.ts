@@ -123,7 +123,11 @@ export async function refreshAutoIndexSeries(indexCode: string) {
 }
 
 /** Ajustes de indexación de la SOLICITUD: qué código gobierna, con qué origen
- *  se lee la serie y —sólo si se edita explícitamente— cuál es el mes base. */
+ *  se lee la serie y —sólo si se edita explícitamente— cuál es el mes base.
+ *  Cambiar cualquiera de los tres recalcula EN VIVO los tramos en cotización
+ *  (su coeficiente no se persiste); los tramos SELLADOS no se tocan. Al cambiar
+ *  el código devuelve cuántos tramos quedaron sellados bajo otro código (B.5:
+ *  la UI confirma ANTES con su propio conteo; este es el dato server-side). */
 export async function setCaseIndexSettings(caseId: string, patch: {
   indexCode?: string;
   indexMode?: 'auto' | 'manual';
@@ -156,7 +160,7 @@ export async function setCaseIndexSettings(caseId: string, patch: {
       update.base_index_month_source = 'manual';
     }
   }
-  if (Object.keys(update).length === 0) return { success: true as const };
+  if (Object.keys(update).length === 0) return { success: true as const, sealedCount: 0 };
 
   const { error } = await supabase
     .from('purchase_cases')
@@ -164,5 +168,18 @@ export async function setCaseIndexSettings(caseId: string, patch: {
     .eq('id', caseId)
     .eq('organization_id', orgId);
   if (error) return { error: error.message };
-  return { success: true as const };
+
+  // B.5 — tramos SELLADOS bajo un código distinto del que quedó activo. Los
+  // vivos no cuentan: se recalculan solos y es lo esperado.
+  let sealedCount = 0;
+  if (update.index_code) {
+    const { count } = await supabase
+      .from('purchase_case_line_segments')
+      .select('id', { count: 'exact', head: true })
+      .eq('case_id', caseId).eq('organization_id', orgId)
+      .not('index_coefficient', 'is', null)
+      .neq('index_code', update.index_code);
+    sealedCount = count ?? 0;
+  }
+  return { success: true as const, sealedCount };
 }

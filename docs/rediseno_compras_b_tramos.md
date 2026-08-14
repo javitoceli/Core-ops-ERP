@@ -403,10 +403,15 @@ ejecuta literalmente**
   interpolación diaria, sin mes de gracia, **sin extrapolar**.
 - **Mes base en la solicitud**: `purchase_cases.base_index_month`, poblado al crear
   el caso desde la transición de OT que corresponda, con override manual.
-- **Coeficiente como atributo del tramo**: se calcula al cotizar el tramo y queda
-  pegado (`index_coefficient`, `index_base_month`, `index_applied_month`). No se
-  recalcula al aprobar ni al pagar. Se descarta con el tramo anulado. El pago lo
-  vuelve inmutable. **Precedente idéntico ya en la app:**
+- **Coeficiente como atributo del tramo** — *regla CORREGIDA por el usuario
+  (2026-08-13, tanda A; anula la versión original "se calcula al cotizar")*: el
+  tramo **en cotización** usa el coeficiente **VIVO** de la solicitud (no se
+  persiste; cambiar código/modo/mes base/valor recalcula toda la planilla viva al
+  instante). Se **SELLA en la transición de ENVÍO a aprobación** (mig 070:
+  `index_code/mode/coefficient/base_month/applied_month/base_value/applied_value/
+  sealed_at`) para que Gerencia revise un número quieto. Devuelto o anulado ⇒ el
+  sello se descarta y el tramo vuelve a vivo. Aprobado/pagado ⇒ nunca se
+  recalcula. **Precedente idéntico ya en la app:**
   `purchase_approvals.usd_rate_at_approval` (dólar del momento congelado en la
   aprobación) y `purchase_item_selections.fixed_at/fixed_by`.
 
@@ -1006,15 +1011,25 @@ color; el total de cabecera cuadra con la suma de filas.
 
 ### T4 · Herencia de proveedores entre tramos
 
+> **EJECUTADA (2026-08-13)**, en la misma tanda que la corrección del ciclo de
+> vida del coeficiente (Parte A, mig 070) y el blindaje del índice (Parte B).
+> La migración real fue más chica que la prevista: una sola columna
+> `purchase_quote_options.inherited_pending` (mig 071) — la antigüedad sale de
+> `price_date`, que viaja intacto en la copia, así que no hicieron falta ni
+> `inherited_from_option_id` ni `validated_at`. La herencia copia del ÚLTIMO
+> tramo con cotizaciones; la selección NO se copia. Gate en
+> `requestOrderApproval` + botón bloqueado con motivo en `FlowPanel` + las
+> reglas automáticas excluyen heredados pendientes. Reflejo optimista de la
+> copia al abrir el tramo (mismas filas que insertará el server).
+
 **Alcance.** Punto 6 completo.
 
-**Migración.** `inherited_from_option_id` + `validated_at` (o `origin`) en
-`purchase_quote_options`.
+**Migración.** `inherited_pending` en `purchase_quote_options` (mig 071).
 
 **Archivos.** `actions.ts` (copia al abrir tramo; validación por confirmación o por
-escritura; gate en `requestOrderApproval`) · `ItemGridRow` / `SlotEditor` (estado
-heredado + edad desde `price_date`) · `StrategyStage` (contador en la barra de
-acción).
+escritura; gate en `requestOrderApproval`) · `ItemGridRow` (estado heredado
+atenuado/itálica + edad desde `price_date` + Confirmar de un click) · `FlowPanel`
+(bloqueo con motivo) · `CasePanel` (set de tramos con heredados pendientes).
 
 **Validación.** Abrir tramo 2 sobre un ítem con tramo previo → aparecen los
 proveedores heredados con "cotizado hace N meses"; intentar enviar a aprobación →

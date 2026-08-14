@@ -91,6 +91,11 @@ async function eligibleSegmentFilter(
 
 // ── TRAMOS (mig 069) ────────────────────────────────────────────────────────
 
+/** Columnas completas del tramo (mig 069 + registro sellado 070). */
+const SEGMENT_COLS = 'id, case_id, line_id, seq, qty_stock, qty_buy, index_code, index_mode, index_coefficient, index_base_month, index_applied_month, index_base_value, index_applied_value, index_sealed_at, quoted_at, created_at';
+/** Columnas completas de la cotización (mig 069 + herencia 071). */
+const OPTION_COLS = 'id, case_id, line_id, segment_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date, inherited_pending';
+
 /** Datos mínimos de un tramo para validar y escribir. */
 type SegmentLite = { id: string; case_id: string; line_id: string; qty_stock: number; qty_buy: number; index_coefficient: number | null };
 
@@ -104,19 +109,22 @@ async function loadSegment(
   return (data as SegmentLite | null) ?? null;
 }
 
-/** Congela el coeficiente de índice EN EL TRAMO la primera vez que se cotiza.
- *  No se recalcula al aprobar ni al pagar (modelo §2.g). Best-effort: si algo
- *  falla, el tramo queda sin coeficiente y la UI usa el vigente de la
- *  solicitud — nunca bloquea la carga de un precio. */
-async function stampSegmentIndex(
-  supabase: SupabaseClient, orgId: string, segment: SegmentLite,
+/** A.0.2 — SELLA el coeficiente de índice de los tramos al ENVIARLOS a
+ *  aprobación (no al cotizar: mientras el tramo está en cotización el
+ *  coeficiente es VIVO y no se persiste). Gerencia revisa un número que no se
+ *  mueve. El registro sellado incluye código, modo, meses y el VALOR de índice
+ *  de ambos extremos (alimenta el resumen de la solicitud). Best-effort: si
+ *  algo falla el tramo queda sin sello y la UI cae al vigente — nunca bloquea
+ *  el envío. */
+async function sealSegmentIndex(
+  supabase: SupabaseClient, orgId: string, caseId: string, segmentIds: string[],
 ): Promise<void> {
-  if (segment.index_coefficient != null) return;
+  if (segmentIds.length === 0) return;
   try {
     const { data: pc } = await supabase
       .from('purchase_cases')
       .select('base_index_month, index_code, index_mode')
-      .eq('id', segment.case_id).eq('organization_id', orgId).maybeSingle();
+      .eq('id', caseId).eq('organization_id', orgId).maybeSingle();
     if (!pc) return;
     const code = (pc.index_code as string | null) ?? DEFAULT_INDEX_CODE;
     const mode = ((pc.index_mode as string | null) ?? DEFAULT_INDEX_MODE) as 'auto' | 'manual';
@@ -140,20 +148,52 @@ async function stampSegmentIndex(
       .from('purchase_case_line_segments')
       .update({
         index_code: code,
+        index_mode: mode,
         index_coefficient: coef.coefficient,
         index_base_month: coef.baseMonth,
         index_applied_month: coef.appliedPoint?.periodMonth ?? applied,
-        quoted_at: new Date().toISOString(),
+        index_base_value: coef.basePoint?.value ?? null,
+        index_applied_value: coef.appliedPoint?.value ?? null,
+        index_sealed_at: new Date().toISOString(),
       })
-      .eq('id', segment.id).eq('organization_id', orgId)
+      .in('id', segmentIds).eq('organization_id', orgId)
       .is('index_coefficient', null);
   } catch {
-    // Sin coeficiente congelado: la UI cae al vigente de la solicitud.
+    // Sin sello: la UI cae al vigente de la solicitud.
   }
 }
 
+/** A.0.3 / A.0.5 — DESCARTA el sello de índice de los tramos que una orden
+ *  devuelta o anulada libera: vuelven a vivos y el coeficiente vigente los
+ *  gobierna de nuevo (se re-sella en el próximo envío). Si falla, el caller
+ *  lo reporta inline: un tramo liberado con sello viejo no seguiría al vigente
+ *  y quedaría en un limbo silencioso. */
+async function discardSegmentIndex(
+  supabase: SupabaseClient, orgId: string, segmentIds: string[],
+): Promise<{ error?: string }> {
+  if (segmentIds.length === 0) return {};
+  const { error } = await supabase
+    .from('purchase_case_line_segments')
+    .update({
+      index_code: null, index_mode: null, index_coefficient: null,
+      index_base_month: null, index_applied_month: null,
+      index_base_value: null, index_applied_value: null,
+      index_sealed_at: null, quoted_at: null,
+    })
+    .in('id', segmentIds).eq('organization_id', orgId);
+  if (error) {
+    return { error: `Los tramos se liberaron pero no se pudo descartar su sello de índice: ${error.message}` };
+  }
+  return {};
+}
+
 /** Abre un TRAMO nuevo sobre una línea con saldo sin asignar. La cantidad por
- *  defecto es todo lo que queda libre; nunca puede exceder ese remanente. */
+ *  defecto es todo lo que queda libre; nunca puede exceder ese remanente.
+ *  C.1 (T4) — HERENCIA: si la línea ya tuvo tramos, el nuevo trae los
+ *  proveedores Y sus precios del tramo anterior en estado 'heredado sin
+ *  validar'. La SELECCIÓN no se hereda (la decisión de compra ES la decisión
+ *  del tramo). price_date viaja INTACTO: la antigüedad visible se cuenta desde
+ *  que el precio se cargó, no desde que se heredó. */
 export async function openSegment(input: {
   caseId: string; lineId: string; qtyBuy?: number; qtyStock?: number;
 }) {
@@ -187,10 +227,50 @@ export async function openSegment(input: {
       organization_id: orgId, case_id: input.caseId, line_id: input.lineId,
       seq: nextSeq, qty_stock: qtyStock, qty_buy: qtyBuy, created_by: user.id,
     })
-    .select('id, case_id, line_id, seq, qty_stock, qty_buy, index_code, index_coefficient, index_base_month, index_applied_month, quoted_at, created_at')
+    .select(SEGMENT_COLS)
     .single();
   if (error) return { error: error.message };
-  return { success: true as const, segment: data as SegmentRow };
+
+  // C.1 — copiar las cotizaciones del ÚLTIMO tramo (mayor seq) que tenga
+  // alguna. Best-effort: si la copia falla el tramo queda abierto sin herencia
+  // (la herencia ahorra tipeo, no es condición del tramo).
+  let inheritedOptions: QuoteOptionRow[] = [];
+  const prevIds = (segs ?? []).map((s) => s.id as string);
+  if (prevIds.length > 0) {
+    const { data: prevOpts } = await supabase
+      .from('purchase_quote_options')
+      .select(OPTION_COLS)
+      .eq('organization_id', orgId).eq('line_id', input.lineId)
+      .in('segment_id', prevIds);
+    const seqById = new Map((segs ?? []).map((s) => [s.id as string, Number(s.seq)]));
+    let srcSegId: string | null = null;
+    for (const o of (prevOpts ?? []) as QuoteOptionRow[]) {
+      if (!o.segment_id) continue;
+      if (srcSegId == null || (seqById.get(o.segment_id) ?? 0) > (seqById.get(srcSegId) ?? 0)) {
+        srcSegId = o.segment_id;
+      }
+    }
+    const src = ((prevOpts ?? []) as QuoteOptionRow[]).filter((o) => o.segment_id === srcSegId);
+    if (src.length > 0) {
+      const rows = src.map((o) => ({
+        organization_id: orgId, case_id: input.caseId, line_id: input.lineId,
+        segment_id: (data as SegmentRow).id, slot: o.slot,
+        supplier_id: o.supplier_id, supplier_name_snapshot: o.supplier_name_snapshot,
+        brand: o.brand, alt_brand: o.alt_brand,
+        currency: o.currency, unit_price: o.unit_price, discount_pct: o.discount_pct,
+        net_price_ars: o.net_price_ars, usd_rate: o.usd_rate, usd_rate_source: o.usd_rate_source,
+        lead_time_days: o.lead_time_days, availability: o.availability, notes: o.notes,
+        price_date: o.price_date,
+        inherited_pending: true,
+      }));
+      const { data: created } = await supabase
+        .from('purchase_quote_options')
+        .insert(rows)
+        .select(OPTION_COLS);
+      inheritedOptions = ((created ?? []) as QuoteOptionRow[]);
+    }
+  }
+  return { success: true as const, segment: data as SegmentRow, inheritedOptions };
 }
 
 /** Reparte la cantidad de un tramo EN COTIZACIÓN entre stock y compra. La
@@ -412,6 +492,19 @@ export async function requestOrderApproval(caseId: string, scopeSegmentIds?: str
     return { error: 'No hay tramos con selección fuera de órdenes — elegí precios primero' };
   }
 
+  // C.2 (T4) — un precio heredado sin validar NO es cotización válida: mientras
+  // exista alguno en el subconjunto, el tramo no puede enviarse a aprobación.
+  const { data: inh } = await supabase
+    .from('purchase_quote_options')
+    .select('segment_id')
+    .eq('case_id', caseId).eq('organization_id', orgId)
+    .eq('inherited_pending', true)
+    .in('segment_id', subset);
+  if ((inh ?? []).length > 0) {
+    const nSegs = new Set((inh ?? []).map((o) => o.segment_id as string)).size;
+    return { error: `Hay precios heredados sin validar en ${nSegs} tramo${nSegs !== 1 ? 's' : ''} — confirmalos, reescribilos o eliminá esas líneas antes de enviar` };
+  }
+
   const { data: approval, error: apErr } = await supabase
     .from('purchase_approvals')
     .insert({
@@ -444,6 +537,10 @@ export async function requestOrderApproval(caseId: string, scopeSegmentIds?: str
     await supabase.from('purchase_approvals').delete().eq('id', approval.id);
     return { error: lnErr.message };
   }
+
+  // A.0.2 — el coeficiente se SELLA en la transición de ENVÍO (no al cotizar):
+  // Gerencia revisa un número que no se mueve mientras decide.
+  await sealSegmentIndex(supabase, orgId, caseId, subset);
   return { success: true, approval: approval as ApprovalRow, lineCount: subset.length, segmentIds: subset };
 }
 
@@ -510,17 +607,46 @@ export async function saveQuoteOption(input: SaveOptionInput) {
     availability: input.availability?.trim() || null,
     notes: input.notes?.trim() || null,
     price_date: input.priceDate ?? new Date().toISOString().slice(0, 10),
+    // C.2 — escribir un precio encima de un heredado LO VALIDA: pasa a ser
+    // cotización de este tramo. (Cotizar ya NO sella el índice — A.0.1: el
+    // coeficiente del tramo vivo es vivo; se sella recién al ENVIAR.)
+    inherited_pending: false,
   };
 
   const { error } = await supabase
     .from('purchase_quote_options')
     .upsert(payload, { onConflict: 'case_id,segment_id,slot' });
   if (error) return { error: error.message };
-
-  // §2.g — el coeficiente de índice se congela AL COTIZAR el tramo (la primera
-  // vez) y no se recalcula nunca más. Best-effort: nunca bloquea el guardado.
-  await stampSegmentIndex(supabase, orgId, segment);
   return { success: true };
+}
+
+/** C.2 (T4) — VALIDA un precio heredado sin tocarlo: pasa a contar como
+ *  cotización de este tramo. La vía equivalente es escribir un precio encima
+ *  (saveQuoteOption limpia el flag). price_date NO se toca: sigue siendo la
+ *  fecha en que ese precio se cargó originalmente. */
+export async function confirmInheritedOption(optionId: string) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+
+  const { data: opt } = await supabase
+    .from('purchase_quote_options')
+    .select('id, case_id, segment_id, inherited_pending')
+    .eq('id', optionId).eq('organization_id', orgId).maybeSingle();
+  if (!opt) return { error: 'Opción no encontrada' };
+  if (!opt.inherited_pending) return { success: true as const };
+  if (opt.segment_id) {
+    const locked = await lockedSegmentIds(supabase, orgId, opt.case_id);
+    if (locked.has(opt.segment_id)) {
+      return { error: 'El tramo está en una orden de compra — sus precios quedaron congelados' };
+    }
+  }
+
+  const { error } = await supabase
+    .from('purchase_quote_options')
+    .update({ inherited_pending: false })
+    .eq('id', optionId).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  return { success: true as const };
 }
 
 export async function deleteQuoteOption(optionId: string) {
@@ -640,7 +766,7 @@ export async function applyAutoRule(
 
   const { data: opts } = await supabase
     .from('purchase_quote_options')
-    .select('id, line_id, segment_id, net_price_ars, lead_time_days, currency, unit_price, discount_pct, usd_rate, usd_rate_source')
+    .select('id, line_id, segment_id, net_price_ars, lead_time_days, currency, unit_price, discount_pct, usd_rate, usd_rate_source, inherited_pending')
     .eq('case_id', caseId).eq('organization_id', orgId).not('segment_id', 'is', null);
   const { data: sels } = await supabase
     .from('purchase_item_selections')
@@ -662,6 +788,9 @@ export async function applyAutoRule(
   }
   const bySegment: Record<string, { lineId: string; list: { id: string; net: number; lead: number | null }[] }> = {};
   for (const o of opts ?? []) {
+    // C.2 (T4) — un precio heredado sin validar no es cotización válida: la
+    // regla automática no lo elige (validarlo o reescribirlo lo habilita).
+    if (o.inherited_pending) continue;
     const key = o.segment_id as string;
     if (!bySegment[key]) bySegment[key] = { lineId: o.line_id as string, list: [] };
     bySegment[key].list.push({ id: o.id, net: effNet(o), lead: o.lead_time_days });
@@ -730,7 +859,7 @@ export async function applyEquilibrioRule(
 
   const { data: opts } = await supabase
     .from('purchase_quote_options')
-    .select('id, line_id, segment_id, net_price_ars, lead_time_days, currency, unit_price, discount_pct, usd_rate, usd_rate_source')
+    .select('id, line_id, segment_id, net_price_ars, lead_time_days, currency, unit_price, discount_pct, usd_rate, usd_rate_source, inherited_pending')
     .eq('case_id', caseId).eq('organization_id', orgId).not('segment_id', 'is', null);
   const { data: sels } = await supabase
     .from('purchase_item_selections')
@@ -751,6 +880,9 @@ export async function applyEquilibrioRule(
   }
   const bySegment: Record<string, { lineId: string; list: { id: string; net: number; lead: number | null }[] }> = {};
   for (const o of opts ?? []) {
+    // C.2 (T4) — un precio heredado sin validar no es cotización válida: la
+    // regla automática no lo elige (validarlo o reescribirlo lo habilita).
+    if (o.inherited_pending) continue;
     const key = o.segment_id as string;
     if (!bySegment[key]) bySegment[key] = { lineId: o.line_id as string, list: [] };
     bySegment[key].list.push({ id: o.id, net: effNet(o), lead: o.lead_time_days });
@@ -1004,6 +1136,18 @@ export async function returnOrder(approvalId: string, comment: string) {
     .eq('id', approvalId).eq('organization_id', orgId);
   if (error) return { error: error.message };
 
+  // A.0.3 — devuelta por Gerencia: el sello de índice se DESCARTA y los tramos
+  // vuelven a vivos (el coeficiente vigente los gobierna hasta el re-envío).
+  const { data: freedLines } = await supabase
+    .from('purchase_approval_lines')
+    .select('segment_id')
+    .eq('approval_id', approvalId).eq('organization_id', orgId);
+  const discR = await discardSegmentIndex(
+    supabase, orgId,
+    (freedLines ?? []).map((l) => l.segment_id as string | null).filter((v): v is string => !!v),
+  );
+  if (discR.error) return { error: discR.error };
+
   const { data: pc } = await supabase
     .from('purchase_cases')
     .select('id, notes')
@@ -1052,24 +1196,17 @@ export async function annulOrder(approvalId: string, reason: string) {
     .eq('id', approvalId).eq('organization_id', orgId);
   if (error) return { error: error.message };
 
-  // §2.g — el tramo vuelve al saldo y su coeficiente SE DESCARTA: al rearmarlo
-  // se recalcula con el índice del momento en que se vuelva a cotizar.
+  // A.0.5 — el tramo vuelve al saldo y su sello de índice SE DESCARTA: vuelve
+  // a vivo y se re-sella con el índice del momento del próximo envío.
   const { data: freed } = await supabase
     .from('purchase_approval_lines')
     .select('segment_id')
     .eq('approval_id', approvalId).eq('organization_id', orgId);
-  const freedIds = (freed ?? [])
-    .map((l) => l.segment_id as string | null)
-    .filter((v): v is string => !!v);
-  if (freedIds.length > 0) {
-    await supabase
-      .from('purchase_case_line_segments')
-      .update({
-        index_coefficient: null, index_applied_month: null,
-        index_base_month: null, index_code: null, quoted_at: null,
-      })
-      .in('id', freedIds).eq('organization_id', orgId);
-  }
+  const discA = await discardSegmentIndex(
+    supabase, orgId,
+    (freed ?? []).map((l) => l.segment_id as string | null).filter((v): v is string => !!v),
+  );
+  if (discA.error) return { error: discA.error };
 
   const stamp = new Date().toISOString().replace('T', ' ').slice(0, 16);
   const traceLine = `[${stamp}] Orden ${ap.order_number != null ? String(ap.order_number).padStart(2, '0') : '—'} ANULADA por ${user.id}: ${trimmed}`;
@@ -1748,7 +1885,7 @@ export async function getCaseData(
       .select('id, case_id, line_id, budget_item_id, origin_kind, composite_catalog_item_id, composite_designation, composite_qty, per_unit_qty, qty, ref_unit_price_ars')
       .eq('organization_id', orgId).eq('case_id', caseId)),
     fetchAllRows<QuoteOptionRow>(() => supabase.from('purchase_quote_options')
-      .select('id, case_id, line_id, segment_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
+      .select(OPTION_COLS)
       .eq('organization_id', orgId).eq('case_id', caseId)),
     fetchAllRows<SelectionRow>(() => supabase.from('purchase_item_selections')
       .select('id, case_id, line_id, segment_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text, fixed_by, fixed_at')
@@ -1773,7 +1910,7 @@ export async function getCaseData(
       .eq('organization_id', orgId)
       .order('period_month', { ascending: true }),
     fetchAllRows<SegmentRow>(() => supabase.from('purchase_case_line_segments')
-      .select('id, case_id, line_id, seq, qty_stock, qty_buy, index_code, index_coefficient, index_base_month, index_applied_month, quoted_at, created_at')
+      .select(SEGMENT_COLS)
       .eq('organization_id', orgId).eq('case_id', caseId)),
   ]);
 

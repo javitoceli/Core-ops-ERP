@@ -101,7 +101,7 @@ export default async function GerenciaPage() {
     fetchAllRows(() =>
       supabase
         .from('purchase_quote_options')
-        .select('id, case_id, line_id, segment_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date')
+        .select('id, case_id, line_id, segment_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date, inherited_pending')
         .eq('organization_id', orgId),
     ),
     supabase
@@ -134,7 +134,7 @@ export default async function GerenciaPage() {
     fetchAllRows(() =>
       supabase
         .from('purchase_case_line_segments')
-        .select('id, case_id, line_id, seq, qty_stock, qty_buy, index_code, index_coefficient, index_base_month, index_applied_month, quoted_at, created_at')
+        .select('id, case_id, line_id, seq, qty_stock, qty_buy, index_code, index_mode, index_coefficient, index_base_month, index_applied_month, index_base_value, index_applied_value, index_sealed_at, quoted_at, created_at')
         .eq('organization_id', orgId),
     ),
     fetchOfficialUsdRate(),

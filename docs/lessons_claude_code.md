@@ -155,3 +155,28 @@ ir a vivo.
 gates ya marcados, no re-preguntar por confirmaciones que la spec ya resuelve.
 En LOCAL no aplicar el gate §11 (ver memoria `gate-11-local-disabled`). Reservar
 `AskUserQuestion` para forks reales sin default; un alcance ya escrito no es uno.
+
+---
+
+## 2026-08-13 — El coeficiente de índice NO se congela al cotizar: se sella al ENVIAR
+
+**Contexto**: en T2 del rediseño por tramos implementé el coeficiente de índice
+como atributo congelado "al cotizar el tramo por primera vez" (regla 2.g del
+master prompt original: `stampSegmentIndex` disparado desde `saveQuoteOption`).
+El usuario ANULÓ esa regla en la tanda siguiente: la referencia indexada es una
+ayuda para quien cotiza contra proveedores, no un instrumento de facturación —
+debe moverse mientras se trabaja y quedarse fija recién cuando la decisión sale
+de manos de Compras B.
+
+**Ciclo de vida correcto (mig 070)**: en cotización → coeficiente VIVO, jamás
+persistido, recalcula toda la planilla al tocar código/modo/mes base/valor (sin
+aviso ni confirmación — es lo esperado); enviado a aprobación → SELLADO en la
+transición de ENVÍO (registro completo: código, modo, meses y valores de ambos
+extremos); devuelto o anulado → sello DESCARTADO, vuelve a vivo; aprobado/pagado
+→ nunca se recalcula.
+
+**Lección**: cuándo congelar un número derivado no es un detalle de
+implementación — es una decisión de producto sobre QUIÉN necesita el número
+quieto (Gerencia al revisar) y quién lo necesita vivo (quien cotiza). Ante un
+dato derivado que se persiste, preguntar "¿en qué transición deja de ser mío?"
+en vez de asumir "primer uso = congelar".

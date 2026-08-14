@@ -192,6 +192,10 @@ export type IndexCoefficient = {
   /** Multiplicador de la referencia congelada. 1 exacto cuando no se puede calcular. */
   coefficient: number;
   status: IndexCoefficientStatus;
+  /** Código de índice EFECTIVAMENTE usado: numerador y denominador salen de esta
+   *  única serie — invariante por contrato (CAC e ICC tienen bases distintas;
+   *  un cociente que mezcle códigos daría un número plausible y falso). */
+  code: string;
   baseMonth: string | null;
   appliedMonth: string;
   basePoint: PriceIndexPoint | null;
@@ -201,11 +205,19 @@ export type IndexCoefficient = {
   alternatePoint: PriceIndexPoint | null;
   /** Meses de atraso del dato aplicado respecto del mes pedido (0 = al día). */
   monthsBehind: number;
-  /** El dato usado vino del otro origen porque el modo activo no lo tenía. */
+  /** El dato del MES APLICADO vino del otro origen porque el modo activo no lo tenía. */
   fellBackToOtherSource: boolean;
+  /** Ídem para el MES BASE (antes no se calculaba: el denominador podía caer al
+   *  otro origen sin que nada lo delatara). */
+  baseFellBackToOtherSource: boolean;
+  /** Base y aplicado salieron de ORÍGENES distintos (auto vs manual). Es señal,
+   *  no bloqueo: un manual cargado para neutralizar la indexación dividido
+   *  contra un auto produce un cociente que no significa nada. */
+  mixedSource: boolean;
 };
 
 const IDENTITY = (
+  code: string,
   appliedMonth: string,
   baseMonth: string | null,
   status: IndexCoefficientStatus,
@@ -213,6 +225,7 @@ const IDENTITY = (
 ): IndexCoefficient => ({
   coefficient: 1,
   status,
+  code,
   baseMonth,
   appliedMonth,
   basePoint,
@@ -220,6 +233,8 @@ const IDENTITY = (
   alternatePoint: null,
   monthsBehind: 0,
   fellBackToOtherSource: false,
+  baseFellBackToOtherSource: false,
+  mixedSource: false,
 });
 
 /**
@@ -240,17 +255,25 @@ export function resolveCoefficient(opts: {
   const baseMonth = opts.baseMonth ? monthKey(opts.baseMonth) : null;
   const applied = monthKey(appliedMonth);
 
-  if (!baseMonth) return IDENTITY(applied, null, 'sin_mes_base');
+  if (!baseMonth) return IDENTITY(code, applied, null, 'sin_mes_base');
 
   const series = seriesFor(points, code);
-  if (series.length === 0) return IDENTITY(applied, baseMonth, 'sin_serie');
+  if (series.length === 0) return IDENTITY(code, applied, baseMonth, 'sin_serie');
 
-  const base = pointAt(series, baseMonth, mode).point;
-  if (!base) return IDENTITY(applied, baseMonth, 'sin_base');
+  const baseRes = pointAt(series, baseMonth, mode);
+  const base = baseRes.point;
+  if (!base) return IDENTITY(code, applied, baseMonth, 'sin_base');
 
   const exact = pointAt(series, applied, mode);
   const used = exact.point ?? latestUpTo(series, applied, mode);
-  if (!used) return IDENTITY(applied, baseMonth, 'sin_base', base);
+  if (!used) return IDENTITY(code, applied, baseMonth, 'sin_base', base);
+
+  // Invariante por contrato: numerador y denominador salen de la MISMA serie.
+  // Hoy es cierto por construcción (seriesFor filtra por código una sola vez);
+  // si alguna vez dejara de serlo, se degrada a 1 en vez de mezclar bases.
+  if (base.indexCode !== code || used.indexCode !== code) {
+    return IDENTITY(code, applied, baseMonth, 'sin_serie');
+  }
 
   const monthsBehind = Math.max(0, monthsBetween(used.periodMonth, applied));
   const raw = used.value / base.value;
@@ -260,6 +283,7 @@ export function resolveCoefficient(opts: {
   return {
     coefficient,
     status: monthsBehind > 0 ? 'atrasado' : 'ok',
+    code,
     baseMonth,
     appliedMonth: applied,
     basePoint: base,
@@ -267,6 +291,8 @@ export function resolveCoefficient(opts: {
     alternatePoint: exact.alternate,
     monthsBehind,
     fellBackToOtherSource: exact.fellBackToOtherSource,
+    baseFellBackToOtherSource: baseRes.fellBackToOtherSource,
+    mixedSource: base.source !== used.source,
   };
 }
 
@@ -282,6 +308,22 @@ export function indexedRefArs(
 /** Variación del coeficiente en porcentaje (+18,4 / −3,2). */
 export function coefficientPct(coefficient: number): number {
   return (coefficient - 1) * 100;
+}
+
+/** ¿El coeficiente se CALCULÓ efectivamente? false en las degradaciones a 1
+ *  (sin mes base / sin serie / sin dato del base): ahí NO se muestra "0%" —
+ *  sería indistinguible de un índice al día sin variación. */
+export function coefficientComputed(c: IndexCoefficient): boolean {
+  return c.appliedPoint != null && c.basePoint != null;
+}
+
+/** Texto de la MEZCLA DE ORÍGENES (base y aplicado de fuentes distintas), o
+ *  null si no hay mezcla. Señal, no bloqueo: el manual sigue conviviendo con
+ *  el automático como override. */
+export function mixedSourceLabel(c: IndexCoefficient): string | null {
+  if (!c.mixedSource || !c.basePoint || !c.appliedPoint) return null;
+  const t = (s: IndexSourceKind) => (s === 'auto' ? 'automático' : 'manual');
+  return `base ${t(c.basePoint.source)} · aplicado ${t(c.appliedPoint.source)}`;
 }
 
 /** Texto corto y honesto del estado del índice, para chips y subtítulos. */
