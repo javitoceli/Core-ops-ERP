@@ -89,6 +89,18 @@ export function indexCodeMeta(code: string | null | undefined): IndexCodeMeta {
     ?? { code: c, label: c, publisher: '—', loadMode: 'manual' };
 }
 
+/** Etiqueta del MODO de indexación para display (§7 fuente única). */
+export const INDEX_MODE_LABEL: Record<'auto' | 'manual', string> = {
+  auto: 'automático',
+  manual: 'manual',
+};
+
+/** Formato de display del coeficiente: ×1,0432 (es-AR, 4 decimales). §7 —
+ *  fuente única del formato (los call-sites inline migran al tocarse). */
+export function fmtCoefAr(c: number): string {
+  return `×${c.toLocaleString('es-AR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}`;
+}
+
 // ── Aritmética de meses (sin Date parsing ambiguo ni corrimiento de zona) ────
 
 /** Normaliza a 'YYYY-MM-01'. Acepta Date o 'YYYY-MM-DD' / 'YYYY-MM'. */

@@ -1141,6 +1141,22 @@ motivo.
 
 ### T8 · Separación de indicadores
 
+> **EJECUTADA (2026-08-16, sin migración).** Cabecera: card "Total cotizado
+> vigente" (indexado tramo a tramo, con peso y el único "+ IVA") + original y
+> mes base como secundario. Avance "X de N ítems" por SALDO CERO (sin
+> fracciones). Desempeño de compra POR TRAMO (aprobado vs referencia indexada
+> con el coeficiente SELLADO, sobre qty_buy; + = sobrecosto), acumulado.
+> Resumen (pestaña 5) reescrito como RADIOGRAFÍA: un renglón por tramo
+> resuelto agrupado bajo su ítem en orden cronológico, con referencia
+> original × coef → indexada + serie/modo/base sellados, desvío de pago con
+> motivo (línea propia), caja / valor de stock separados; totales al pie
+> (original, vigente, caja gastada, desempeño, desvío, devueltos con/sin
+> devolución) y botón "Imprimir resumen" A4 (signo porta el significado,
+> sobrevive B/N). Derivación pura y tipada en `resumen.ts`
+> (`deriveCaseResumen`) — el dato listo para Gerencia, que NO se tocó (su
+> rediseño va en sesión dedicada; la "evolución por período" queda para esa
+> sesión).
+
 **Alcance.** Punto 7.
 
 **Migración.** Ninguna.

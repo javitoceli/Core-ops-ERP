@@ -217,8 +217,18 @@ precio APROBADO y el EFECTIVAMENTE PAGADO (precio real, proveedor real, motivo
 opcional — el motivo NUNCA bloquea el pago). Regla canónica: **el desempeño de
 compra se mide sobre el precio APROBADO**, nunca sobre el pagado — el desvío
 posterior le es ajeno al comprador. El desvío se reporta como **línea propia,
-separada** (card "Desvío de pago" del Resumen; `orderDeviationTotal`), jamás
-sumado ni mezclado con el desempeño. Un cancelado/devuelto **con devolución del
+separada** (`orderDeviationTotal`), jamás sumado ni mezclado con el desempeño.
+
+El **desempeño de compra** (T8) se mide **por TRAMO** y se acumula a la
+solicitud: precio aprobado vs la referencia INDEXADA con el **coeficiente
+sellado de ese tramo** (los cerrados no se re-indexan), sobre la cantidad a
+COMPRA (`qty_buy` — el stock no gasta caja). Positivo = sobrecosto; negativo =
+mejora. El **avance** de la solicitud es "X de N ítems": un ítem cuenta como
+completo SÓLO cuando su saldo llega a cero (stock o compra por igual), sin
+fracciones ni categorías intermedias. La derivación canónica de la radiografía
+(un renglón por tramo resuelto + totales) vive en
+`app/dashboard/compras-b/resumen.ts` (`deriveCaseResumen`), pura y tipada — es
+el dato que consume el Resumen y el que Gerencia consumirá cuando se diseñe. Un cancelado/devuelto **con devolución del
 dinero** (`cancel_refunded = true`) deja de sumar al costo real; sin devolución
 (o legacy null) sigue sumando. Todo el circuito compara **netos sin IVA** (el
 renglón de material, no el total de factura); el único cartel "+ IVA" del área

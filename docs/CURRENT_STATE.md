@@ -350,7 +350,7 @@ Clickear cualquier nodo lleva la interfaz a ese contexto.
 | 2 | `2. Estrategia` | `StrategyStage` | Comparación de opciones, selección por línea, reglas automáticas, y armado del subconjunto que se manda a aprobar. |
 | 3 | `3. Órdenes de compra` | `OrdersListStage` | Órdenes aprobadas como bloques colapsables, con lo pedido y lo pendiente, y generación de pedidos multi-proveedor. |
 | 4 | `4. Seguimiento de pedidos` | `TrackingStage` | Tablero de carriles Pago → Facturas → Envío → Listo, por pedido, agrupados por su orden. |
-| 5 | `5. Resumen de compra` | `SummaryStage` | Acumulado derivado por ítem sobre los pedidos pagados: aprobado vs. costo real vs. adicional. |
+| 5 | `5. Resumen de compra` | `SummaryStage` | La **radiografía** de la solicitud: un renglón por tramo resuelto, agrupado bajo su ítem en orden cronológico, con totales al pie e impresión A4. |
 
 `FlowPanel` (pedir aprobación, aprobar como admin, anular, autorización urgente) se muestra
 sólo en las pestañas 1 y 2.
@@ -405,8 +405,30 @@ registrados, eliminar un pedido devuelve sus ítems al pendiente y un pedido pag
 elimina sin deshacer el pago primero. El desvío queda visible en la fila del tramo pagado
 de la planilla (información atenuada con tooltip, sin badge de alarma).
 
+**Cabecera (banda de KPIs).** Cuatro cards: **Total cotizado vigente** (indexado tramo a
+tramo, el número con peso, con el único cartel "+ IVA" del área y el original + mes base
+como secundario), **Avance** ("X de N ítems": un ítem cuenta como completo SÓLO con saldo
+en cero, sin fracciones ni categorías intermedias; congelada en "Todo en órdenes" al
+aprobarse todo), **Total estrategia / compra aprobada** y la **diferencia vs cotizado**
+(ahorro/sobrecosto — desempeño de compra, medido siempre sobre precios elegidos/aprobados,
+nunca sobre pagados).
+
+**Resumen (la radiografía).** La pestaña 5 es el informe de lo que pasó: **un renglón por
+tramo resuelto** (en orden aprobada o pagado), agrupado bajo su ítem en orden cronológico
+("este cable se compró tres veces"). Cada renglón: orden y fecha resuelta (+ pagado/sin
+pagar), cantidad con partida compra/stock, proveedor (o "a referencia indexada" en stock
+sin cotizar), unitario aprobado, referencia original × coeficiente sellado → indexada con
+serie/modo/mes base, mejora o sobrecosto del tramo, desvío de pago con su motivo, y caja /
+valor de stock separados. Totales al pie: cotizado original y vigente, caja gastada
+(pedidos pagados, con la regla de devolución), desempeño acumulado, desvío acumulado
+separado, y devueltos con/sin devolución del dinero. Sin tarjetas ni gráficos; el signo
+porta el significado (sobrevive impreso en B/N) y hay botón **Imprimir resumen** (A4 vía
+`openPrintWindow`). La derivación es 100 % pura en `resumen.ts` (`deriveCaseResumen`) — el
+mismo dato tipado queda disponible para Gerencia sin depender de la UI de Compras B.
+
 **Exports** (`lib/comprasExport`): planilla completa en PDF y Excel desde el breadcrumb del
-caso —del snapshot inmutable si el caso está aprobado—, PDF por orden y PDF por pedido.
+caso —del snapshot inmutable si el caso está aprobado—, PDF por orden, PDF por pedido y
+la impresión del Resumen.
 
 **Realtime:** canal `compras-b-case-${caseId}` sobre ocho tablas
 (`purchase_line_messages`, `purchase_line_message_attachments`, `purchase_approvals`,
@@ -415,8 +437,8 @@ caso —del snapshot inmutable si el caso está aprobado—, PDF por orden y PDF
 400 ms y **reload acotado** vía `getCaseData` — nunca refresh global. Fallback de firma
 barata cubriendo las mismas tablas.
 
-**Pendiente:** smoke completo del usuario en los 3 temas sobre el ciclo entero, y el
-feedback sobre el Resumen de compra que quedó fuera de alcance.
+**Pendiente:** smoke completo del usuario en los 3 temas sobre el ciclo entero (incluida
+la radiografía del Resumen y su impresión A4).
 
 ### 2.5 Gerencia — parcial
 

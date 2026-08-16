@@ -20,13 +20,14 @@ import {
   type CaseNavRequest, type CaseStageKey,
 } from './caseShared';
 import { approvedItemTotal, deriveSegmentPaidDeviation } from './ordersShared';
+import { cotizadoOriginalTotal } from './resumen';
 import {
   deriveSegmentContext, lineBalance, lineIndexedTotal, segmentQty, segmentCoefficient,
   stockUnitValueArs,
   type LineBalance,
 } from './segments';
 import {
-  monthKey, resolveCoefficient, DEFAULT_INDEX_CODE, DEFAULT_INDEX_MODE,
+  monthKey, resolveCoefficient, fmtMonthAr, DEFAULT_INDEX_CODE, DEFAULT_INDEX_MODE,
 } from '@/lib/priceIndex';
 import { FlowPanel } from './FlowPanel';
 import { PricingStage, type LineRow } from './PricingStage';
@@ -222,6 +223,11 @@ export default function CasePanel(props: Props) {
 
   // Total de referencia cubierto por precios + brecha visible (líneas sin precio).
   const totalMaterial = rows.reduce((s, r) => s + r.subtotal, 0);
+  // T8.1 — el ORIGINAL (referencia congelada, sin coeficiente) acompaña al
+  // vigente indexado: sin él, el gasto que supera al cotizado alarma sin
+  // contexto; con ambos se entiende de dónde sale la diferencia. Fuente única
+  // compartida con los totales del Resumen (§7).
+  const totalOriginal = cotizadoOriginalTotal(rows);
   const sinPrecio = rows.filter((r) => r.ref_unit_price_ars == null);
 
   // B2 — el KPI/resumen de ESTRATEGIA opera sobre las líneas aún NO ordenadas
@@ -235,7 +241,6 @@ export default function CasePanel(props: Props) {
     const qty = openSeg ? segmentQty(openSeg) : 0;
     return s + (r.refUnitIndexed != null ? qty * r.refUnitIndexed : 0);
   }, 0);
-  const orderedLinesCount = rows.length - liveRows.length;
 
   // C3 — selección por switches de la Estrategia: acota las estrategias
   // automáticas, el Resumen de estrategia y "Solicitar aprobación de orden".
@@ -661,17 +666,20 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
       {/* Banda de KPIs — sensación de avance (conservada; congelada si aprobado) */}
       <div className="mb-4 grid grid-cols-2 md:grid-cols-4 gap-3">
         <Card
-          label="Total material cotizado"
+          // T8.1 — el VIGENTE (indexado, tramo a tramo) lleva el peso visual;
+          // el original con su mes base acompaña para dar contexto a la
+          // diferencia (sin él, que el gasto supere al cotizado alarma solo).
+          label="Total cotizado vigente"
           value={fmt(totalMaterial)}
           // T7 — ÚNICO cartel de IVA del área: todo el circuito compara netos
           // (el renglón de material, nunca el total de factura). No repetir.
           valueSuffix="+ IVA"
           sub={[
+            `original ${fmt(totalOriginal)}${purchaseCase.base_index_month ? ` · base ${fmtMonthAr(purchaseCase.base_index_month)}` : ''}`,
             sinPrecio.length > 0
               ? `${rows.length - sinPrecio.length} de ${rows.length} con referencia`
               : `${rows.length} ítem${rows.length === 1 ? '' : 's'} material`,
-            orderedLinesCount > 0 ? `· ${orderedLinesCount} en órdenes` : '',
-          ].filter(Boolean).join(' ')}
+          ].join(' · ')}
           warnSub={sinPrecio.length > 0 ? `${sinPrecio.length} sin precio — fuera del total` : undefined}
         />
         {isApproved ? (
@@ -682,13 +690,12 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
             sub={`${approvedActive.length} ítem${approvedActive.length === 1 ? '' : 's'} congelados`}
           />
         ) : (
-          // C2 — indicador GRANDE "X de Y" (líneas con precio seleccionado /
-          // total de la solicitud; las ya ordenadas cuentan como resueltas) +
-          // dos líneas secundarias que hacen legible qué falta. Guardian §6:
-          // la barra deriva de la MISMA base (conteo de líneas), no del avance
-          // monetario — una sola métrica por card.
+          // T8.2 — "X de N ítems": un ítem cuenta como COMPLETO sólo cuando su
+          // saldo llega a cero (comprometido en tramos: stock o compra por
+          // igual). Sin categorías intermedias ni fracciones — completo o no.
+          // Las dos líneas secundarias siguen orientando qué falta trabajar.
           <ProgressCard
-            selectedCount={liveRows.filter((r) => selByLine.get(r.id)?.selected_option_id).length + orderedLinesCount}
+            selectedCount={rows.filter((r) => (balByLine.get(r.id)?.saldo ?? Number(r.qty_total)) <= 1e-9).length}
             totalCount={rows.length}
             unselectedWithOptions={liveRows.filter((r) => !selByLine.get(r.id)?.selected_option_id && (optsByLine.get(r.id) ?? []).length > 0).length}
             withoutProviders={liveRows.filter((r) => (optsByLine.get(r.id) ?? []).length === 0).length}
@@ -832,10 +839,15 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
       )}
       {stage === 'summary' && (
         <SummaryStage
+          lines={lines}
+          segments={segments}
           approvals={approvals}
+          approvalLines={approvalLines}
           approved={approvedActive}
           orders={orders}
           orderItems={orderItems}
+          liveCoef={liveCoef}
+          printHeader={{ projectName: project.name, projectClient: project.client, revisionLabel: fmtRev(revision.revision_number) }}
         />
       )}
     </div>
@@ -1014,12 +1026,12 @@ function ProgressCard({ selectedCount, totalCount, unselectedWithOptions, withou
   const barColor = pct >= 80 ? 'bg-pos' : pct >= 40 ? 'bg-info' : 'bg-warn';
   return (
     <div className="rounded-lg border border-line bg-surface-2 px-4 py-3">
-      <p className="text-ui-label text-muted leading-none">Avance precios</p>
+      <p className="text-ui-label text-muted leading-none">Avance</p>
       <p className="mt-1.5 text-lg font-semibold leading-none tabular-nums text-fg">
         {selectedCount}
         <span className="mx-1 text-ui-sm font-normal text-muted">de</span>
         {totalCount}
-        <span className="ml-1.5 text-ui-sm font-normal text-faint">líneas con precio</span>
+        <span className="ml-1.5 text-ui-sm font-normal text-faint">ítems completos</span>
       </p>
       <div className="mt-2 h-1.5 rounded-full bg-bar-track overflow-hidden">
         <div className={`h-full transition-all ${barColor}`} style={{ width: `${clamped}%` }} />

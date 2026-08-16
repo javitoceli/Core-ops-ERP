@@ -1,312 +1,377 @@
 'use client';
 
 import { useMemo } from 'react';
-import { BadgeDollarSign } from 'lucide-react';
-import type { ApprovalRow, ApprovedItemRow, OrderRow, OrderItemRow, RepriceReasonCode } from './types';
+import { Printer } from 'lucide-react';
+import type {
+  CaseLineRow, SegmentRow, ApprovalRow, ApprovalLineRow, ApprovedItemRow,
+  OrderRow, OrderItemRow,
+} from './types';
 import { fmt } from './caseShared';
+import { fmtDateAr, fmtQty, fmtApprovalNumber, REPRICE_REASON_LABEL } from './ordersShared';
 import {
-  fmtOrderNumber, approvedItemTotal, fmtDateAr, fmtQty,
-  countsInRealCost, orderDeviationTotal, REPRICE_REASON_LABEL,
-} from './ordersShared';
+  deriveCaseResumen, type ResumenTramo, type ResumenItem, type ResumenTotals,
+} from './resumen';
+import { fmtMonthAr, fmtCoefAr, indexCodeMeta, INDEX_MODE_LABEL } from '@/lib/priceIndex';
+import { openPrintWindow, escapeHtml, printMoney, printQty, printDate } from '@/lib/comprasExport';
 
-// ── PESTAÑA 5: RESUMEN DE COMPRA (B7/T7) ────────────────────────────────────
-// Acumulado por ÍTEM a través de todos los pedidos PAGADOS: cada compra como
-// subítem (cantidad, precio unitario real, fecha, total), con Total aprobado /
-// Desvío de pago / Costo total real, por ítem y global de la solicitud. 100%
-// DERIVADO (approved items × pedidos pagados × registro de desvío) — sin
-// tablas nuevas. SOLO LECTURA: las correcciones se hacen en el pedido
-// (pestaña 4) y este resumen se re-deriva solo.
-//   T7 — el DESVÍO DE PAGO (pagado vs aprobado, con motivo opcional) es una
-//   línea propia: nunca se suma ni se mezcla con el desempeño de compra (que
-//   se mide sobre el precio aprobado). Un ítem devuelto CON devolución del
-//   dinero deja de sumar al costo real; sin devolución sigue sumando.
+// ── PESTAÑA 5: RESUMEN DE COMPRA — LA RADIOGRAFÍA (T8) ──────────────────────
+// Informe completo de lo que pasó en la solicitud: un renglón por TRAMO
+// RESUELTO, agrupado bajo su ítem en orden cronológico ("este cable se compró
+// tres veces"), con la referencia sellada contra la que se comparó, el
+// desempeño del tramo, el desvío de pago (línea propia, T7) y caja / valor de
+// stock separados. Totales al pie. Pensado para leerse de arriba abajo y para
+// IMPRIMIRSE en A4 (jerarquía tipográfica que sobrevive al blanco y negro: el
+// signo porta el significado, el color sólo acompaña). Sin tarjetas ni
+// gráficos: es un registro cronológico y verificable, no un tablero.
+// Derivación 100 % pura en `resumen.ts` — el mismo dato tipado disponible
+// para Gerencia. Montos netos (el único cartel "+ IVA" vive en la cabecera).
 
-type Compra = {
-  orderId: string;
-  orderLabel: string;
-  paidAt: string;
-  qty: number;
-  realUnit: number;
-  frozenUnit: number;
-  total: number;
-  adicional: number; // qty × (real − congelado)
-  reason: RepriceReasonCode | null;
-  reasonText: string | null;
-  /** T7 — cancelado/devuelto con devolución del dinero: no suma al costo real. */
-  refunded: boolean;
-};
+/** Signo explícito: en papel B/N el color se pierde — el signo es el portador.
+ *  Única definición (fmt === printMoney): sirve a pantalla e impresión. */
+const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt(Math.abs(v))}`;
+const signedCls = (v: number) => (v > 0 ? 'text-neg' : v < 0 ? 'text-accent-ink' : 'text-faint');
 
-type ItemSummary = {
-  a: ApprovedItemRow;
-  totalAprobado: number;
-  compras: Compra[];
-  qtyComprada: number;
-  costoReal: number;
-  adicional: number;
-};
+type PrintHeader = { projectName: string; projectClient: string | null; revisionLabel: string };
 
 export function SummaryStage(props: {
+  lines: CaseLineRow[];
+  segments: SegmentRow[];
   approvals: ApprovalRow[];
+  approvalLines: ApprovalLineRow[];
   approved: ApprovedItemRow[];   // ítems congelados de órdenes vigentes
   orders: OrderRow[];
   orderItems: OrderItemRow[];
+  liveCoef: number;
+  printHeader: PrintHeader;
 }) {
-  const { approvals, approved, orders, orderItems } = props;
+  const {
+    lines, segments, approvals, approvalLines, approved, orders, orderItems,
+    liveCoef, printHeader,
+  } = props;
 
-  const summary = useMemo(() => {
-    const paidOrders = new Map(orders.filter((o) => o.paid_at).map((o) => [o.id, o]));
-    const comprasByApproved = new Map<string, Compra[]>();
-    for (const it of orderItems) {
-      const o = paidOrders.get(it.order_id);
-      if (!o) continue;
-      const list = comprasByApproved.get(it.approved_item_id) ?? [];
-      list.push({
-        orderId: o.id,
-        orderLabel: fmtOrderNumber(o),
-        paidAt: o.paid_at!,
-        qty: Number(it.qty_ordered),
-        realUnit: 0,   // se completa abajo con el congelado del ítem
-        frozenUnit: 0,
-        total: 0,
-        adicional: 0,
-        reason: it.reprice_reason,
-        reasonText: it.reprice_reason_text,
-        refunded: !countsInRealCost(it),
-      });
-      // Guardar el real crudo en una propiedad temporal vía closure no hace
-      // falta: recomputamos abajo con el approved item a mano.
-      list[list.length - 1].realUnit = it.real_unit_price_ars ?? Number.NaN;
-      comprasByApproved.set(it.approved_item_id, list);
-    }
+  const resumen = useMemo(
+    () => deriveCaseResumen({
+      lines, segments, approvals, approvalLines, approved, orders, orderItems,
+      liveCoefficient: liveCoef,
+    }),
+    [lines, segments, approvals, approvalLines, approved, orders, orderItems, liveCoef],
+  );
 
-    const items: ItemSummary[] = approved.map((a) => {
-      const frozen = a.net_price_ars_approved ?? 0;
-      const compras = (comprasByApproved.get(a.id) ?? []).map((c) => {
-        const realUnit = Number.isNaN(c.realUnit) ? frozen : c.realUnit;
-        return {
-          ...c,
-          realUnit,
-          frozenUnit: frozen,
-          // T7 — con devolución del dinero la compra no suma al costo real ni
-          // al desvío (la plata volvió); sin devolución sigue sumando.
-          total: c.refunded ? 0 : c.qty * realUnit,
-          adicional: c.refunded ? 0 : c.qty * (realUnit - frozen),
-        };
-      }).sort((x, y) => x.paidAt.localeCompare(y.paidAt));
-      // Criterio declarado: la CANTIDAD comprada es registro histórico y sigue
-      // contando aunque haya devolución del dinero — el refund corrige el
-      // COSTO (total/desvío en 0), no el hecho de que la compra ocurrió.
-      const qtyComprada = compras.reduce((s, c) => s + c.qty, 0);
-      const costoReal = compras.reduce((s, c) => s + c.total, 0);
-      const adicional = compras.reduce((s, c) => s + c.adicional, 0);
-      return {
-        a,
-        totalAprobado: approvedItemTotal(a),
-        compras, qtyComprada, costoReal, adicional,
-      };
-    });
-
-    // Orden: categoría por impacto aprobado; adentro, ítems por impacto.
-    const byCat = new Map<string, ItemSummary[]>();
-    const catOrder: string[] = [];
-    for (const it of items.slice().sort((x, y) => y.totalAprobado - x.totalAprobado)) {
-      const cat = it.a.category_name_snapshot ?? '—';
-      if (!byCat.has(cat)) { catOrder.push(cat); byCat.set(cat, []); }
-      byCat.get(cat)!.push(it);
-    }
-    const groups = catOrder.map((cat) => {
-      const list = byCat.get(cat)!;
-      return {
-        cat,
-        items: list,
-        totalAprobado: list.reduce((s, i) => s + i.totalAprobado, 0),
-        costoReal: list.reduce((s, i) => s + i.costoReal, 0),
-        adicional: list.reduce((s, i) => s + i.adicional, 0),
-      };
-    }).sort((x, y) => y.totalAprobado - x.totalAprobado);
-
-    const global = {
-      totalAprobado: items.reduce((s, i) => s + i.totalAprobado, 0),
-      costoReal: items.reduce((s, i) => s + i.costoReal, 0),
-      // T7 §7 — el desvío GLOBAL sale del helper canónico (fuente única, el
-      // mismo dato tipado disponible para Gerencia); las filas de arriba son
-      // su desglose por compra con la misma regla (refunded no suma).
-      adicional: orderDeviationTotal(
-        orderItems.filter((it) => paidOrders.has(it.order_id)),
-        new Map(approved.map((a) => [a.id, a])),
-      ),
-      itemsConCompra: items.filter((i) => i.compras.length > 0).length,
-      itemsTotal: items.length,
-      pedidosPagados: paidOrders.size,
-    };
-    return { groups, global };
-  }, [approved, orders, orderItems]);
-
-  const hasApproved = approvals.some((a) => a.status === 'approved') && approved.length > 0;
-
-  if (!hasApproved) {
+  if (resumen.groups.length === 0) {
     return (
       <div className="rounded-lg border border-dashed border-line bg-surface-2 px-6 py-12 text-center">
         <p className="text-ui-body font-medium text-fg">Resumen de compra</p>
         <p className="mt-1.5 text-ui-base text-faint max-w-md mx-auto">
-          Acá se acumula lo realmente comprado: cada pedido PAGADO aparece como
-          subítem con su cantidad, precio real y fecha, comparado contra lo
-          aprobado en las órdenes. Se puebla solo al pagar pedidos en la pestaña 4.
+          Acá queda la radiografía de la solicitud: un renglón por cada tramo
+          resuelto, con su proveedor, la referencia indexada contra la que se
+          comparó, el desempeño de compra y el desvío de pago. Se puebla al
+          aprobarse las primeras órdenes.
         </p>
       </div>
     );
   }
 
-  const g = summary.global;
+  function handlePrint() {
+    const title = `Resumen de compra — ${printHeader.projectName} · ${printHeader.revisionLabel}`;
+    const t = resumen.totals;
+    const body = `
+<h1>${escapeHtml(title)}</h1>
+<p class="meta">${printHeader.projectClient ? escapeHtml(printHeader.projectClient) + ' · ' : ''}Emitido: ${printDate(new Date().toISOString())} · Montos netos</p>
+<table>
+<thead><tr>
+<th>Ítem / tramo</th><th>Fecha</th><th class="num">Cant.</th><th>Proveedor</th>
+<th class="num">Aprob. unit.</th><th>Referencia indexada</th>
+<th class="num">Mejora/Sobrec.</th><th class="num">Desvío pago</th>
+<th class="num">Caja</th><th class="num">Stock (valor)</th>
+</tr></thead>
+<tbody>
+${resumen.groups.map((g) => `
+<tr class="total"><td colspan="8">${escapeHtml(g.category)}</td><td class="num">${printMoney(g.caja)}</td><td></td></tr>
+${g.items.map((it) => `
+<tr>
+<td><strong>${escapeHtml(it.designation)}</strong>${it.brand ? ` <span class="muted">${escapeHtml(it.brand)}</span>` : ''}</td>
+<td></td>
+<td class="num">${printQty(it.qtyResolved)}${it.qtyTotal > it.qtyResolved + 1e-9 ? ` de ${printQty(it.qtyTotal)}` : ''}${it.unitSymbol ? ` ${escapeHtml(it.unitSymbol)}` : ''}</td>
+<td></td><td></td><td></td>
+<td class="num">${it.performance !== 0 ? signed(it.performance) : '—'}</td>
+<td class="num">${it.deviation !== 0 ? signed(it.deviation) : '—'}</td>
+<td class="num">${printMoney(it.caja)}</td>
+<td class="num">${it.stockValue > 0 ? printMoney(it.stockValue) : '—'}</td>
+</tr>
+${it.tramos.map((tr) => `
+<tr>
+<td class="muted">· ${escapeHtml(fmtApprovalNumber(tr.orderNumber))}</td>
+<td>${tr.resolvedOn ? printDate(tr.resolvedOn) : '—'}${tr.paidOn ? ` · pagado ${printDate(tr.paidOn)}` : ' · sin pagar'}</td>
+<td class="num">${printQty(tr.qtyStock + tr.qtyBuy)}${tr.qtyStock > 1e-9 ? ` (${printQty(tr.qtyBuy)} compra · ${printQty(tr.qtyStock)} stock)` : ''}</td>
+<td>${tr.supplierName ? escapeHtml(tr.supplierName) : '<span class="muted">a referencia indexada</span>'}${tr.realSupplierName ? ` <span class="muted">(real: ${escapeHtml(tr.realSupplierName)})</span>` : ''}</td>
+<td class="num">${tr.approvedUnit != null ? printMoney(tr.approvedUnit) : '—'}</td>
+<td>${refCellText(tr)}</td>
+<td class="num">${tr.performance != null && tr.performance !== 0 ? signed(tr.performance) : '—'}</td>
+<td class="num">${tr.deviation != null ? signed(tr.deviation) : '—'}${devDetailText(tr)}</td>
+<td class="num">${printMoney(tr.caja)}</td>
+<td class="num">${tr.stockValue != null ? printMoney(tr.stockValue) : '—'}</td>
+</tr>`).join('')}`).join('')}`).join('')}
+</tbody>
+</table>
+<table style="margin-top:12px">
+<tbody>
+<tr><td>Total cotizado original${t.cotizadoOriginal > 0 ? ' (referencia congelada)' : ''}</td><td class="num">${printMoney(t.cotizadoOriginal)}</td></tr>
+<tr><td>Total cotizado vigente (indexado)</td><td class="num">${printMoney(t.cotizadoVigente)}</td></tr>
+<tr><td>Total a caja gastado (${t.pedidosPagados} pedido${t.pedidosPagados !== 1 ? 's' : ''} pagado${t.pedidosPagados !== 1 ? 's' : ''})</td><td class="num">${printMoney(t.cajaGastada)}</td></tr>
+<tr><td>Desempeño de compra acumulado (aprobado vs referencia sellada)</td><td class="num">${signed(t.desempeno)}</td></tr>
+<tr><td>Desvío de pago acumulado (separado del desempeño)</td><td class="num">${signed(t.desvio)}</td></tr>
+<tr><td>Devueltos/cancelados con devolución del dinero</td><td class="num">${t.devueltos.conDevolucion.count} · ${printMoney(t.devueltos.conDevolucion.amount)}</td></tr>
+<tr><td>Devueltos/cancelados sin devolución (la plata se gastó)</td><td class="num">${t.devueltos.sinDevolucion.count} · ${printMoney(t.devueltos.sinDevolucion.amount)}</td></tr>
+</tbody>
+</table>`;
+    openPrintWindow(title, body);
+  }
 
   return (
     <div className="space-y-4">
-      {/* Global de la solicitud */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <SummaryCard label="Total aprobado" value={fmt(g.totalAprobado)} sub="órdenes vigentes (congelado)" />
-        <SummaryCard
-          label="Costo total real pagado"
-          value={fmt(g.costoReal)}
-          sub={`${g.pedidosPagados} pedido${g.pedidosPagados !== 1 ? 's' : ''} pagado${g.pedidosPagados !== 1 ? 's' : ''}`}
-        />
-        {/* T7 — el desvío de pago es línea PROPIA: pagado vs aprobado. Nunca
-            se suma ni se mezcla con el desempeño de compra (que se mide sobre
-            el precio aprobado, en la pestaña Estrategia). */}
-        <SummaryCard
-          label="Desvío de pago"
-          value={`${g.adicional > 0 ? '+' : g.adicional < 0 ? '−' : ''}${fmt(Math.abs(g.adicional))}`}
-          sub="pagado vs aprobado — aparte del desempeño de compra"
-          tone={g.adicional > 0 ? 'neg' : g.adicional < 0 ? 'pos' : undefined}
-        />
-        <SummaryCard
-          label="Ítems con compra pagada"
-          value={`${g.itemsConCompra} de ${g.itemsTotal}`}
-          sub="del total aprobado"
-        />
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="text-[10px] text-faint">
+          Un renglón por tramo resuelto, en orden cronológico bajo su ítem. Solo
+          lectura — las correcciones se hacen en el pedido (pestaña 4) y este
+          registro se re-deriva solo. Montos netos.
+        </p>
+        <button
+          type="button"
+          onClick={handlePrint}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-btn border border-line bg-surface-2 px-2.5 py-1 text-[11px] font-medium text-fg transition-theme hover:bg-row-hover"
+          title="Imprimir / guardar como PDF el resumen completo (A4)"
+        >
+          <Printer className="h-3.5 w-3.5 text-muted" strokeWidth={2} aria-hidden />
+          Imprimir resumen
+        </button>
       </div>
 
-      <p className="text-[10px] text-faint">
-        Solo lectura — las correcciones (precios reales, pagos, llegadas) se hacen
-        en el pedido, pestaña «4. Seguimiento de pedidos»; este resumen se
-        actualiza solo.
-      </p>
-
-      {/* Acumulado por ítem, agrupado por categoría */}
       <div className="rounded-lg border border-line bg-surface-2 overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-[11px] border-collapse min-w-[1080px]">
+          <table className="w-full text-[11px] border-collapse min-w-[1240px]">
             <thead className="bg-inset text-[9px] uppercase tracking-wider text-muted">
               <tr>
-                <th className="text-left px-3 py-1.5 font-semibold">Ítem / compras pagadas</th>
-                <th className="text-right px-2 py-1.5 font-semibold">Cant. aprobada</th>
-                <th className="text-right px-2 py-1.5 font-semibold">Comprado</th>
-                <th className="text-right px-2 py-1.5 font-semibold">Total aprobado</th>
-                <th className="text-right px-2 py-1.5 font-semibold">Costo real</th>
-                <th className="text-right px-2 py-1.5 font-semibold">Desvío</th>
+                <th className="text-left px-3 py-1.5 font-semibold">Ítem / tramo</th>
+                <th className="text-left px-2 py-1.5 font-semibold">Fecha</th>
+                <th className="text-right px-2 py-1.5 font-semibold">Cant.</th>
+                <th className="text-left px-2 py-1.5 font-semibold">Proveedor</th>
+                <th className="text-right px-2 py-1.5 font-semibold">Aprob. unit.</th>
+                <th className="text-left px-2 py-1.5 font-semibold">Referencia indexada</th>
+                <th className="text-right px-2 py-1.5 font-semibold">Mejora/Sobrec.</th>
+                <th className="text-right px-2 py-1.5 font-semibold">Desvío pago</th>
+                <th className="text-right px-2 py-1.5 font-semibold">Caja</th>
+                <th className="text-right px-2 py-1.5 font-semibold">Stock (valor)</th>
               </tr>
             </thead>
-            {summary.groups.map((grp) => (
-              <tbody key={grp.cat}>
+            {resumen.groups.map((g) => (
+              <tbody key={g.category}>
                 <tr className="bg-inset border-t border-line">
-                  <td colSpan={3} className="px-3 py-1.5 text-[11px] font-semibold text-fg">{grp.cat}</td>
-                  <td className="px-2 py-1.5 text-right text-[10px] font-medium tabular-nums text-muted">{fmt(grp.totalAprobado)}</td>
-                  <td className="px-2 py-1.5 text-right text-[10px] font-medium tabular-nums text-muted">{grp.costoReal > 0 ? fmt(grp.costoReal) : '—'}</td>
-                  <td className={`px-2 py-1.5 text-right text-[10px] font-medium tabular-nums ${grp.adicional > 0 ? 'text-neg' : grp.adicional < 0 ? 'text-accent-ink' : 'text-muted'}`}>
-                    {grp.adicional !== 0 ? `${grp.adicional > 0 ? '+' : '−'}${fmt(Math.abs(grp.adicional))}` : '—'}
-                  </td>
+                  <td colSpan={8} className="px-3 py-1.5 text-[11px] font-semibold text-fg">{g.category}</td>
+                  <td className="px-2 py-1.5 text-right text-[10px] font-medium tabular-nums text-muted">{fmt(g.caja)}</td>
+                  <td />
                 </tr>
-                {grp.items.map((it) => {
-                  const sinCompras = it.compras.length === 0;
-                  return (
-                    <ItemRows key={it.a.id} it={it} sinCompras={sinCompras} />
-                  );
-                })}
+                {g.items.map((it) => (
+                  <ItemBlock key={it.lineId} it={it} />
+                ))}
               </tbody>
             ))}
           </table>
         </div>
       </div>
+
+      <TotalsFooter t={resumen.totals} />
     </div>
   );
 }
 
-function ItemRows({ it, sinCompras }: { it: ItemSummary; sinCompras: boolean }) {
-  const { a } = it;
+// Celda de referencia: "original ×coeficiente → indexada" + serie/modo/base.
+function refMainText(tr: ResumenTramo, money: (v: number) => string): string {
+  if (tr.refUnitOriginal == null) return '—';
+  return tr.coefficient != null
+    ? `${money(tr.refUnitOriginal)} ${fmtCoefAr(tr.coefficient)} → ${money(tr.refUnitIndexed ?? tr.refUnitOriginal)}`
+    : money(tr.refUnitOriginal);
+}
+function refDetailText(tr: ResumenTramo): string | null {
+  if (!tr.indexCode) return null;
+  return `${indexCodeMeta(tr.indexCode).label} · ${tr.indexMode ? INDEX_MODE_LABEL[tr.indexMode] : '—'} · base ${fmtMonthAr(tr.baseMonth)}`;
+}
+function refCellText(tr: ResumenTramo): string {
+  const main = refMainText(tr, printMoney);
+  const detail = refDetailText(tr);
+  return detail ? `${main}<br><span class="muted">${escapeHtml(detail)}</span>` : main;
+}
+
+// Detalle del desvío (motivo / resolución) — sólo impresión; en pantalla va
+// en líneas propias del renglón.
+function devDetailText(tr: ResumenTramo): string {
+  const parts: string[] = [];
+  if (tr.deviationReason) parts.push(REPRICE_REASON_LABEL[tr.deviationReason]);
+  if (tr.deviationReasonText) parts.push(tr.deviationReasonText);
+  if (tr.cancelled) {
+    parts.push(`${tr.cancelled.kind}${tr.cancelled.refunded != null
+      ? (tr.cancelled.refunded ? ' · dinero devuelto' : ' · sin devolución') : ''}`);
+  }
+  return parts.length > 0 ? `<br><span class="muted">${escapeHtml(parts.join(' — '))}</span>` : '';
+}
+
+
+function ItemBlock({ it }: { it: ResumenItem }) {
   return (
     <>
-      <tr className={`border-t border-line ${sinCompras ? 'opacity-55' : 'hover:bg-row-hover'}`}>
-        <td className="px-3 py-1.5">
-          <div className="text-fg truncate max-w-[340px]" title={a.designation_snapshot}>
-            {a.designation_snapshot}
-            {a.brand_snapshot && <span className="ml-1.5 text-[10px] text-muted">{a.brand_snapshot}</span>}
-            <span className="ml-1.5 text-[10px] text-faint">{a.supplier_name_snapshot ?? '—'}</span>
-          </div>
+      <tr className="border-t border-line hover:bg-row-hover">
+        <td className="px-3 py-1.5" colSpan={2}>
+          <span className="font-medium text-fg">{it.designation}</span>
+          {it.brand && <span className="ml-1.5 text-[10px] text-muted">{it.brand}</span>}
         </td>
         <td className="px-2 py-1.5 text-right tabular-nums text-fg">
-          {fmtQty(a.quantity_approved ?? 0)}{a.unit_symbol_snapshot ? ` ${a.unit_symbol_snapshot}` : ''}
+          {fmtQty(it.qtyResolved)}
+          {it.qtyTotal > it.qtyResolved + 1e-9 && (
+            <span className="text-[10px] text-faint"> de {fmtQty(it.qtyTotal)}</span>
+          )}
+          {it.unitSymbol ? <span className="text-[10px] text-muted"> {it.unitSymbol}</span> : null}
         </td>
-        <td className="px-2 py-1.5 text-right tabular-nums text-fg">
-          {sinCompras ? <span className="text-faint italic">sin compras</span> : fmtQty(it.qtyComprada)}
+        <td className="px-2 py-1.5" colSpan={3} />
+        <td className={`px-2 py-1.5 text-right tabular-nums font-medium ${signedCls(it.performance)}`}>
+          {it.performance !== 0 ? signed(it.performance) : '—'}
         </td>
-        <td className="px-2 py-1.5 text-right tabular-nums text-fg font-medium">{fmt(it.totalAprobado)}</td>
-        <td className="px-2 py-1.5 text-right tabular-nums text-fg font-medium">
-          {sinCompras ? '—' : fmt(it.costoReal)}
+        <td className={`px-2 py-1.5 text-right tabular-nums ${signedCls(it.deviation)}`}>
+          {it.deviation !== 0 ? signed(it.deviation) : '—'}
         </td>
-        <td className={`px-2 py-1.5 text-right tabular-nums font-medium ${it.adicional > 0 ? 'text-neg' : it.adicional < 0 ? 'text-accent-ink' : 'text-faint'}`}>
-          {sinCompras || it.adicional === 0 ? '—' : `${it.adicional > 0 ? '+' : '−'}${fmt(Math.abs(it.adicional))}`}
+        <td className="px-2 py-1.5 text-right tabular-nums font-medium text-fg">{fmt(it.caja)}</td>
+        <td className="px-2 py-1.5 text-right tabular-nums text-muted">
+          {it.stockValue > 0 ? fmt(it.stockValue) : '—'}
         </td>
       </tr>
-      {it.compras.map((c, i) => {
-        const reasonLabel = c.reason ? REPRICE_REASON_LABEL[c.reason] : null;
-        const motivo = [reasonLabel, c.reasonText].filter(Boolean).join(' — ');
-        return (
-          <tr key={`${a.id}-c${i}`} className="border-t border-line/50 bg-inset/40">
-            <td className="py-1 pl-8 pr-3">
-              <span className="inline-flex items-center gap-1.5 text-[10px] text-muted">
-                <BadgeDollarSign className="h-3 w-3 text-faint" strokeWidth={2} aria-hidden />
-                {c.orderLabel}
-                <span className="text-faint tabular-nums">pagado {fmtDateAr(c.paidAt)}</span>
-                {/* T7 — motivo del desvío: información, no alarma. */}
-                {motivo && (
-                  <span className="max-w-56 truncate text-faint italic" title={motivo}>{motivo}</span>
-                )}
-                {c.refunded && (
-                  <span className="text-faint" title="Hubo devolución del dinero: esta compra no suma al costo real">
-                    dinero devuelto
-                  </span>
-                )}
-              </span>
-            </td>
-            <td className="px-2 py-1" />
-            <td className="px-2 py-1 text-right text-[10px] tabular-nums text-muted">{fmtQty(c.qty)}</td>
-            <td className="px-2 py-1 text-right text-[10px] tabular-nums text-faint" title="Precio unitario real pagado">
-              × {fmt(c.realUnit)}
-              {c.realUnit !== c.frozenUnit && (
-                <span className="ml-1 text-faint">(aprob. {fmt(c.frozenUnit)})</span>
-              )}
-            </td>
-            <td className="px-2 py-1 text-right text-[10px] tabular-nums text-muted">
-              {c.refunded ? '—' : fmt(c.total)}
-            </td>
-            <td className={`px-2 py-1 text-right text-[10px] tabular-nums ${c.adicional > 0 ? 'text-neg' : c.adicional < 0 ? 'text-accent-ink' : 'text-faint'}`}>
-              {c.adicional !== 0 ? `${c.adicional > 0 ? '+' : '−'}${fmt(Math.abs(c.adicional))}` : '—'}
-            </td>
-          </tr>
-        );
-      })}
+      {it.tramos.map((tr) => <TramoRow key={tr.segmentId} tr={tr} unitSymbol={it.unitSymbol} />)}
     </>
   );
 }
 
-function SummaryCard({ label, value, sub, tone }: {
-  label: string; value: string; sub?: string; tone?: 'neg' | 'pos';
-}) {
-  const cls = tone === 'neg' ? 'text-neg' : tone === 'pos' ? 'text-accent-ink' : 'text-fg';
+function TramoRow({ tr, unitSymbol }: { tr: ResumenTramo; unitSymbol: string | null }) {
+  const qtyTotal = tr.qtyStock + tr.qtyBuy;
+  const motivo = [
+    tr.deviationReason ? REPRICE_REASON_LABEL[tr.deviationReason] : null,
+    tr.deviationReasonText,
+  ].filter(Boolean).join(' — ');
   return (
-    <div className="rounded-lg border border-line bg-surface-2 px-4 py-3">
-      <p className="text-ui-label text-muted leading-none">{label}</p>
-      <p className={`mt-1.5 text-base font-semibold tabular-nums ${cls}`}>{value}</p>
-      {sub && <p className="mt-0.5 text-ui-label text-faint">{sub}</p>}
+    <tr className="border-t border-line/50 bg-inset/40">
+      <td className="py-1 pl-8 pr-3 text-[10px] text-muted whitespace-nowrap">
+        {fmtApprovalNumber(tr.orderNumber)}
+      </td>
+      <td className="px-2 py-1 text-[10px] tabular-nums text-muted whitespace-nowrap">
+        {tr.resolvedOn ? fmtDateAr(tr.resolvedOn) : '—'}
+        <div className="text-[9px] text-faint">
+          {tr.paidOn ? `pagado ${fmtDateAr(tr.paidOn)}` : 'sin pagar'}
+        </div>
+      </td>
+      <td className="px-2 py-1 text-right text-[10px] tabular-nums text-muted">
+        {fmtQty(qtyTotal)}{unitSymbol ? ` ${unitSymbol}` : ''}
+        {tr.qtyStock > 1e-9 && (
+          <div className="text-[9px] text-faint">
+            {fmtQty(tr.qtyBuy)} compra · {fmtQty(tr.qtyStock)} stock
+          </div>
+        )}
+      </td>
+      <td className="px-2 py-1 text-[10px] text-muted">
+        {tr.supplierName ?? <span className="italic text-faint">a referencia indexada</span>}
+        {tr.realSupplierName && (
+          <div className="text-[9px] text-faint" title="Proveedor real registrado al pagar (T7)">
+            real: {tr.realSupplierName}
+          </div>
+        )}
+      </td>
+      <td className="px-2 py-1 text-right text-[10px] tabular-nums text-muted">
+        {tr.approvedUnit != null ? fmt(tr.approvedUnit) : '—'}
+      </td>
+      <td className="px-2 py-1 text-[10px] tabular-nums text-muted whitespace-nowrap">
+        {refMainText(tr, fmt)}
+        {refDetailText(tr) && (
+          <div className="text-[9px] text-faint">{refDetailText(tr)}</div>
+        )}
+      </td>
+      <td className={`px-2 py-1 text-right text-[10px] tabular-nums ${tr.performance != null ? signedCls(tr.performance) : 'text-faint'}`}>
+        {tr.performance != null && tr.performance !== 0 ? signed(tr.performance) : '—'}
+      </td>
+      <td className={`px-2 py-1 text-right text-[10px] tabular-nums ${tr.deviation != null ? signedCls(tr.deviation) : 'text-faint'}`}>
+        {tr.deviation != null ? signed(tr.deviation) : '—'}
+        {motivo && (
+          <div className="max-w-40 truncate text-[9px] text-faint" title={motivo}>{motivo}</div>
+        )}
+        {tr.cancelled && (
+          <div
+            className="text-[9px] text-faint"
+            title={tr.cancelled.refunded === true
+              ? 'Hubo devolución del dinero: no suma al costo real'
+              : tr.cancelled.refunded === false
+                ? 'Sin devolución del dinero: sigue sumando al costo real'
+                : undefined}
+          >
+            {tr.cancelled.kind}
+            {tr.cancelled.refunded != null
+              ? (tr.cancelled.refunded ? ' · dinero devuelto' : ' · sin devolución')
+              : ''}
+          </div>
+        )}
+      </td>
+      <td className="px-2 py-1 text-right text-[10px] tabular-nums text-muted">{fmt(tr.caja)}</td>
+      <td className="px-2 py-1 text-right text-[10px] tabular-nums text-faint">
+        {tr.stockValue != null ? (
+          <>
+            {fmt(tr.stockValue)}
+            {tr.stockByReference && <div className="text-[9px]">a ref.</div>}
+          </>
+        ) : '—'}
+      </td>
+    </tr>
+  );
+}
+
+// ── Totales al pie — registro, no tablero: filas etiqueta → valor ───────────
+
+function TotalsFooter({ t }: { t: ResumenTotals }) {
+  const row = (label: string, value: string, cls = 'text-fg', sub?: string) => (
+    <div className="flex items-baseline justify-between gap-4 px-4 py-1.5">
+      <div className="min-w-0">
+        <span className="text-[11px] text-muted">{label}</span>
+        {sub && <span className="ml-1.5 text-[9px] text-faint">{sub}</span>}
+      </div>
+      <span className={`shrink-0 text-[12px] font-medium tabular-nums ${cls}`}>{value}</span>
+    </div>
+  );
+  return (
+    <div className="max-w-xl rounded-lg border border-line bg-surface-2 divide-y divide-line/60">
+      {row('Total cotizado original', fmt(t.cotizadoOriginal), 'text-fg', 'referencia congelada')}
+      {row('Total cotizado vigente', fmt(t.cotizadoVigente), 'text-fg', 'indexado')}
+      {row(
+        'Total a caja gastado',
+        fmt(t.cajaGastada),
+        'text-fg',
+        `${t.pedidosPagados} pedido${t.pedidosPagados !== 1 ? 's' : ''} pagado${t.pedidosPagados !== 1 ? 's' : ''}`,
+      )}
+      {row(
+        'Desempeño de compra acumulado',
+        t.desempeno !== 0 ? signed(t.desempeno) : '—',
+        signedCls(t.desempeno),
+        'aprobado vs referencia sellada',
+      )}
+      {row(
+        'Desvío de pago acumulado',
+        t.desvio !== 0 ? signed(t.desvio) : '—',
+        signedCls(t.desvio),
+        'separado del desempeño',
+      )}
+      {row(
+        'Devueltos con devolución del dinero',
+        `${t.devueltos.conDevolucion.count} · ${fmt(t.devueltos.conDevolucion.amount)}`,
+        'text-muted',
+        'no suman al costo real',
+      )}
+      {row(
+        'Devueltos sin devolución',
+        `${t.devueltos.sinDevolucion.count} · ${fmt(t.devueltos.sinDevolucion.amount)}`,
+        'text-muted',
+        'la plata se gastó — siguen sumando',
+      )}
     </div>
   );
 }
