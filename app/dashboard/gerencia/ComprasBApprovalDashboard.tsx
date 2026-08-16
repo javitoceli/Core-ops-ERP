@@ -184,6 +184,11 @@ export default function ComprasBApprovalDashboard(props: Props) {
     let caja = 0;
     let stockVal = 0;
     let hasStock = false;
+    // T6.A — el criterio de valorización del stock queda visible: precio de
+    // proveedor (sellado al enviar o elegido) o referencia indexada (tramo
+    // enteramente de stock sin cotizar).
+    let stockByProv = 0;
+    let stockByRef = 0;
     for (const sg of reviewSegments) {
       const pick = active.picks.get(sg.id) ?? null;
       const eff = pick ? effectiveNetArs(pick, globalUsdRate) : 0;
@@ -192,11 +197,26 @@ export default function ComprasBApprovalDashboard(props: Props) {
       if (qs > 1e-9) {
         hasStock = true;
         const l = lineById.get(sg.line_id);
+        const sealed = sg.stock_unit_value_ars != null && Number(sg.stock_unit_value_ars) > 0;
+        if (sealed || eff > 0) stockByProv++; else stockByRef++;
         stockVal += qs * (stockUnitValueArs(sg, l?.ref_unit_price_ars ?? null, 1, eff > 0 ? eff : null) ?? 0);
       }
     }
-    return { caja, stockVal, hasStock };
+    return { caja, stockVal, hasStock, stockByProv, stockByRef };
   }, [pendingApproval, reviewSegments, active, globalUsdRate, lineById]);
+
+  // T6.A — la falta de selección sólo bloquea la aprobación cuando el tramo
+  // COMPRA algo: uno enteramente de stock sin cotizar se aprueba igual (caja 0,
+  // valorizado a referencia). Mismo criterio que approveOrder server-side.
+  const blockingWithoutSel = useMemo(() => {
+    if (!pendingApproval) return active.itemsWithoutSelection;
+    let n = 0;
+    for (const sg of reviewSegments) {
+      if (Number(sg.qty_buy) <= 1e-9) continue;
+      if (!active.picks.get(sg.id)) n++;
+    }
+    return n;
+  }, [pendingApproval, reviewSegments, active]);
 
   // Snapshot aprobado (si existe). Cuando isApproved, los datos ejecutivos
   // vienen del snapshot, no del cálculo vivo.
@@ -236,7 +256,7 @@ export default function ComprasBApprovalDashboard(props: Props) {
     const maxLead = useApproved ? approvedAgg!.maxLeadDays : active.maxLeadDays;
     const overcost = useApproved ? approvedAgg!.itemsWithOvercost : active.itemsWithOvercost;
     const manualFixed = useApproved ? approvedAgg!.itemsManualFixed : active.itemsManualFixed;
-    const withoutSel = useApproved ? 0 : active.itemsWithoutSelection;
+    const withoutSel = useApproved ? 0 : blockingWithoutSel;
     const lines: string[] = [];
     if (diff < -1) {
       lines.push(`Ahorra ${fmtCompact(-diff)} (${pctStr(Math.abs(diffPct))}) vs cotizado.`);
@@ -260,7 +280,7 @@ export default function ComprasBApprovalDashboard(props: Props) {
       lines.push(`${withoutSel} ítem${withoutSel === 1 ? '' : 's'} sin selección — bloquea aprobación efectiva.`);
     }
     return lines;
-  }, [active, isApproved, approvedAgg]);
+  }, [active, isApproved, approvedAgg, blockingWithoutSel]);
 
   // ── Detalle por categoría (planilla opcional) ───────────────────────────
   const detailRows = useMemo(() => {
@@ -459,8 +479,8 @@ export default function ComprasBApprovalDashboard(props: Props) {
           <SmallCard label="Fijados manualmente" value={String(isApproved && approvedAgg ? approvedAgg.itemsManualFixed : active.itemsManualFixed)} />
           <SmallCard
             label={isApproved ? 'Ítems aprobados' : 'Sin selección'}
-            value={String(isApproved && approvedAgg ? approvedAgg.itemsCount : active.itemsWithoutSelection)}
-            accent={!isApproved && active.itemsWithoutSelection > 0 ? 'red' : 'gray'}
+            value={String(isApproved && approvedAgg ? approvedAgg.itemsCount : blockingWithoutSel)}
+            accent={!isApproved && blockingWithoutSel > 0 ? 'red' : 'gray'}
           />
         </div>
       </div>
@@ -489,17 +509,24 @@ export default function ComprasBApprovalDashboard(props: Props) {
                 title="El stock declarado no sale de caja: su valor se muestra aparte y no forma parte del monto a autorizar"
               >
                 Valor de stock (no sale de caja): <span className="tabular-nums">{fmt(cajaStock.stockVal)}</span>
+                <span className="ml-1 text-faint">
+                  {cajaStock.stockByRef > 0 && cajaStock.stockByProv > 0
+                    ? '(valorizado a proveedor y a referencia indexada)'
+                    : cajaStock.stockByRef > 0
+                      ? '(valorizado a referencia indexada)'
+                      : '(valorizado a precio de proveedor)'}
+                </span>
               </span>
             </div>
           )}
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={busy || active.itemsWithoutSelection > 0}
+              disabled={busy || blockingWithoutSel > 0}
               onClick={handleApprove}
               className="rounded-md bg-accent-deep hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[12px] font-semibold px-4 py-2"
-              title={active.itemsWithoutSelection > 0
-                ? 'Hay ítems sin opción válida — devolver a Compras o esperar carga'
+              title={blockingWithoutSel > 0
+                ? 'Hay ítems que compran sin opción válida — devolver a Compras o esperar carga'
                 : `Aprueba la orden con la estrategia "${strategyLabel(strategy, thresholdDays)}" — snapshot congelado + Nº de orden + dólar del momento`}
             >
               {busy ? 'Aprobando…' : '✓ Aprobar orden'}

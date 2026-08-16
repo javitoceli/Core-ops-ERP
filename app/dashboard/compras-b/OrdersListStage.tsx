@@ -8,26 +8,52 @@ import { openPrintWindow, escapeHtml, printMoney, printQty, printDate } from '@/
 import type {
   CaseRow, ApprovalRow, ApprovedItemRow, OrderRow, OrderItemRow,
 } from './types';
-import { createPurchaseOrder } from './actions';
-import { fmt, CaseMutateContext, type RunAction } from './caseShared';
+import { createPurchaseOrder, requestOrderApproval } from './actions';
+import { fmt, pctStr, CaseMutateContext, type RunAction } from './caseShared';
 import {
   orderedQtyByApproved, pendingToOrder, fmtApprovalNumber, approvedItemTotal,
   fmtDateAr, fmtQty,
 } from './ordersShared';
+import {
+  fmtMonthAr, indexCodeMeta, coefficientComputed, coefficientStatusLabel,
+  type IndexCoefficient,
+} from '@/lib/priceIndex';
 import { Button } from '@/components/ui/Button';
 
-// ── PESTAÑA 3: ÓRDENES DE COMPRA (reestructura B2/B3) ───────────────────────
-// Lista de ÓRDENES aprobadas (aprobaciones parciales congeladas) como bloques
-// colapsables. Cada orden muestra su encabezado (fecha, total congelado, dólar
-// del momento, estado de ejecución: cuánto ya se pidió / resta) y adentro sus
-// ítems en DOS vistas (por categoría default / por proveedor) con selección
-// por ítem Y por grupo + cantidad a pedir (default = pendiente) para GENERAR
-// PEDIDOS (B4: sin pregunta de proveedor — el pedido se nombra por su
-// contenido). El seguimiento de los pedidos vive en la pestaña 4.
+// ── PESTAÑA 3: REVISIÓN Y ARMADO DEL PAQUETE + ÓRDENES (T6) ────────────────
+// Arriba, EL PAQUETE: los tramos listos para enviar a Gerencia (proveedor
+// elegido, o enteramente de stock), con caja y valor de stock separados, la
+// referencia indexada contra la que se comparó y el resultado agregado. Se
+// puede sacar un tramo del paquete (sigue en cotización, sin perder nada) y
+// enviar. Es una vista de VERIFICACIÓN: las cantidades se corrigen en el tramo.
+// Debajo, las ÓRDENES aprobadas como bloques colapsables para GENERAR PEDIDOS.
+// B.1 — sin repartición post-aprobación: lo aprobado se compra completo (se
+// eligen los ítems del pedido, nunca cantidades). El seguimiento (llegadas,
+// facturas, pagos) vive intacto en la pestaña 4.
 
 const IN_S = 'rounded-input border border-line-2 bg-inset px-1.5 py-1 text-[11px] text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent';
 
 type ViewKey = 'categoria' | 'proveedor';
+
+/** Fila del PAQUETE a enviar (un tramo listo). La arma CasePanel con los
+ *  mismos derivados de la planilla (§7: una sola vara). */
+export type PackageRow = {
+  segmentId: string;
+  designation: string;
+  unitSymbol: string | null;
+  qtyStock: number;
+  qtyBuy: number;
+  /** Proveedor elegido (null = tramo enteramente de stock sin cotizar). */
+  supplierName: string | null;
+  /** Neto efectivo del elegido (null = sin proveedor). */
+  unitPrice: number | null;
+  /** Valor unitario que gobierna el stock (proveedor o referencia). */
+  stockUnitValue: number | null;
+  /** true = el stock se valoriza a la referencia indexada (sin proveedor). */
+  stockByReference: boolean;
+  refUnitIndexed: number | null;
+  inheritedPending: boolean;
+};
 
 export function OrdersListStage(props: {
   purchaseCase: CaseRow;
@@ -35,13 +61,22 @@ export function OrdersListStage(props: {
   approvedActive: ApprovedItemRow[];
   orders: OrderRow[];
   orderItems: OrderItemRow[];
+  /** T6.C — el paquete a enviar (tramos listos), armado por CasePanel. */
+  packageRows: PackageRow[];
+  /** Coeficiente vigente completo (código, meses, estado) para la leyenda. */
+  liveCoefInfo: IndexCoefficient;
+  globalUsdRate: number | null;
   isPending: boolean;
   onAction: RunAction;
   /** B8 — orden a abrir/enfocar cuando se navega desde el rail en cascada. */
   focusApprovalId: string | null;
   printHeader: { projectName: string; projectClient: string | null; revisionLabel: string };
 }) {
-  const { purchaseCase, approvals, approvedActive, orders, orderItems, isPending, onAction, focusApprovalId, printHeader } = props;
+  const {
+    purchaseCase, approvals, approvedActive, orders, orderItems,
+    packageRows, liveCoefInfo, globalUsdRate,
+    isPending, onAction, focusApprovalId, printHeader,
+  } = props;
 
   const readOnly = purchaseCase.status === 'closed' || (purchaseCase.status as string) === 'superseded';
   const ordered = useMemo(() => orderedQtyByApproved(orderItems), [orderItems]);
@@ -56,6 +91,14 @@ export function OrdersListStage(props: {
     () => approvals.find((a) => a.status === 'review') ?? null,
     [approvals],
   );
+  // C.4 — feedback de Gerencia integrado (mecánica existente de la devolución):
+  // el comentario de la última orden devuelta se muestra junto al paquete
+  // hasta que se re-envíe. Los hilos de consulta viven en sus vistas propias.
+  const lastReturned = useMemo(() => {
+    if (reviewApproval) return null;
+    const returned = approvals.filter((a) => a.status === 'returned');
+    return returned.length > 0 ? returned[returned.length - 1] : null;
+  }, [approvals, reviewApproval]);
   const itemsByApproval = useMemo(() => {
     const m = new Map<string, ApprovedItemRow[]>();
     for (const a of approvedActive) {
@@ -66,41 +109,269 @@ export function OrdersListStage(props: {
     return m;
   }, [approvedActive]);
 
-  if (approvedOrders.length === 0) {
-    return (
-      <div className="space-y-3">
-        {reviewApproval && <ReviewStrip approval={reviewApproval} />}
-        <div className="rounded-lg border border-dashed border-line bg-surface-2 px-6 py-12 text-center">
-          <p className="text-ui-body font-medium text-fg">Órdenes de compra</p>
-          <p className="mt-1.5 text-ui-base text-faint max-w-md mx-auto">
-            Acá aparecen las órdenes aprobadas por Gerencia (aprobaciones parciales
-            congeladas). Armá la estrategia sobre un subconjunto, pedí su aprobación
-            desde el panel superior y, con la orden aprobada, generá pedidos desde
-            esta pestaña.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-3">
-      {reviewApproval && <ReviewStrip approval={reviewApproval} />}
-      {approvedOrders.map((ap) => (
-        <OrderBlock
-          key={ap.id}
-          approval={ap}
-          items={itemsByApproval.get(ap.id) ?? []}
-          ordered={ordered}
+      {!readOnly && (
+        <PackageReviewPanel
           purchaseCase={purchaseCase}
-          orders={orders}
+          rows={packageRows}
+          liveCoefInfo={liveCoefInfo}
+          globalUsdRate={globalUsdRate}
+          hasPendingReview={!!reviewApproval}
+          lastReturnedComment={lastReturned?.return_comment ?? null}
           isPending={isPending}
-          readOnly={readOnly}
           onAction={onAction}
-          focused={focusApprovalId === ap.id}
-          printHeader={printHeader}
         />
-      ))}
+      )}
+      {reviewApproval && <ReviewStrip approval={reviewApproval} />}
+      {approvedOrders.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-line bg-surface-2 px-6 py-10 text-center">
+          <p className="text-ui-body font-medium text-fg">Órdenes de compra</p>
+          <p className="mt-1.5 text-ui-base text-faint max-w-md mx-auto">
+            Acá aparecen las órdenes aprobadas por Gerencia. Revisá el paquete de
+            arriba, envialo a aprobación y, con la orden aprobada, generá los
+            pedidos desde esta pestaña.
+          </p>
+        </div>
+      ) : (
+        approvedOrders.map((ap) => (
+          <OrderBlock
+            key={ap.id}
+            approval={ap}
+            items={itemsByApproval.get(ap.id) ?? []}
+            ordered={ordered}
+            purchaseCase={purchaseCase}
+            orders={orders}
+            isPending={isPending}
+            readOnly={readOnly}
+            onAction={onAction}
+            focused={focusApprovalId === ap.id}
+            printHeader={printHeader}
+          />
+        ))
+      )}
+    </div>
+  );
+}
+
+// ── EL PAQUETE — revisión previa al envío a Gerencia (T6.C) ─────────────────
+// Resumen legible de un vistazo: qué se pide, a quién, cuánto sale de caja y
+// si le gana o no a la referencia. NO es una segunda planilla: sin edición de
+// cantidades (se corrigen en el tramo) ni de cotizaciones.
+
+function PackageReviewPanel({ purchaseCase, rows, liveCoefInfo, globalUsdRate, hasPendingReview, lastReturnedComment, isPending, onAction }: {
+  purchaseCase: CaseRow;
+  rows: PackageRow[];
+  liveCoefInfo: IndexCoefficient;
+  globalUsdRate: number | null;
+  hasPendingReview: boolean;
+  lastReturnedComment: string | null;
+  isPending: boolean;
+  onAction: RunAction;
+}) {
+  const mut = useContext(CaseMutateContext);
+  // C.2 — "sacar del paquete" es local: el tramo sigue en cotización con todo
+  // su trabajo; sólo queda fuera de ESTE envío. Reincorporable en la misma vista.
+  const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  const included = useMemo(() => rows.filter((r) => !excluded.has(r.segmentId)), [rows, excluded]);
+
+  const agg = useMemo(() => {
+    let caja = 0; let stockVal = 0; let valor = 0; let ref = 0;
+    let inheritedCount = 0; let stockByProv = 0; let stockByRef = 0;
+    for (const r of included) {
+      const qtyTotal = r.qtyStock + r.qtyBuy;
+      if (r.unitPrice != null) caja += r.qtyBuy * r.unitPrice;
+      if (r.qtyStock > 1e-9 && r.stockUnitValue != null) {
+        stockVal += r.qtyStock * r.stockUnitValue;
+        if (r.stockByReference) stockByRef++; else stockByProv++;
+      }
+      // Valor del tramo (T5): total × unitario que lo gobierna. Un tramo de
+      // stock sin proveedor vale exactamente su referencia (aporte neutro al Δ).
+      valor += qtyTotal * (r.unitPrice ?? r.stockUnitValue ?? r.refUnitIndexed ?? 0);
+      ref += qtyTotal * (r.refUnitIndexed ?? 0);
+      if (r.inheritedPending) inheritedCount++;
+    }
+    const diff = valor - ref;
+    return {
+      caja, stockVal, diff,
+      diffPct: ref > 0 ? (diff / ref) * 100 : 0,
+      inheritedCount, stockByProv, stockByRef,
+      hasStock: stockVal > 0 || stockByRef > 0 || stockByProv > 0,
+    };
+  }, [included]);
+
+  function toggle(segmentId: string) {
+    setExcluded((prev) => {
+      const next = new Set(prev);
+      if (next.has(segmentId)) next.delete(segmentId);
+      else next.add(segmentId);
+      return next;
+    });
+  }
+
+  function handleSend() {
+    const ids = included.map((r) => r.segmentId);
+    if (ids.length === 0) return;
+    const tmpId = `tmp-approval-${Math.random().toString(36).slice(2)}`;
+    onAction(() => requestOrderApproval(purchaseCase.id, ids, globalUsdRate), () => {
+      mut.addApproval({
+        id: tmpId, case_id: purchaseCase.id, order_number: null, status: 'review',
+        requested_at: new Date().toISOString(), approved_at: null,
+        usd_rate_at_approval: null, return_comment: null, annul_reason: null,
+        created_at: new Date().toISOString(),
+      }, ids);
+    });
+    setExcluded(new Set());
+  }
+
+  const sendBlocked = hasPendingReview
+    ? 'Ya hay una orden en revisión de Gerencia — esperá su resolución'
+    : agg.inheritedCount > 0
+      ? `Hay precios heredados sin validar en ${agg.inheritedCount} tramo${agg.inheritedCount !== 1 ? 's' : ''} — confirmalos, reescribilos o eliminá esas líneas`
+      : included.length === 0
+        ? 'El paquete está vacío'
+        : null;
+
+  const meta = indexCodeMeta(liveCoefInfo.code);
+  const coefLegend = coefficientComputed(liveCoefInfo)
+    ? `${meta.label} · coef ×${liveCoefInfo.coefficient.toLocaleString('es-AR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} · base ${fmtMonthAr(liveCoefInfo.baseMonth)}`
+    : `${meta.label} · ${coefficientStatusLabel(liveCoefInfo)}`;
+
+  return (
+    <div className="rounded-lg border border-line bg-surface-2 overflow-hidden">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-inset px-4 py-2.5">
+        <span className="text-ui-base font-semibold text-fg">Paquete a enviar a Gerencia</span>
+        <span className="text-[10px] text-muted tabular-nums">
+          {included.length} tramo{included.length !== 1 ? 's' : ''}
+          {excluded.size > 0 && ` · ${excluded.size} fuera`}
+        </span>
+        <span className="text-[10px] text-faint" title="Referencia contra la que se compara el paquete (vigente de la solicitud)">
+          Comparado contra referencia indexada — {coefLegend}
+        </span>
+        <div className="ml-auto">
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={isPending || !!sendBlocked}
+            onClick={handleSend}
+            title={sendBlocked ?? `Envía estos ${included.length} tramos a aprobación de Gerencia`}
+          >
+            Enviar a aprobación
+          </Button>
+        </div>
+      </div>
+
+      {lastReturnedComment && (
+        <div className="border-b border-line bg-warn-soft px-4 py-1.5 text-[10px] text-warn">
+          <strong>Orden devuelta por Gerencia:</strong> {lastReturnedComment}
+          <span className="ml-1.5">— corregí y volvé a enviar.</span>
+        </div>
+      )}
+
+      {rows.length === 0 ? (
+        <p className="px-4 py-5 text-[11px] text-faint italic">
+          Sin tramos listos para enviar — elegí proveedor en la planilla (o abrí un tramo de stock).
+        </p>
+      ) : (
+        <>
+          <div className="overflow-x-auto">
+            <table className="w-full text-[11px] border-collapse min-w-[860px]">
+              <thead className="bg-inset text-[9px] uppercase tracking-wider text-faint">
+                <tr>
+                  <th className="text-left px-4 py-1.5 font-semibold">Ítem</th>
+                  <th className="text-right px-2 py-1.5 font-semibold">Cantidad</th>
+                  <th className="text-left px-2 py-1.5 font-semibold">Proveedor</th>
+                  <th className="text-right px-2 py-1.5 font-semibold">P. unitario</th>
+                  <th className="text-right px-2 py-1.5 font-semibold">Caja</th>
+                  <th className="text-right px-2 py-1.5 font-semibold">Valor ref.</th>
+                  <th className="text-right px-2 py-1.5 font-semibold">Δ</th>
+                  <th className="px-2 py-1.5" />
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => {
+                  const out = excluded.has(r.segmentId);
+                  const qtyTotal = r.qtyStock + r.qtyBuy;
+                  const unitVal = r.unitPrice ?? r.stockUnitValue ?? r.refUnitIndexed;
+                  const cajaRow = r.unitPrice != null ? r.qtyBuy * r.unitPrice : 0;
+                  const refRow = qtyTotal * (r.refUnitIndexed ?? 0);
+                  const valorRow = qtyTotal * (unitVal ?? 0);
+                  const diffRow = valorRow - refRow;
+                  const neutral = refRow <= 0 || Math.abs(diffRow) < refRow * 0.001;
+                  return (
+                    <tr key={r.segmentId} className={`border-t border-line ${out ? 'opacity-55' : 'hover:bg-row-hover'}`}>
+                      <td className="px-4 py-1.5">
+                        <div className="max-w-[280px] truncate text-fg" title={r.designation}>{r.designation}</div>
+                        {r.inheritedPending && (
+                          <div className="text-[9px] text-warn">precios heredados sin validar</div>
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5 text-right tabular-nums text-fg whitespace-nowrap">
+                        {fmtQty(qtyTotal)}{r.unitSymbol ? ` ${r.unitSymbol}` : ''}
+                        {r.qtyStock > 1e-9 && (
+                          <div className="text-[9px] text-muted">
+                            {r.qtyBuy > 1e-9 ? `${fmtQty(r.qtyStock)} stock · ${fmtQty(r.qtyBuy)} compra` : 'todo stock'}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5">
+                        {r.supplierName
+                          ? <span className="text-fg">{r.supplierName}</span>
+                          : <span className="text-faint italic" title="Tramo enteramente de stock sin cotizar: se valoriza a la referencia vigente indexada">a referencia indexada</span>}
+                      </td>
+                      <td className={`px-2 py-1.5 text-right tabular-nums ${r.supplierName ? 'text-fg' : 'text-faint italic'}`}>
+                        {unitVal != null ? fmt(unitVal) : '—'}
+                      </td>
+                      <td className="px-2 py-1.5 text-right tabular-nums text-fg">{fmt(cajaRow)}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums text-muted italic">{fmt(refRow)}</td>
+                      <td className={`px-2 py-1.5 text-right tabular-nums ${neutral ? 'text-faint' : diffRow < 0 ? 'text-accent-ink' : 'text-neg'}`}>
+                        {neutral ? '—' : `${diffRow < 0 ? '−' : '+'}${fmt(Math.abs(diffRow))}`}
+                      </td>
+                      <td className="px-2 py-1.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => toggle(r.segmentId)}
+                          className={`text-[10px] underline underline-offset-2 ${out ? 'text-accent-ink hover:brightness-110' : 'text-faint hover:text-neg'}`}
+                          title={out
+                            ? 'Volver a incluir el tramo en este envío'
+                            : 'Sacar el tramo de este envío — sigue en cotización con todo su trabajo'}
+                        >
+                          {out ? 'Reincorporar' : 'Quitar'}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Totales: caja y stock APARTE, nunca sumados (T5) + resultado agregado */}
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-t border-line bg-inset px-4 py-2">
+            <span className="text-[12px] text-fg">
+              Monto a caja del paquete: <strong className="tabular-nums">{fmt(agg.caja)}</strong>
+            </span>
+            {agg.hasStock && (
+              <span
+                className="text-[11px] text-muted"
+                title="El stock declarado no sale de caja: su valor se muestra aparte y no se suma al monto a autorizar"
+              >
+                Valor de stock (no sale de caja): <span className="tabular-nums">{fmt(agg.stockVal)}</span>
+                <span className="ml-1 text-faint">
+                  {agg.stockByRef > 0 && agg.stockByProv > 0
+                    ? '(proveedor y referencia)'
+                    : agg.stockByRef > 0 ? '(a referencia indexada)' : '(a precio de proveedor)'}
+                </span>
+              </span>
+            )}
+            <span className={`text-[11px] tabular-nums ${Math.abs(agg.diff) < 1 ? 'text-faint' : agg.diff < 0 ? 'text-accent-ink' : 'text-neg'}`}>
+              {Math.abs(agg.diff) < 1
+                ? 'igual a la referencia'
+                : `${agg.diff < 0 ? 'mejora' : 'sobrecosto'} de ${fmt(Math.abs(agg.diff))} (${pctStr(Math.abs(agg.diffPct))}) vs referencia`}
+            </span>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -151,7 +422,9 @@ function OrderBlock(props: {
   // B8 — navegar desde el rail abre el bloque de la orden clickeada.
   useEffect(() => { if (focused) setOpen(true); }, [focused]);
   const [view, setView] = useState<ViewKey>('categoria');
-  const [selected, setSelected] = useState<Map<string, string>>(new Map()); // approvedId → qty str
+  // B.1 (T6) — se eligen QUÉ ítems van al pedido, nunca cantidades: cada ítem
+  // va por su pendiente completo (lo aprobado se compra completo).
+  const [selected, setSelected] = useState<Set<string>>(new Set()); // approvedId
   const [expectedDate, setExpectedDate] = useState('');
   const [orderNotes, setOrderNotes] = useState('');
 
@@ -172,27 +445,28 @@ function OrderBlock(props: {
   }, [rows, view]);
 
   const selectedRows = useMemo(() => {
+    const pendingById = new Map(rows.map((r) => [r.a.id, r.pending]));
     const byId = new Map(items.map((a) => [a.id, a]));
     const out: { a: ApprovedItemRow; qty: number }[] = [];
-    for (const [id, qtyStr] of selected) {
+    for (const id of selected) {
       const a = byId.get(id);
       if (!a) continue;
-      const qty = parseFloat(qtyStr.replace(',', '.'));
-      if (Number.isFinite(qty) && qty > 0) out.push({ a, qty });
+      const qty = pendingById.get(id) ?? 0;
+      if (qty > 0) out.push({ a, qty });
     }
     return out;
-  }, [selected, items]);
+  }, [selected, items, rows]);
   const selectionTotal = selectedRows.reduce((s, r) => s + r.qty * (r.a.net_price_ars_approved ?? 0), 0);
   const selectionSuppliers = useMemo(() => {
     const names = new Set(selectedRows.map((r) => r.a.supplier_name_snapshot ?? '—'));
     return Array.from(names);
   }, [selectedRows]);
 
-  function toggleItem(a: ApprovedItemRow, pending: number) {
+  function toggleItem(a: ApprovedItemRow) {
     setSelected((prev) => {
-      const next = new Map(prev);
+      const next = new Set(prev);
       if (next.has(a.id)) next.delete(a.id);
-      else next.set(a.id, String(pending));
+      else next.add(a.id);
       return next;
     });
   }
@@ -201,11 +475,11 @@ function OrderBlock(props: {
   // individualmente); desmarcar limpia el grupo.
   function toggleGroup(groupRows: { a: ApprovedItemRow; pending: number }[], allSelected: boolean) {
     setSelected((prev) => {
-      const next = new Map(prev);
+      const next = new Set(prev);
       for (const r of groupRows) {
         if (r.pending <= 0) continue;
         if (allSelected) next.delete(r.a.id);
-        else if (!next.has(r.a.id)) next.set(r.a.id, String(r.pending));
+        else next.add(r.a.id);
       }
       return next;
     });
@@ -244,18 +518,20 @@ function OrderBlock(props: {
       cancel_kind: null,
       cancel_note: null,
     }));
+    // B.1 — el server calcula la cantidad (pendiente completo); el optimista
+    // usa el mismo pendiente derivado localmente.
     onAction(() => createPurchaseOrder({
       caseId: purchaseCase.id,
       expectedDate: expectedDate || null,
       notes: orderNotes || undefined,
-      items: selectedRows.map((r) => ({ approvedItemId: r.a.id, lineId: r.a.line_id, qty: r.qty })),
+      items: selectedRows.map((r) => ({ approvedItemId: r.a.id, lineId: r.a.line_id })),
     }), () => {
       mut.addOrder(tmpOrder, tmpItems);
       if (purchaseCase.status === 'strategy_approved') {
         mut.patchCase(purchaseCase.id, { status: 'tracking' });
       }
     });
-    setSelected(new Map());
+    setSelected(new Set());
     setExpectedDate('');
     setOrderNotes('');
   }
@@ -339,8 +615,9 @@ ${rows.map(({ a }) => `<tr>
           {/* Selector de vista */}
           <div className="flex items-center justify-between gap-2 px-4 py-1.5 border-b border-line">
             <span className="text-[10px] text-faint">
-              Seleccioná ítems (o un grupo entero) y generá el pedido — la cantidad
-              default es el pendiente de cada ítem.
+              Seleccioná ítems (o un grupo entero) y generá el pedido — cada ítem
+              va por su pendiente completo (lo aprobado se compra completo; para
+              comprar menos, anulá la orden y rearmá el tramo).
             </span>
             <div className="flex items-center gap-1 rounded border border-line overflow-hidden shrink-0">
               {([['categoria', 'Por categoría'], ['proveedor', 'Por proveedor']] as [ViewKey, string][]).map(([k, lbl]) => (
@@ -360,15 +637,14 @@ ${rows.map(({ a }) => `<tr>
             </div>
           </div>
 
-          {/* C4 — rótulos de columna de la planilla (formato claro: cantidad
-              aprobada / restan / precio unitario / a pedir / total). */}
+          {/* C4 — rótulos de columna de la planilla. B.1: sin columna "A pedir"
+              — el pedido siempre toma el pendiente completo. */}
           <div className="flex items-center gap-2 border-b border-line bg-inset px-4 py-1 text-[9px] uppercase tracking-label text-faint">
             <span className="w-3.5 shrink-0" aria-hidden />
             <span className="min-w-0 flex-1">Ítem</span>
             <span className="w-24 shrink-0 text-right">Cant. aprob.</span>
             <span className="w-24 shrink-0 text-right">Restan</span>
             <span className="w-24 shrink-0 text-right">P. unitario</span>
-            <span className="w-20 shrink-0 text-right">A pedir</span>
             <span className="w-24 shrink-0 text-right">Total aprob.</span>
           </div>
 
@@ -410,9 +686,10 @@ ${rows.map(({ a }) => `<tr>
                             type="checkbox"
                             checked={isSel}
                             disabled={readOnly || done}
-                            onChange={() => toggleItem(a, pending)}
+                            onChange={() => toggleItem(a)}
                             className="h-3.5 w-3.5 shrink-0 cursor-pointer"
                             aria-label={`Incluir ${a.designation_snapshot}`}
+                            title="Incluir el ítem en el pedido (va por su pendiente completo)"
                           />
                           <span className="min-w-0 flex-1 truncate text-[11px] text-fg" title={a.designation_snapshot}>
                             {a.designation_snapshot}
@@ -431,18 +708,6 @@ ${rows.map(({ a }) => `<tr>
                           <span className="w-24 shrink-0 text-right text-[10px] text-fg tabular-nums" title="Precio unitario aprobado (congelado)">
                             {fmt(a.net_price_ars_approved ?? 0)}
                           </span>
-                          {isSel ? (
-                            <input
-                              value={selected.get(a.id) ?? ''}
-                              onChange={(e) => setSelected((prev) => new Map(prev).set(a.id, e.target.value))}
-                              inputMode="decimal"
-                              className={`${IN_S} w-20 shrink-0 text-right tabular-nums`}
-                              aria-label="Cantidad a pedir"
-                              title="Cantidad a pedir (default: el pendiente)"
-                            />
-                          ) : (
-                            <span className="w-20 shrink-0" aria-hidden />
-                          )}
                           <span className="w-24 shrink-0 text-right text-[10px] text-faint tabular-nums" title="Total aprobado del ítem (P. unitario × cant. aprobada)">
                             {fmt(approvedItemTotal(a))}
                           </span>

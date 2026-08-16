@@ -180,3 +180,23 @@ implementación — es una decisión de producto sobre QUIÉN necesita el númer
 quieto (Gerencia al revisar) y quién lo necesita vivo (quien cotiza). Ante un
 dato derivado que se persiste, preguntar "¿en qué transición deja de ser mío?"
 en vez de asumir "primer uso = congelar".
+
+---
+
+## 2026-08-16 — Stock sin proveedor: no inventar gates que el modelo no pide
+
+**Contexto**: en T5 el modelo decía que un tramo enteramente de stock "debería
+poder cotizarse igual; si no se cotiza, cae a la referencia indexada". Yo lo
+interpreté conservadoramente como "la caída a referencia gobierna la
+VALORIZACIÓN, pero el envío a aprobación sigue exigiendo proveedor" — un gate
+uniforme que el texto no pedía. El usuario lo corrigió en T6: obligar a cotizar
+un proveedor cuando no se compra nada bloquea material ya disponible; la caída
+a referencia existe PRECISAMENTE para ese caso, y el envío procede sin
+proveedor (el proveedor es obligatorio sólo cuando qty a comprar > 0).
+
+**Lección**: cuando el modelo prevé explícitamente una degradación ("si no se
+cotiza, cae a X"), esa degradación es un CAMINO VÁLIDO del flujo, no un estado
+defectuoso que un gate deba impedir. Ante la duda entre "gate uniforme más
+estricto" y "el fallback previsto por el modelo", el fallback previsto manda —
+y si igual parece riesgoso, declarar la interpretación en el resumen (eso sí
+se hizo y permitió corregirla rápido).

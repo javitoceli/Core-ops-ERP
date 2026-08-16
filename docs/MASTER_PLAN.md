@@ -208,7 +208,9 @@ al enviar en `stock_unit_value_ars`). **CAJA vs VALOR:** monto a caja =
 del tramo = cantidad total × valor unitario. Conviven, se muestran etiquetados
 y **NUNCA se suman**; Gerencia autoriza únicamente el monto a caja. Un tramo
 enteramente de stock recorre el mismo circuito (sin ramas por composición) con
-caja cero.
+caja cero y **sin exigir proveedor**: sin cotizar, el stock se valoriza a la
+referencia vigente indexada y el envío a aprobación procede igual (el proveedor
+sólo es obligatorio cuando hay cantidad a comprar — ahí se gasta plata).
 
 **Etiqueta eliminada.** Se elimina la etiqueta combinada "Manual OT modificado
 oficial". Cuando Compras valida un precio Manual OT mediante consulta a proveedor

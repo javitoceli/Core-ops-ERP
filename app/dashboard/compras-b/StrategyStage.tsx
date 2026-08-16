@@ -85,8 +85,6 @@ export function StrategyStage(props: {
     onSetStrategySel(s);
   }
 
-  // C3 — filtro: dejar sólo las líneas con al menos un slot cargado.
-  const [hideNoOptions, setHideNoOptions] = useState(false);
 
   // C3 — cambio de proveedor inline desde la celda "Prov. elegido".
   const [provPick, setProvPick] = useState<{ lineId: string; anchor: HTMLElement } | null>(null);
@@ -203,10 +201,12 @@ export function StrategyStage(props: {
     });
   }, [rows, options, selByLine, globalUsdRate, activeStrategy, equilibrioThreshold]);
 
-  // C3 — filtro de display: sólo líneas con al menos un slot cargado.
+  // T6.D — la pestaña muestra SIEMPRE sólo los ítems con precios cargados: un
+  // ítem sin cotizar no tiene nada que hacer en una vista de estrategia (el
+  // filtro opcional "sólo con proveedor" se eliminó — ya no es una elección).
   const visibleReview = useMemo(
-    () => (hideNoOptions ? itemReview.filter((i) => i.opts.length > 0) : itemReview),
-    [itemReview, hideNoOptions],
+    () => itemReview.filter((i) => i.opts.length > 0),
+    [itemReview],
   );
 
   // Agrupar por categoría preservando orden por impacto (rows ya viene ordenado).
@@ -525,19 +525,10 @@ export function StrategyStage(props: {
             {isApproved ? 'Snapshot aprobado (congelado)' : 'Detalle por ítem'}
           </h3>
           <div className="flex items-center gap-3">
-            {/* C3 — filtro: sólo líneas con al menos un slot cargado. */}
-            {!isApproved && (
-              <Switch
-                checked={hideNoOptions}
-                onChange={setHideNoOptions}
-                label="Ocultar ítems sin proveedores cargados"
-                title="Deja sólo las líneas con al menos un slot de proveedor cargado"
-              />
-            )}
             <span className="text-[10px] text-muted">
               {isApproved
                 ? `${approved.length} ítem${approved.length === 1 ? '' : 's'} aprobado${approved.length === 1 ? '' : 's'}`
-                : `${itemsWithChoice.length} de ${itemReview.length} con selección`}
+                : `${itemsWithChoice.length} de ${visibleReview.length} con selección · sólo ítems con precios cargados`}
             </span>
           </div>
         </div>

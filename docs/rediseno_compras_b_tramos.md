@@ -1048,10 +1048,12 @@ rechaza con conteo; validar uno y sobrescribir otro → envía.
 > total + "+ stock" al hover). CAJA vs VALOR separados y etiquetados en el
 > Elegido y en el bloque de decisión de Gerencia; nunca sumados. Un tramo
 > enteramente de stock recorre el mismo circuito con caja 0 (`approveOrder`
-> aprueba sin snapshot de compra). Interpretación de circuito uniforme: enviar
-> a aprobación exige proveedor seleccionado también para tramos de stock (la
-> caída a referencia indexada del punto 2 gobierna la VALORIZACIÓN en vivo, no
-> saltea el gate de envío).
+> aprueba sin snapshot de compra).
+> **Corrección del usuario (T6.A, 2026-08-16):** la interpretación original de
+> esta tanda ("enviar exige proveedor también para tramos de stock") quedó
+> ANULADA — un tramo enteramente de stock se envía SIN proveedor y se valoriza
+> a la referencia indexada; el proveedor sólo es obligatorio con cantidad a
+> comprar > 0.
 
 **Alcance.** Punto 3.
 
@@ -1070,16 +1072,28 @@ tenido pedido por la parte de stock.
 
 ### T6 · Flujo de órdenes: sin repartición, pestaña 3 reconvertida
 
+> **EJECUTADA (2026-08-16)**, junto con la corrección T6.A (stock sin
+> proveedor). Sin migración. La pestaña 3 quedó en dos zonas: arriba el
+> **PAQUETE a enviar** (`PackageReviewPanel`: tramos listos con stock/compra,
+> proveedor o "a referencia indexada", caja por fila, valor ref. y Δ; totales
+> con caja y stock aparte + criterio de valorización; leyenda con código,
+> coeficiente y mes base; quitar/reincorporar tramos del envío — local, sin
+> perder trabajo — y enviar) y debajo las órdenes aprobadas que generan
+> pedidos. `createPurchaseOrder` ya no acepta cantidades: calcula el pendiente
+> completo server-side (B.1); `pendingToOrder` se CONSERVA (lo usa el display
+> de "Restan" y el derive del pendiente). Estrategia NO dejó de existir como
+> armador (los switches siguen acotando el envío); lo que se eliminó ahí es el
+> filtro opcional "ocultar ítems sin proveedores" (Parte D: siempre sólo ítems
+> con precios). C.4: la mecánica existente de devolución con comentario de
+> Gerencia quedó integrada al paquete (el comentario de la última devuelta se
+> muestra ahí); los hilos de consulta ya existen en sus vistas propias — no se
+> construyó nada nuevo. En Gerencia, "sin selección" sólo bloquea la aprobación
+> para tramos que COMPRAN (mismo criterio que el server).
+
 **Alcance.** Punto 4.
 
 **Migración.** Ninguna. (Poda opcional de `real_total_ars` y de los estados
-`strategy_*`.)
-
-**Archivos.** `OrdersListStage.tsx` → panel de revisión y armado del paquete
-(comentarios de Gerencia/OT antes de aprobar) · `StrategyStage` (deja de armar el
-paquete) · `actions.ts` (`createPurchaseOrder` sin cantidad editable, 1:1 con los
-tramos aprobados, agrupable por proveedor; `annulOrder` devuelve el tramo al saldo)
-· `ordersShared.ts` (baja de `pendingToOrder`).
+`strategy_*` queda para T9.)
 
 **Validación.** Aprobar una orden y generar pedidos **sin poder cambiar
 cantidades**; generar dos pedidos por proveedor desde una misma orden; anular una

@@ -22,6 +22,7 @@ import {
 import { approvedItemTotal } from './ordersShared';
 import {
   deriveSegmentContext, lineBalance, lineIndexedTotal, segmentQty, segmentCoefficient,
+  stockUnitValueArs,
   type LineBalance,
 } from './segments';
 import {
@@ -30,7 +31,7 @@ import {
 import { FlowPanel } from './FlowPanel';
 import { PricingStage, type LineRow } from './PricingStage';
 import { StrategyStage } from './StrategyStage';
-import { OrdersListStage } from './OrdersListStage';
+import { OrdersListStage, type PackageRow } from './OrdersListStage';
 import { TrackingStage } from './TrackingStage';
 import { SummaryStage } from './SummaryStage';
 import { PriceIndexPanel } from './PriceIndexPanel';
@@ -129,8 +130,9 @@ export default function CasePanel(props: Props) {
   // cotización — incluidos los que ya tienen proveedores y elegido — y se
   // recalcula en vivo al mover código, modo, mes base o un valor del índice
   // desde la tarjeta de cabecera (sin recarga). El coeficiente del tramo se
-  // SELLA recién al enviarlo a aprobación.
-  const liveCoef = useMemo(() => {
+  // SELLA recién al enviarlo a aprobación. Se conserva el objeto COMPLETO
+  // (código, meses, estado): la leyenda del paquete (pestaña 3) lo muestra.
+  const liveCoefInfo = useMemo(() => {
     const points = priceIndexValues.map((v) => ({
       indexCode: v.index_code,
       periodMonth: monthKey(v.period_month),
@@ -145,8 +147,9 @@ export default function CasePanel(props: Props) {
       baseMonth: purchaseCase.base_index_month,
       appliedMonth: monthKey(new Date()),
       mode: purchaseCase.index_mode ?? DEFAULT_INDEX_MODE,
-    }).coefficient;
+    });
   }, [priceIndexValues, purchaseCase.index_code, purchaseCase.base_index_month, purchaseCase.index_mode]);
+  const liveCoef = liveCoefInfo.coefficient;
 
   // El lock que ve la LÍNEA es el de su tramo más avanzado cuando ya no le
   // queda nada en cotización; con saldo vivo, la línea sigue trabajable.
@@ -286,6 +289,43 @@ export default function CasePanel(props: Props) {
     }
     return m;
   }, [balByLine, optsBySegment]);
+
+  // T6.C — EL PAQUETE: los tramos listos para enviar a Gerencia. Listo = con
+  // proveedor elegido, o enteramente de stock (T6.A: sin compra no se exige
+  // proveedor — el stock se valoriza a la referencia indexada). Se arma acá
+  // con los MISMOS derivados de la planilla (§7: una sola vara) y lo consumen
+  // la pestaña 3 (revisión + envío) y el botón del FlowPanel (mismo subset).
+  const packageRows = useMemo<PackageRow[]>(() => {
+    const out: PackageRow[] = [];
+    for (const r of rows) {
+      const open = balByLine.get(r.id)?.open;
+      if (!open) continue;
+      const sel = selBySegment.get(open.id);
+      const opt = sel?.selected_option_id
+        ? (optsBySegment.get(open.id) ?? []).find((o) => o.id === sel.selected_option_id) ?? null
+        : null;
+      const qtyBuy = Number(open.qty_buy);
+      const qtyStock = Number(open.qty_stock);
+      if (!opt && qtyBuy > 1e-9) continue;   // compra sin proveedor: no está listo
+      const eff = opt ? effectiveNetArs(opt, globalUsdRate) : null;
+      out.push({
+        segmentId: open.id,
+        designation: r.designation,
+        unitSymbol: r.unit_symbol,
+        qtyStock,
+        qtyBuy,
+        supplierName: opt?.supplier_name_snapshot ?? null,
+        unitPrice: eff,
+        stockUnitValue: qtyStock > 1e-9
+          ? stockUnitValueArs(open, r.ref_unit_price_ars, liveCoef, eff)
+          : null,
+        stockByReference: qtyStock > 1e-9 && !opt && open.stock_unit_value_ars == null,
+        refUnitIndexed: r.refUnitIndexed,
+        inheritedPending: inheritedPendingSegments.has(open.id),
+      });
+    }
+    return out;
+  }, [rows, balByLine, selBySegment, optsBySegment, globalUsdRate, liveCoef, inheritedPendingSegments]);
 
   // Stats agregados vivos — SOLO líneas fuera de órdenes (B2: el resumen de
   // estrategia opera sobre lo aún no ordenado; el avance se mide contra el
@@ -602,10 +642,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
         approvalLines={approvalLines}
         approvedActive={approvedActive}
         orders={orders}
-        liveSelectedSegmentIds={liveRows
-          .filter((r) => selByLine.get(r.id)?.selected_option_id)
-          .map((r) => openSegIdByLine.get(r.id))
-          .filter((v): v is string => !!v)}
+        liveSendableSegmentIds={packageRows.map((p) => p.segmentId)}
         strategySelection={Array.from(strategySel)
           .map((id) => openSegIdByLine.get(id))
           .filter((v): v is string => !!v)}
@@ -758,6 +795,9 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           approvedActive={approvedActive}
           orders={orders}
           orderItems={orderItems}
+          packageRows={packageRows}
+          liveCoefInfo={liveCoefInfo}
+          globalUsdRate={globalUsdRate}
           isPending={isPending}
           onAction={runAction}
           focusApprovalId={navRequest?.approvalId ?? null}

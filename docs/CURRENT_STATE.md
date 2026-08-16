@@ -369,17 +369,28 @@ que no tienen proveedores cargados; los ítems en órdenes se atenúan con textu
 "En Orden N".
 
 **Estrategia.** Es donde se arma la orden: switch por fila, por categoría y
-seleccionar/deseleccionar todo. Las reglas automáticas (`lib/compras-b-strategy`), el
+seleccionar/deseleccionar todo. Muestra **sólo los ítems con precios cargados** (sin filtro
+opcional: un ítem sin cotizar no participa de la estrategia). Las reglas automáticas
+(`lib/compras-b-strategy`), el
 resumen y el botón "Solicitar aprobación de orden" operan sobre los ítems tildados; el
 server intersecta ese alcance con la elegibilidad real, nunca lo amplía. El proveedor
 elegido se puede cambiar inline por popover, y elegir ahí fija la selección. Las cuatro
 estrategias son propuesta guardada, menor precio, menor plazo y equilibrio (elige la más
 rápida sólo si ahorra más días que el umbral configurable de la sesión).
 
-**Órdenes y pedidos.** La pestaña 3 lista las órdenes aprobadas con su total congelado y el
-dólar del momento, permite tildar ítems y cantidades y genera pedidos que se nombran por su
-contenido (un proveedor → ese nombre; varios → "Proveedores varios (N)"). El PDF de la orden
-es el documento de aprobación.
+**Órdenes y pedidos (pestaña 3 = revisión y armado del paquete).** Arriba, **el PAQUETE a
+enviar a Gerencia**: los tramos listos (con proveedor elegido, o enteramente de stock), con
+cantidad partida stock/compra, proveedor y precio unitario (o "a referencia indexada" para
+stock sin cotizar), caja por fila, valor de referencia y Δ; en el pie, el monto a caja del
+paquete con el valor de stock aparte (nunca sumados), el criterio de valorización del stock
+y la mejora/sobrecosto agregado contra la referencia, cuya leyenda muestra código,
+coeficiente y mes base vigentes. Se puede **quitar un tramo del envío** (sigue en cotización
+con todo su trabajo; reincorporable) y **enviar a aprobación** desde ahí (misma acción que
+el panel superior). Es vista de verificación: las cantidades se corrigen en el tramo. El
+comentario de la última orden devuelta por Gerencia aparece junto al paquete hasta el
+re-envío. Debajo, las órdenes aprobadas con su total congelado y el dólar del momento
+generan pedidos que se nombran por su contenido (un proveedor → ese nombre; varios →
+"Proveedores varios (N)"). El PDF de la orden es el documento de aprobación.
 
 **Seguimiento.** Cada pedido recorre etapas 100 % derivadas (`derivePedidoStage`): **Pago**
 (por ítem, precio aprobado sólo lectura + precio real y proveedor real por ítem, opcionales;
@@ -682,8 +693,11 @@ al instante); al enviar → se sella en `stock_unit_value_ars`; devuelto/anulado
 pagado → inmutable. **CAJA vs VALOR:** monto a caja = `qty_buy × precio elegido` (el stock
 aporta CERO); valor del tramo = cantidad total × valor unitario. En la celda del Elegido
 conviven etiquetados ("caja:" / "stock:") y **nunca se suman**. Un tramo enteramente de
-stock recorre el mismo circuito (cotizar → enviar → aprobar) con caja cero y sin ramas
-especiales; su orden se aprueba sin snapshot de compra (no hay compra que congelar).
+stock recorre el mismo circuito (cotizar → enviar → aprobar) con caja cero, **sin exigir
+proveedor**: puede cotizarse para valorizarlo mejor, pero si no se cotiza se valoriza a la
+referencia vigente indexada y el envío procede igual (sólo la cantidad a comprar > 0 exige
+proveedor — ahí sí se gasta plata). Su orden se aprueba sin snapshot de compra (no hay
+compra que congelar) y el criterio de valorización queda visible en la vista de aprobación.
 
 Al abrir un tramo nuevo sobre una línea que ya tuvo tramos, el nuevo **hereda los
 proveedores y sus precios** del último tramo con cotizaciones, en estado *heredado sin
@@ -734,9 +748,13 @@ pedidos, exige motivo y devuelve los tramos a vivos, también descartando el sel
 snapshot queda como historial. Todos los consumidores filtran por órdenes `approved`.
 
 **6 · Pedir al proveedor.** Sobre una orden aprobada se generan **Pedidos**
-(`purchase_orders`), posiblemente multi-proveedor, con la cantidad a pedir por ítem
-(default = pendiente) validada server-side contra el pendiente real. Un pedido se nombra por
-su contenido. La primera orden aprobada lleva la solicitud a estado `tracking`.
+(`purchase_orders`), posiblemente multi-proveedor. **Lo aprobado se compra completo** (T6):
+se eligen QUÉ ítems van a cada pedido, nunca cantidades — cada ítem va por su pendiente
+entero, calculado server-side. No existe repartición posterior a la aprobación: para
+comprar menos se anula la orden, el tramo vuelve al saldo y se rearma antes de cotizar. Las
+**entregas parciales del proveedor** (llegadas) son otro circuito y siguen intactas. Un
+pedido se nombra por su contenido. La primera orden aprobada lleva la solicitud a estado
+`tracking`.
 
 **7 · Ejecutar el pedido.** El estado del pedido es **derivado**, nunca almacenado como
 doble verdad: Creado → Pagado → Llegó parcial → Completado, a partir de `paid_at` y de las

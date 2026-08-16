@@ -510,45 +510,59 @@ export async function requestOrderApproval(
   if (pending) return { error: 'Ya hay una orden en revisión de Gerencia — esperá su resolución' };
 
   const locked = await lockedSegmentIds(supabase, orgId, caseId);
-  const { data: sels } = await supabase
-    .from('purchase_item_selections')
-    .select('segment_id, selected_option_id')
-    .eq('case_id', caseId).eq('organization_id', orgId)
-    .not('segment_id', 'is', null)
-    .not('selected_option_id', 'is', null);
+  // fetchAllRows (§13): los tramos del caso pueden superar el cap de 1000 filas
+  // de PostgREST — truncarlos rechazaría scopes válidos o dejaría stock afuera.
+  const [{ data: sels }, { data: caseSegRows }] = await Promise.all([
+    supabase
+      .from('purchase_item_selections')
+      .select('segment_id, selected_option_id')
+      .eq('case_id', caseId).eq('organization_id', orgId)
+      .not('segment_id', 'is', null)
+      .not('selected_option_id', 'is', null),
+    fetchAllRows<{ id: string; line_id: string; qty_buy: number }>(() => supabase
+      .from('purchase_case_line_segments')
+      .select('id, line_id, qty_buy')
+      .eq('case_id', caseId).eq('organization_id', orgId)),
+  ]);
   const selectedLive = new Set(
     (sels ?? [])
       .map((s) => s.segment_id as string)
       .filter((id) => !locked.has(id)),
   );
+  const buyQtyById = new Map((caseSegRows ?? []).map((s) => [s.id as string, Number(s.qty_buy)]));
+  const lineBySegment = new Map((caseSegRows ?? []).map((s) => [s.id as string, s.line_id as string]));
+  // T6.A — un tramo enteramente de STOCK (qty_buy = 0) se envía SIN proveedor:
+  // no se gasta plata; sin elegido, el stock se valoriza a la referencia
+  // indexada. Con cantidad a comprar > 0 el proveedor sigue siendo obligatorio.
+  const stockOnlyLive = (caseSegRows ?? [])
+    .filter((s) => Number(s.qty_buy) <= 1e-9 && !locked.has(s.id as string))
+    .map((s) => s.id as string);
   let subset: string[];
   if (scopeSegmentIds && scopeSegmentIds.length > 0) {
     // C3 — el subconjunto lo define la selección de switches. Validaciones:
-    // ningún tramo tildado puede estar lockeado ni sin selección de proveedor.
+    // ningún tramo tildado puede estar lockeado, y los que COMPRAN necesitan
+    // selección de proveedor (los enteramente de stock, no — T6.A).
     const scoped = Array.from(new Set(scopeSegmentIds));
+    // Pertenencia al caso (no se confía el scope del cliente).
+    if (scoped.some((id) => !buyQtyById.has(id))) {
+      return { error: 'Algún tramo tildado no pertenece a la solicitud' };
+    }
     const lockedTicked = scoped.filter((id) => locked.has(id));
     if (lockedTicked.length > 0) {
       return { error: 'Hay tramos tildados que ya están en órdenes — destildalos y volvé a intentar' };
     }
-    const withoutSel = scoped.filter((id) => !selectedLive.has(id));
+    const withoutSel = scoped.filter(
+      (id) => !selectedLive.has(id) && (buyQtyById.get(id) ?? 0) > 1e-9,
+    );
     if (withoutSel.length > 0) {
       return { error: `Hay ${withoutSel.length} tramo${withoutSel.length !== 1 ? 's' : ''} tildado${withoutSel.length !== 1 ? 's' : ''} sin proveedor seleccionado — elegí proveedor o destildalos` };
     }
-    // Verificar que los tramos pertenezcan al caso (no se confía el scope del cliente).
-    const { data: caseSegs } = await supabase
-      .from('purchase_case_line_segments')
-      .select('id')
-      .eq('case_id', caseId).eq('organization_id', orgId)
-      .in('id', scoped);
-    if ((caseSegs ?? []).length !== scoped.length) {
-      return { error: 'Algún tramo tildado no pertenece a la solicitud' };
-    }
     subset = scoped;
   } else {
-    subset = Array.from(selectedLive);
+    subset = Array.from(new Set([...selectedLive, ...stockOnlyLive]));
   }
   if (subset.length === 0) {
-    return { error: 'No hay tramos con selección fuera de órdenes — elegí precios primero' };
+    return { error: 'No hay tramos listos para enviar fuera de órdenes — elegí proveedor (o declará stock) primero' };
   }
 
   // C.2 (T4) — un precio heredado sin validar NO es cotización válida: mientras
@@ -575,14 +589,8 @@ export async function requestOrderApproval(
   if (apErr) return { error: apErr.message };
 
   // La línea de la orden se identifica por TRAMO; line_id viaja como identidad
-  // del ítem (una orden puede llevar dos tramos de la misma línea).
-  const { data: segRows } = await supabase
-    .from('purchase_case_line_segments')
-    .select('id, line_id')
-    .eq('case_id', caseId).eq('organization_id', orgId)
-    .in('id', subset);
-  const lineBySegment = new Map((segRows ?? []).map((s) => [s.id as string, s.line_id as string]));
-
+  // del ítem (una orden puede llevar dos tramos de la misma línea) —
+  // lineBySegment ya se construyó arriba con los tramos del caso.
   const { error: lnErr } = await supabase
     .from('purchase_approval_lines')
     .insert(subset.map((segmentId) => ({
@@ -1045,14 +1053,35 @@ export async function approveOrder(approvalId: string, globalUsdRate?: number | 
     .filter((v): v is string => !!v);
   if (subsetIds.length === 0) return { error: 'La orden no tiene tramos' };
 
+  // T6.A — hace falta saber si la orden COMPRA algo antes de exigir selección:
+  // una orden enteramente de stock puede no tener ninguna (se aprueba con caja
+  // 0 y sin snapshot de compra). fetchAllRows (§13): la orden puede ser grande.
+  const { data: subsetSegs } = await fetchAllRows<{ id: string; qty_buy: number }>(() =>
+    supabase
+      .from('purchase_case_line_segments')
+      .select('id, qty_buy')
+      .in('id', subsetIds).eq('organization_id', orgId));
+  const hasBuy = (subsetSegs ?? []).some((s) => Number(s.qty_buy) > 1e-9);
+
   const { data: sels } = await supabase
     .from('purchase_item_selections')
     .select('segment_id, selected_option_id, reason, reason_text')
     .eq('case_id', caseId).eq('organization_id', orgId)
     .in('segment_id', subsetIds);
   const valid = (sels ?? []).filter((s) => s.selected_option_id && s.segment_id);
-  if (valid.length === 0) return { error: 'No hay tramos con selección en la orden' };
+  if (valid.length === 0 && hasBuy) return { error: 'No hay tramos con selección en la orden' };
+  // Endurecimiento por-tramo (mismo criterio que el gate de envío): ningún
+  // tramo que COMPRA puede aprobarse sin selección — si alguno la perdió,
+  // la orden se devuelve en vez de aprobar un hueco.
+  const validSegIds = new Set(valid.map((s) => s.segment_id as string));
+  const buyingWithoutSel = (subsetSegs ?? [])
+    .filter((s) => Number(s.qty_buy) > 1e-9 && !validSegIds.has(s.id as string)).length;
+  if (buyingWithoutSel > 0) {
+    return { error: `Hay ${buyingWithoutSel} tramo${buyingWithoutSel !== 1 ? 's' : ''} que compra${buyingWithoutSel !== 1 ? 'n' : ''} sin selección en la orden — devolvela a Compras` };
+  }
 
+  let rows: Record<string, unknown>[] = [];
+  if (valid.length > 0) {
   const optIds = valid.map((s) => s.selected_option_id!) as string[];
   const [{ data: opts }, { data: segs }] = await Promise.all([
     supabase.from('purchase_quote_options')
@@ -1070,7 +1099,7 @@ export async function approveOrder(approvalId: string, globalUsdRate?: number | 
   };
   const segMap = new Map(((segs ?? []) as unknown as SegJoin[]).map((s) => [s.id, s]));
 
-  const rows = valid.map((s) => {
+  rows = valid.map((s) => {
     const o = optMap.get(s.selected_option_id!);
     const seg = segMap.get(s.segment_id!);
     const ln = seg?.purchase_case_lines ?? null;
@@ -1137,6 +1166,7 @@ export async function approveOrder(approvalId: string, globalUsdRate?: number | 
   // cantidad a comprar y aun así no se pudo preparar ningún snapshot.
   const buyCount = valid.filter((s) => Number(segMap.get(s.segment_id!)?.qty_buy ?? 0) > 0).length;
   if (rows.length === 0 && buyCount > 0) return { error: 'No se pudieron preparar snapshots' };
+  }
 
   // Nº de orden = siguiente entre las ya aprobadas del caso.
   const { data: lastNum } = await supabase
@@ -1370,24 +1400,25 @@ export async function updateConsultationStatus(id: string, status: 'abierta' | '
 
 const ORDER_OPERATIVE_STATUSES = ['strategy_approved', 'tracking'];
 
-/** Crea una orden de compra con ítems (cantidades parciales o totales del
- *  pendiente). Valida contra el pendiente real; el primer uso pasa el caso a
- *  'tracking' (compra en curso). */
+/** Crea un pedido al proveedor con ítems de una orden aprobada.
+ *  B.1 (T6) — LO APROBADO SE COMPRA COMPLETO: el pedido toma la cantidad
+ *  pendiente ENTERA de cada ítem (aprobado − ya pedido); el cliente elige QUÉ
+ *  ítems van al pedido, nunca cuánto. La partición de cantidades ocurre aguas
+ *  arriba, al armar el TRAMO; para comprar menos se anula la orden y se rearma
+ *  el tramo. Las entregas parciales del proveedor (llegadas) no cambian.
+ *  El primer uso pasa el caso a 'tracking' (compra en curso). */
 export async function createPurchaseOrder(input: {
   caseId: string;
   supplierId?: string | null;
   supplierName?: string;
   expectedDate?: string | null;
   notes?: string;
-  items: { approvedItemId: string; lineId?: string | null; qty: number }[];
+  items: { approvedItemId: string; lineId?: string | null }[];
 }) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
 
   if (!input.items?.length) return { error: 'Elegí al menos un ítem para el pedido' };
-  for (const it of input.items) {
-    if (!(it.qty > 0)) return { error: 'Las cantidades del pedido deben ser mayores a 0' };
-  }
 
   const { data: pc } = await supabase
     .from('purchase_cases')
@@ -1429,13 +1460,17 @@ export async function createPurchaseOrder(input: {
   for (const e of existingItems ?? []) {
     ordered.set(e.approved_item_id, (ordered.get(e.approved_item_id) ?? 0) + Number(e.qty_ordered));
   }
+  // B.1 — la cantidad del pedido ES el pendiente completo, calculado acá (el
+  // input del cliente no trae cantidades — no hay repartición post-aprobación).
+  const pendingById = new Map<string, number>();
   for (const it of input.items) {
     const a = approvedMap.get(it.approvedItemId);
     if (!a) return { error: 'Ítem aprobado no encontrado en el caso' };
     const pending = Number(a.quantity_approved) - (ordered.get(it.approvedItemId) ?? 0);
-    if (it.qty > pending + 1e-9) {
-      return { error: `"${a.designation_snapshot}": la cantidad supera el pendiente (${pending})` };
+    if (pending <= 1e-9) {
+      return { error: `"${a.designation_snapshot}": ya está pedido por completo` };
     }
+    pendingById.set(it.approvedItemId, pending);
   }
 
   // Nº secuencial por caso.
@@ -1471,7 +1506,8 @@ export async function createPurchaseOrder(input: {
     line_id: it.lineId ?? approvedMap.get(it.approvedItemId)?.line_id ?? null,
     // mig 069 — el ítem del pedido consume un TRAMO concreto.
     segment_id: approvedMap.get(it.approvedItemId)?.segment_id ?? null,
-    qty_ordered: it.qty,
+    // B.1 — siempre el pendiente completo.
+    qty_ordered: pendingById.get(it.approvedItemId)!,
   }));
   const { error: itErr } = await supabase.from('purchase_order_items').insert(itemRows);
   if (itErr) {
