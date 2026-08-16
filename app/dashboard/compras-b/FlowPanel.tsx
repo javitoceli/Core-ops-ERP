@@ -110,7 +110,7 @@ export function FlowPanel(props: {
   function handleRequest() {
     const tmpId = `tmp-approval-${Math.random().toString(36).slice(2)}`;
     const subset = scopedRequest ? strategySelection : liveSelectedSegmentIds;
-    onAction(() => requestOrderApproval(purchaseCase.id, scopedRequest ? strategySelection : undefined), () => {
+    onAction(() => requestOrderApproval(purchaseCase.id, scopedRequest ? strategySelection : undefined, globalUsdRate), () => {
       // Guardian — el optimista lockea YA los TRAMOS del subconjunto (chips
       // "En revisión", KPIs de zona viva y Estrategia reaccionan al click).
       mut.addApproval({

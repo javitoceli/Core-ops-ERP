@@ -134,7 +134,7 @@ export default async function GerenciaPage() {
     fetchAllRows(() =>
       supabase
         .from('purchase_case_line_segments')
-        .select('id, case_id, line_id, seq, qty_stock, qty_buy, index_code, index_mode, index_coefficient, index_base_month, index_applied_month, index_base_value, index_applied_value, index_sealed_at, quoted_at, created_at')
+        .select('id, case_id, line_id, seq, qty_stock, qty_buy, index_code, index_mode, index_coefficient, index_base_month, index_applied_month, index_base_value, index_applied_value, index_sealed_at, stock_unit_value_ars, quoted_at, created_at')
         .eq('organization_id', orgId),
     ),
     fetchOfficialUsdRate(),

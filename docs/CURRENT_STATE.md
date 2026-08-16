@@ -1,4 +1,4 @@
-# CURRENT_STATE — Core Ops ERP · foto al 2026-08-13
+# CURRENT_STATE — Core Ops ERP · foto al 2026-08-16
 
 ---
 
@@ -671,6 +671,20 @@ gobierna la tarjeta de índice de la solicitud) y se **sella al enviarlo a aprob
 (mig 070, ver §3.8). Bajar la cantidad del tramo en cotización libera saldo y habilita
 abrir el siguiente: **la partición ocurre antes de cotizar**, nunca después de aprobar.
 
+**El STOCK es parte del tramo (T5, mig 072).** Es una cantidad **declarada** al cotizar
+(sin módulo de inventario, sin descuento de existencias) que consume saldo igual que la
+compra. Se declara en la fila del tramo en un solo gesto: el input principal es la cantidad
+TOTAL del tramo y, al pasar el cursor, aparece la oferta "+ stock" (con stock declarado, el
+input de stock queda siempre visible; sin stock, la fila se lee igual que siempre). Su
+**valorización sigue el ciclo vivo/sellado del coeficiente**: vivo sin proveedor → referencia
+indexada; vivo con proveedor elegido → el precio de ese proveedor (cambiarlo mueve el valor
+al instante); al enviar → se sella en `stock_unit_value_ars`; devuelto/anulado → se descarta;
+pagado → inmutable. **CAJA vs VALOR:** monto a caja = `qty_buy × precio elegido` (el stock
+aporta CERO); valor del tramo = cantidad total × valor unitario. En la celda del Elegido
+conviven etiquetados ("caja:" / "stock:") y **nunca se suman**. Un tramo enteramente de
+stock recorre el mismo circuito (cotizar → enviar → aprobar) con caja cero y sin ramas
+especiales; su orden se aprueba sin snapshot de compra (no hay compra que congelar).
+
 Al abrir un tramo nuevo sobre una línea que ya tuvo tramos, el nuevo **hereda los
 proveedores y sus precios** del último tramo con cotizaciones, en estado *heredado sin
 validar* (mig 071): atenuados e itálicos en el slot, con la antigüedad visible en la fila
@@ -710,11 +724,14 @@ solicitud** (índice único parcial).
 **5 · Gerencia decide.** Aprobar sella `approved`, asigna el **número de orden en ese
 momento**, la fecha y el **dólar del momento**, y congela un ítem por **tramo** en
 `purchase_approved_items` — con `quantity_approved` = la cantidad a comprar del tramo, no la
-línea entera — bajo el trigger de inmutabilidad. Devolver la deja `returned` con comentario,
-libera los tramos y **descarta su sello de índice** (vuelven a vivos, gobernados por el
-vigente). Anular (`annulled`) sólo es posible si la orden no tiene pedidos, exige motivo y
-devuelve los tramos a vivos, también descartando el sello; el snapshot queda como historial.
-Todos los consumidores filtran por órdenes `approved`.
+línea entera — bajo el trigger de inmutabilidad (los tramos enteramente de stock no generan
+snapshot: no hay compra que congelar). En el bloque de decisión, cuando la orden lleva
+stock, Gerencia ve el **monto a caja a autorizar** y el **valor de stock aparte** ("no sale
+de caja"), nunca sumados. Devolver la deja `returned` con comentario,
+libera los tramos y **descarta su sello** (índice + valor de stock: vuelven a vivos,
+gobernados por el vigente). Anular (`annulled`) sólo es posible si la orden no tiene
+pedidos, exige motivo y devuelve los tramos a vivos, también descartando el sello; el
+snapshot queda como historial. Todos los consumidores filtran por órdenes `approved`.
 
 **6 · Pedir al proveedor.** Sobre una orden aprobada se generan **Pedidos**
 (`purchase_orders`), posiblemente multi-proveedor, con la cantidad a pedir por ítem
@@ -859,14 +876,14 @@ dura: si la descarga falla, la app sigue con el último valor cargado y lo dice.
 
 ---
 
-## 4. Migraciones aplicadas (001 → 071)
+## 4. Migraciones aplicadas (001 → 072)
 
-Las 71 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo tres
+Las 72 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo tres
 excepciones declaradas: **022** (reversa quirúrgica de la 021), **031** (drop de
 `catalog_families.code`, sin uso) y **066** (drop de la capa de ejecución por bloques de la
 016, muerta y verificada en cero filas antes del drop).
 
-**Tracking del remoto verificado en 001 → 071 continuo**, coincidente con los archivos. El
+**Tracking del remoto verificado en 001 → 072 continuo**, coincidente con los archivos. El
 tracking local lo reconstruye `npm run db:reset`.
 
 | Bloque | Qué introduce |
@@ -893,6 +910,7 @@ tracking local lo reconstruye `npm run db:reset`.
 | **069** | El **TRAMO** como unidad de compra: `purchase_case_line_segments` (RLS + realtime) y `segment_id` en cotizaciones, selección, líneas de orden, ítems congelados e ítems de pedido. Los únicos por línea (`pqo_case_line_slot_uq`, `pis_case_line_uq`, `(approval_id, line_id)`) se reemplazan por sus equivalentes por tramo. Migra los datos demo existentes: un tramo por `purchase_order_item`, coeficiente 1.00, y el remanente vuelve al saldo. |
 | **070** | Ciclo de vida del coeficiente: vivo en cotización, **sellado al enviar** a aprobación. Columnas del registro sellado en el tramo (`index_mode`, `index_base_value`, `index_applied_value`, `index_sealed_at`); limpia el coeficiente de los tramos vivos del demo y completa código/modo/sello en los sellados. |
 | **071** | Herencia de proveedores entre tramos: `purchase_quote_options.inherited_pending` (precio heredado sin validar, con índice parcial para el gate del envío). |
+| **072** | Valorización del stock sellada con el tramo: `purchase_case_line_segments.stock_unit_value_ars` (precio del proveedor elegido al enviar; el stock aporta cero a caja y su valor nunca se suma al monto a autorizar). |
 
 > **Excepciones autorizadas a "no tocar `_compute_recipe_impl`":** 035, 043, 044, 054, 058 y
 > 063 la reescriben con `CREATE OR REPLACE` y comportamiento compatible. 046, 048 y 049 sólo

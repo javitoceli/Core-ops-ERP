@@ -101,6 +101,10 @@ export type SegmentRow = {
   index_base_value: number | null;
   index_applied_value: number | null;
   index_sealed_at: string | null;
+  /** T5 (mig 072) — valor unitario del STOCK sellado al enviar (precio del
+   *  proveedor elegido en ese momento). NULL = vivo: se valoriza al proveedor
+   *  elegido o, sin proveedor, a la referencia indexada. Nunca suma a caja. */
+  stock_unit_value_ars: number | null;
   quoted_at: string | null;
   created_at: string;
 };

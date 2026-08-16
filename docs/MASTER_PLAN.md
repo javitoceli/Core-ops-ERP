@@ -199,6 +199,17 @@ persiste código, modo, meses y el valor de índice de ambos extremos; se
 **descarta** si la orden se devuelve o se anula (el tramo vuelve a vivo) y
 **nunca se recalcula** una vez aprobado/pagado.
 
+El **stock** es parte del tramo, no un tramo aparte (`qty_stock` convive con
+`qty_buy`; mig 069/072): una cantidad declarada al cotizar, sin módulo de
+inventario. Consume saldo igual que la compra. Su **valorización** sigue el
+mismo ciclo vivo/sellado del coeficiente (proveedor elegido en vivo → sellada
+al enviar en `stock_unit_value_ars`). **CAJA vs VALOR:** monto a caja =
+`qty_buy × precio elegido` (el stock aporta CERO a caja); valor de referencia
+del tramo = cantidad total × valor unitario. Conviven, se muestran etiquetados
+y **NUNCA se suman**; Gerencia autoriza únicamente el monto a caja. Un tramo
+enteramente de stock recorre el mismo circuito (sin ramas por composición) con
+caja cero.
+
 **Etiqueta eliminada.** Se elimina la etiqueta combinada "Manual OT modificado
 oficial". Cuando Compras valida un precio Manual OT mediante consulta a proveedor
 real, el ítem transiciona a "Actualizado" sin conservar rastro de la combinación.

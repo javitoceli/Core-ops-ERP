@@ -91,8 +91,8 @@ async function eligibleSegmentFilter(
 
 // ── TRAMOS (mig 069) ────────────────────────────────────────────────────────
 
-/** Columnas completas del tramo (mig 069 + registro sellado 070). */
-const SEGMENT_COLS = 'id, case_id, line_id, seq, qty_stock, qty_buy, index_code, index_mode, index_coefficient, index_base_month, index_applied_month, index_base_value, index_applied_value, index_sealed_at, quoted_at, created_at';
+/** Columnas completas del tramo (mig 069 + registro sellado 070 + stock 072). */
+const SEGMENT_COLS = 'id, case_id, line_id, seq, qty_stock, qty_buy, index_code, index_mode, index_coefficient, index_base_month, index_applied_month, index_base_value, index_applied_value, index_sealed_at, stock_unit_value_ars, quoted_at, created_at';
 /** Columnas completas de la cotización (mig 069 + herencia 071). */
 const OPTION_COLS = 'id, case_id, line_id, segment_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date, inherited_pending';
 
@@ -113,11 +113,15 @@ async function loadSegment(
  *  aprobación (no al cotizar: mientras el tramo está en cotización el
  *  coeficiente es VIVO y no se persiste). Gerencia revisa un número que no se
  *  mueve. El registro sellado incluye código, modo, meses y el VALOR de índice
- *  de ambos extremos (alimenta el resumen de la solicitud). Best-effort: si
- *  algo falla el tramo queda sin sello y la UI cae al vigente — nunca bloquea
- *  el envío. */
+ *  de ambos extremos (alimenta el resumen de la solicitud).
+ *  T5 — en la MISMA transición se sella la valorización del STOCK
+ *  (`stock_unit_value_ars` = precio del proveedor elegido al momento del
+ *  envío): misma vida que el coeficiente, se descarta junto con él.
+ *  Best-effort: si algo falla el tramo queda sin sello y la UI cae al vivo —
+ *  nunca bloquea el envío. */
 async function sealSegmentIndex(
   supabase: SupabaseClient, orgId: string, caseId: string, segmentIds: string[],
+  globalUsdRate?: number | null,
 ): Promise<void> {
   if (segmentIds.length === 0) return;
   try {
@@ -144,22 +148,71 @@ async function sealSegmentIndex(
     const coef = resolveCoefficient({
       points, code, baseMonth: pc.base_index_month as string | null, appliedMonth: applied, mode,
     });
-    await supabase
+    const sealPatch = {
+      index_code: code,
+      index_mode: mode,
+      index_coefficient: coef.coefficient,
+      index_base_month: coef.baseMonth,
+      index_applied_month: coef.appliedPoint?.periodMonth ?? applied,
+      index_base_value: coef.basePoint?.value ?? null,
+      index_applied_value: coef.appliedPoint?.value ?? null,
+      index_sealed_at: new Date().toISOString(),
+    };
+
+    // T5 — valor unitario del stock por tramo: el precio efectivo del
+    // proveedor elegido (misma semántica USD que approveOrder: override manual
+    // usa su rate stored; los que siguen al global usan el rate del momento).
+    const { data: segs } = await supabase
       .from('purchase_case_line_segments')
-      .update({
-        index_code: code,
-        index_mode: mode,
-        index_coefficient: coef.coefficient,
-        index_base_month: coef.baseMonth,
-        index_applied_month: coef.appliedPoint?.periodMonth ?? applied,
-        index_base_value: coef.basePoint?.value ?? null,
-        index_applied_value: coef.appliedPoint?.value ?? null,
-        index_sealed_at: new Date().toISOString(),
-      })
-      .in('id', segmentIds).eq('organization_id', orgId)
-      .is('index_coefficient', null);
+      .select('id, qty_stock')
+      .in('id', segmentIds).eq('organization_id', orgId);
+    const withStock = (segs ?? []).filter((s) => Number(s.qty_stock) > 0).map((s) => s.id as string);
+    const stockValueById = new Map<string, number>();
+    if (withStock.length > 0) {
+      const { data: sels } = await supabase
+        .from('purchase_item_selections')
+        .select('segment_id, selected_option_id')
+        .eq('organization_id', orgId).in('segment_id', withStock)
+        .not('selected_option_id', 'is', null);
+      const optIds = (sels ?? []).map((s) => s.selected_option_id as string);
+      const { data: opts } = optIds.length > 0
+        ? await supabase.from('purchase_quote_options')
+            .select('id, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source')
+            .in('id', optIds)
+        : { data: [] };
+      const optMap = new Map((opts ?? []).map((o) => [o.id as string, o]));
+      for (const s of sels ?? []) {
+        const o = optMap.get(s.selected_option_id as string);
+        if (!o) continue;
+        let eff: number = Number(o.net_price_ars ?? 0);
+        if (o.currency === 'USD' && o.usd_rate_source !== 'manual'
+          && typeof globalUsdRate === 'number' && Number.isFinite(globalUsdRate)) {
+          eff = netPriceArs({
+            unitPrice: Number(o.unit_price ?? 0), discountPct: Number(o.discount_pct ?? 0),
+            currency: 'USD', usdRate: globalUsdRate,
+          });
+        }
+        if (eff > 0) stockValueById.set(s.segment_id as string, eff);
+      }
+    }
+
+    const plain = segmentIds.filter((id) => !stockValueById.has(id));
+    if (plain.length > 0) {
+      await supabase
+        .from('purchase_case_line_segments')
+        .update(sealPatch)
+        .in('id', plain).eq('organization_id', orgId)
+        .is('index_coefficient', null);
+    }
+    for (const [id, value] of stockValueById) {
+      await supabase
+        .from('purchase_case_line_segments')
+        .update({ ...sealPatch, stock_unit_value_ars: value })
+        .eq('id', id).eq('organization_id', orgId)
+        .is('index_coefficient', null);
+    }
   } catch {
-    // Sin sello: la UI cae al vigente de la solicitud.
+    // Sin sello: la UI cae al vivo de la solicitud.
   }
 }
 
@@ -178,7 +231,7 @@ async function discardSegmentIndex(
       index_code: null, index_mode: null, index_coefficient: null,
       index_base_month: null, index_applied_month: null,
       index_base_value: null, index_applied_value: null,
-      index_sealed_at: null, quoted_at: null,
+      index_sealed_at: null, stock_unit_value_ars: null, quoted_at: null,
     })
     .in('id', segmentIds).eq('organization_id', orgId);
   if (error) {
@@ -429,7 +482,13 @@ export async function setUrgentAuthorization(caseId: string, note: string) {
  *  C3 — scopeSegmentIds (selección por switches de Estrategia): la orden se
  *  genera SOLO con esos tramos; todos deben estar vivos y con selección de
  *  proveedor (si alguno tildado no tiene selección, error legible). */
-export async function requestOrderApproval(caseId: string, scopeSegmentIds?: string[]) {
+export async function requestOrderApproval(
+  caseId: string,
+  scopeSegmentIds?: string[],
+  /** T5 — dólar global del momento: sella la valorización del stock de los
+   *  slots USD que siguen al global (los override usan su rate propio). */
+  globalUsdRate?: number | null,
+) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
 
@@ -538,9 +597,9 @@ export async function requestOrderApproval(caseId: string, scopeSegmentIds?: str
     return { error: lnErr.message };
   }
 
-  // A.0.2 — el coeficiente se SELLA en la transición de ENVÍO (no al cotizar):
-  // Gerencia revisa un número que no se mueve mientras decide.
-  await sealSegmentIndex(supabase, orgId, caseId, subset);
+  // A.0.2 / T5 — el coeficiente Y la valorización del stock se SELLAN en la
+  // transición de ENVÍO (no al cotizar): Gerencia revisa números quietos.
+  await sealSegmentIndex(supabase, orgId, caseId, subset, globalUsdRate);
   return { success: true, approval: approval as ApprovalRow, lineCount: subset.length, segmentIds: subset };
 }
 
@@ -1072,7 +1131,12 @@ export async function approveOrder(approvalId: string, globalUsdRate?: number | 
     };
   }).filter(Boolean) as Record<string, unknown>[];
 
-  if (rows.length === 0) return { error: 'No se pudieron preparar snapshots' };
+  // T5 — un tramo enteramente de stock no genera snapshot (no hay compra que
+  // congelar: su caja es cero) y la orden puede aprobarse igual con caja 0 —
+  // mismo circuito, sin ramas por composición. El error sólo aplica si HABÍA
+  // cantidad a comprar y aun así no se pudo preparar ningún snapshot.
+  const buyCount = valid.filter((s) => Number(segMap.get(s.segment_id!)?.qty_buy ?? 0) > 0).length;
+  if (rows.length === 0 && buyCount > 0) return { error: 'No se pudieron preparar snapshots' };
 
   // Nº de orden = siguiente entre las ya aprobadas del caso.
   const { data: lastNum } = await supabase
@@ -1087,8 +1151,10 @@ export async function approveOrder(approvalId: string, globalUsdRate?: number | 
   // Snapshot de ESTA orden (por robustez, limpiar restos de un intento previo
   // de la misma aprobación; las órdenes previas NO se tocan).
   await supabase.from('purchase_approved_items').delete().eq('approval_id', approvalId);
-  const { error: insErr } = await supabase.from('purchase_approved_items').insert(rows);
-  if (insErr) return { error: insErr.message };
+  if (rows.length > 0) {
+    const { error: insErr } = await supabase.from('purchase_approved_items').insert(rows);
+    if (insErr) return { error: insErr.message };
+  }
 
   const effectiveGlobal = typeof globalUsdRate === 'number' && Number.isFinite(globalUsdRate)
     ? globalUsdRate : null;

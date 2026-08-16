@@ -192,3 +192,25 @@ export function segmentCoefficient(
   const sealed = segment?.index_coefficient;
   return sealed != null && Number(sealed) > 0 ? Number(sealed) : liveCoefficient;
 }
+
+/**
+ * T5 — valor UNITARIO del stock del tramo. Misma vida que el coeficiente:
+ *   · sellado (enviado a aprobación en adelante): el que quedó en
+ *     `stock_unit_value_ars` — no se recalcula;
+ *   · vivo con proveedor elegido: el precio de ese proveedor (se mueve al
+ *     instante al cambiar de proveedor);
+ *   · vivo sin proveedor: la referencia indexada del tramo.
+ * CAJA vs VALOR: el stock aporta CERO a caja; este valor se muestra APARTE y
+ * nunca se suma al monto a caja (qty_buy × precio elegido).
+ */
+export function stockUnitValueArs(
+  segment: Pick<SegmentRow, 'index_coefficient' | 'stock_unit_value_ars'> | null | undefined,
+  refUnitArs: number | null | undefined,
+  liveCoefficient: number,
+  selectedEffNet: number | null,
+): number | null {
+  const sealed = segment?.stock_unit_value_ars;
+  if (sealed != null && Number(sealed) > 0) return Number(sealed);
+  if (selectedEffNet != null && selectedEffNet > 0) return selectedEffNet;
+  return indexedRefArs(refUnitArs ?? null, segmentCoefficient(segment, liveCoefficient));
+}

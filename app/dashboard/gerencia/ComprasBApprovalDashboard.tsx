@@ -24,6 +24,7 @@ import type {
   ApprovalRow, ApprovalLineRow, SegmentRow,
 } from '@/app/dashboard/compras-b/types';
 import { indexedRefArs } from '@/lib/priceIndex';
+import { stockUnitValueArs } from '@/app/dashboard/compras-b/segments';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import type { ProjectRow, RevisionRow } from './types';
 
@@ -172,6 +173,30 @@ export default function ComprasBApprovalDashboard(props: Props) {
   }, [itemAgg.itemIds, itemAgg.cotizado, options, selections, globalUsdRate, thresholdDays]);
 
   const active = aggregates.get(strategy)!;
+
+  // T5 — CAJA vs VALOR: Gerencia autoriza el MONTO A CAJA (Σ cantidad a
+  // comprar × precio elegido); el valor del stock declarado va APARTE y NUNCA
+  // se suma. Los tramos en revisión llegan sellados en coeficiente y valor de
+  // stock; el precio de compra de slots USD que siguen al global sí se mueve
+  // con el dólar vivo hasta la aprobación (semántica existente de approveOrder).
+  const cajaStock = useMemo(() => {
+    if (!pendingApproval) return null;
+    let caja = 0;
+    let stockVal = 0;
+    let hasStock = false;
+    for (const sg of reviewSegments) {
+      const pick = active.picks.get(sg.id) ?? null;
+      const eff = pick ? effectiveNetArs(pick, globalUsdRate) : 0;
+      caja += Number(sg.qty_buy) * eff;
+      const qs = Number(sg.qty_stock);
+      if (qs > 1e-9) {
+        hasStock = true;
+        const l = lineById.get(sg.line_id);
+        stockVal += qs * (stockUnitValueArs(sg, l?.ref_unit_price_ars ?? null, 1, eff > 0 ? eff : null) ?? 0);
+      }
+    }
+    return { caja, stockVal, hasStock };
+  }, [pendingApproval, reviewSegments, active, globalUsdRate, lineById]);
 
   // Snapshot aprobado (si existe). Cuando isApproved, los datos ejecutivos
   // vienen del snapshot, no del cálculo vivo.
@@ -452,6 +477,21 @@ export default function ComprasBApprovalDashboard(props: Props) {
       {pendingApproval && (
         <div className="rounded-lg border border-line bg-surface-2 px-5 py-4">
           <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted mb-2">Decisión gerencial — orden en revisión</h3>
+          {cajaStock?.hasStock && (
+            // T5 — el monto a autorizar es el de CAJA; el valor del stock va
+            // aparte, etiquetado, y no se suma. Sin stock, esta línea no existe.
+            <div className="mb-2 flex flex-wrap items-baseline gap-x-4 gap-y-0.5">
+              <span className="text-[12px] text-fg">
+                Monto a caja a autorizar: <strong className="tabular-nums">{fmt(cajaStock.caja)}</strong>
+              </span>
+              <span
+                className="text-[11px] text-muted"
+                title="El stock declarado no sale de caja: su valor se muestra aparte y no forma parte del monto a autorizar"
+              >
+                Valor de stock (no sale de caja): <span className="tabular-nums">{fmt(cajaStock.stockVal)}</span>
+              </span>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"

@@ -24,7 +24,7 @@ import {
   type RunAction,
 } from './caseShared';
 import {
-  segmentQty, segmentCoefficient, isSegmentLocked, segmentChip,
+  segmentQty, segmentCoefficient, isSegmentLocked, segmentChip, stockUnitValueArs,
   type SegmentState, type LineBalance,
 } from './segments';
 import {
@@ -278,48 +278,93 @@ function QtyCell({ qty, stock, unit }: { qty: number; stock: number; unit: strin
   );
 }
 
-/** Cantidad EDITABLE del tramo en cotización: es donde se parte el ítem. Bajar
- *  la cantidad libera saldo y habilita "Abrir tramo" — la partición ocurre acá,
- *  ANTES de cotizar, nunca después de aprobar. */
+/** Cantidad EDITABLE del tramo en cotización: es donde se parte el ítem y donde
+ *  se DECLARA el stock (T5) — un solo gesto, sin diálogo. El input principal es
+ *  la cantidad TOTAL del tramo (bajarla libera saldo y habilita "Abrir tramo");
+ *  el stock es la parte de ese total que NO sale de caja (compra = total −
+ *  stock). Sin stock declarado la fila se lee igual que siempre: la oferta de
+ *  declarar aparece recién al pasar el cursor por la fila. */
 function EditableQtyCell({ segment, line, freeQty, onAction }: {
   segment: SegmentRow; line: Line; freeQty: number; onAction: RunAction;
 }) {
   const mut = useContext(CaseMutateContext);
   const [draft, setDraft] = useState<string | null>(null);
-  const current = Number(segment.qty_buy);
-  const max = current + freeQty;
+  const [stockDraft, setStockDraft] = useState<string | null>(null);
+  const [declaringStock, setDeclaringStock] = useState(false);
+  const stock = Number(segment.qty_stock);
+  const total = stock + Number(segment.qty_buy);
+  const max = total + freeQty;
 
-  function commit(raw: string) {
-    setDraft(null);
-    const value = Number(raw.replace(',', '.'));
-    if (!Number.isFinite(value) || value <= 0 || Math.abs(value - current) < 1e-9) return;
-    const qtyBuy = Math.min(value, max);
+  function save(qtyStock: number, qtyBuy: number) {
     onAction(
-      () => setSegmentQty({ segmentId: segment.id, qtyStock: Number(segment.qty_stock), qtyBuy }),
-      () => mut.upsertSegments([{ ...segment, qty_buy: qtyBuy }]),
+      () => setSegmentQty({ segmentId: segment.id, qtyStock, qtyBuy }),
+      () => mut.upsertSegments([{ ...segment, qty_stock: qtyStock, qty_buy: qtyBuy }]),
     );
   }
 
+  function commitTotal(raw: string) {
+    setDraft(null);
+    const value = Number(raw.replace(',', '.'));
+    if (!Number.isFinite(value) || value <= 0 || Math.abs(value - total) < 1e-9) return;
+    const nextTotal = Math.min(value, max);
+    const nextStock = Math.min(stock, nextTotal);
+    save(nextStock, nextTotal - nextStock);
+  }
+
+  function commitStock(raw: string) {
+    setStockDraft(null);
+    setDeclaringStock(false);
+    const value = Number((raw.trim() || '0').replace(',', '.'));
+    if (!Number.isFinite(value) || value < 0 || Math.abs(value - stock) < 1e-9) return;
+    const nextStock = Math.min(value, total);
+    save(nextStock, total - nextStock);
+  }
+
+  const hasStock = stock > 1e-9;
   return (
     <>
       <div className="flex items-center justify-end gap-1">
         <input
           type="text"
           inputMode="decimal"
-          value={draft ?? fmtQty(current)}
+          value={draft ?? fmtQty(total)}
           onChange={(e) => setDraft(e.target.value)}
-          onBlur={(e) => commit(e.target.value)}
+          onBlur={(e) => commitTotal(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-          title={`Cantidad de este tramo (máximo ${fmtQty(max)}). Bajarla libera saldo para abrir otro tramo.`}
+          title={`Cantidad total de este tramo (máximo ${fmtQty(max)}). Bajarla libera saldo para abrir otro tramo.`}
           className="w-16 rounded-input border border-line-2 bg-inset px-1 py-0.5 text-right text-[11px] tabular-nums text-fg transition-theme focus:outline-none focus:border-accent"
         />
         {line.unit_symbol && <span className="text-[10px] text-muted">{line.unit_symbol}</span>}
       </div>
-      {Number(segment.qty_stock) > 1e-9 && (
-        <div className="flex items-center justify-end gap-0.5 text-[9px] text-muted tabular-nums">
+      {(hasStock || declaringStock) ? (
+        <div className="mt-0.5 flex items-center justify-end gap-1 text-[9px] text-muted">
           <Package className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
-          {fmtQty(Number(segment.qty_stock))} stock
+          <input
+            type="text"
+            inputMode="decimal"
+            autoFocus={declaringStock}
+            value={stockDraft ?? (hasStock ? fmtQty(stock) : '')}
+            placeholder="0"
+            onChange={(e) => setStockDraft(e.target.value)}
+            onBlur={(e) => commitStock(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+            title={`Parte del tramo cubierta con stock: no sale de caja y se valoriza aparte. El resto (${fmtQty(total - stock)}) se compra.`}
+            className="w-12 rounded-input border border-line-2 bg-inset px-1 py-px text-right text-[10px] tabular-nums text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent"
+          />
+          <span>stock</span>
         </div>
+      ) : (
+        // T5 — declarar stock es UN gesto: la oferta aparece al pasar el cursor
+        // por la fila y no agrega nada cuando no hay stock (caso mayoritario).
+        <button
+          type="button"
+          onClick={() => setDeclaringStock(true)}
+          className="mt-0.5 hidden group-hover:inline-flex items-center gap-0.5 text-[9px] text-faint hover:text-fg"
+          title="Declarar una parte del tramo cubierta con stock (no sale de caja)"
+        >
+          <Package className="h-3 w-3" strokeWidth={2} aria-hidden />
+          + stock
+        </button>
       )}
     </>
   );
@@ -379,7 +424,7 @@ function OpenSegmentButton({ line, free, nextSeq, inheritOptions, onAction }: {
               index_code: null, index_mode: null, index_coefficient: null,
               index_base_month: null, index_applied_month: null,
               index_base_value: null, index_applied_value: null,
-              index_sealed_at: null,
+              index_sealed_at: null, stock_unit_value_ars: null,
               quoted_at: null, created_at: new Date().toISOString(),
             }]);
             if (inheritOptions.length > 0) {
@@ -528,7 +573,7 @@ function SegmentRowView(props: CommonProps & {
 
   return (
     <>
-      <tr className={`border-t border-line ${state === 'closed' ? 'text-muted' : ''} ${segLocked && state !== 'closed' ? 'opacity-55' : ''} ${overCotizado ? 'bg-neg-soft' : 'hover:bg-row-hover'}`}>
+      <tr className={`group border-t border-line ${state === 'closed' ? 'text-muted' : ''} ${segLocked && state !== 'closed' ? 'opacity-55' : ''} ${overCotizado ? 'bg-neg-soft' : 'hover:bg-row-hover'}`}>
         <td
           className={`px-2 py-1.5 sticky left-0 bg-surface-2 z-10 border-l-2 ${overCotizado ? 'border-l-neg' : 'border-l-transparent'}`}
           style={overCotizado ? { background: 'linear-gradient(0deg, var(--neg-soft), var(--neg-soft)), var(--surface-2)' } : undefined}
@@ -661,10 +706,30 @@ function SegmentRowView(props: CommonProps & {
           {selOpt ? (
             <div className="space-y-0.5">
               <div className="font-medium text-fg truncate">{selOpt.supplier_name_snapshot ?? '—'}</div>
-              <div className="text-[10px] tabular-nums text-fg">{fmt(selEff * segQty)}</div>
+              {segment && Number(segment.qty_stock) > 1e-9 ? (
+                // T5 — CAJA vs VALOR: el stock no sale de caja y su valor va
+                // APARTE, etiquetado. Los dos montos nunca se suman.
+                <>
+                  <div className="flex items-baseline justify-between gap-1">
+                    <span className="shrink-0 text-[8px] text-faint">caja:</span>
+                    <span className="text-[10px] tabular-nums text-fg">{fmt(selEff * Number(segment.qty_buy))}</span>
+                  </div>
+                  <div
+                    className="flex items-baseline justify-between gap-1"
+                    title="Valor del stock declarado — no sale de caja y no se suma al monto de compra"
+                  >
+                    <span className="shrink-0 text-[8px] text-faint">stock:</span>
+                    <span className="text-[9px] tabular-nums text-faint">
+                      {fmt((stockUnitValueArs(segment, line.ref_unit_price_ars, liveCoef, selEff) ?? 0) * Number(segment.qty_stock))}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <div className="text-[10px] tabular-nums text-fg">{fmt(selEff * segQty)}</div>
+              )}
               {selOpt.currency === 'USD' && (
                 <div className="text-[9px] tabular-nums text-faint">
-                  ({usdTag(netUsdUnit(selOpt) * segQty)} · {rateSourceLabel(selOpt, globalUsdMode)})
+                  ({usdTag(netUsdUnit(selOpt) * (segment && Number(segment.qty_stock) > 1e-9 ? Number(segment.qty_buy) : segQty))} · {rateSourceLabel(selOpt, globalUsdMode)})
                 </div>
               )}
               {selection?.fixed_manually && (

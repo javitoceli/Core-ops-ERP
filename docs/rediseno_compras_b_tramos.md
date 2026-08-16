@@ -1039,19 +1039,32 @@ rechaza con conteo; validar uno y sobrescribir otro → envía.
 
 ### T5 · Stock como tramo
 
+> **EJECUTADA (2026-08-16).** El modelo final difiere del plan original en dos
+> puntos que el master prompt de la tanda fijó: (1) el stock NO es un tramo
+> aparte — `qty_stock` convive con `qty_buy` en el MISMO tramo (ya venía de la
+> mig 069); (2) su **valorización sigue el ciclo vivo/sellado del coeficiente**
+> (mig 072: `stock_unit_value_ars` sellado en `sealSegmentIndex` al enviar,
+> descartado al devolver/anular). Declaración en un gesto en la fila (input de
+> total + "+ stock" al hover). CAJA vs VALOR separados y etiquetados en el
+> Elegido y en el bloque de decisión de Gerencia; nunca sumados. Un tramo
+> enteramente de stock recorre el mismo circuito con caja 0 (`approveOrder`
+> aprueba sin snapshot de compra). Interpretación de circuito uniforme: enviar
+> a aprobación exige proveedor seleccionado también para tramos de stock (la
+> caída a referencia indexada del punto 2 gobierna la VALORIZACIÓN en vivo, no
+> saltea el gate de envío).
+
 **Alcance.** Punto 3.
 
-**Migración.** Ninguna nueva (`origin` ya viene de T2); eventualmente el par de
-totales de cabecera.
+**Migración.** `stock_unit_value_ars` en `purchase_case_line_segments` (mig 072).
 
-**Archivos.** `actions.ts` (un tramo stock no genera pedido; validación) ·
-`ordersShared.ts` (avance del ítem por **tramos resueltos**, no por pedidos) ·
-`SummaryStage` · `CasePanel` (dos totales: sale de caja / valor de stock) ·
-`ComprasBApprovalDashboard` (Gerencia aprueba sólo la salida de caja).
+**Archivos.** `actions.ts` (sello de valorización + orden de caja cero) ·
+`segments.ts` (`stockUnitValueArs`) · `ItemGridRow` (declaración en la fila +
+caja/stock en el Elegido) · `ComprasBApprovalDashboard` (monto a caja a
+autorizar + valor de stock aparte).
 
-**Validación.** Un ítem con un tramo stock + un tramo compra: el saldo llega a 0,
-Gerencia ve sólo el monto de compra, el ítem figura como resuelto sin haber tenido
-pedido para el tramo stock.
+**Validación.** Un ítem con un tramo mixto: el saldo llega a 0, Gerencia ve el
+monto a caja y el valor de stock aparte, el ítem figura como resuelto sin haber
+tenido pedido por la parte de stock.
 
 ---
 
