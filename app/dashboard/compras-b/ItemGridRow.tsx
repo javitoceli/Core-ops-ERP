@@ -27,6 +27,7 @@ import {
   segmentQty, segmentCoefficient, isSegmentLocked, segmentChip, stockUnitValueArs,
   type SegmentState, type LineBalance,
 } from './segments';
+import { REPRICE_REASON_LABEL, type SegmentPaidDeviation } from './ordersShared';
 import {
   fmtMonthAr, indexedRefArs, indexCodeMeta, monthKey, monthsBetween, DEFAULT_INDEX_CODE,
 } from '@/lib/priceIndex';
@@ -76,6 +77,8 @@ export function LineRows(props: CommonProps & {
   segStates: Map<string, SegmentState>;
   segOrderNumber: Map<string, number | null>;
   segClosedOn: Map<string, string>;
+  /** T7 — desvío de pago registrado del tramo pagado (información, no error). */
+  segPaidDev: Map<string, SegmentPaidDeviation>;
   optsBySegment: Map<string, QuoteOptionRow[]>;
   selBySegment: Map<string, SelectionRow>;
   editing: EditingCell;
@@ -86,7 +89,7 @@ export function LineRows(props: CommonProps & {
   onToggleThread: () => void;
 }) {
   const {
-    line, balance, segStates, segOrderNumber, segClosedOn, optsBySegment, selBySegment,
+    line, balance, segStates, segOrderNumber, segClosedOn, segPaidDev, optsBySegment, selBySegment,
     editing, onEdit, onCloseEdit, messages, threadOpen, onToggleThread, ...common
   } = props;
 
@@ -129,6 +132,7 @@ export function LineRows(props: CommonProps & {
         state={seg ? segStates.get(seg.id) ?? 'quoting' : 'quoting'}
         orderNumber={seg ? segOrderNumber.get(seg.id) ?? null : null}
         closedOn={seg ? segClosedOn.get(seg.id) ?? null : null}
+        paidDev={seg ? segPaidDev.get(seg.id) ?? null : null}
         options={seg ? optsBySegment.get(seg.id) ?? [] : []}
         selection={seg ? selBySegment.get(seg.id) : undefined}
         identityCell={identity}
@@ -210,6 +214,7 @@ export function LineRows(props: CommonProps & {
             state={st}
             orderNumber={segOrderNumber.get(seg.id) ?? null}
             closedOn={segClosedOn.get(seg.id) ?? null}
+            paidDev={segPaidDev.get(seg.id) ?? null}
             options={optsBySegment.get(seg.id) ?? []}
             selection={selBySegment.get(seg.id)}
             identityCell={
@@ -452,6 +457,8 @@ function SegmentRowView(props: CommonProps & {
   state: SegmentState;
   orderNumber: number | null;
   closedOn: string | null;
+  /** T7 — desvío de pago del tramo pagado (null = se respetó lo aprobado). */
+  paidDev: SegmentPaidDeviation | null;
   options: QuoteOptionRow[];
   selection: SelectionRow | undefined;
   identityCell: ReactNode;
@@ -469,7 +476,7 @@ function SegmentRowView(props: CommonProps & {
   inheritOptions: QuoteOptionRow[];
 }) {
   const {
-    line, segment, state, orderNumber, closedOn, options, selection,
+    line, segment, state, orderNumber, closedOn, paidDev, options, selection,
     identityCell, referenceCell, qtyCell, editing, onEdit, onCloseEdit,
     canRemove, extraRows, freeQty, nextSeq, inheritOptions,
     suppliers, purchaseCase, isPending, lockedCase: lockedCaseProp,
@@ -802,6 +809,24 @@ function SegmentRowView(props: CommonProps & {
                   <span className="text-[9px] text-faint tabular-nums">
                     pagado {new Date(closedOn).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: '2-digit' })}
                   </span>
+                )}
+                {/* T7 — desvío de pago visible en la fila del tramo pagado:
+                    información, no error (sin badge de alarma). */}
+                {state === 'closed' && paidDev && (
+                  <HoverTooltip
+                    label={[
+                      paidDev.realUnit != null
+                        ? `Pagado a ${fmt(paidDev.realUnit)} (aprobado ${fmt(paidDev.approvedUnit)})`
+                        : null,
+                      paidDev.realSupplier ? `Proveedor real: ${paidDev.realSupplier}` : null,
+                      paidDev.reason ? `Motivo: ${REPRICE_REASON_LABEL[paidDev.reason]}` : null,
+                      paidDev.reasonText,
+                    ].filter(Boolean).join(' · ')}
+                  >
+                    <span className="w-fit text-[9px] text-faint tabular-nums underline decoration-dotted underline-offset-2 cursor-help">
+                      {paidDev.realUnit != null ? `a ${fmt(paidDev.realUnit)}` : 'otro proveedor'}
+                    </span>
+                  </HoverTooltip>
                 )}
               </>
             ) : (

@@ -200,3 +200,22 @@ defectuoso que un gate deba impedir. Ante la duda entre "gate uniforme más
 estricto" y "el fallback previsto por el modelo", el fallback previsto manda —
 y si igual parece riesgoso, declarar la interpretación en el resumen (eso sí
 se hizo y permitió corregirla rápido).
+
+---
+
+## 2026-08-16 — El motivo de un desvío es información opcional, no un gate
+
+**Contexto**: en el análisis del rediseño (FASE 2, Punto 5) yo había fijado
+"pagar con desvío exige motivo obligatorio", con la idea de que un registro sin
+motivo pierde valor de reporte. El master prompt de T7 lo anuló explícitamente:
+el motivo está DISPONIBLE (lista corta + texto libre) pero NO se exige, no se
+marca como error y no se insiste — el pago nunca se bloquea por falta de motivo.
+La lista sirve para agrupar después; el registro del monto real es lo esencial
+y llega igual sin motivo.
+
+**Lección**: obligatoriedad es fricción, y la fricción en un registro
+administrativo hace que el usuario lo evite o cargue basura para pasar el gate.
+Cuando el valor central de una feature es que el dato REAL quede registrado
+(plata pagada de verdad), todo campo secundario debe ser barato u opcional:
+mejor un desvío sin motivo que un pago sin registrar. No promover campos de
+contexto a requisitos sin pedido explícito del usuario.

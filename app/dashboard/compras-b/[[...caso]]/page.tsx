@@ -172,7 +172,7 @@ export default async function ComprasBPage({ params }: {
     ? await fetchAllRows<OrderItemRow>(() =>
         supabase
           .from('purchase_order_items')
-          .select('id, order_id, approved_item_id, line_id, segment_id, qty_ordered, real_unit_price_ars, real_supplier_name, delivery_days, cancelled_at, cancel_kind, cancel_note')
+          .select('id, order_id, approved_item_id, line_id, segment_id, qty_ordered, real_unit_price_ars, real_supplier_name, reprice_reason, reprice_reason_text, delivery_days, cancelled_at, cancel_kind, cancel_note, cancel_refunded')
           .eq('organization_id', orgId)
           .in('order_id', orderIds),
       )

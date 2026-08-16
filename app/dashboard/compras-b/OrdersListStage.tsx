@@ -513,10 +513,13 @@ function OrderBlock(props: {
       qty_ordered: r.qty,
       real_unit_price_ars: null,
       real_supplier_name: null,
+      reprice_reason: null,
+      reprice_reason_text: null,
       delivery_days: null,
       cancelled_at: null,
       cancel_kind: null,
       cancel_note: null,
+      cancel_refunded: null,
     }));
     // B.1 — el server calcula la cantidad (pendiente completo); el optimista
     // usa el mismo pendiente derivado localmente.

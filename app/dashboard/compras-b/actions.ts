@@ -21,7 +21,7 @@ import type {
   CaseRow, CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
   ApprovedItemRow, ConsultationRow, OrderRow, OrderItemRow, OrderArrivalRow,
   OrderInvoiceRow, LineMessageRow, LineMessageAttachmentRow,
-  ApprovalRow, ApprovalLineRow, PriceIndexValueRow, SegmentRow,
+  ApprovalRow, ApprovalLineRow, PriceIndexValueRow, SegmentRow, RepriceReasonCode,
 } from './types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -1568,14 +1568,26 @@ export async function setOrderPaid(orderId: string, paid: boolean) {
   return { success: true };
 }
 
-/** B6 — reprecio POR ÍTEM del pedido: precio unitario real pagado (null =
- *  se mantuvo el aprobado). Editable después; la diferencia alimenta la
- *  pestaña "Resumen de compra". C6 — el panel de Pago carga además el
- *  PROVEEDOR REAL por ítem (null = igual al aprobado; distinto = señal
- *  "≠ aprobado"). Valida que los ítems pertenezcan al pedido. */
+/** T7 — registro de DESVÍO al pagar, por ítem del pedido: precio unitario
+ *  realmente pagado (null = se respetó el aprobado), proveedor real (null =
+ *  igual al aprobado) y motivo OPCIONAL (lista corta + texto libre; el pago
+ *  NUNCA se bloquea por falta de motivo). No toca el snapshot aprobado ni el
+ *  tramo (el sello sigue inmutable): el desvío vive en el ítem del pedido.
+ *  Batcheado: sólo se actualizan los ítems cuyo registro cambió, en paralelo
+ *  (deuda §5.3 #14 saldada). Valida que los ítems pertenezcan al pedido. */
+// Type-checkeado contra la unión de types.ts (un código inválido acá no compila).
+const REPRICE_REASON_CODES: readonly RepriceReasonCode[] = ['aumento_proveedor', 'cambio_proveedor', 'otro'];
+const REPRICE_REASONS = new Set<string>(REPRICE_REASON_CODES);
+
 export async function saveOrderReprices(
   orderId: string,
-  rows: { orderItemId: string; realUnitPriceArs: number | null; realSupplierName?: string | null }[],
+  rows: {
+    orderItemId: string;
+    realUnitPriceArs: number | null;
+    realSupplierName?: string | null;
+    repriceReason?: string | null;
+    repriceReasonText?: string | null;
+  }[],
 ) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
@@ -1583,21 +1595,32 @@ export async function saveOrderReprices(
 
   const { data: items } = await supabase
     .from('purchase_order_items')
-    .select('id')
+    .select('id, real_unit_price_ars, real_supplier_name, reprice_reason, reprice_reason_text')
     .eq('order_id', orderId).eq('organization_id', orgId);
-  const valid = new Set((items ?? []).map((i) => i.id));
+  const current = new Map((items ?? []).map((i) => [i.id, i]));
   for (const r of rows) {
-    if (!valid.has(r.orderItemId)) return { error: 'Ítem no pertenece al pedido' };
+    if (!current.has(r.orderItemId)) return { error: 'Ítem no pertenece al pedido' };
     const v = r.realUnitPriceArs;
     if (v != null && (!Number.isFinite(v) || v < 0)) return { error: 'Precio real inválido' };
+    if (r.repriceReason != null && !REPRICE_REASONS.has(r.repriceReason)) {
+      return { error: 'Motivo de desvío inválido' };
+    }
   }
-  for (const r of rows) {
+  const updates = rows.flatMap((r) => {
+    const cur = current.get(r.orderItemId)!;
     const patch: Record<string, unknown> = { real_unit_price_ars: r.realUnitPriceArs };
     if ('realSupplierName' in r) patch.real_supplier_name = r.realSupplierName?.trim() || null;
-    const { error } = await supabase
-      .from('purchase_order_items')
-      .update(patch)
-      .eq('id', r.orderItemId).eq('organization_id', orgId);
+    if ('repriceReason' in r) patch.reprice_reason = r.repriceReason || null;
+    if ('repriceReasonText' in r) patch.reprice_reason_text = r.repriceReasonText?.trim() || null;
+    // Batcheo: un ítem sin cambios no genera update (el camino rápido "se
+    // respetó lo aprobado" no escribe nada por ítem).
+    const changed = Object.entries(patch).some(([k, v]) => (cur as Record<string, unknown>)[k] !== v);
+    if (!changed) return [];
+    return [supabase.from('purchase_order_items').update(patch)
+      .eq('id', r.orderItemId).eq('organization_id', orgId)];
+  });
+  const results = await Promise.all(updates);
+  for (const { error } of results) {
     if (error) return { error: error.message };
   }
   return { success: true };
@@ -1619,21 +1642,27 @@ export async function setOrderItemDelivery(orderItemId: string, deliveryDays: nu
   return { success: true };
 }
 
-/** C6 — resolución sin entrega de un ítem del pedido: 'cancelado' o 'devuelto'
- *  con nota opcional (kind=null la deshace). No afecta los cálculos del resto;
- *  habilita el cierre del pedido (etapa Listo). */
+/** C6/T7 — resolución sin entrega de un ítem del pedido: 'cancelado' o
+ *  'devuelto' con nota opcional (kind=null la deshace). T7: se pregunta UNA
+ *  sola cosa — ¿hubo devolución del dinero? (true = deja de sumar al costo
+ *  real; false = sigue sumando). No afecta los cálculos del resto; habilita
+ *  el cierre del pedido (etapa Listo). */
 export async function setOrderItemResolution(
   orderItemId: string,
   kind: 'cancelado' | 'devuelto' | null,
   note?: string,
+  refunded?: boolean,
 ) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
   const { error } = await supabase
     .from('purchase_order_items')
     .update(kind
-      ? { cancelled_at: new Date().toISOString(), cancel_kind: kind, cancel_note: note?.trim() || null }
-      : { cancelled_at: null, cancel_kind: null, cancel_note: null })
+      ? {
+          cancelled_at: new Date().toISOString(), cancel_kind: kind,
+          cancel_note: note?.trim() || null, cancel_refunded: refunded ?? false,
+        }
+      : { cancelled_at: null, cancel_kind: null, cancel_note: null, cancel_refunded: null })
     .eq('id', orderItemId).eq('organization_id', orgId);
   if (error) return { error: error.message };
   return { success: true };
@@ -2035,7 +2064,7 @@ export async function getCaseData(
   const { data: orderItems } = orderIds.length
     ? await fetchAllRows<OrderItemRow>(() =>
         supabase.from('purchase_order_items')
-          .select('id, order_id, approved_item_id, line_id, segment_id, qty_ordered, real_unit_price_ars, real_supplier_name, delivery_days, cancelled_at, cancel_kind, cancel_note')
+          .select('id, order_id, approved_item_id, line_id, segment_id, qty_ordered, real_unit_price_ars, real_supplier_name, reprice_reason, reprice_reason_text, delivery_days, cancelled_at, cancel_kind, cancel_note, cancel_refunded')
           .eq('organization_id', orgId).in('order_id', orderIds))
     : { data: [] as OrderItemRow[] };
   const orderItemIds = (orderItems ?? []).map((i) => i.id);

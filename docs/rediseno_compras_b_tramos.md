@@ -570,7 +570,10 @@ ejecuta literalmente**
 
 - El momento de pago pasa de "guardar y marcar pagado" a **confirmación explícita**:
   "¿se respetó el precio aprobado?". Sí → un click, sin fricción. No → precio real
-  + **motivo obligatorio**.
+  + ~~**motivo obligatorio**~~.
+  > **ANULADO por el master prompt de T7 (2026-08-16):** el motivo está DISPONIBLE
+  > pero **NO es obligatorio** — no se bloquea el pago, no se marca error, no se
+  > insiste. Lista corta para agrupar + texto libre para el caso raro.
 - Columnas nuevas: `reprice_reason` (+ `reprice_reason_text`). Precedente de forma:
   `selection_reason_code` y el par `reason` / `reason_text` de
   `purchase_item_selections`.
@@ -1104,19 +1107,35 @@ proveedor siguen funcionando idénticas** (comprar 1000, recibir 600 + 400).
 
 ### T7 · Reprecio como registro de desvío
 
+> **EJECUTADA (2026-08-16, mig 073).** PagoPanel con confirmación explícita:
+> camino rápido "Se respetó — marcar pagado" (un click, no escribe nada por
+> ítem) y camino de desvío (precio real + proveedor real + motivo por ítem, que
+> aparece sólo cuando el ítem tiene desvío). El **motivo NUNCA es obligatorio**
+> (el master prompt de T7 anuló el "motivo obligatorio" de este doc).
+> `saveOrderReprices` batchea (sólo filas cambiadas, en paralelo — deuda #14
+> saldada) y valida el enum. `cancel_refunded` (una pregunta al resolver
+> cancelado/devuelto): con devolución deja de sumar al costo real; sin
+> devolución o legacy null sigue sumando — deuda #13 saldada en
+> `orderRealTotal`/Resumen. El desvío es línea propia ("Desvío de pago" en el
+> Resumen; `orderDeviationTotal`/`deriveSegmentPaidDeviation` tipados para
+> Gerencia) y visible en la fila del tramo pagado sin badge de alarma. Único
+> cartel "+ IVA" en el total principal de la cabecera del caso. El registro no
+> toca tramo/sello/snapshot (inmutables al pagar).
+
 **Alcance.** Punto 5.
 
 **Migración.** `reprice_reason` + `reprice_reason_text` en
 `purchase_order_items`.
 
 **Archivos.** `TrackingStage.tsx` (`PagoPanel`: confirmación explícita → camino
-rápido sin desvío / camino con precio real + motivo obligatorio) · `actions.ts`
+rápido sin desvío / camino con precio real + motivo OPCIONAL) · `actions.ts`
 (`saveOrderReprices` con validación de motivo; batchear los N updates seriales —
 deuda §5.3 #14, es el momento) · `SummaryStage` (el desvío sale del indicador de
 Compras B).
 
 **Validación.** Pagar respetando el precio = un click sin fricción; pagar con
-desvío exige motivo y lo persiste; deshacer el pago conserva reprecio y motivo.
+desvío persiste precio/proveedor/motivo; deshacer el pago conserva reprecio y
+motivo.
 
 ---
 

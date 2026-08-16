@@ -11,6 +11,7 @@ import { applyAutoRule, applyEquilibrioRule } from './actions';
 import { fmt, type RunAction, type LineLock } from './caseShared';
 import { LineRows, type EditingCell } from './ItemGridRow';
 import type { SegmentState, LineBalance } from './segments';
+import type { SegmentPaidDeviation } from './ordersShared';
 
 // ── ETAPA 1: CARGA DE PRECIOS ───────────────────────────────────────────────
 // Planilla congelada del caso con DOS vistas sobre el mismo dato:
@@ -63,6 +64,8 @@ export function PricingStage(props: {
   segStates: Map<string, SegmentState>;
   segOrderNumber: Map<string, number | null>;
   segClosedOn: Map<string, string>;
+  /** T7 — desvío de pago por tramo pagado (información en la fila). */
+  segPaidDev: Map<string, SegmentPaidDeviation>;
   balByLine: Map<string, LineBalance>;
   /** Coeficiente vigente de la solicitud (los tramos ya cotizados usan el suyo). */
   liveCoef: number;
@@ -83,7 +86,7 @@ export function PricingStage(props: {
 }) {
   const {
     rows, origins, purchaseCase, suppliers, optsBySegment, selBySegment,
-    segStates, segOrderNumber, segClosedOn, balByLine, liveCoef, lineLocks,
+    segStates, segOrderNumber, segClosedOn, segPaidDev, balByLine, liveCoef, lineLocks,
     isPending, onAction, criticalPending, activeStrategy, caseId, globalUsdRate,
     globalUsdMode, equilibrioThreshold, lineMessages, strategyScopeIds,
   } = props;
@@ -222,6 +225,7 @@ export function PricingStage(props: {
           segStates={segStates}
           segOrderNumber={segOrderNumber}
           segClosedOn={segClosedOn}
+          segPaidDev={segPaidDev}
           balByLine={balByLine}
           liveCoef={liveCoef}
           suppliers={suppliers}
@@ -269,6 +273,7 @@ function PlanillaGrid(props: {
   segStates: Map<string, SegmentState>;
   segOrderNumber: Map<string, number | null>;
   segClosedOn: Map<string, string>;
+  segPaidDev: Map<string, SegmentPaidDeviation>;
   balByLine: Map<string, LineBalance>;
   liveCoef: number;
   suppliers: SupplierLite[];
@@ -282,7 +287,7 @@ function PlanillaGrid(props: {
 }) {
   const {
     label, items, optsBySegment, selBySegment, segStates,
-    segOrderNumber, segClosedOn, balByLine, liveCoef, suppliers, purchaseCase, isPending,
+    segOrderNumber, segClosedOn, segPaidDev, balByLine, liveCoef, suppliers, purchaseCase, isPending,
     onAction, rawOnAction, globalUsdRate, globalUsdMode, msgsByLine,
   } = props;
   const [editing, setEditing] = useState<EditingCell>(null);
@@ -332,6 +337,7 @@ function PlanillaGrid(props: {
                   segStates={segStates}
                   segOrderNumber={segOrderNumber}
                   segClosedOn={segClosedOn}
+                  segPaidDev={segPaidDev}
                   optsBySegment={optsBySegment}
                   selBySegment={selBySegment}
                   editing={editing}

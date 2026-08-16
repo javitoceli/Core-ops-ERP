@@ -523,7 +523,7 @@ export default function ComprasBClient(props: Props) {
           orderIds.length > 0
             ? supabaseBrowser
                 .from('purchase_order_items')
-                .select('id, real_unit_price_ars, real_supplier_name, delivery_days, cancelled_at')
+                .select('id, real_unit_price_ars, real_supplier_name, reprice_reason, reprice_reason_text, delivery_days, cancelled_at, cancel_refunded')
                 .in('order_id', orderIds)
                 .order('id')
             : Promise.resolve({ data: [], error: null }),

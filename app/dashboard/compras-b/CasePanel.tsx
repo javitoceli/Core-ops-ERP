@@ -19,7 +19,7 @@ import {
   CaseMutateContext, type RunAction, type CaseMutateApi, type LineLock,
   type CaseNavRequest, type CaseStageKey,
 } from './caseShared';
-import { approvedItemTotal } from './ordersShared';
+import { approvedItemTotal, deriveSegmentPaidDeviation } from './ordersShared';
 import {
   deriveSegmentContext, lineBalance, lineIndexedTotal, segmentQty, segmentCoefficient,
   stockUnitValueArs,
@@ -113,6 +113,12 @@ export default function CasePanel(props: Props) {
   const segCtx = useMemo(
     () => deriveSegmentContext(segments, approvals, approvalLines, orders, orderItems),
     [segments, approvals, approvalLines, orders, orderItems],
+  );
+  // T7 — desvío de pago por tramo pagado, visible en la fila (información, no
+  // error): precio/proveedor realmente pagados si difieren del aprobado.
+  const paidDevBySegment = useMemo(
+    () => deriveSegmentPaidDeviation(orders, orderItems, new Map(approved.map((a) => [a.id, a]))),
+    [orders, orderItems, approved],
   );
   const balByLine = useMemo(() => {
     const m = new Map<string, LineBalance>();
@@ -657,6 +663,9 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
         <Card
           label="Total material cotizado"
           value={fmt(totalMaterial)}
+          // T7 — ÚNICO cartel de IVA del área: todo el circuito compara netos
+          // (el renglón de material, nunca el total de factura). No repetir.
+          valueSuffix="+ IVA"
           sub={[
             sinPrecio.length > 0
               ? `${rows.length - sinPrecio.length} de ${rows.length} con referencia`
@@ -750,6 +759,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           segStates={segCtx.state}
           segOrderNumber={segCtx.orderNumber}
           segClosedOn={segCtx.closedOn}
+          segPaidDev={paidDevBySegment}
           balByLine={balByLine}
           liveCoef={liveCoef}
           lineLocks={lineLocks}
@@ -835,14 +845,17 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
 
 // ── UI atoms ────────────────────────────────────────────────────────────────
 
-function Card({ label, value, sub, warnSub, accent }: {
-  label: string; value: string; sub?: string; warnSub?: string; accent?: 'green' | 'red' | 'gray';
+function Card({ label, value, valueSuffix, sub, warnSub, accent }: {
+  label: string; value: string; valueSuffix?: string; sub?: string; warnSub?: string; accent?: 'green' | 'red' | 'gray';
 }) {
   const cls = accent === 'green' ? 'text-accent-ink' : accent === 'red' ? 'text-neg' : 'text-fg';
   return (
     <div className="rounded-lg border border-line bg-surface-2 px-4 py-3">
       <p className="text-ui-label text-muted leading-none">{label}</p>
-      <p className={`mt-1.5 text-base font-semibold tabular-nums ${cls}`}>{value}</p>
+      <p className={`mt-1.5 text-base font-semibold tabular-nums ${cls}`}>
+        {value}
+        {valueSuffix && <span className="ml-1 text-[10px] font-normal text-faint">{valueSuffix}</span>}
+      </p>
       {sub && <p className="mt-0.5 text-ui-label text-faint">{sub}</p>}
       {warnSub && <p className="mt-0.5 text-ui-label font-medium text-warn">{warnSub}</p>}
     </div>

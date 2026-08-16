@@ -3,7 +3,7 @@
 // (nunca se persisten — sin doble verdad). Consumidos por OrdersStage y por
 // el export de la Tanda 4.
 
-import type { ApprovedItemRow, OrderRow, OrderItemRow, OrderArrivalRow } from './types';
+import type { ApprovedItemRow, OrderRow, OrderItemRow, OrderArrivalRow, RepriceReasonCode } from './types';
 
 /** Cantidad ya ordenada por approved_item (suma entre todas las órdenes). */
 export function orderedQtyByApproved(orderItems: OrderItemRow[]): Map<string, number> {
@@ -127,19 +127,95 @@ export function daysUntil(due: Date): number {
   return Math.round((b.getTime() - a.getTime()) / 86400000);
 }
 
-/** B6 — total REAL del pedido: Σ qty × (precio real pagado ?? aprobado).
- *  Alimenta la diferencia del pedido y la pestaña "Resumen de compra". */
+// ── T7 — desvío de pago (registro, mig 073) ─────────────────────────────────
+// El desvío entre lo APROBADO y lo PAGADO es información propia, separada:
+// nunca se suma ni se mezcla con el desempeño de compra (que se mide sobre el
+// precio aprobado — el comprador hizo su trabajo al cotizar y elegir).
+
+/** Etiquetas del motivo de desvío (fuente única; lista corta para agrupar). */
+export const REPRICE_REASON_LABEL: Record<RepriceReasonCode, string> = {
+  aumento_proveedor: 'Aumento del proveedor',
+  cambio_proveedor: 'Cambio de proveedor',
+  otro: 'Otro',
+};
+
+/** T7 — ¿el ítem del pedido suma al costo real? Un cancelado/devuelto CON
+ *  devolución del dinero deja de sumar; sin devolución (o legacy null) sigue
+ *  sumando, porque la plata se gastó aunque el material no se use. */
+export function countsInRealCost(
+  it: Pick<OrderItemRow, 'cancelled_at' | 'cancel_refunded'>,
+): boolean {
+  return !(it.cancelled_at && it.cancel_refunded === true);
+}
+
+/** B6/T7 — total REAL del pedido: Σ qty × (precio real pagado ?? aprobado),
+ *  excluyendo cancelados/devueltos con devolución del dinero. Alimenta la
+ *  diferencia del pedido y la pestaña "Resumen de compra". */
 export function orderRealTotal(
   items: OrderItemRow[],
   approvedById: Map<string, ApprovedItemRow>,
 ): number {
   let t = 0;
   for (const it of items) {
+    if (!countsInRealCost(it)) continue;
     const a = approvedById.get(it.approved_item_id);
     const unit = it.real_unit_price_ars ?? a?.net_price_ars_approved ?? 0;
     t += Number(it.qty_ordered) * unit;
   }
   return t;
+}
+
+/** T7 — DESVÍO DE PAGO acumulado: Σ qty × (real − aprobado) sobre ítems con
+ *  precio real registrado que siguen sumando al costo real. Línea propia,
+ *  disponible para Gerencia; NUNCA entra al indicador de desempeño de compra. */
+export function orderDeviationTotal(
+  items: OrderItemRow[],
+  approvedById: Map<string, ApprovedItemRow>,
+): number {
+  let t = 0;
+  for (const it of items) {
+    if (!countsInRealCost(it)) continue;
+    if (it.real_unit_price_ars == null) continue;
+    const a = approvedById.get(it.approved_item_id);
+    if (!a) continue;
+    t += Number(it.qty_ordered) * (it.real_unit_price_ars - (a.net_price_ars_approved ?? 0));
+  }
+  return t;
+}
+
+export type SegmentPaidDeviation = {
+  /** Precio unitario realmente pagado (siempre ≠ aprobado si está acá). */
+  realUnit: number | null;
+  approvedUnit: number;
+  /** Proveedor real si difiere del aprobado. */
+  realSupplier: string | null;
+  reason: RepriceReasonCode | null;
+  reasonText: string | null;
+};
+
+/** T7 — desvío de pago por TRAMO (para mostrarlo en la fila del tramo pagado:
+ *  información, no error). Sólo tramos de pedidos PAGADOS con algún desvío
+ *  registrado (precio real o proveedor real). */
+export function deriveSegmentPaidDeviation(
+  orders: OrderRow[],
+  orderItems: OrderItemRow[],
+  approvedById: Map<string, ApprovedItemRow>,
+): Map<string, SegmentPaidDeviation> {
+  const paid = new Set(orders.filter((o) => o.paid_at).map((o) => o.id));
+  const m = new Map<string, SegmentPaidDeviation>();
+  for (const it of orderItems) {
+    if (!it.segment_id || !paid.has(it.order_id)) continue;
+    if (it.real_unit_price_ars == null && !it.real_supplier_name) continue;
+    const a = approvedById.get(it.approved_item_id);
+    m.set(it.segment_id, {
+      realUnit: it.real_unit_price_ars,
+      approvedUnit: a?.net_price_ars_approved ?? 0,
+      realSupplier: it.real_supplier_name,
+      reason: it.reprice_reason,
+      reasonText: it.reprice_reason_text,
+    });
+  }
+  return m;
 }
 
 /** Total aprobado de la orden = Σ qty_ordered × neto aprobado del snapshot. */

@@ -212,6 +212,20 @@ caja cero y **sin exigir proveedor**: sin cotizar, el stock se valoriza a la
 referencia vigente indexada y el envío a aprobación procede igual (el proveedor
 sólo es obligatorio cuando hay cantidad a comprar — ahí se gasta plata).
 
+El **desvío de pago** (T7, mig 073) es el registro de la diferencia entre el
+precio APROBADO y el EFECTIVAMENTE PAGADO (precio real, proveedor real, motivo
+opcional — el motivo NUNCA bloquea el pago). Regla canónica: **el desempeño de
+compra se mide sobre el precio APROBADO**, nunca sobre el pagado — el desvío
+posterior le es ajeno al comprador. El desvío se reporta como **línea propia,
+separada** (card "Desvío de pago" del Resumen; `orderDeviationTotal`), jamás
+sumado ni mezclado con el desempeño. Un cancelado/devuelto **con devolución del
+dinero** (`cancel_refunded = true`) deja de sumar al costo real; sin devolución
+(o legacy null) sigue sumando. Todo el circuito compara **netos sin IVA** (el
+renglón de material, no el total de factura); el único cartel "+ IVA" del área
+vive en el total principal de la cabecera del caso. Al pagar, el tramo queda
+definitivamente inmutable: el registro de desvío vive en `purchase_order_items`
+y no abre ninguna vía para modificar tramo, sello o snapshot.
+
 **Etiqueta eliminada.** Se elimina la etiqueta combinada "Manual OT modificado
 oficial". Cuando Compras valida un precio Manual OT mediante consulta a proveedor
 real, el ítem transiciona a "Actualizado" sin conservar rastro de la combinación.

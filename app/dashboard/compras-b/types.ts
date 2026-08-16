@@ -289,6 +289,10 @@ export type OrderRow = {
   created_at: string;
 };
 
+/** T7 (mig 073) — motivo del desvío de pago. Lista corta para agrupar;
+ *  el caso raro va en texto libre. NUNCA obligatorio. */
+export type RepriceReasonCode = 'aumento_proveedor' | 'cambio_proveedor' | 'otro';
+
 export type OrderItemRow = {
   id: string;
   order_id: string;
@@ -297,17 +301,24 @@ export type OrderItemRow = {
   /** Tramo que este ítem del pedido consume (mig 069). */
   segment_id: string | null;
   qty_ordered: number;
-  /** Reprecio B6: precio unitario real pagado (null = se mantuvo el aprobado). */
+  /** T7 — registro de DESVÍO al pagar: precio unitario realmente pagado
+   *  (null = se respetó el aprobado). No toca el snapshot ni el tramo. */
   real_unit_price_ars: number | null;
   /** C6 (mig 067) — proveedor REAL por ítem (null = igual al aprobado; cargado
    *  y distinto = señal "≠ aprobado"). Reemplaza en UI al de nivel pedido. */
   real_supplier_name: string | null;
+  /** T7 (mig 073) — motivo del desvío (opcional SIEMPRE, nunca bloquea). */
+  reprice_reason: RepriceReasonCode | null;
+  reprice_reason_text: string | null;
   /** C6 — días de entrega editables (null = usar el plazo aprobado del ítem). */
   delivery_days: number | null;
   /** C6 — resolución sin entrega: cancelado/devuelto con nota (etapa Listo). */
   cancelled_at: string | null;
   cancel_kind: 'cancelado' | 'devuelto' | null;
   cancel_note: string | null;
+  /** T7 (mig 073) — ¿hubo devolución del dinero? true = deja de sumar al costo
+   *  real; false/null = sigue sumando (la plata se gastó / legacy). */
+  cancel_refunded: boolean | null;
 };
 
 export type OrderArrivalRow = {

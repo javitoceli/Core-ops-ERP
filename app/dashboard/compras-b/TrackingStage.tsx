@@ -22,6 +22,7 @@ import {
   orderItemResolved, derivePedidoStage, orderItemDueDate, daysUntil,
   fmtOrderNumber, fmtApprovalNumber, orderDisplayName, fmtDateAr, fmtQty,
   ORDER_STATE_STYLE, PEDIDO_STAGE_ORDER, PEDIDO_STAGE_LABEL, type PedidoStage,
+  REPRICE_REASON_LABEL,
 } from './ordersShared';
 import { useConfirmModal } from '@/components/ui/useConfirmModal';
 
@@ -34,11 +35,11 @@ import { useConfirmModal } from '@/components/ui/useConfirmModal';
 // (excepción declarada al click-to-open inline, DS §7: un board no expande
 // inline). El PDF del pedido y la eliminación (pagado no se elimina sin
 // deshacer el pago) se conservan en el globo.
-//   · PAGO — panel por ítem: precio aprobado (RO) + precio real (default =
-//     aprobado) + PROVEEDOR REAL opcional por ítem (vacío = aprobado; cargado
-//     y distinto = señal "≠ aprobado"). Reemplaza al modal "¿se mantiene el
-//     precio?" y al proveedor real a nivel pedido; la lógica de reprecio y su
-//     alimentación del Resumen (pestaña 5) se conserva íntegra.
+//   · PAGO (T7) — confirmación explícita "¿se respetó lo aprobado?": camino
+//     rápido de un click (sólo marca el pago) o registro de DESVÍO por ítem
+//     (precio real + proveedor real + motivo OPCIONAL, nunca bloquea). El
+//     desvío alimenta el Resumen (pestaña 5) como línea propia, separada del
+//     desempeño de compra.
 //   · FACTURAS — múltiples adjuntos, asociables a un ítem o al pedido entero;
 //     con ≥1 adjunto el pedido avanza (no bloquea por completitud).
 //   · ENVÍO — días de entrega por ítem (default = plazo aprobado, editable) +
@@ -552,7 +553,7 @@ function StageCard(props: {
           </div>
           <p className="mt-1 text-ui-sm text-muted tabular-nums">{fmt(approvedTotal)} aprobado</p>
           <span className="mt-1.5 inline-flex items-center gap-1 text-ui-sm font-medium text-accent-ink">
-            abrir → precios reales por ítem
+            abrir → ¿se respetó lo aprobado?
           </span>
         </>
       )}
@@ -659,10 +660,13 @@ function PedidoPanelDrawer(props: {
   );
 }
 
-// ── PAGO — precios reales + proveedor real POR ÍTEM, y "Marcar pagado" ──────
-// Reemplaza a la pregunta modal "¿se mantiene el precio?" y al proveedor real
-// a nivel pedido: ambos son por ítem acá. La lógica de reprecio (null = se
-// mantuvo el aprobado) y su alimentación del Resumen se conservan íntegras.
+// ── PAGO — confirmación explícita del precio aprobado (T7) ──────────────────
+// Al pagar se confirma si se respetó lo aprobado. CAMINO RÁPIDO: un click
+// ("se respetó") que sólo marca el pago — no escribe nada por ítem. CAMINO
+// CON DESVÍO (menos frecuente): grilla por ítem con precio real, proveedor
+// real y motivo OPCIONAL (lista corta + texto libre; el pago NUNCA se bloquea
+// por falta de motivo). Semántica intacta: null = se respetó lo aprobado.
+// El desvío no toca el snapshot aprobado ni el tramo sellado.
 
 function PagoPanel(props: {
   order: OrderRow;
@@ -677,8 +681,14 @@ function PagoPanel(props: {
   const { order, items, approvedById, suppliers, isPending, readOnly, onAction, onClose } = props;
   const mut = useContext(CaseMutateContext);
 
-  // Default del precio real = el aprobado (spec C6); guardar igual ⇒ null
-  // (semántica intacta: null = se mantuvo el aprobado).
+  const hasStoredDeviation = items.some((it) =>
+    it.real_unit_price_ars != null || it.real_supplier_name || it.reprice_reason || it.reprice_reason_text);
+  // La grilla de desvío sólo aparece al elegir ese camino (o si ya hay desvío
+  // registrado / el pedido está pagado y se corrige el registro / la vista es
+  // de sólo lectura y no hay otro contenido que mostrar).
+  const [showDeviation, setShowDeviation] = useState<boolean>(!!order.paid_at || hasStoredDeviation || readOnly);
+
+  // Default del precio real = el aprobado; guardar igual ⇒ null (se respetó).
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {};
     for (const it of items) {
@@ -694,22 +704,53 @@ function PagoPanel(props: {
     for (const it of items) init[it.id] = it.real_supplier_name ?? '';
     return init;
   });
+  const [reasonDrafts, setReasonDrafts] = useState<Record<string, string>>(() => {
+    const init: Record<string, string> = {};
+    for (const it of items) init[it.id] = it.reprice_reason ?? '';
+    return init;
+  });
+  const [reasonTextDrafts, setReasonTextDrafts] = useState<Record<string, string>>(() => {
+    const init: Record<string, string> = {};
+    for (const it of items) init[it.id] = it.reprice_reason_text ?? '';
+    return init;
+  });
+
+  function draftDeviation(it: OrderItemRow) {
+    const a = approvedById.get(it.approved_item_id);
+    const approvedUnit = a?.net_price_ars_approved ?? 0;
+    const raw = (priceDrafts[it.id] ?? '').trim().replace(',', '.');
+    let real: number | null = null;
+    if (raw !== '') {
+      const v = parseFloat(raw);
+      if (Number.isFinite(v) && v >= 0 && Math.abs(v - approvedUnit) > 1e-9) real = v;
+    }
+    const supp = (suppDrafts[it.id] ?? '').trim();
+    const approvedSupp = (a?.supplier_name_snapshot ?? '').trim();
+    const realSupp = supp && supp.toLowerCase() !== approvedSupp.toLowerCase() ? supp : null;
+    return { real, realSupp };
+  }
 
   function buildRows() {
     return items.map((it) => {
-      const a = approvedById.get(it.approved_item_id);
-      const approvedUnit = a?.net_price_ars_approved ?? 0;
-      const raw = (priceDrafts[it.id] ?? '').trim().replace(',', '.');
-      let real: number | null = null;
-      if (raw !== '') {
-        const v = parseFloat(raw);
-        if (Number.isFinite(v) && v >= 0 && Math.abs(v - approvedUnit) > 1e-9) real = v;
-      }
-      const supp = (suppDrafts[it.id] ?? '').trim();
-      const approvedSupp = (a?.supplier_name_snapshot ?? '').trim();
-      const realSupp = supp && supp.toLowerCase() !== approvedSupp.toLowerCase() ? supp : null;
-      return { orderItemId: it.id, realUnitPriceArs: real, realSupplierName: realSupp };
+      const { real, realSupp } = draftDeviation(it);
+      // Sin desvío no queda motivo colgado (registro limpio al corregir).
+      const hasDev = real != null || realSupp != null;
+      return {
+        orderItemId: it.id,
+        realUnitPriceArs: real,
+        realSupplierName: realSupp,
+        repriceReason: hasDev ? (reasonDrafts[it.id] || null) : null,
+        repriceReasonText: hasDev ? (reasonTextDrafts[it.id]?.trim() || null) : null,
+      };
     });
+  }
+
+  // Camino rápido: se respetó lo aprobado — un gesto, no escribe nada por ítem.
+  function submitQuick() {
+    onAction(() => setOrderPaid(order.id, true), () => {
+      mut.patchOrder(order.id, { paid_at: new Date().toISOString() });
+    });
+    onClose();
   }
 
   function submit(markPaid: boolean) {
@@ -725,6 +766,8 @@ function PagoPanel(props: {
         mut.patchOrderItem(r.orderItemId, {
           real_unit_price_ars: r.realUnitPriceArs,
           real_supplier_name: r.realSupplierName,
+          reprice_reason: (r.repriceReason as OrderItemRow['reprice_reason']) ?? null,
+          reprice_reason_text: r.repriceReasonText,
         });
       }
     });
@@ -735,54 +778,121 @@ function PagoPanel(props: {
 
   return (
     <div className="space-y-3">
-      <p className="text-[11px] text-muted">
-        Precio unitario aprobado a la izquierda (solo lectura). Cargá el precio
-        real pagado donde difiera (default = aprobado) y, si se compró a otro
-        proveedor, el <strong>proveedor real</strong> del ítem (vacío = igual al
-        aprobado; distinto dispara la señal «≠ aprobado»). La diferencia alimenta
-        el Resumen de compra.
-      </p>
-      <datalist id={sugListId}>
-        {suppliers.map((s) => <option key={s.id} value={s.name} />)}
-      </datalist>
-      <div className="grid grid-cols-[minmax(0,1fr)_88px_88px_130px] items-center gap-x-2 gap-y-1">
-        <span className="text-[9px] uppercase tracking-label text-faint">Ítem</span>
-        <span className="text-right text-[9px] uppercase tracking-label text-faint">Aprobado</span>
-        <span className="text-right text-[9px] uppercase tracking-label text-faint">Real</span>
-        <span className="text-[9px] uppercase tracking-label text-faint">Proveedor real</span>
-        {items.map((it) => {
-          const a = approvedById.get(it.approved_item_id);
-          return (
-            <Fragment key={it.id}>
-              <span className="min-w-0 truncate text-[11px] text-fg" title={a?.designation_snapshot}>
-                {a?.designation_snapshot ?? '—'}
-                <span className="ml-1 text-[9px] text-faint tabular-nums">×{fmtQty(Number(it.qty_ordered))}</span>
-              </span>
-              <span className="text-right text-[10px] text-muted tabular-nums" title="Precio unitario congelado (aprobado)">
-                {fmt(a?.net_price_ars_approved ?? 0)}
-              </span>
-              <input
-                value={priceDrafts[it.id] ?? ''}
-                onChange={(e) => setPriceDrafts((prev) => ({ ...prev, [it.id]: e.target.value }))}
-                inputMode="decimal"
-                disabled={readOnly}
-                className={`${IN_S} w-full text-right tabular-nums`}
-                aria-label={`Precio real de ${a?.designation_snapshot ?? 'ítem'}`}
-              />
-              <input
-                value={suppDrafts[it.id] ?? ''}
-                onChange={(e) => setSuppDrafts((prev) => ({ ...prev, [it.id]: e.target.value }))}
-                list={sugListId}
-                placeholder={a?.supplier_name_snapshot ?? '= aprobado'}
-                disabled={readOnly}
-                className={`${IN_S} w-full`}
-                aria-label={`Proveedor real de ${a?.designation_snapshot ?? 'ítem'}`}
-                title="Vacío = igual al aprobado; cargado y distinto = señal «≠ aprobado»"
-              />
-            </Fragment>
-          );
-        })}
-      </div>
+      {/* Con un desvío YA registrado (pagó con desvío → deshizo el pago) el
+          camino rápido "se respetó" sería contradictorio: se paga desde la
+          grilla; para limpiar el registro se vuelven los valores al aprobado. */}
+      {!order.paid_at && !readOnly && !hasStoredDeviation && (
+        <div className="rounded-input border border-line bg-inset px-3 py-2.5">
+          <p className="text-[11px] font-medium text-fg">¿Se respetó lo aprobado?</p>
+          <p className="mt-0.5 text-[10px] text-muted">
+            Si se pagó al precio y proveedor aprobados, confirmalo en un click.
+            Registrar un desvío es el camino menos frecuente.
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={submitQuick}
+              className="inline-flex items-center gap-1.5 rounded-btn border border-cta-border bg-cta-bg px-3 py-1.5 text-[11px] font-medium text-white hover:brightness-110"
+              title="Marca el pedido como pagado respetando lo aprobado (no registra desvíos)"
+            >
+              <Check className="h-3.5 w-3.5" strokeWidth={2.5} aria-hidden />
+              Se respetó — marcar pagado
+            </button>
+            {!showDeviation && (
+              <button
+                type="button"
+                onClick={() => setShowDeviation(true)}
+                className="text-[10px] text-muted underline underline-offset-2 hover:text-fg"
+                title="Se pagó otro precio o se compró a otro proveedor: registrar el desvío"
+              >
+                No — registrar desvío
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {showDeviation && (
+        <>
+          <p className="text-[11px] text-muted">
+            Precio unitario aprobado a la izquierda (solo lectura). Cargá el
+            precio realmente pagado donde difiera y, si se compró a otro
+            proveedor, el <strong>proveedor real</strong> del ítem (vacío =
+            igual al aprobado). El motivo es opcional — nunca bloquea el pago.
+            Los montos son netos: se compara el renglón de material, no el
+            total de factura.
+          </p>
+          <datalist id={sugListId}>
+            {suppliers.map((s) => <option key={s.id} value={s.name} />)}
+          </datalist>
+          <div className="grid grid-cols-[minmax(0,1fr)_88px_88px_130px] items-center gap-x-2 gap-y-1">
+            <span className="text-[9px] uppercase tracking-label text-faint">Ítem</span>
+            <span className="text-right text-[9px] uppercase tracking-label text-faint">Aprobado</span>
+            <span className="text-right text-[9px] uppercase tracking-label text-faint">Real</span>
+            <span className="text-[9px] uppercase tracking-label text-faint">Proveedor real</span>
+            {items.map((it) => {
+              const a = approvedById.get(it.approved_item_id);
+              const { real, realSupp } = draftDeviation(it);
+              const hasDev = real != null || realSupp != null;
+              return (
+                <Fragment key={it.id}>
+                  <span className="min-w-0 truncate text-[11px] text-fg" title={a?.designation_snapshot}>
+                    {a?.designation_snapshot ?? '—'}
+                    <span className="ml-1 text-[9px] text-faint tabular-nums">×{fmtQty(Number(it.qty_ordered))}</span>
+                  </span>
+                  <span className="text-right text-[10px] text-muted tabular-nums" title="Precio unitario congelado (aprobado)">
+                    {fmt(a?.net_price_ars_approved ?? 0)}
+                  </span>
+                  <input
+                    value={priceDrafts[it.id] ?? ''}
+                    onChange={(e) => setPriceDrafts((prev) => ({ ...prev, [it.id]: e.target.value }))}
+                    inputMode="decimal"
+                    disabled={readOnly}
+                    className={`${IN_S} w-full text-right tabular-nums`}
+                    aria-label={`Precio real de ${a?.designation_snapshot ?? 'ítem'}`}
+                  />
+                  <input
+                    value={suppDrafts[it.id] ?? ''}
+                    onChange={(e) => setSuppDrafts((prev) => ({ ...prev, [it.id]: e.target.value }))}
+                    list={sugListId}
+                    placeholder={a?.supplier_name_snapshot ?? '= aprobado'}
+                    disabled={readOnly}
+                    className={`${IN_S} w-full`}
+                    aria-label={`Proveedor real de ${a?.designation_snapshot ?? 'ítem'}`}
+                    title="Vacío = igual al aprobado; cargado y distinto = señal «≠ aprobado»"
+                  />
+                  {/* Motivo del desvío — aparece sólo cuando el ítem tiene
+                      desvío. Disponible, nunca exigido. */}
+                  {hasDev && !readOnly && (
+                    <div className="col-span-full mb-1 flex flex-wrap items-center gap-1.5 pl-3">
+                      <span className="text-[9px] text-faint">motivo (opcional)</span>
+                      <select
+                        value={reasonDrafts[it.id] ?? ''}
+                        onChange={(e) => setReasonDrafts((prev) => ({ ...prev, [it.id]: e.target.value }))}
+                        className={`${IN_S} w-44`}
+                        aria-label={`Motivo del desvío de ${a?.designation_snapshot ?? 'ítem'}`}
+                      >
+                        <option value="">— sin motivo —</option>
+                        {Object.entries(REPRICE_REASON_LABEL).map(([k, v]) => (
+                          <option key={k} value={k}>{v}</option>
+                        ))}
+                      </select>
+                      <input
+                        value={reasonTextDrafts[it.id] ?? ''}
+                        onChange={(e) => setReasonTextDrafts((prev) => ({ ...prev, [it.id]: e.target.value }))}
+                        placeholder="Detalle libre (ej. lote mínimo del proveedor)"
+                        className={`${IN_S} min-w-0 flex-1`}
+                        aria-label={`Detalle del desvío de ${a?.designation_snapshot ?? 'ítem'}`}
+                      />
+                    </div>
+                  )}
+                </Fragment>
+              );
+            })}
+          </div>
+        </>
+      )}
 
       <div className="flex items-center justify-between gap-2 border-t border-line pt-3">
         {order.paid_at ? (
@@ -803,7 +913,7 @@ function PagoPanel(props: {
                     onClose();
                   }}
                   className="text-[10px] text-faint underline hover:text-neg"
-                  title="Desmarcar el pago (los precios reales cargados se conservan)"
+                  title="Desmarcar el pago (los desvíos registrados se conservan)"
                 >
                   Deshacer pago
                 </button>
@@ -821,15 +931,17 @@ function PagoPanel(props: {
                 <button type="button" onClick={onClose} className="text-[11px] text-muted hover:text-fg">
                   Cancelar
                 </button>
-                <button
-                  type="button"
-                  disabled={isPending}
-                  onClick={() => submit(true)}
-                  className="rounded-btn border border-cta-border bg-cta-bg px-3 py-1.5 text-[11px] font-medium text-white hover:brightness-110"
-                  title="Guarda los precios/proveedores reales y marca el pedido como pagado"
-                >
-                  Marcar pagado
-                </button>
+                {showDeviation && (
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => submit(true)}
+                    className="rounded-btn border border-cta-border bg-cta-bg px-3 py-1.5 text-[11px] font-medium text-white hover:brightness-110"
+                    title="Registra los desvíos cargados y marca el pedido como pagado"
+                  >
+                    Marcar pagado con desvío
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -1007,7 +1119,8 @@ function EnvioPanel(props: {
     return init;
   });
   const [arrivalDraft, setArrivalDraft] = useState<{ itemId: string; qty: string; date: string } | null>(null);
-  const [resolving, setResolving] = useState<{ itemId: string; kind: 'cancelado' | 'devuelto'; note: string } | null>(null);
+  // T7 — al resolver se pregunta UNA sola cosa: ¿hubo devolución del dinero?
+  const [resolving, setResolving] = useState<{ itemId: string; kind: 'cancelado' | 'devuelto'; note: string; refunded: boolean } | null>(null);
 
   function commitDays(it: OrderItemRow) {
     const raw = (dayDrafts[it.id] ?? '').trim();
@@ -1036,13 +1149,14 @@ function EnvioPanel(props: {
 
   function submitResolution() {
     if (!resolving) return;
-    const { itemId, kind, note } = resolving;
+    const { itemId, kind, note, refunded } = resolving;
     setResolving(null);
-    onAction(() => setOrderItemResolution(itemId, kind, note), () => {
+    onAction(() => setOrderItemResolution(itemId, kind, note, refunded), () => {
       mut.patchOrderItem(itemId, {
         cancelled_at: new Date().toISOString(),
         cancel_kind: kind,
         cancel_note: note.trim() || null,
+        cancel_refunded: refunded,
       });
     });
   }
@@ -1085,13 +1199,20 @@ function EnvioPanel(props: {
                     <Ban className="h-3 w-3" strokeWidth={2} aria-hidden />
                     {it.cancel_kind === 'devuelto' ? 'Devuelto' : 'Cancelado'}
                   </span>
+                  {it.cancel_refunded != null && (
+                    <span className="text-faint" title={it.cancel_refunded
+                      ? 'Hubo devolución del dinero: no suma al costo real'
+                      : 'Sin devolución del dinero: la plata se gastó y sigue sumando al costo real'}>
+                      {it.cancel_refunded ? 'dinero devuelto' : 'sin devolución del dinero'}
+                    </span>
+                  )}
                   {it.cancel_note && <span className="text-muted italic">{it.cancel_note}</span>}
                   {!readOnly && (
                     <button
                       type="button"
                       disabled={isPending}
                       onClick={() => onAction(() => setOrderItemResolution(it.id, null), () => {
-                        mut.patchOrderItem(it.id, { cancelled_at: null, cancel_kind: null, cancel_note: null });
+                        mut.patchOrderItem(it.id, { cancelled_at: null, cancel_kind: null, cancel_note: null, cancel_refunded: null });
                       })}
                       className="text-faint underline hover:text-fg"
                       title="Deshacer la resolución: el ítem vuelve a estar pendiente de entrega"
@@ -1151,7 +1272,7 @@ function EnvioPanel(props: {
                       <button
                         type="button"
                         disabled={isPending}
-                        onClick={() => setResolving({ itemId: it.id, kind: 'cancelado', note: '' })}
+                        onClick={() => setResolving({ itemId: it.id, kind: 'cancelado', note: '', refunded: false })}
                         className="text-faint underline hover:text-neg"
                         title="Resolver sin entrega: cancelado o devuelto, con nota"
                       >
@@ -1189,33 +1310,58 @@ function EnvioPanel(props: {
                     </div>
                   )}
                   {resolving?.itemId === it.id && (
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded border border-warn bg-warn-soft px-2 py-1.5">
-                      <select
-                        value={resolving.kind}
-                        onChange={(e) => setResolving({ ...resolving, kind: e.target.value as 'cancelado' | 'devuelto' })}
-                        className={`${IN_S} w-28`}
-                        aria-label="Motivo de la resolución"
-                      >
-                        <option value="cancelado">Cancelado</option>
-                        <option value="devuelto">Devuelto</option>
-                      </select>
-                      <input
-                        value={resolving.note}
-                        onChange={(e) => setResolving({ ...resolving, note: e.target.value })}
-                        placeholder="Nota (ej. devolución de dinero)"
-                        className={`${IN_S} min-w-0 flex-1`}
-                      />
-                      <button
-                        type="button"
-                        disabled={isPending}
-                        onClick={submitResolution}
-                        className="rounded bg-warn px-2 py-0.5 text-[10px] font-medium text-white hover:brightness-110"
-                      >
-                        Resolver
-                      </button>
-                      <button type="button" onClick={() => setResolving(null)} className="text-[10px] text-muted hover:text-fg">
-                        Cancelar
-                      </button>
+                    <div className="mt-1.5 space-y-1.5 rounded border border-warn bg-warn-soft px-2 py-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <select
+                          value={resolving.kind}
+                          onChange={(e) => setResolving({ ...resolving, kind: e.target.value as 'cancelado' | 'devuelto' })}
+                          className={`${IN_S} w-28`}
+                          aria-label="Motivo de la resolución"
+                        >
+                          <option value="cancelado">Cancelado</option>
+                          <option value="devuelto">Devuelto</option>
+                        </select>
+                        <input
+                          value={resolving.note}
+                          onChange={(e) => setResolving({ ...resolving, note: e.target.value })}
+                          placeholder="Nota (opcional)"
+                          className={`${IN_S} min-w-0 flex-1`}
+                        />
+                      </div>
+                      {/* T7 — UNA sola pregunta, dos opciones: ¿hubo devolución
+                          del dinero? Define si el ítem sigue sumando al costo real. */}
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-fg">
+                        <span>¿Hubo devolución del dinero?</span>
+                        <button
+                          type="button"
+                          onClick={() => setResolving({ ...resolving, refunded: true })}
+                          className={`rounded-chip border px-1.5 py-0.5 text-[9px] font-medium transition-theme ${resolving.refunded ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line bg-surface-2 text-muted hover:text-fg'}`}
+                          title="La plata volvió: el ítem deja de sumar al costo real"
+                        >
+                          Sí — no suma al costo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setResolving({ ...resolving, refunded: false })}
+                          className={`rounded-chip border px-1.5 py-0.5 text-[9px] font-medium transition-theme ${!resolving.refunded ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line bg-surface-2 text-muted hover:text-fg'}`}
+                          title="La plata se gastó (el material quedó): sigue sumando al costo real"
+                        >
+                          No — sigue sumando
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={submitResolution}
+                          className="rounded bg-warn px-2 py-0.5 text-[10px] font-medium text-white hover:brightness-110"
+                        >
+                          Resolver
+                        </button>
+                        <button type="button" onClick={() => setResolving(null)} className="text-[10px] text-muted hover:text-fg">
+                          Cancelar
+                        </button>
+                      </div>
                     </div>
                   )}
                   {itemArrivals.length > 0 && (
@@ -1282,8 +1428,17 @@ function ListoPanel(props: {
                 {a?.designation_snapshot ?? '—'}
               </span>
               {cancelled ? (
-                <span className="shrink-0 max-w-52 truncate text-[10px] text-muted" title={it.cancel_note ?? ''}>
+                <span
+                  className="shrink-0 max-w-52 truncate text-[10px] text-muted"
+                  title={[
+                    it.cancel_refunded != null
+                      ? (it.cancel_refunded ? 'Dinero devuelto — no suma al costo real' : 'Sin devolución del dinero — sigue sumando al costo real')
+                      : null,
+                    it.cancel_note,
+                  ].filter(Boolean).join(' · ')}
+                >
                   {it.cancel_kind === 'devuelto' ? 'Devuelto' : 'Cancelado'}
+                  {it.cancel_refunded != null ? (it.cancel_refunded ? ' · dinero devuelto' : ' · sin devolución') : ''}
                   {it.cancel_note ? ` · ${it.cancel_note}` : ''}
                 </span>
               ) : (

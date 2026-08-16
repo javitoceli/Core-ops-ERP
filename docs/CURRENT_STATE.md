@@ -393,13 +393,17 @@ generan pedidos que se nombran por su contenido (un proveedor → ese nombre; va
 "Proveedores varios (N)"). El PDF de la orden es el documento de aprobación.
 
 **Seguimiento.** Cada pedido recorre etapas 100 % derivadas (`derivePedidoStage`): **Pago**
-(por ítem, precio aprobado sólo lectura + precio real y proveedor real por ítem, opcionales;
-vacío significa que se mantuvo lo aprobado), **Facturas** (adjuntos asociables a un ítem o al
-pedido entero), **Envío** (días de entrega por ítem con default del plazo del proveedor
-aprobado, cuenta regresiva desde el pago, llegadas parciales reversibles y resolución sin
-entrega para lo cancelado o devuelto) y **Listo**. Todo es corregible: deshacer el pago
-conserva los reprecios, eliminar un pedido devuelve sus ítems al pendiente y un pedido pagado
-no se elimina sin deshacer el pago primero.
+(confirmación explícita "¿se respetó lo aprobado?" — camino rápido de un click que sólo
+marca el pago, o registro de **desvío** por ítem: precio real, proveedor real y motivo
+opcional de lista corta + texto libre, que nunca bloquea el pago), **Facturas** (adjuntos
+asociables a un ítem o al pedido entero), **Envío** (días de entrega por ítem con default
+del plazo del proveedor aprobado, cuenta regresiva desde el pago, llegadas parciales
+reversibles y resolución sin entrega para lo cancelado o devuelto — con **una** pregunta:
+¿hubo devolución del dinero? con devolución deja de sumar al costo real; sin devolución
+sigue sumando) y **Listo**. Todo es corregible: deshacer el pago conserva los desvíos
+registrados, eliminar un pedido devuelve sus ítems al pendiente y un pedido pagado no se
+elimina sin deshacer el pago primero. El desvío queda visible en la fila del tramo pagado
+de la planilla (información atenuada con tooltip, sin badge de alarma).
 
 **Exports** (`lib/comprasExport`): planilla completa en PDF y Excel desde el breadcrumb del
 caso —del snapshot inmutable si el caso está aprobado—, PDF por orden y PDF por pedido.
@@ -758,10 +762,21 @@ pedido se nombra por su contenido. La primera orden aprobada lleva la solicitud 
 
 **7 · Ejecutar el pedido.** El estado del pedido es **derivado**, nunca almacenado como
 doble verdad: Creado → Pagado → Llegó parcial → Completado, a partir de `paid_at` y de las
-llegadas (`purchase_order_arrivals`, siempre reversibles). El **reprecio por ítem**
-(`real_unit_price_ars`) registra lo que realmente se pagó cuando difiere de lo aprobado, y
-las facturas se adjuntan al pedido o a un ítem concreto. El costo real acumulado
-(`orderRealTotal` = Σ cantidad × precio real ?? aprobado) alimenta el Resumen de compra.
+llegadas (`purchase_order_arrivals`, siempre reversibles). Al pagar se confirma si se
+respetó lo aprobado; si no, el **registro de desvío** por ítem (mig 073) guarda precio real
+(`real_unit_price_ars`), proveedor real y motivo opcional (`reprice_reason` +
+`reprice_reason_text` — disponible, nunca exigido). El desvío es una **línea propia,
+separada**: el desempeño de compra se mide sobre el precio APROBADO y el desvío nunca se le
+suma ni se le mezcla (en el Resumen es la card "Desvío de pago"; el dato tipado para
+Gerencia es `orderDeviationTotal` / `deriveSegmentPaidDeviation` en `ordersShared`). Las
+facturas se adjuntan al pedido o a un ítem concreto. El costo real acumulado
+(`orderRealTotal` = Σ cantidad × precio real ?? aprobado) alimenta el Resumen de compra y
+**excluye** los cancelados/devueltos con devolución del dinero (`cancel_refunded = true`;
+false o null legacy siguen sumando: la plata se gastó). Todo el circuito compara **netos**
+(el renglón de material, nunca el total de factura): el único cartel "+ IVA" del área vive
+en el total principal de la cabecera del caso, y no se repite. El registro de desvío no
+abre ninguna vía para modificar el tramo pagado: vive en `purchase_order_items`; el sello
+del tramo y el snapshot aprobado siguen inmutables.
 
 **Estados de la solicitud.** `pending_pricing` significa "trabajando"; `tracking`, "tiene al
 menos una orden aprobada" — el lock es **por tramo, nunca global ni por línea**, así que una
@@ -929,6 +944,7 @@ tracking local lo reconstruye `npm run db:reset`.
 | **070** | Ciclo de vida del coeficiente: vivo en cotización, **sellado al enviar** a aprobación. Columnas del registro sellado en el tramo (`index_mode`, `index_base_value`, `index_applied_value`, `index_sealed_at`); limpia el coeficiente de los tramos vivos del demo y completa código/modo/sello en los sellados. |
 | **071** | Herencia de proveedores entre tramos: `purchase_quote_options.inherited_pending` (precio heredado sin validar, con índice parcial para el gate del envío). |
 | **072** | Valorización del stock sellada con el tramo: `purchase_case_line_segments.stock_unit_value_ars` (precio del proveedor elegido al enviar; el stock aporta cero a caja y su valor nunca se suma al monto a autorizar). |
+| **073** | Reprecio como registro de DESVÍO al pagar: `reprice_reason` (enum) + `reprice_reason_text` (motivo opcional, nunca bloquea) y `cancel_refunded` (¿hubo devolución del dinero? define si un cancelado/devuelto sigue sumando al costo real) en `purchase_order_items`. |
 
 > **Excepciones autorizadas a "no tocar `_compute_recipe_impl`":** 035, 043, 044, 054, 058 y
 > 063 la reescriben con `CREATE OR REPLACE` y comportamiento compatible. 046, 048 y 049 sólo
@@ -983,25 +999,20 @@ tracking local lo reconstruye `npm run db:reset`.
     el supersede a la solicitud de revisión **y además** crea una solicitud de tipo
     composición, generando dos pedidos para el mismo componente. Falta decidir si se mantiene
     o se acota.
-13. **Ítem devuelto en el costo real.** Un ítem resuelto como devuelto sigue sumando a valor
-    pleno en `orderRealTotal` y en el Resumen de compra. Decisión pendiente para cuando se
-    trabaje esa pestaña.
-14. **`saveOrderReprices` hace N updates seriales.** Aceptado a escala demo; se batchea
-    cuando duela.
-15. **Actions huérfanas.** Sin call-site en UI: `promoteManualItemToVarios`,
+13. **Actions huérfanas.** Sin call-site en UI: `promoteManualItemToVarios`,
     `removeRevisionComputeSection` y `cancelRevisionRequest` (reemplazada por
     `requestRevisionCancellation`, que emite la señal en vez de cancelar directo).
 
 ### 5.4 Deuda de performance y escala
 
-16. **Compras B y Gerencia cargan datasets globales de la organización.** La page de Compras
+14. **Compras B y Gerencia cargan datasets globales de la organización.** La page de Compras
     B toca 17 tablas y la de Gerencia 15 en un solo `Promise.all`, sin scope-down por
     proyecto. Está declarado en comentario en el código y es el riesgo vigente al crecer el
     piloto. Detalle en `docs/PERFORMANCE_MEASUREMENTS.md` y `docs/PERFORMANCE_AUDIT.md`.
-17. **Auth claim-based**: sacar la query a `organization_members` de cada server action.
-18. **Gerencia sin fallback de realtime** y con `router.refresh()` global, a diferencia del
+15. **Auth claim-based**: sacar la query a `organization_members` de cada server action.
+16. **Gerencia sin fallback de realtime** y con `router.refresh()` global, a diferencia del
     resto de la app.
-19. **Invariantes del sistema.** Nunca se arrancó como trabajo dedicado. El patrón que las
+17. **Invariantes del sistema.** Nunca se arrancó como trabajo dedicado. El patrón que las
     motiva —"un display lee un proxy viejo o caché stale"— se viene resolviendo caso por
     caso. Las reglas que ya están normadas viven en `MASTER_PLAN` §8 y §11: el display deriva
     siempre de la fuente canónica y nunca de caché redundante en `budget_items`; los
@@ -1010,7 +1021,7 @@ tracking local lo reconstruye `npm run db:reset`.
 
 ### 5.5 Deuda visual incremental
 
-20. Migrar los últimos usos de la constante `BTN` a `<Button>` (quedan call-sites en Compras
+18. Migrar los últimos usos de la constante `BTN` a `<Button>` (quedan call-sites en Compras
     A, Catálogo y dos pantallas de OT), completar la migración de `text-[Npx]` arbitrarios a
     la escala tipográfica y llevar los modales inline sueltos al `Modal` base. Todo
     incremental, sin bloqueo.
