@@ -2,24 +2,22 @@
 
 import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { Switch } from '@/components/ui/Switch';
 import type {
   CaseRow, SupplierLite, CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
   LineMessageRow,
 } from './types';
 import { applyAutoRule, applyEquilibrioRule } from './actions';
-import { fmt, type RunAction, type LineLock } from './caseShared';
+import { fmt, type RunAction } from './caseShared';
 import { LineRows, type EditingCell } from './ItemGridRow';
 import type { SegmentState, LineBalance } from './segments';
 import type { SegmentPaidDeviation } from './ordersShared';
 
-// ── ETAPA 1: CARGA DE PRECIOS ───────────────────────────────────────────────
-// Planilla congelada del caso con DOS vistas sobre el mismo dato:
+// ── PASO 2: CARGA DE PRECIOS — EL PAQUETE EN ARMADO (reestructura B.3) ──────
+// Muestra ÚNICAMENTE los ítems del paquete en armado (tramos en cotización):
+// nada de ítems completos, tramos cerrados ni órdenes congeladas — eso vive en
+// Solicitud (historial), Órdenes y Resumen. Dos vistas sobre el mismo dato:
 //   · Por categoría (default) — la vista de trabajo: acá se cargan precios.
-//   · Por compuesto — SOLO LECTURA: trazabilidad de origen (qué compuestos
-//     vinieron y qué aporta cada uno), sin carga a nivel compuesto.
-// "Por proveedor" salió de esta pestaña: reaparece donde tiene sentido
-// (estrategia con selecciones; planilla de compras de la Tanda 2).
+//   · Por compuesto — SOLO LECTURA: trazabilidad de origen.
 // La brecha referencia-cubierta vs sin-precio se muestra arriba (no se maquilla).
 
 // `refUnitIndexed` = referencia congelada × coeficiente vigente del ítem; es la
@@ -69,8 +67,6 @@ export function PricingStage(props: {
   balByLine: Map<string, LineBalance>;
   /** Coeficiente vigente de la solicitud (los tramos ya cotizados usan el suyo). */
   liveCoef: number;
-  /** Línea sin nada en cotización: 'review' / 'order' (atenuada, no editable). */
-  lineLocks: Map<string, LineLock>;
   isPending: boolean;
   onAction: RunAction;
   criticalPending: LineRow[];
@@ -86,15 +82,12 @@ export function PricingStage(props: {
 }) {
   const {
     rows, origins, purchaseCase, suppliers, optsBySegment, selBySegment,
-    segStates, segOrderNumber, segClosedOn, segPaidDev, balByLine, liveCoef, lineLocks,
+    segStates, segOrderNumber, segClosedOn, segPaidDev, balByLine, liveCoef,
     isPending, onAction, criticalPending, activeStrategy, caseId, globalUsdRate,
     globalUsdMode, equilibrioThreshold, lineMessages, strategyScopeIds,
   } = props;
 
   const [view, setView] = useState<ViewKey>('categoria');
-  // C2 — trabajar sólo sobre lo vivo: oculta las líneas ya incluidas en
-  // órdenes (desactivable para consultarlas).
-  const [hideOrdered, setHideOrdered] = useState(false);
 
   // Hilo por línea (Tanda 3): mensajes agrupados por line_id.
   const msgsByLine = useMemo(() => {
@@ -106,40 +99,39 @@ export function PricingStage(props: {
     return m;
   }, [lineMessages]);
 
-  const covered = rows.filter((r) => r.ref_unit_price_ars != null);
-  const sinPrecio = rows.filter((r) => r.ref_unit_price_ars == null);
+  // B.3 — el paquete: sólo las líneas con tramo EN COTIZACIÓN.
+  const packageRows = useMemo(
+    () => rows.filter((r) => balByLine.get(r.id)?.open != null),
+    [rows, balByLine],
+  );
+
+  const covered = packageRows.filter((r) => r.ref_unit_price_ars != null);
+  const sinPrecio = packageRows.filter((r) => r.ref_unit_price_ars == null);
   const coveredTotal = covered.reduce((s, r) => s + r.subtotal, 0);
   const hasComposites = useMemo(
     () => origins.some((o) => o.origin_kind === 'component'),
     [origins],
   );
 
-  const orderedCount = useMemo(
-    () => rows.reduce((n, r) => n + (lineLocks.has(r.id) ? 1 : 0), 0),
-    [rows, lineLocks],
-  );
-
   // Grupos por categoría (rows ya viene ordenado por impacto económico).
-  // C2 — con el filtro activo, las líneas en órdenes no se listan.
   const grouped = useMemo(() => {
     const order: string[] = [];
     const map = new Map<string, LineRow[]>();
-    for (const r of rows) {
-      if (hideOrdered && lineLocks.has(r.id)) continue;
+    for (const r of packageRows) {
       if (!map.has(r.categoryName)) { order.push(r.categoryName); map.set(r.categoryName, []); }
       map.get(r.categoryName)!.push(r);
     }
     return order.map((label) => ({ label, items: map.get(label)! }));
-  }, [rows, hideOrdered, lineLocks]);
+  }, [packageRows]);
 
   return (
     <div className="space-y-4">
       {/* Brecha de referencia — visible siempre (no se maquilla) */}
       <div className="rounded-lg border border-line bg-surface-2 px-4 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5">
         <span className="text-ui-sm text-muted">
-          Referencia cubierta:{' '}
-          <strong className="tabular-nums text-fg">{fmt(coveredTotal)}</strong>
-          <span className="tabular-nums text-faint"> · {covered.length} de {rows.length} ítems</span>
+          Paquete en armado:{' '}
+          <strong className="tabular-nums text-fg">{packageRows.length}</strong>
+          <span className="tabular-nums text-faint"> ítem{packageRows.length !== 1 ? 's' : ''} · referencia cubierta {fmt(coveredTotal)}</span>
         </span>
         {sinPrecio.length > 0 ? (
           <span className="inline-flex items-center gap-1.5 rounded-chip border border-warn bg-warn-soft px-2 py-0.5 text-ui-sm font-medium text-warn tabular-nums">
@@ -148,16 +140,8 @@ export function PricingStage(props: {
         ) : (
           <span className="text-ui-sm text-accent-ink">Referencia completa</span>
         )}
-        {/* Selector de vista + filtro de líneas en órdenes */}
+        {/* Selector de vista */}
         <div className="ml-auto flex items-center gap-3">
-          {orderedCount > 0 && view === 'categoria' && (
-            <Switch
-              checked={hideOrdered}
-              onChange={setHideOrdered}
-              label={`Ocultar ítems en órdenes (${orderedCount})`}
-              title="Oculta las líneas ya incluidas en órdenes de compra para trabajar sólo sobre lo vivo"
-            />
-          )}
           {view === 'compuesto' && (
             <span className="text-ui-label text-faint">Sólo lectura — los precios se cargan en “Por categoría”.</span>
           )}
@@ -213,7 +197,7 @@ export function PricingStage(props: {
         <CompositeView rows={rows} origins={origins} />
       ) : grouped.length === 0 ? (
         <p className="rounded-md border border-dashed border-line bg-surface-2 py-8 text-center text-[11px] text-faint italic">
-          La planilla de esta solicitud no tiene ítems materiales.
+          El paquete en armado está vacío — asigná cantidades en «1. Solicitud» para empezar a cotizar.
         </p>
       ) : grouped.map((g) => (
         <PlanillaGrid

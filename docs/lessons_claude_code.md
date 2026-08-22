@@ -219,3 +219,23 @@ Cuando el valor central de una feature es que el dato REAL quede registrado
 (plata pagada de verdad), todo campo secundario debe ser barato u opcional:
 mejor un desvío sin motivo que un pago sin registrar. No promover campos de
 contexto a requisitos sin pedido explícito del usuario.
+
+---
+
+## 2026-08-22 — Un índice único PARCIAL no sirve de árbitro de ON CONFLICT vía PostgREST
+
+**Contexto**: la mig 069 reemplazó los únicos por línea de Compras B por índices
+únicos **parciales** (`... where segment_id is not null`). Todo `.upsert()` de
+supabase-js pasa por PostgREST, que genera `ON CONFLICT (cols)` **sin** el
+predicado `WHERE`; Postgres entonces no encuentra árbitro y falla con 42P10
+("there is no unique or exclusion constraint matching the ON CONFLICT
+specification"). Resultado: guardar precio / seleccionar proveedor fallaba en el
+server y el rollback optimista hacía que la UI "se revirtiera sola" — el bug
+parecía de cliente pero era de esquema.
+
+**Regla**: cualquier índice único que un `.upsert(..., { onConflict })` use como
+árbitro debe ser **completo** (sin `WHERE`). Si se necesita permitir múltiples
+NULL en una columna, el índice completo ya lo da gratis (NULLS DISTINCT es el
+default) — el parcial no aporta nada y rompe el upsert. Fix en la mig 074.
+Síntoma para diagnosticar rápido: mutación optimista que se revierte + banner
+con SQL crudo ⇒ mirar el error del server, no adivinar desde el cliente.

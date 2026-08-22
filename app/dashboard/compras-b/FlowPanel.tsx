@@ -112,7 +112,7 @@ export function FlowPanel(props: {
     const tmpId = `tmp-approval-${Math.random().toString(36).slice(2)}`;
     // El subset viaja SIEMPRE explícito (el server revalida): así lo que se
     // lockea optimista es exactamente lo que se envía — una sola definición
-    // de "listo para enviar" (la del paquete de la pestaña 3).
+    // de "listo para enviar" (la del paquete del paso 3, Estrategia).
     const subset = scopedRequest ? strategySelection : liveSendableSegmentIds;
     if (subset.length === 0) return;
     onAction(() => requestOrderApproval(purchaseCase.id, subset, globalUsdRate), () => {
@@ -218,7 +218,7 @@ export function FlowPanel(props: {
         </div>
       )}
 
-      {/* Órdenes de la solicitud (en revisión + aprobadas; la pestaña 3 tendrá
+      {/* Órdenes de la solicitud (en revisión + aprobadas; el paso 4 tiene
           el detalle completo — acá el pulso del flujo) */}
       {visibleApprovals.length > 0 && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">

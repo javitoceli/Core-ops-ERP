@@ -3,18 +3,18 @@
 import { Fragment, useMemo, useState, useRef, useContext, type CSSProperties } from 'react';
 import {
   Truck, Paperclip, Trash2, Undo2, AlertTriangle, FileText, Printer, X,
-  BadgeDollarSign, Check, CheckCircle2, Ban, Clock,
+  BadgeDollarSign, Check, CheckCircle2, Ban, Clock, Package,
 } from 'lucide-react';
 import { openPrintWindow, escapeHtml, printMoney, printQty, printDate } from '@/lib/comprasExport';
 import type {
   CaseRow, ApprovalRow, ApprovedItemRow, OrderRow, OrderItemRow,
-  OrderArrivalRow, OrderInvoiceRow, SupplierLite,
+  OrderArrivalRow, OrderInvoiceRow, SupplierLite, SegmentRow,
 } from './types';
 import {
   deletePurchaseOrder,
   addOrderArrival, deleteOrderArrival, uploadOrderInvoice, deleteOrderInvoice,
   getOrderInvoiceUrl, setOrderPaid, saveOrderReprices,
-  setOrderItemDelivery, setOrderItemResolution,
+  setOrderItemDelivery, setOrderItemResolution, setSegmentStockReserve,
 } from './actions';
 import { fmt, CaseMutateContext, type RunAction } from './caseShared';
 import {
@@ -38,7 +38,7 @@ import { useConfirmModal } from '@/components/ui/useConfirmModal';
 //   · PAGO (T7) — confirmación explícita "¿se respetó lo aprobado?": camino
 //     rápido de un click (sólo marca el pago) o registro de DESVÍO por ítem
 //     (precio real + proveedor real + motivo OPCIONAL, nunca bloquea). El
-//     desvío alimenta el Resumen (pestaña 5) como línea propia, separada del
+//     desvío alimenta el Resumen (paso 6) como línea propia, separada del
 //     desempeño de compra.
 //   · FACTURAS — múltiples adjuntos, asociables a un ítem o al pedido entero;
 //     con ≥1 adjunto el pedido avanza (no bloquea por completitud).
@@ -75,6 +75,9 @@ export function TrackingStage(props: {
   arrivals: OrderArrivalRow[];
   invoices: OrderInvoiceRow[];
   suppliers: SupplierLite[];
+  /** B.6 — tramos del caso: la porción de STOCK de un pedido se marca como
+   *  reserva (reservada / entregada) en el carril. */
+  segments: SegmentRow[];
   isPending: boolean;
   onAction: RunAction;
   /** B8 — pedido a resaltar cuando se navega desde el rail en cascada. */
@@ -83,8 +86,10 @@ export function TrackingStage(props: {
 }) {
   const {
     purchaseCase, approvals, approved, orders, orderItems, arrivals, invoices,
-    suppliers, isPending, onAction, focusOrderId, printHeader,
+    suppliers, segments, isPending, onAction, focusOrderId, printHeader,
   } = props;
+
+  const segmentById = useMemo(() => new Map(segments.map((s) => [s.id, s])), [segments]);
   const { confirm, confirmModal } = useConfirmModal();
 
   const readOnly = purchaseCase.status === 'closed' || (purchaseCase.status as string) === 'superseded';
@@ -152,7 +157,7 @@ export function TrackingStage(props: {
       <div className="rounded-lg border border-dashed border-line bg-surface-2 px-6 py-12 text-center">
         <p className="text-ui-body font-medium text-fg">Seguimiento de pedidos</p>
         <p className="mt-1.5 text-ui-base text-faint max-w-md mx-auto">
-          Todavía no hay pedidos. Generalos desde la pestaña «3. Órdenes de compra»
+          Todavía no hay pedidos. Generalos desde el paso «4. Órdenes de compra»
           seleccionando ítems de una orden aprobada; acá cada pedido avanza por el
           tablero: Pago → Facturas → Envío → Listo.
         </p>
@@ -198,6 +203,7 @@ export function TrackingStage(props: {
                   arrivalsByItem={arrivalsByItem}
                   invoices={invoicesByOrder.get(o.id) ?? []}
                   suppliers={suppliers}
+                  segmentById={segmentById}
                   isPending={isPending}
                   readOnly={readOnly}
                   onAction={onAction}
@@ -238,6 +244,8 @@ function PedidoLane(props: {
   arrivalsByItem: Map<string, OrderArrivalRow[]>;
   invoices: OrderInvoiceRow[];
   suppliers: SupplierLite[];
+  /** B.6 — tramo → fila (para la reserva de la porción de stock). */
+  segmentById: Map<string, SegmentRow>;
   isPending: boolean;
   readOnly: boolean;
   onAction: RunAction;
@@ -247,9 +255,29 @@ function PedidoLane(props: {
 }) {
   const {
     order, items, approvedById, arrivedByItem, arrivalsByItem, invoices,
-    suppliers, isPending, readOnly, onAction, confirm, printHeader, focused,
+    suppliers, segmentById, isPending, readOnly, onAction, confirm, printHeader, focused,
   } = props;
   const mut = useContext(CaseMutateContext);
+
+  // B.6 — porción de STOCK de los tramos del pedido: línea de RESERVA, sin
+  // proveedor ni espera. Checkbox de reserva/entrega — no es inventario.
+  const stockReserves = useMemo(() => {
+    const seen = new Set<string>();
+    const out: { segment: SegmentRow; designation: string; unit: string | null }[] = [];
+    for (const it of items) {
+      if (!it.segment_id || seen.has(it.segment_id)) continue;
+      const seg = segmentById.get(it.segment_id);
+      if (!seg || Number(seg.qty_stock) <= 1e-9) continue;
+      seen.add(it.segment_id);
+      const a = approvedById.get(it.approved_item_id);
+      out.push({
+        segment: seg,
+        designation: a?.designation_snapshot ?? '',
+        unit: a?.unit_symbol_snapshot ?? null,
+      });
+    }
+    return out;
+  }, [items, segmentById, approvedById]);
 
   const stage = derivePedidoStage(order, items, arrivedByItem, invoices.length);
   const currentIndex = PEDIDO_STAGE_ORDER.indexOf(stage);
@@ -384,6 +412,66 @@ ${printReal != null ? `<p class="meta">Total real pagado: ${printMoney(printReal
             </button>
           )}
         </div>
+
+        {/* B.6 — RESERVA de la porción de stock del tramo: sin proveedor ni
+            espera. Checkbox reservada/entregada — seguimiento, no inventario. */}
+        {stockReserves.length > 0 && (
+          <div className="mt-1 space-y-1.5 border-t border-line pt-1.5">
+            {stockReserves.map(({ segment, designation, unit }) => {
+              const reserved = !!segment.stock_reserved_at;
+              const delivered = !!segment.stock_delivered_at;
+              return (
+                <div key={segment.id}>
+                  <div
+                    className="flex items-center gap-1 text-[10px] text-muted tabular-nums"
+                    title={designation ? `Stock declarado del tramo — ${designation}` : 'Stock declarado del tramo'}
+                  >
+                    <Package className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
+                    <span className="min-w-0 truncate">
+                      Reservar {fmtQty(Number(segment.qty_stock))}{unit ? ` ${unit}` : ''} de stock
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-3 pl-4 text-[10px] text-muted">
+                    <label className="flex cursor-pointer items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={reserved}
+                        disabled={isPending || readOnly}
+                        onChange={(e) => {
+                          const next = e.target.checked;
+                          onAction(
+                            () => setSegmentStockReserve(segment.id, { reserved: next }),
+                            () => mut.upsertSegments([{ ...segment, stock_reserved_at: next ? new Date().toISOString() : null }]),
+                          );
+                        }}
+                        className="h-3 w-3 shrink-0 cursor-pointer"
+                        aria-label="Stock reservado"
+                      />
+                      <span className={reserved ? 'text-fg' : ''}>reservada</span>
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={delivered}
+                        disabled={isPending || readOnly}
+                        onChange={(e) => {
+                          const next = e.target.checked;
+                          onAction(
+                            () => setSegmentStockReserve(segment.id, { delivered: next }),
+                            () => mut.upsertSegments([{ ...segment, stock_delivered_at: next ? new Date().toISOString() : null }]),
+                          );
+                        }}
+                        className="h-3 w-3 shrink-0 cursor-pointer"
+                        aria-label="Stock entregado"
+                      />
+                      <span className={delivered ? 'text-fg' : ''}>entregada</span>
+                    </label>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* 4 celdas de etapa */}

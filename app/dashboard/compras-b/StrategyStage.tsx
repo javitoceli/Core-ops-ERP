@@ -4,7 +4,10 @@ import { useMemo, useState, useContext } from 'react';
 import { Lock } from 'lucide-react';
 import type {
   CaseRow, QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
+  ApprovalRow,
 } from './types';
+import { PackageReviewPanel, type PackageRow } from './PackageReviewPanel';
+import type { IndexCoefficient } from '@/lib/priceIndex';
 import {
   applyAutoRule, createConsultation, updateConsultationStatus,
   applyEquilibrioRule, setItemSelection, clearCaseSelections,
@@ -19,11 +22,13 @@ import {
 } from './caseShared';
 import type { LineRow } from './PricingStage';
 
-// ── ETAPA 2: STRATEGY (C3 — acá se arma la orden) ───────────────────────────
-// Selección por SWITCH en cada fila (+ por categoría + Seleccionar todo): las
-// estrategias automáticas y el Resumen de estrategia operan SOLO sobre los
-// tildados (vacío = todas las líneas con proveedores, comportamiento previo);
-// "Solicitar aprobación de orden" (panel superior) usa esta misma selección.
+// ── PASO 3: ESTRATEGIA — comparación y ARMADO DEL ENVÍO (reestructura B.4) ──
+// Se alimenta sola de los ítems del paquete con precios cargados; mecánica T6
+// sin cambios. Selección por SWITCH en cada fila (+ por categoría +
+// Seleccionar todo): las estrategias automáticas y el Resumen operan SOLO
+// sobre los tildados (vacío = todas las líneas con proveedores). Al cierre del
+// paso vive el PAQUETE (PackageReviewPanel): revisión y envío a Gerencia — al
+// enviar, los tramos salen de acá y de Carga de precios (B.5).
 
 export function StrategyStage(props: {
   purchaseCase: CaseRow;
@@ -50,12 +55,30 @@ export function StrategyStage(props: {
   /** Línea → id de su tramo EN COTIZACIÓN: las acciones operan sobre el tramo. */
   openSegIdByLine: Map<string, string>;
   onSetStrategySel: (next: Set<string>) => void;
+  /** B.4 — el armado del envío vive acá: paquete + órdenes (para la franja de
+   *  revisión pendiente y el feedback de la última devuelta). */
+  approvals: ApprovalRow[];
+  packageRows: PackageRow[];
+  liveCoefInfo: IndexCoefficient;
 }) {
   const {
     purchaseCase, stats, rows: allRows, lineLocks, options, selByLine, consultations, isPending, onAction,
     activeStrategy, onSetStrategy, globalUsdRate, equilibrioThreshold, onSetEquilibrioThreshold,
     isApproved, approved, strategySel, onSetStrategySel, openSegIdByLine,
+    approvals, packageRows, liveCoefInfo,
   } = props;
+
+  // B.4/B.5 — estado del envío: una sola orden en revisión por vez; el
+  // comentario de la última devuelta acompaña al paquete hasta el re-envío.
+  const reviewApproval = useMemo(
+    () => approvals.find((a) => a.status === 'review') ?? null,
+    [approvals],
+  );
+  const lastReturned = useMemo(() => {
+    if (reviewApproval) return null;
+    const returned = approvals.filter((a) => a.status === 'returned');
+    return returned.length > 0 ? returned[returned.length - 1] : null;
+  }, [approvals, reviewApproval]);
   const mut = useContext(CaseMutateContext);
 
   // Líneas vivas (fuera de órdenes) — la zona de trabajo de la estrategia.
@@ -805,6 +828,22 @@ export function StrategyStage(props: {
           </AnchoredPopover>
         );
       })()}
+
+      {/* B.4 — el ARMADO DEL ENVÍO cierra el paso: revisión del paquete y
+          envío a Gerencia (mecánica T6 intacta; al enviar, los tramos salen de
+          los pasos 2 y 3 y quedan en «4. Órdenes de compra», en revisión). */}
+      {!lockedFromCase && (
+        <PackageReviewPanel
+          purchaseCase={purchaseCase}
+          rows={packageRows}
+          liveCoefInfo={liveCoefInfo}
+          globalUsdRate={globalUsdRate}
+          hasPendingReview={!!reviewApproval}
+          lastReturnedComment={lastReturned?.return_comment ?? null}
+          isPending={isPending}
+          onAction={onAction}
+        />
+      )}
 
       {/* Consultas — formulario estructurado, no chat */}
       <div className="rounded-lg border border-line bg-surface-2 px-5 py-4">

@@ -84,7 +84,8 @@ export type LineLock = { kind: 'review' } | { kind: 'order'; orderNumber: number
 // ── Navegación en cascada (B8) ───────────────────────────────────────────────
 // El rail (obra → solicitud → órdenes → pedidos) navega la interfaz al contexto
 // clickeado: pestaña + orden/pedido a enfocar. token distingue clicks repetidos.
-export type CaseStageKey = 'pricing' | 'strategy' | 'orders' | 'tracking' | 'summary';
+// Reestructura de seis pasos: 'request' (Solicitud — la bolsa) es el paso 1.
+export type CaseStageKey = 'request' | 'pricing' | 'strategy' | 'orders' | 'tracking' | 'summary';
 export type CaseNavRequest = {
   stage: CaseStageKey;
   approvalId?: string;

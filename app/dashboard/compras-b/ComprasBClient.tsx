@@ -69,7 +69,7 @@ export default function ComprasBClient(props: Props) {
   const [opening, setOpening]         = useState(false);
   // C1 — pestaña activa de la solicitud (lifted: el rail resalta el nodo del
   // contexto actual) + colapso del rail (patrón Estructura de OT).
-  const [stage, setStage]             = useState<CaseStageKey>('pricing');
+  const [stage, setStage]             = useState<CaseStageKey>('request');
   const [railCollapsed, setRailCollapsed] = useState(false);
 
   // URL profunda del caso (/dashboard/compras-b/caso/<revId>): el Sidebar
@@ -416,9 +416,9 @@ export default function ComprasBClient(props: Props) {
   const handleOpenCase = useCallback((revId: string) => {
     setActiveRevId(revId);
     setError(null);
-    // C1 — abrir una obra siempre aterriza en la carga de precios; una
-    // navegación con destino específico (handleNavigate) pisa esto después.
-    setStage('pricing');
+    // Reestructura B.1 — abrir una obra aterriza en el paso 1 (Solicitud);
+    // una navegación con destino específico (handleNavigate) pisa esto después.
+    setStage('request');
     setNavRequest(null);
     if (typeof window !== 'undefined' && !window.location.pathname.endsWith(`/caso/${revId}`)) {
       window.history.pushState(null, '', `/dashboard/compras-b/caso/${revId}`);

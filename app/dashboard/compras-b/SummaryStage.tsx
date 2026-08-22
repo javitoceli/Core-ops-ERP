@@ -132,7 +132,7 @@ ${it.tramos.map((tr) => `
       <div className="flex items-baseline justify-between gap-3">
         <p className="text-[10px] text-faint">
           Un renglón por tramo resuelto, en orden cronológico bajo su ítem. Solo
-          lectura — las correcciones se hacen en el pedido (pestaña 4) y este
+          lectura — las correcciones se hacen en el pedido (paso 5, Seguimiento) y este
           registro se re-deriva solo. Montos netos.
         </p>
         <button

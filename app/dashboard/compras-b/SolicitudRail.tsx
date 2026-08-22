@@ -127,9 +127,9 @@ export function SolicitudRail({
             {/* Nodo SOLICITUD (primer nivel — equivalente a "nivel" de OT) */}
             <button
               type="button"
-              onClick={() => onNavigate('pricing')}
+              onClick={() => onNavigate('request')}
               className="group relative flex w-full items-center gap-2 px-3 py-2 text-left"
-              title="Ir a la solicitud (carga de precios)"
+              title="Ir a la solicitud (paso 1 — la bolsa)"
             >
               {solicitudActive && (
                 <span aria-hidden className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded bg-accent animate-navglow" />

@@ -2,8 +2,7 @@
 
 import { useContext, useState, type ReactNode } from 'react';
 import {
-  Lock, MessageSquare, Mail, StickyNote, ArrowLeftRight,
-  ChevronDown, ChevronRight, Package, Plus, Trash2,
+  Lock, MessageSquare, Mail, StickyNote, ArrowLeftRight, Package,
 } from 'lucide-react';
 import { netPriceArs } from '@/lib/money';
 import { HoverTooltip } from '@/components/ui/HoverTooltip';
@@ -15,7 +14,7 @@ import type {
 } from './types';
 import {
   setItemSelection, saveQuoteOption, deleteQuoteOption, postCaseLineMessage,
-  getLineAttachmentUrl, markLineReadComprasB, openSegment, deleteSegment, setSegmentQty,
+  getLineAttachmentUrl, markLineReadComprasB,
   confirmInheritedOption,
 } from './actions';
 import {
@@ -34,16 +33,12 @@ import {
 import { SlotEditor } from './SlotEditor';
 import { ConsultaThread, type ThreadMessage, type ThreadAttachment } from '@/components/ui/ConsultaThread';
 
-// ── LineRows — un ÍTEM de la planilla y sus TRAMOS (mig 069) ────────────────
-// Regla de lectura (la interfaz es prioridad de primer orden):
-//   · Un ítem con UN SOLO tramo se lee en UNA fila — la del tramo. No se
-//     duplica en maestra + hija: sería el doble de filas sin información nueva.
-//   · Con DOS O MÁS tramos aparece la fila maestra (identidad, SALDO PENDIENTE,
-//     referencia) y los tramos cuelgan indentados EN LA MISMA TABLA (mismo
-//     colgroup: nada de tabla anidada, que rompe la alineación de columnas).
-//   · El despliegue arranca abierto sólo si queda algo en cotización.
-// La zona de cotización (los 3 slots) vive SIEMPRE en la fila del tramo, así la
-// superficie de trabajo no crece al partir un ítem.
+// ── LineRows — un ÍTEM del PAQUETE EN ARMADO (reestructura B.3) ─────────────
+// La planilla de precios muestra ÚNICAMENTE el tramo en cotización de cada
+// ítem asignado: una fila = un tramo del paquete. La cantidad se decide ANTES,
+// en «1. Solicitud» (acá se muestra la cantidad A COMPRAR, sin edición); los
+// tramos cerrados y las órdenes viven en Solicitud (historial), Órdenes y
+// Resumen. La zona de cotización (3 slots + selección) no cambia de mecánica.
 
 type Line = CaseLineRow & { categoryName: string; subtotal: number; refUnitIndexed: number | null };
 
@@ -93,150 +88,36 @@ export function LineRows(props: CommonProps & {
     editing, onEdit, onCloseEdit, messages, threadOpen, onToggleThread, ...common
   } = props;
 
-  const segments = balance.segments;
-  const multi = segments.length > 1;
-  // Apertura DERIVADA, no recordada: si queda algo por cotizar se muestra.
-  const [openOverride, setOpenOverride] = useState<boolean | null>(null);
-  const expanded = openOverride ?? balance.open != null;
-
-  // C.1 (T4) — fuente de la herencia al abrir un tramo nuevo: las cotizaciones
-  // del ÚLTIMO tramo (mayor seq) que tenga alguna. Va al botón para que el
-  // reflejo optimista muestre los heredados al instante (el server copia igual).
-  const inheritSrcOpts = (() => {
-    for (let i = segments.length - 1; i >= 0; i--) {
-      const list = optsBySegment.get(segments[i].id) ?? [];
-      if (list.length > 0) return list;
-    }
-    return [] as QuoteOptionRow[];
-  })();
-
-  const identity = (
-    <LineIdentity line={line} segmentCount={segments.length} />
-  );
-  const reference = (
-    <LineReference
-      line={line}
-      messages={messages}
-      threadOpen={threadOpen}
-      onToggleThread={onToggleThread}
-    />
-  );
-
-  if (!multi) {
-    const seg = segments[0] ?? null;
-    return (
-      <SegmentRowView
-        {...common}
-        line={line}
-        segment={seg}
-        state={seg ? segStates.get(seg.id) ?? 'quoting' : 'quoting'}
-        orderNumber={seg ? segOrderNumber.get(seg.id) ?? null : null}
-        closedOn={seg ? segClosedOn.get(seg.id) ?? null : null}
-        paidDev={seg ? segPaidDev.get(seg.id) ?? null : null}
-        options={seg ? optsBySegment.get(seg.id) ?? [] : []}
-        selection={seg ? selBySegment.get(seg.id) : undefined}
-        identityCell={identity}
-        referenceCell={reference}
-        qtyCell={<QtyCell qty={seg ? segmentQty(seg) : line.qty_total} stock={seg ? Number(seg.qty_stock) : 0} unit={line.unit_symbol} />}
-        editing={editing && seg && editing.segmentId === seg.id ? editing.slot : null}
-        onEdit={(slot) => seg && onEdit(seg.id, slot)}
-        onCloseEdit={onCloseEdit}
-        canRemove={false}
-        extraRows={threadOpen ? <ThreadRow line={line} messages={messages} onAction={common.onAction} purchaseCase={common.purchaseCase} /> : null}
-        freeQty={balance.free}
-        nextSeq={(segments.at(-1)?.seq ?? 0) + 1}
-        inheritOptions={inheritSrcOpts}
-      />
-    );
-  }
+  // B.3 — la fila del ítem ES la de su tramo en cotización (el paquete).
+  const seg = balance.open;
+  if (!seg) return null;
 
   return (
-    <>
-      <tr className="border-t border-line hover:bg-row-hover">
-        <td className="px-2 py-1.5 sticky left-0 bg-surface-2 z-10 border-l-2 border-l-transparent">
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setOpenOverride(!expanded)}
-              aria-expanded={expanded}
-              title={expanded ? 'Ocultar tramos' : 'Ver tramos'}
-              className="shrink-0 rounded p-0.5 text-muted hover:bg-raise hover:text-fg transition-theme"
-            >
-              {expanded
-                ? <ChevronDown className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-                : <ChevronRight className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />}
-            </button>
-            {identity}
-          </div>
-        </td>
-        <td className="px-1.5 py-1.5 text-right whitespace-nowrap">
-          <div className="tabular-nums font-medium text-fg">
-            {fmtQty(balance.saldo)}
-            {line.unit_symbol && <span className="ml-1 text-[10px] text-muted">{line.unit_symbol}</span>}
-          </div>
-          <div className="text-[9px] text-faint tabular-nums">
-            {balance.saldo > 1e-9 ? `saldo de ${fmtQty(balance.qtyTotal)}` : 'completo'}
-          </div>
-        </td>
-        <td className="px-1.5 py-1.5 text-right tabular-nums border-l border-line">
-          <RefPriceCell
-            line={line}
-            coefficient={props.liveCoef}
-            qty={line.qty_total}
-            totalOverride={line.subtotal}
-          />
-        </td>
-        <td className="px-1.5 py-1.5">{reference}</td>
-        <td colSpan={4} className="px-2 py-1.5 border-l border-line text-[10px] text-faint">
-          {segments.length} tramo{segments.length !== 1 ? 's' : ''}
-          {balance.open ? ' · 1 en cotización' : ''}
-        </td>
-        <td className="px-2 py-1.5">
-          {balance.free > 1e-9 && !props.lockedCase && (
-            <OpenSegmentButton
-              line={line}
-              free={balance.free}
-              nextSeq={(segments.at(-1)?.seq ?? 0) + 1}
-              inheritOptions={inheritSrcOpts}
-              onAction={common.onAction}
-            />
-          )}
-        </td>
-      </tr>
-      {expanded && segments.map((seg) => {
-        const st = segStates.get(seg.id) ?? 'quoting';
-        return (
-          <SegmentRowView
-            key={seg.id}
-            {...common}
-            line={line}
-            segment={seg}
-            state={st}
-            orderNumber={segOrderNumber.get(seg.id) ?? null}
-            closedOn={segClosedOn.get(seg.id) ?? null}
-            paidDev={segPaidDev.get(seg.id) ?? null}
-            options={optsBySegment.get(seg.id) ?? []}
-            selection={selBySegment.get(seg.id)}
-            identityCell={
-              <span className="pl-5 text-[10px] text-muted">Tramo {seg.seq}</span>
-            }
-            referenceCell={null}
-            qtyCell={<QtyCell qty={segmentQty(seg)} stock={Number(seg.qty_stock)} unit={line.unit_symbol} />}
-            editing={editing && editing.segmentId === seg.id ? editing.slot : null}
-            onEdit={(slot) => onEdit(seg.id, slot)}
-            onCloseEdit={onCloseEdit}
-            canRemove={st === 'quoting' && segments.length > 1}
-            extraRows={null}
-            freeQty={0}
-            nextSeq={(segments.at(-1)?.seq ?? 0) + 1}
-            inheritOptions={inheritSrcOpts}
-          />
-        );
-      })}
-      {threadOpen && (
-        <ThreadRow line={line} messages={messages} onAction={common.onAction} purchaseCase={common.purchaseCase} />
-      )}
-    </>
+    <SegmentRowView
+      {...common}
+      line={line}
+      segment={seg}
+      state={segStates.get(seg.id) ?? 'quoting'}
+      orderNumber={segOrderNumber.get(seg.id) ?? null}
+      closedOn={segClosedOn.get(seg.id) ?? null}
+      paidDev={segPaidDev.get(seg.id) ?? null}
+      options={optsBySegment.get(seg.id) ?? []}
+      selection={selBySegment.get(seg.id)}
+      identityCell={<LineIdentity line={line} segmentCount={balance.segments.length} />}
+      referenceCell={
+        <LineReference
+          line={line}
+          messages={messages}
+          threadOpen={threadOpen}
+          onToggleThread={onToggleThread}
+        />
+      }
+      qtyCell={<QtyCell qty={Number(seg.qty_buy)} stock={Number(seg.qty_stock)} unit={line.unit_symbol} />}
+      editing={editing && editing.segmentId === seg.id ? editing.slot : null}
+      onEdit={(slot) => onEdit(seg.id, slot)}
+      onCloseEdit={onCloseEdit}
+      extraRows={threadOpen ? <ThreadRow line={line} messages={messages} onAction={common.onAction} purchaseCase={common.purchaseCase} /> : null}
+    />
   );
 }
 
@@ -263,190 +144,75 @@ function LineIdentity({ line, segmentCount }: { line: Line; segmentCount: number
   );
 }
 
-/** Cantidad de un tramo. El stock lleva ícono (lo que pide atención); la compra
- *  no lleva nada (DS §6: lo normal no se señaliza). */
+/** B.3 — cantidad A COMPRAR del tramo (= asignada − stock). Si hay stock
+ *  declarado se indica la cantidad; un tramo 100% stock aparece igual, marcado
+ *  como búsqueda de precio de referencia (cotizarlo es opcional — T6). La
+ *  cantidad se edita en «1. Solicitud», no acá. */
 function QtyCell({ qty, stock, unit }: { qty: number; stock: number; unit: string | null }) {
   const hasStock = stock > 1e-9;
+  const allStock = qty <= 1e-9 && hasStock;
   return (
     <>
-      <div className="tabular-nums text-fg whitespace-nowrap">
-        {fmtQty(qty)}
-        {unit && <span className="ml-1 text-[10px] text-muted">{unit}</span>}
-      </div>
-      {hasStock && (
-        <div className="flex items-center justify-end gap-0.5 text-[9px] text-muted tabular-nums">
+      {allStock ? (
+        <div
+          className="flex items-center justify-end gap-0.5 text-[10px] text-muted tabular-nums cursor-help"
+          title="Tramo enteramente de stock: no se compra nada. Cotizar es opcional — sirve como búsqueda de precio de referencia."
+        >
           <Package className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
-          {fmtQty(stock)} stock
-        </div>
-      )}
-    </>
-  );
-}
-
-/** Cantidad EDITABLE del tramo en cotización: es donde se parte el ítem y donde
- *  se DECLARA el stock (T5) — un solo gesto, sin diálogo. El input principal es
- *  la cantidad TOTAL del tramo (bajarla libera saldo y habilita "Abrir tramo");
- *  el stock es la parte de ese total que NO sale de caja (compra = total −
- *  stock). Sin stock declarado la fila se lee igual que siempre: la oferta de
- *  declarar aparece recién al pasar el cursor por la fila. */
-function EditableQtyCell({ segment, line, freeQty, onAction }: {
-  segment: SegmentRow; line: Line; freeQty: number; onAction: RunAction;
-}) {
-  const mut = useContext(CaseMutateContext);
-  const [draft, setDraft] = useState<string | null>(null);
-  const [stockDraft, setStockDraft] = useState<string | null>(null);
-  const [declaringStock, setDeclaringStock] = useState(false);
-  const stock = Number(segment.qty_stock);
-  const total = stock + Number(segment.qty_buy);
-  const max = total + freeQty;
-
-  function save(qtyStock: number, qtyBuy: number) {
-    onAction(
-      () => setSegmentQty({ segmentId: segment.id, qtyStock, qtyBuy }),
-      () => mut.upsertSegments([{ ...segment, qty_stock: qtyStock, qty_buy: qtyBuy }]),
-    );
-  }
-
-  function commitTotal(raw: string) {
-    setDraft(null);
-    const value = Number(raw.replace(',', '.'));
-    if (!Number.isFinite(value) || value <= 0 || Math.abs(value - total) < 1e-9) return;
-    const nextTotal = Math.min(value, max);
-    const nextStock = Math.min(stock, nextTotal);
-    save(nextStock, nextTotal - nextStock);
-  }
-
-  function commitStock(raw: string) {
-    setStockDraft(null);
-    setDeclaringStock(false);
-    const value = Number((raw.trim() || '0').replace(',', '.'));
-    if (!Number.isFinite(value) || value < 0 || Math.abs(value - stock) < 1e-9) return;
-    const nextStock = Math.min(value, total);
-    save(nextStock, total - nextStock);
-  }
-
-  const hasStock = stock > 1e-9;
-  return (
-    <>
-      <div className="flex items-center justify-end gap-1">
-        <input
-          type="text"
-          inputMode="decimal"
-          value={draft ?? fmtQty(total)}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={(e) => commitTotal(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-          title={`Cantidad total de este tramo (máximo ${fmtQty(max)}). Bajarla libera saldo para abrir otro tramo.`}
-          className="w-16 rounded-input border border-line-2 bg-inset px-1 py-0.5 text-right text-[11px] tabular-nums text-fg transition-theme focus:outline-none focus:border-accent"
-        />
-        {line.unit_symbol && <span className="text-[10px] text-muted">{line.unit_symbol}</span>}
-      </div>
-      {(hasStock || declaringStock) ? (
-        <div className="mt-0.5 flex items-center justify-end gap-1 text-[9px] text-muted">
-          <Package className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
-          <input
-            type="text"
-            inputMode="decimal"
-            autoFocus={declaringStock}
-            value={stockDraft ?? (hasStock ? fmtQty(stock) : '')}
-            placeholder="0"
-            onChange={(e) => setStockDraft(e.target.value)}
-            onBlur={(e) => commitStock(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-            title={`Parte del tramo cubierta con stock: no sale de caja y se valoriza aparte. El resto (${fmtQty(total - stock)}) se compra.`}
-            className="w-12 rounded-input border border-line-2 bg-inset px-1 py-px text-right text-[10px] tabular-nums text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent"
-          />
-          <span>stock</span>
+          {fmtQty(stock)}
+          {unit && <span className="text-[10px]">{unit}</span>}
         </div>
       ) : (
-        // T5 — declarar stock es UN gesto: la oferta aparece al pasar el cursor
-        // por la fila y no agrega nada cuando no hay stock (caso mayoritario).
-        <button
-          type="button"
-          onClick={() => setDeclaringStock(true)}
-          className="mt-0.5 hidden group-hover:inline-flex items-center gap-0.5 text-[9px] text-faint hover:text-fg"
-          title="Declarar una parte del tramo cubierta con stock (no sale de caja)"
-        >
-          <Package className="h-3 w-3" strokeWidth={2} aria-hidden />
-          + stock
-        </button>
+        <div className="tabular-nums text-fg whitespace-nowrap">
+          {fmtQty(qty)}
+          {unit && <span className="ml-1 text-[10px] text-muted">{unit}</span>}
+        </div>
+      )}
+      {allStock ? (
+        <div className="text-[9px] text-faint">ref. de stock</div>
+      ) : hasStock && (
+        <div className="flex items-center justify-end gap-0.5 text-[9px] text-muted tabular-nums">
+          <Package className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
+          +{fmtQty(stock)} stock
+        </div>
       )}
     </>
   );
 }
 
-/** FASE 5.e — referencia INDEXADA arriba (la que gobierna) y original con su
- *  mes debajo, en la MISMA columna. Cero columnas nuevas. */
+/** B.3 — la referencia que gobierna es el unitario INDEXADO (número
+ *  principal). El precio original y su fecha de congelamiento van JUNTOS en
+ *  tooltip al pasar el cursor — la fecha dejó de ser dato permanente de la
+ *  fila. */
 function RefPriceCell({ line, coefficient, qty, totalOverride }: {
   line: Line; coefficient: number; qty: number; totalOverride?: number;
 }) {
   if (line.ref_unit_price_ars == null) return <span className="text-faint">—</span>;
   const indexed = indexedRefArs(line.ref_unit_price_ars, coefficient) ?? 0;
-  const moved = Math.abs(coefficient - 1) > 0.0005;
+  const originTip = [
+    `Original: ${fmt(line.ref_unit_price_ars)} · congelado ${fmtMonthAr(line.ref_price_date)}`,
+    line.ref_currency === 'USD' && line.ref_unit_price_usd != null
+      ? `(${usdTag(line.ref_unit_price_usd)})`
+      : null,
+    Math.abs(coefficient - 1) > 0.0005
+      ? `Indexado ×${coefficient.toLocaleString('es-AR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}`
+      : null,
+  ].filter(Boolean).join(' · ');
   return (
     <>
       <div className="flex items-baseline justify-between gap-1">
         <span className="shrink-0 text-[8px] text-faint">uni:</span>
-        <span className="text-fg font-medium">{fmt(indexed)}</span>
+        <HoverTooltip label={originTip}>
+          <span className="cursor-help text-fg font-medium underline decoration-dotted decoration-[color:var(--line-2)] underline-offset-2">
+            {fmt(indexed)}
+          </span>
+        </HoverTooltip>
       </div>
-      {moved && (
-        <div className="flex items-baseline justify-between gap-1">
-          <span className="shrink-0 text-[8px] text-faint">{fmtMonthAr(line.ref_price_date)}:</span>
-          <span className="text-[9px] text-faint">{fmt(line.ref_unit_price_ars)}</span>
-        </div>
-      )}
-      {line.ref_currency === 'USD' && line.ref_unit_price_usd != null && (
-        <div className="text-[8px] text-faint">({usdTag(line.ref_unit_price_usd)})</div>
-      )}
       <div className="flex items-baseline justify-between gap-1">
         <span className="shrink-0 text-[8px] text-faint">tot:</span>
         <span className="text-[9px] text-faint italic">{fmt(totalOverride ?? indexed * qty)}</span>
       </div>
     </>
-  );
-}
-
-function OpenSegmentButton({ line, free, nextSeq, inheritOptions, onAction }: {
-  line: Line; free: number; nextSeq: number;
-  /** C.1 (T4) — cotizaciones del último tramo con precios: el reflejo optimista
-   *  las muestra como heredadas al instante (el server copia lo mismo). */
-  inheritOptions: QuoteOptionRow[];
-  onAction: RunAction;
-}) {
-  const mut = useContext(CaseMutateContext);
-  return (
-    <button
-      type="button"
-      onClick={() => {
-        const tmpSegId = `tmp-seg-${line.id}-${nextSeq}`;
-        onAction(
-          () => openSegment({ caseId: line.case_id, lineId: line.id }),
-          () => {
-            mut.upsertSegments([{
-              id: tmpSegId,
-              case_id: line.case_id, line_id: line.id, seq: nextSeq,
-              qty_stock: 0, qty_buy: free,
-              index_code: null, index_mode: null, index_coefficient: null,
-              index_base_month: null, index_applied_month: null,
-              index_base_value: null, index_applied_value: null,
-              index_sealed_at: null, stock_unit_value_ars: null,
-              quoted_at: null, created_at: new Date().toISOString(),
-            }]);
-            if (inheritOptions.length > 0) {
-              mut.upsertOptions(inheritOptions.map((o) => ({
-                ...o, id: `tmp-inh-${tmpSegId}-${o.slot}`,
-                segment_id: tmpSegId, inherited_pending: true,
-              })));
-            }
-          },
-        );
-      }}
-      title={`Abrir un tramo nuevo por el saldo sin asignar (${fmtQty(free)} ${line.unit_symbol ?? ''})${inheritOptions.length > 0 ? ` — hereda los ${inheritOptions.length} proveedor${inheritOptions.length !== 1 ? 'es' : ''} del tramo anterior, sin validar` : ''}`}
-      className="inline-flex items-center gap-1 rounded-chip border border-line-2 bg-surface-2 px-1.5 py-0.5 text-[9px] text-muted transition-theme hover:border-accent hover:text-accent-ink"
-    >
-      <Plus className="h-3 w-3" strokeWidth={2} aria-hidden />
-      Abrir tramo
-    </button>
   );
 }
 
@@ -467,18 +233,12 @@ function SegmentRowView(props: CommonProps & {
   editing: number | null;
   onEdit: (slot: number) => void;
   onCloseEdit: () => void;
-  canRemove: boolean;
   extraRows: ReactNode;
-  /** Cantidad del ítem que todavía no entró en ningún tramo (0 = no ofrecer). */
-  freeQty: number;
-  nextSeq: number;
-  /** C.1 (T4) — fuente de herencia para "Abrir tramo" (ver OpenSegmentButton). */
-  inheritOptions: QuoteOptionRow[];
 }) {
   const {
     line, segment, state, orderNumber, closedOn, paidDev, options, selection,
     identityCell, referenceCell, qtyCell, editing, onEdit, onCloseEdit,
-    canRemove, extraRows, freeQty, nextSeq, inheritOptions,
+    extraRows,
     suppliers, purchaseCase, isPending, lockedCase: lockedCaseProp,
     onAction, onSaveOrDelete, globalUsdRate, globalUsdMode, liveCoef,
   } = props;
@@ -587,11 +347,7 @@ function SegmentRowView(props: CommonProps & {
         >
           {identityCell}
         </td>
-        <td className="px-1.5 py-1.5 text-right">
-          {segment && state === 'quoting' && !lockedCaseProp
-            ? <EditableQtyCell segment={segment} line={line} freeQty={freeQty} onAction={onAction} />
-            : qtyCell}
-        </td>
+        <td className="px-1.5 py-1.5 text-right">{qtyCell}</td>
         <td className="px-1.5 py-1.5 text-right tabular-nums border-l border-line">
           <RefPriceCell line={line} coefficient={coef} qty={segQty} />
           {sealedOtherCode && segment && (
@@ -854,25 +610,6 @@ function SegmentRowView(props: CommonProps & {
               title="Limpiar selección y fijación"
             >
               Limpiar
-            </button>
-          )}
-          {freeQty > 1e-9 && !lockedCaseProp && (
-            <div className="mt-1">
-              <OpenSegmentButton line={line} free={freeQty} nextSeq={nextSeq} inheritOptions={inheritOptions} onAction={onAction} />
-            </div>
-          )}
-          {canRemove && segment && (
-            <button
-              type="button"
-              onClick={() => onAction(
-                () => deleteSegment(segment.id),
-                () => mut.removeSegment(segment.id),
-              )}
-              title="Eliminar el tramo — su cantidad vuelve al saldo del ítem"
-              className="mt-1 inline-flex items-center gap-0.5 text-[9px] text-faint hover:text-neg"
-            >
-              <Trash2 className="h-3 w-3" strokeWidth={2} aria-hidden />
-              Quitar tramo
             </button>
           )}
         </td>

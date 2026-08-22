@@ -30,13 +30,15 @@ import {
   monthKey, resolveCoefficient, fmtMonthAr, DEFAULT_INDEX_CODE, DEFAULT_INDEX_MODE,
 } from '@/lib/priceIndex';
 import { FlowPanel } from './FlowPanel';
+import { StepNav, type StepDef } from './StepNav';
+import { RequestStage } from './RequestStage';
 import { PricingStage, type LineRow } from './PricingStage';
 import { StrategyStage } from './StrategyStage';
-import { OrdersListStage, type PackageRow } from './OrdersListStage';
+import { type PackageRow } from './PackageReviewPanel';
+import { OrdersListStage } from './OrdersListStage';
 import { TrackingStage } from './TrackingStage';
 import { SummaryStage } from './SummaryStage';
 import { PriceIndexPanel } from './PriceIndexPanel';
-import { Tab } from '@/components/ui/Tabs';
 
 // Re-export para consumidores externos (ComprasBClient importa el tipo desde acá).
 export type { CaseMutateApi, RunAction } from './caseShared';
@@ -138,7 +140,7 @@ export default function CasePanel(props: Props) {
   // recalcula en vivo al mover código, modo, mes base o un valor del índice
   // desde la tarjeta de cabecera (sin recarga). El coeficiente del tramo se
   // SELLA recién al enviarlo a aprobación. Se conserva el objeto COMPLETO
-  // (código, meses, estado): la leyenda del paquete (pestaña 3) lo muestra.
+  // (código, meses, estado): la leyenda del paquete (paso 3, Estrategia) lo muestra.
   const liveCoefInfo = useMemo(() => {
     const points = priceIndexValues.map((v) => ({
       indexCode: v.index_code,
@@ -305,7 +307,7 @@ export default function CasePanel(props: Props) {
   // proveedor elegido, o enteramente de stock (T6.A: sin compra no se exige
   // proveedor — el stock se valoriza a la referencia indexada). Se arma acá
   // con los MISMOS derivados de la planilla (§7: una sola vara) y lo consumen
-  // la pestaña 3 (revisión + envío) y el botón del FlowPanel (mismo subset).
+  // el PackageReviewPanel de Estrategia (revisión + envío) y el FlowPanel (mismo subset).
   const packageRows = useMemo<PackageRow[]>(() => {
     const out: PackageRow[] = [];
     for (const r of rows) {
@@ -431,15 +433,56 @@ export default function CasePanel(props: Props) {
     return stats;
   }, [isApproved, approvedStats, stats]);
 
-  // Críticos pendientes: top 5 líneas sin selección por impacto económico —
-  // orienta por dónde empezar a buscar precios en listas largas (conservado).
+  // Críticos pendientes: top 5 ítems del PAQUETE sin selección por impacto —
+  // orienta por dónde empezar a buscar precios en listas largas (conservado,
+  // acotado al paquete en armado — B.3).
   const criticalPending = useMemo(() => {
     return rows
-      .filter((r) => !selByLine.get(r.id)?.selected_option_id && !lineLocks.has(r.id))
+      .filter((r) => balByLine.get(r.id)?.open != null && !selByLine.get(r.id)?.selected_option_id)
       .slice()
       .sort((a, b) => b.subtotal - a.subtotal)
       .slice(0, 5);
-  }, [rows, selByLine, lineLocks]);
+  }, [rows, selByLine, balByLine]);
+
+  // B.1 — el tren de seis pasos: cada tarjeta con su pulso (conteo vivo).
+  const steps = useMemo<StepDef[]>(() => {
+    const withFree = rows.filter((r) => (balByLine.get(r.id)?.free ?? 0) > 1e-9).length;
+    const inPackage = openSegIdByLine.size;
+    const withSel = Array.from(selByLine.values()).filter((s) => s.selected_option_id).length;
+    const nReview = approvals.filter((a) => a.status === 'review').length;
+    const nApproved = approvals.filter((a) => a.status === 'approved').length;
+    let resolved = 0;
+    for (const s of segments) if ((segCtx.state.get(s.id) ?? 'quoting') !== 'quoting') resolved++;
+    return [
+      {
+        key: 'request', label: 'Solicitud',
+        sub: withFree > 0 ? `${withFree} con saldo` : 'todo asignado',
+      },
+      {
+        key: 'pricing', label: 'Carga de precios',
+        sub: inPackage > 0 ? `${inPackage} en paquete` : 'paquete vacío',
+      },
+      {
+        key: 'strategy', label: 'Estrategia',
+        sub: withSel > 0 ? `${withSel} con selección` : 'sin selecciones',
+      },
+      {
+        key: 'orders', label: 'Órdenes de compra',
+        sub: [
+          nReview > 0 ? `${nReview} en revisión` : null,
+          `${nApproved} aprobada${nApproved !== 1 ? 's' : ''}`,
+        ].filter(Boolean).join(' · '),
+      },
+      {
+        key: 'tracking', label: 'Seguimiento de pedidos',
+        sub: `${orders.length} pedido${orders.length !== 1 ? 's' : ''}`,
+      },
+      {
+        key: 'summary', label: 'Resumen de compra',
+        sub: resolved > 0 ? `${resolved} tramo${resolved !== 1 ? 's' : ''} resuelto${resolved !== 1 ? 's' : ''}` : 'sin movimientos',
+      },
+    ];
+  }, [rows, balByLine, openSegIdByLine, selByLine, approvals, orders, segments, segCtx]);
 
   const runAction: RunAction = (fn, optimistic) => {
     setError(null);
@@ -646,6 +689,9 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
         </div>
       </div>
 
+      {/* B.1 — el tren de seis pasos, prominente en la parte superior */}
+      <StepNav steps={steps} active={stage} onChange={onStageChange} />
+
       {/* Flujo de órdenes de compra — panel superior consolidado (B1) */}
       <FlowPanel
         purchaseCase={purchaseCase}
@@ -741,20 +787,22 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
         />
       )}
 
-      {/* Tabs de la SOLICITUD (reestructura): carga → estrategia → órdenes
-          aprobadas → seguimiento de pedidos (el Resumen de compra llega en B4). */}
-      <div className="mb-4 border-b border-line flex gap-1">
-        <Tab active={stage === 'pricing'}  onClick={() => onStageChange('pricing')}>1. Carga de precios</Tab>
-        <Tab active={stage === 'strategy'} onClick={() => onStageChange('strategy')}>2. Estrategia</Tab>
-        <Tab active={stage === 'orders'} onClick={() => onStageChange('orders')}>3. Órdenes de compra</Tab>
-        <Tab active={stage === 'tracking'} onClick={() => onStageChange('tracking')}>4. Seguimiento de pedidos</Tab>
-        <Tab active={stage === 'summary'} onClick={() => onStageChange('summary')}>5. Resumen de compra</Tab>
-      </div>
-
       {error && (
         <div className="mb-3 rounded-md border border-neg bg-neg-soft px-4 py-2 text-xs text-neg">{error}</div>
       )}
 
+      {stage === 'request' && (
+        <RequestStage
+          rows={rows}
+          balByLine={balByLine}
+          segStates={segCtx.state}
+          segOrderNumber={segCtx.orderNumber}
+          segClosedOn={segCtx.closedOn}
+          purchaseCase={purchaseCase}
+          isPending={isPending}
+          onAction={runAction}
+        />
+      )}
       {stage === 'pricing'  && (
         <PricingStage
           rows={rows}
@@ -769,7 +817,6 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           segPaidDev={paidDevBySegment}
           balByLine={balByLine}
           liveCoef={liveCoef}
-          lineLocks={lineLocks}
           isPending={isPending}
           onAction={runAction}
           criticalPending={criticalPending}
@@ -803,6 +850,9 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           strategySel={strategySel}
           onSetStrategySel={setStrategySel}
           openSegIdByLine={openSegIdByLine}
+          approvals={approvals}
+          packageRows={packageRows}
+          liveCoefInfo={liveCoefInfo}
         />
       )}
       {stage === 'orders' && (
@@ -812,9 +862,6 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           approvedActive={approvedActive}
           orders={orders}
           orderItems={orderItems}
-          packageRows={packageRows}
-          liveCoefInfo={liveCoefInfo}
-          globalUsdRate={globalUsdRate}
           isPending={isPending}
           onAction={runAction}
           focusApprovalId={navRequest?.approvalId ?? null}
@@ -831,6 +878,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           arrivals={orderArrivals}
           invoices={orderInvoices}
           suppliers={suppliers}
+          segments={segments}
           isPending={isPending}
           onAction={runAction}
           focusOrderId={navRequest?.orderId ?? null}

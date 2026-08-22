@@ -18,6 +18,7 @@
 // maquillar); sin precio ⇒ la línea no aporta al total y la brecha es visible.
 
 import type { createServerSupabaseClient } from '@/lib/supabase/server';
+import { dbError } from '@/lib/dbError';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
 import { normalizeIdentity } from '@/lib/textSearch';
 import { getLiveUsdRate } from '@/lib/usdRateLive';
@@ -601,28 +602,13 @@ export async function freezeCaseLines(
   }
 
   const { error: lineErr } = await supabase.from('purchase_case_lines').insert(lineRows);
-  if (lineErr) return { error: lineErr.message };
+  if (lineErr) return dbError('No se pudieron guardar las líneas de la planilla', lineErr);
   const { error: origErr } = await supabase.from('purchase_case_line_origins').insert(originRows);
-  if (origErr) return { error: origErr.message };
+  if (origErr) return dbError('No se pudo guardar el origen de las líneas', origErr);
 
-  // 5-bis. TRAMO 1 por línea (mig 069): la unidad de compra nace con el ítem,
-  // abierto y por la cantidad completa. Partirlo en más tramos es una decisión
-  // posterior del usuario, ANTES de cotizar cada uno.
-  const segmentRows = (lineRows as { id: string; qty_total: number }[])
-    .filter((l) => Number(l.qty_total) > 0)
-    .map((l) => ({
-      organization_id: orgId,
-      case_id: caseId,
-      line_id: l.id,
-      seq: 1,
-      qty_stock: 0,
-      qty_buy: l.qty_total,
-    }));
-  if (segmentRows.length > 0) {
-    const { error: segErr } = await supabase
-      .from('purchase_case_line_segments').insert(segmentRows);
-    if (segErr) return { error: segErr.message };
-  }
+  // 5-bis (ELIMINADO — reestructura B.2): el congelado ya NO crea un "Tramo 1"
+  // automático por el total de cada línea. La bolsa nace sin asignar; el tramo
+  // se crea recién cuando el usuario asigna cantidad en la pestaña Solicitud.
 
   // 6. Backfill legacy (opciones/selecciones/aprobados pre-059 keyed por
   // budget_item): sólo la instancia primaria de cada línea directa, para no

@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'crypto';
 import { getActionCtx } from '@/lib/auth/getActionCtx';
+import { dbError } from '@/lib/dbError';
 import { netPriceArs } from '@/lib/money';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
 import {
@@ -91,8 +92,8 @@ async function eligibleSegmentFilter(
 
 // ── TRAMOS (mig 069) ────────────────────────────────────────────────────────
 
-/** Columnas completas del tramo (mig 069 + registro sellado 070 + stock 072). */
-const SEGMENT_COLS = 'id, case_id, line_id, seq, qty_stock, qty_buy, index_code, index_mode, index_coefficient, index_base_month, index_applied_month, index_base_value, index_applied_value, index_sealed_at, stock_unit_value_ars, quoted_at, created_at';
+/** Columnas completas del tramo (mig 069 + sellado 070 + stock 072 + reserva 075). */
+const SEGMENT_COLS = 'id, case_id, line_id, seq, qty_stock, qty_buy, index_code, index_mode, index_coefficient, index_base_month, index_applied_month, index_base_value, index_applied_value, index_sealed_at, stock_unit_value_ars, stock_reserved_at, stock_delivered_at, quoted_at, created_at';
 /** Columnas completas de la cotización (mig 069 + herencia 071). */
 const OPTION_COLS = 'id, case_id, line_id, segment_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date, inherited_pending';
 
@@ -235,7 +236,76 @@ async function discardSegmentIndex(
     })
     .in('id', segmentIds).eq('organization_id', orgId);
   if (error) {
-    return { error: `Los tramos se liberaron pero no se pudo descartar su sello de índice: ${error.message}` };
+    return dbError('Los tramos se liberaron pero no se pudo descartar su sello de índice', error);
+  }
+  return {};
+}
+
+/** B.5 — FUSIÓN del paquete en armado. Hay UN solo paquete por solicitud: si
+ *  al liberarse tramos (orden devuelta o anulada) una línea queda con más de
+ *  un tramo EN COTIZACIÓN (el devuelto + el que se estaba armando), se
+ *  fusionan en UNO. Sobrevive el tramo con más cotizaciones (empate: menor
+ *  seq); absorbe las cantidades de los otros, que se eliminan (sus
+ *  cotizaciones —típicamente copias heredadas del sobreviviente— caen por FK
+ *  cascade). El envío siguiente lleva todo junto. */
+async function mergeQuotingSiblings(
+  supabase: SupabaseClient, orgId: string, caseId: string, freedIds: string[],
+): Promise<{ error?: string }> {
+  if (freedIds.length === 0) return {};
+  const { data: freedSegs } = await supabase
+    .from('purchase_case_line_segments')
+    .select('id, line_id')
+    .in('id', freedIds).eq('organization_id', orgId);
+  const lineIds = Array.from(new Set((freedSegs ?? []).map((s) => s.line_id as string)));
+  if (lineIds.length === 0) return {};
+
+  const [{ data: segs }, locked] = await Promise.all([
+    supabase
+      .from('purchase_case_line_segments')
+      .select('id, line_id, seq, qty_stock, qty_buy')
+      .in('line_id', lineIds).eq('organization_id', orgId),
+    lockedSegmentIds(supabase, orgId, caseId),
+  ]);
+  const quotingByLine = new Map<string, { id: string; seq: number; qty_stock: number; qty_buy: number }[]>();
+  for (const s of segs ?? []) {
+    if (locked.has(s.id as string)) continue;
+    const lid = s.line_id as string;
+    if (!quotingByLine.has(lid)) quotingByLine.set(lid, []);
+    quotingByLine.get(lid)!.push({ id: s.id as string, seq: Number(s.seq), qty_stock: Number(s.qty_stock), qty_buy: Number(s.qty_buy) });
+  }
+  const conflicted = Array.from(quotingByLine.values()).filter((list) => list.length > 1);
+  if (conflicted.length === 0) return {};
+
+  const allIds = conflicted.flat().map((s) => s.id);
+  const { data: opts } = await supabase
+    .from('purchase_quote_options')
+    .select('segment_id')
+    .in('segment_id', allIds).eq('organization_id', orgId);
+  const optCount = new Map<string, number>();
+  for (const o of opts ?? []) {
+    const id = o.segment_id as string;
+    optCount.set(id, (optCount.get(id) ?? 0) + 1);
+  }
+
+  for (const list of conflicted) {
+    const survivor = list.reduce((a, b) => {
+      const ca = optCount.get(a.id) ?? 0;
+      const cb = optCount.get(b.id) ?? 0;
+      if (cb !== ca) return cb > ca ? b : a;
+      return b.seq < a.seq ? b : a;
+    });
+    const absorbed = list.filter((s) => s.id !== survivor.id);
+    const qtyStock = list.reduce((s, x) => s + x.qty_stock, 0);
+    const qtyBuy = list.reduce((s, x) => s + x.qty_buy, 0);
+    const { error: upErr } = await supabase
+      .from('purchase_case_line_segments')
+      .update({ qty_stock: qtyStock, qty_buy: qtyBuy })
+      .eq('id', survivor.id).eq('organization_id', orgId);
+    if (upErr) return dbError('Los tramos se liberaron pero no se pudo fusionar el paquete en armado', upErr);
+    const { error: delErr } = await supabase
+      .from('purchase_case_line_segments')
+      .delete().in('id', absorbed.map((s) => s.id)).eq('organization_id', orgId);
+    if (delErr) return dbError('Los tramos se liberaron pero no se pudo fusionar el paquete en armado', delErr);
   }
   return {};
 }
@@ -282,48 +352,56 @@ export async function openSegment(input: {
     })
     .select(SEGMENT_COLS)
     .single();
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo abrir el tramo', error);
 
-  // C.1 — copiar las cotizaciones del ÚLTIMO tramo (mayor seq) que tenga
-  // alguna. Best-effort: si la copia falla el tramo queda abierto sin herencia
-  // (la herencia ahorra tipeo, no es condición del tramo).
-  let inheritedOptions: QuoteOptionRow[] = [];
-  const prevIds = (segs ?? []).map((s) => s.id as string);
-  if (prevIds.length > 0) {
-    const { data: prevOpts } = await supabase
-      .from('purchase_quote_options')
-      .select(OPTION_COLS)
-      .eq('organization_id', orgId).eq('line_id', input.lineId)
-      .in('segment_id', prevIds);
-    const seqById = new Map((segs ?? []).map((s) => [s.id as string, Number(s.seq)]));
-    let srcSegId: string | null = null;
-    for (const o of (prevOpts ?? []) as QuoteOptionRow[]) {
-      if (!o.segment_id) continue;
-      if (srcSegId == null || (seqById.get(o.segment_id) ?? 0) > (seqById.get(srcSegId) ?? 0)) {
-        srcSegId = o.segment_id;
-      }
-    }
-    const src = ((prevOpts ?? []) as QuoteOptionRow[]).filter((o) => o.segment_id === srcSegId);
-    if (src.length > 0) {
-      const rows = src.map((o) => ({
-        organization_id: orgId, case_id: input.caseId, line_id: input.lineId,
-        segment_id: (data as SegmentRow).id, slot: o.slot,
-        supplier_id: o.supplier_id, supplier_name_snapshot: o.supplier_name_snapshot,
-        brand: o.brand, alt_brand: o.alt_brand,
-        currency: o.currency, unit_price: o.unit_price, discount_pct: o.discount_pct,
-        net_price_ars: o.net_price_ars, usd_rate: o.usd_rate, usd_rate_source: o.usd_rate_source,
-        lead_time_days: o.lead_time_days, availability: o.availability, notes: o.notes,
-        price_date: o.price_date,
-        inherited_pending: true,
-      }));
-      const { data: created } = await supabase
-        .from('purchase_quote_options')
-        .insert(rows)
-        .select(OPTION_COLS);
-      inheritedOptions = ((created ?? []) as QuoteOptionRow[]);
+  // C.1 (T4) — herencia de proveedores del último tramo con cotizaciones.
+  const inheritedOptions = await inheritOptionsInto(
+    supabase, orgId, input.caseId, input.lineId, (data as SegmentRow).id,
+    (segs ?? []).map((s) => ({ id: s.id as string, seq: Number(s.seq) })),
+  );
+  return { success: true as const, segment: data as SegmentRow, inheritedOptions };
+}
+
+/** C.1 (T4) — copia al tramo nuevo las cotizaciones del ÚLTIMO tramo (mayor
+ *  seq) que tenga alguna, en estado 'heredado sin validar'. Best-effort: si la
+ *  copia falla el tramo queda abierto sin herencia (ahorra tipeo, no es
+ *  condición del tramo). price_date viaja INTACTO (antigüedad real). */
+async function inheritOptionsInto(
+  supabase: SupabaseClient, orgId: string, caseId: string, lineId: string,
+  targetSegmentId: string, prevSegs: { id: string; seq: number }[],
+): Promise<QuoteOptionRow[]> {
+  if (prevSegs.length === 0) return [];
+  const { data: prevOpts } = await supabase
+    .from('purchase_quote_options')
+    .select(OPTION_COLS)
+    .eq('organization_id', orgId).eq('line_id', lineId)
+    .in('segment_id', prevSegs.map((s) => s.id));
+  const seqById = new Map(prevSegs.map((s) => [s.id, s.seq]));
+  let srcSegId: string | null = null;
+  for (const o of (prevOpts ?? []) as QuoteOptionRow[]) {
+    if (!o.segment_id) continue;
+    if (srcSegId == null || (seqById.get(o.segment_id) ?? 0) > (seqById.get(srcSegId) ?? 0)) {
+      srcSegId = o.segment_id;
     }
   }
-  return { success: true as const, segment: data as SegmentRow, inheritedOptions };
+  const src = ((prevOpts ?? []) as QuoteOptionRow[]).filter((o) => o.segment_id === srcSegId);
+  if (src.length === 0) return [];
+  const rows = src.map((o) => ({
+    organization_id: orgId, case_id: caseId, line_id: lineId,
+    segment_id: targetSegmentId, slot: o.slot,
+    supplier_id: o.supplier_id, supplier_name_snapshot: o.supplier_name_snapshot,
+    brand: o.brand, alt_brand: o.alt_brand,
+    currency: o.currency, unit_price: o.unit_price, discount_pct: o.discount_pct,
+    net_price_ars: o.net_price_ars, usd_rate: o.usd_rate, usd_rate_source: o.usd_rate_source,
+    lead_time_days: o.lead_time_days, availability: o.availability, notes: o.notes,
+    price_date: o.price_date,
+    inherited_pending: true,
+  }));
+  const { data: created } = await supabase
+    .from('purchase_quote_options')
+    .insert(rows)
+    .select(OPTION_COLS);
+  return (created ?? []) as QuoteOptionRow[];
 }
 
 /** Reparte la cantidad de un tramo EN COTIZACIÓN entre stock y compra. La
@@ -359,12 +437,13 @@ export async function setSegmentQty(input: {
     .from('purchase_case_line_segments')
     .update({ qty_stock: qtyStock, qty_buy: qtyBuy })
     .eq('id', seg.id).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo guardar la cantidad del tramo', error);
   return { success: true as const };
 }
 
 /** Elimina un tramo EN COTIZACIÓN (su cantidad vuelve al saldo sin asignar).
- *  Sus cotizaciones y su selección se van con él (FK on delete cascade). */
+ *  Sus cotizaciones y su selección se van con él (FK on delete cascade).
+ *  Reestructura B.2: una línea SIN tramos es válida — es la bolsa sin asignar. */
 export async function deleteSegment(segmentId: string) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
@@ -374,16 +453,118 @@ export async function deleteSegment(segmentId: string) {
   const locked = await lockedSegmentIds(supabase, orgId, seg.case_id);
   if (locked.has(seg.id)) return { error: 'El tramo está en una orden de compra — no se puede eliminar' };
 
-  const { count } = await supabase
-    .from('purchase_case_line_segments')
-    .select('id', { count: 'exact', head: true })
-    .eq('line_id', seg.line_id).eq('organization_id', orgId);
-  if ((count ?? 0) <= 1) return { error: 'El ítem debe conservar al menos un tramo' };
-
   const { error } = await supabase
     .from('purchase_case_line_segments')
     .delete().eq('id', segmentId).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo eliminar el tramo', error);
+  return { success: true as const };
+}
+
+/** B.2 — atajos por categoría de la pestaña Solicitud. 'all' asigna el saldo
+ *  completo de cada ítem de la categoría (absorbe el saldo libre en su tramo
+ *  en cotización, creándolo si no existe — con herencia T4); 'none' quita la
+ *  asignación (elimina los tramos en cotización de la categoría: su cantidad
+ *  vuelve al saldo y sus cotizaciones se van con ellos, FK cascade). */
+export async function setCategoryAssignment(
+  caseId: string,
+  categoryName: string | null,
+  mode: 'all' | 'none',
+) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, user, orgId } = ctx;
+
+  let linesQ = supabase
+    .from('purchase_case_lines')
+    .select('id, qty_total')
+    .eq('case_id', caseId).eq('organization_id', orgId);
+  linesQ = categoryName == null ? linesQ.is('category_name', null) : linesQ.eq('category_name', categoryName);
+  const { data: lines } = await fetchAllRows<{ id: string; qty_total: number }>(() => linesQ);
+  if (!lines || lines.length === 0) return { error: 'Categoría sin ítems' };
+  const lineIds = lines.map((l) => l.id);
+
+  const [{ data: segs }, locked] = await Promise.all([
+    fetchAllRows<{ id: string; line_id: string; seq: number; qty_stock: number; qty_buy: number }>(() =>
+      supabase
+        .from('purchase_case_line_segments')
+        .select('id, line_id, seq, qty_stock, qty_buy')
+        .eq('organization_id', orgId).in('line_id', lineIds)),
+    lockedSegmentIds(supabase, orgId, caseId),
+  ]);
+  const segsByLine = new Map<string, { id: string; line_id: string; seq: number; qty_stock: number; qty_buy: number }[]>();
+  for (const s of segs ?? []) {
+    if (!segsByLine.has(s.line_id)) segsByLine.set(s.line_id, []);
+    segsByLine.get(s.line_id)!.push(s);
+  }
+
+  if (mode === 'none') {
+    const toDelete = (segs ?? []).filter((s) => !locked.has(s.id)).map((s) => s.id);
+    if (toDelete.length > 0) {
+      const { error } = await supabase
+        .from('purchase_case_line_segments')
+        .delete().in('id', toDelete).eq('organization_id', orgId);
+      if (error) return dbError('No se pudo quitar la asignación de la categoría', error);
+    }
+    return { success: true as const, affected: toDelete.length };
+  }
+
+  let affected = 0;
+  for (const l of lines) {
+    const own = segsByLine.get(l.id) ?? [];
+    const assigned = own.reduce((s, x) => s + Number(x.qty_stock) + Number(x.qty_buy), 0);
+    const free = Number(l.qty_total) - assigned;
+    if (free <= 1e-9) continue;
+    const open = own.find((s) => !locked.has(s.id)) ?? null;
+    if (open) {
+      const { error } = await supabase
+        .from('purchase_case_line_segments')
+        .update({ qty_buy: Number(open.qty_buy) + free })
+        .eq('id', open.id).eq('organization_id', orgId);
+      if (error) return dbError('No se pudo asignar el saldo de la categoría', error);
+    } else {
+      const nextSeq = own.reduce((m, x) => Math.max(m, Number(x.seq)), 0) + 1;
+      const { data: created, error } = await supabase
+        .from('purchase_case_line_segments')
+        .insert({
+          organization_id: orgId, case_id: caseId, line_id: l.id,
+          seq: nextSeq, qty_stock: 0, qty_buy: free, created_by: user.id,
+        })
+        .select('id').single();
+      if (error) return dbError('No se pudo asignar el saldo de la categoría', error);
+      await inheritOptionsInto(
+        supabase, orgId, caseId, l.id, created.id,
+        own.map((s) => ({ id: s.id, seq: Number(s.seq) })),
+      );
+    }
+    affected++;
+  }
+  return { success: true as const, affected };
+}
+
+/** B.6 — reserva de la porción de STOCK de un tramo (Seguimiento): sellos
+ *  reservada / entregada. Seguimiento puro: no toca precios ni cantidades
+ *  congeladas, por eso también opera sobre tramos ya aprobados/pagados. */
+export async function setSegmentStockReserve(
+  segmentId: string,
+  patch: { reserved?: boolean; delivered?: boolean },
+) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+
+  const seg = await loadSegment(supabase, orgId, segmentId);
+  if (!seg) return { error: 'Tramo no encontrado' };
+  if (Number(seg.qty_stock) <= 1e-9) return { error: 'El tramo no tiene stock declarado' };
+
+  const update: Record<string, string | null> = {};
+  const now = new Date().toISOString();
+  if (patch.reserved !== undefined) update.stock_reserved_at = patch.reserved ? now : null;
+  if (patch.delivered !== undefined) update.stock_delivered_at = patch.delivered ? now : null;
+  if (Object.keys(update).length === 0) return { success: true as const };
+
+  const { error } = await supabase
+    .from('purchase_case_line_segments')
+    .update(update)
+    .eq('id', segmentId).eq('organization_id', orgId);
+  if (error) return dbError('No se pudo actualizar la reserva de stock', error);
   return { success: true as const };
 }
 
@@ -448,7 +629,7 @@ export async function ensurePurchaseCase(projectId: string, revisionId: string) 
         base_index_month_source: baseIndexMonth ? 'cotizacion' : null,
       })
       .select('id').single();
-    if (error) return { error: error.message };
+    if (error) return dbError('No se pudo crear la solicitud de compra', error);
     caseId = created.id;
   }
 
@@ -471,7 +652,7 @@ export async function setUrgentAuthorization(caseId: string, note: string) {
       urgent_authorization_note: note?.trim() || null,
     })
     .eq('id', caseId).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo guardar la autorización urgente', error);
   return { success: true };
 }
 
@@ -586,7 +767,7 @@ export async function requestOrderApproval(
     })
     .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, created_at')
     .single();
-  if (apErr) return { error: apErr.message };
+  if (apErr) return dbError('No se pudo enviar la orden a aprobación', apErr);
 
   // La línea de la orden se identifica por TRAMO; line_id viaja como identidad
   // del ítem (una orden puede llevar dos tramos de la misma línea) —
@@ -602,7 +783,7 @@ export async function requestOrderApproval(
   if (lnErr) {
     // No dejar la aprobación vacía colgada.
     await supabase.from('purchase_approvals').delete().eq('id', approval.id);
-    return { error: lnErr.message };
+    return dbError('No se pudo enviar la orden a aprobación', lnErr);
   }
 
   // A.0.2 / T5 — el coeficiente Y la valorización del stock se SELLAN en la
@@ -683,7 +864,7 @@ export async function saveQuoteOption(input: SaveOptionInput) {
   const { error } = await supabase
     .from('purchase_quote_options')
     .upsert(payload, { onConflict: 'case_id,segment_id,slot' });
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo guardar el precio', error);
   return { success: true };
 }
 
@@ -712,7 +893,7 @@ export async function confirmInheritedOption(optionId: string) {
     .from('purchase_quote_options')
     .update({ inherited_pending: false })
     .eq('id', optionId).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo validar el precio heredado', error);
   return { success: true as const };
 }
 
@@ -735,7 +916,7 @@ export async function deleteQuoteOption(optionId: string) {
 
   const { error } = await supabase.from('purchase_quote_options')
     .delete().eq('id', optionId).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo borrar el precio', error);
   return { success: true };
 }
 
@@ -804,7 +985,7 @@ export async function setItemSelection(input: {
   const { error } = await supabase
     .from('purchase_item_selections')
     .upsert(payload, { onConflict: 'case_id,segment_id' });
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo guardar la selección', error);
   return { success: true };
 }
 
@@ -900,7 +1081,7 @@ export async function applyAutoRule(
     const { error } = await supabase
       .from('purchase_item_selections')
       .upsert(rows, { onConflict: 'case_id,segment_id' });
-    if (error) return { error: error.message };
+    if (error) return dbError('No se pudo aplicar la regla automática', error);
   }
   return { success: true, updated: rows.length };
 }
@@ -992,7 +1173,7 @@ export async function applyEquilibrioRule(
     const { error } = await supabase
       .from('purchase_item_selections')
       .upsert(rows, { onConflict: 'case_id,segment_id' });
-    if (error) return { error: error.message };
+    if (error) return dbError('No se pudo aplicar la regla de equilibrio', error);
   }
   return { success: true, updated: rows.length };
 }
@@ -1022,7 +1203,7 @@ export async function clearCaseSelections(caseId: string, respectFixed: boolean)
     q = q.eq('fixed_manually', false);
   }
   const { error } = await q;
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo limpiar la selección', error);
   return { success: true };
 }
 
@@ -1183,7 +1364,7 @@ export async function approveOrder(approvalId: string, globalUsdRate?: number | 
   await supabase.from('purchase_approved_items').delete().eq('approval_id', approvalId);
   if (rows.length > 0) {
     const { error: insErr } = await supabase.from('purchase_approved_items').insert(rows);
-    if (insErr) return { error: insErr.message };
+    if (insErr) return dbError('No se pudo aprobar la orden', insErr);
   }
 
   const effectiveGlobal = typeof globalUsdRate === 'number' && Number.isFinite(globalUsdRate)
@@ -1197,7 +1378,7 @@ export async function approveOrder(approvalId: string, globalUsdRate?: number | 
       usd_rate_at_approval: effectiveGlobal,
     })
     .eq('id', approvalId).eq('organization_id', orgId);
-  if (apErr) return { error: apErr.message };
+  if (apErr) return dbError('No se pudo aprobar la orden', apErr);
 
   // La solicitud con ≥1 orden aprobada queda en seguimiento (el resto de sus
   // líneas sigue vivo y editable — el lock es POR LÍNEA, no global).
@@ -1205,7 +1386,7 @@ export async function approveOrder(approvalId: string, globalUsdRate?: number | 
     .update({ status: 'tracking', approved_at: nowIso, approved_by: user.id })
     .eq('id', caseId).eq('organization_id', orgId)
     .not('status', 'in', '(closed,superseded)');
-  if (updErr) return { error: updErr.message };
+  if (updErr) return dbError('No se pudo aprobar la orden', updErr);
   return { success: true, count: rows.length, orderNumber };
 }
 
@@ -1230,7 +1411,7 @@ export async function returnOrder(approvalId: string, comment: string) {
     .from('purchase_approvals')
     .update({ status: 'returned', return_comment: trimmed })
     .eq('id', approvalId).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo devolver la orden', error);
 
   // A.0.3 — devuelta por Gerencia: el sello de índice se DESCARTA y los tramos
   // vuelven a vivos (el coeficiente vigente los gobierna hasta el re-envío).
@@ -1238,11 +1419,15 @@ export async function returnOrder(approvalId: string, comment: string) {
     .from('purchase_approval_lines')
     .select('segment_id')
     .eq('approval_id', approvalId).eq('organization_id', orgId);
-  const discR = await discardSegmentIndex(
-    supabase, orgId,
-    (freedLines ?? []).map((l) => l.segment_id as string | null).filter((v): v is string => !!v),
-  );
+  const freedIdsR = (freedLines ?? [])
+    .map((l) => l.segment_id as string | null)
+    .filter((v): v is string => !!v);
+  const discR = await discardSegmentIndex(supabase, orgId, freedIdsR);
   if (discR.error) return { error: discR.error };
+  // B.5 — un solo paquete en armado: lo devuelto se FUSIONA con lo que se
+  // estaba armando (una línea nunca queda con dos tramos en cotización).
+  const mergeR = await mergeQuotingSiblings(supabase, orgId, ap.case_id, freedIdsR);
+  if (mergeR.error) return { error: mergeR.error };
 
   const { data: pc } = await supabase
     .from('purchase_cases')
@@ -1290,7 +1475,7 @@ export async function annulOrder(approvalId: string, reason: string) {
     .from('purchase_approvals')
     .update({ status: 'annulled', annul_reason: trimmed })
     .eq('id', approvalId).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo anular la orden', error);
 
   // A.0.5 — el tramo vuelve al saldo y su sello de índice SE DESCARTA: vuelve
   // a vivo y se re-sella con el índice del momento del próximo envío.
@@ -1298,11 +1483,14 @@ export async function annulOrder(approvalId: string, reason: string) {
     .from('purchase_approval_lines')
     .select('segment_id')
     .eq('approval_id', approvalId).eq('organization_id', orgId);
-  const discA = await discardSegmentIndex(
-    supabase, orgId,
-    (freed ?? []).map((l) => l.segment_id as string | null).filter((v): v is string => !!v),
-  );
+  const freedIdsA = (freed ?? [])
+    .map((l) => l.segment_id as string | null)
+    .filter((v): v is string => !!v);
+  const discA = await discardSegmentIndex(supabase, orgId, freedIdsA);
   if (discA.error) return { error: discA.error };
+  // B.5 — mismo criterio que la devolución: el paquete en armado es UNO.
+  const mergeA = await mergeQuotingSiblings(supabase, orgId, ap.case_id, freedIdsA);
+  if (mergeA.error) return { error: mergeA.error };
 
   const stamp = new Date().toISOString().replace('T', ' ').slice(0, 16);
   const traceLine = `[${stamp}] Orden ${ap.order_number != null ? String(ap.order_number).padStart(2, '0') : '—'} ANULADA por ${user.id}: ${trimmed}`;
@@ -1373,7 +1561,7 @@ export async function createConsultation(input: {
     budget_item_ids: input.budgetItemIds ?? [],
     created_by: user.id,
   });
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo crear la consulta', error);
   return { success: true };
 }
 
@@ -1388,7 +1576,7 @@ export async function updateConsultationStatus(id: string, status: 'abierta' | '
   }
   const { error } = await supabase.from('purchase_consultations')
     .update(updates).eq('id', id).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo actualizar la consulta', error);
   return { success: true };
 }
 
@@ -1454,7 +1642,7 @@ export async function createPurchaseOrder(input: {
     if (bad) return { error: 'Alguno de los ítems pertenece a una orden anulada o no aprobada' };
   }
   // El pedido cuelga de la orden de sus ítems (una sola en el flujo nuevo;
-  // null si ítems legacy mezclados — la UI de la pestaña 3 lo garantiza).
+  // null si ítems legacy mezclados — la UI del paso 4 (Órdenes) lo garantiza).
   const orderApprovalId = approvalIds.length === 1 ? approvalIds[0] : null;
   const ordered = new Map<string, number>();
   for (const e of existingItems ?? []) {
@@ -1497,7 +1685,7 @@ export async function createPurchaseOrder(input: {
     })
     .select('id, case_id, order_number, approval_id, supplier_id, supplier_name, expected_date, notes, real_total_ars, paid_at, real_supplier_id, real_supplier_name, created_at')
     .single();
-  if (ordErr) return { error: ordErr.message };
+  if (ordErr) return dbError('No se pudo crear el pedido', ordErr);
 
   const itemRows = input.items.map((it) => ({
     organization_id: orgId,
@@ -1513,7 +1701,7 @@ export async function createPurchaseOrder(input: {
   if (itErr) {
     // No dejar la orden vacía colgada.
     await supabase.from('purchase_orders').delete().eq('id', order.id);
-    return { error: itErr.message };
+    return dbError('No se pudo crear el pedido', itErr);
   }
 
   if (pc.status === 'strategy_approved') {
@@ -1549,7 +1737,7 @@ export async function updateOrderMeta(orderId: string, patch: {
   if (Object.keys(updates).length === 0) return { success: true };
   const { error } = await supabase.from('purchase_orders')
     .update(updates).eq('id', orderId).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo guardar el pedido', error);
   return { success: true };
 }
 
@@ -1564,7 +1752,7 @@ export async function setOrderPaid(orderId: string, paid: boolean) {
       ? { paid_at: new Date().toISOString(), paid_by: user.id }
       : { paid_at: null, paid_by: null })
     .eq('id', orderId).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo registrar el pago', error);
   return { success: true };
 }
 
@@ -1621,7 +1809,7 @@ export async function saveOrderReprices(
   });
   const results = await Promise.all(updates);
   for (const { error } of results) {
-    if (error) return { error: error.message };
+    if (error) return dbError('No se pudo registrar el desvío de pago', error);
   }
   return { success: true };
 }
@@ -1638,7 +1826,7 @@ export async function setOrderItemDelivery(orderItemId: string, deliveryDays: nu
     .from('purchase_order_items')
     .update({ delivery_days: deliveryDays })
     .eq('id', orderItemId).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo guardar el plazo de entrega', error);
   return { success: true };
 }
 
@@ -1664,7 +1852,7 @@ export async function setOrderItemResolution(
         }
       : { cancelled_at: null, cancel_kind: null, cancel_note: null, cancel_refunded: null })
     .eq('id', orderItemId).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo actualizar el estado del ítem', error);
   return { success: true };
 }
 
@@ -1696,7 +1884,7 @@ export async function deletePurchaseOrder(orderId: string) {
 
   const { error } = await supabase.from('purchase_orders')
     .delete().eq('id', orderId).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo eliminar el pedido', error);
   return { success: true };
 }
 
@@ -1739,7 +1927,7 @@ export async function addOrderArrival(input: {
     })
     .select('id, order_item_id, qty_arrived, arrived_on, note, created_at')
     .single();
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo registrar la llegada', error);
   return { success: true, arrival: row as OrderArrivalRow };
 }
 
@@ -1749,7 +1937,7 @@ export async function deleteOrderArrival(arrivalId: string) {
   const { supabase, orgId } = ctx;
   const { error } = await supabase.from('purchase_order_arrivals')
     .delete().eq('id', arrivalId).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo borrar la llegada', error);
   return { success: true };
 }
 
@@ -1796,7 +1984,7 @@ export async function uploadOrderInvoice(formData: FormData): Promise<
     const { error: upErr } = await supabase.storage
       .from(ORDER_INVOICE_BUCKET)
       .upload(path, f, { contentType: f.type, upsert: false });
-    if (upErr) return { error: `No se pudo subir ${f.name}: ${upErr.message}` };
+    if (upErr) return dbError(`No se pudo subir ${f.name}`, upErr);
     const { data: row, error: rowErr } = await supabase
       .from('purchase_order_invoices')
       .insert({
@@ -1807,7 +1995,7 @@ export async function uploadOrderInvoice(formData: FormData): Promise<
       })
       .select('id, order_id, order_item_id, storage_path, file_name, mime_type, size_bytes, invoice_number, created_at')
       .single();
-    if (rowErr) return { error: rowErr.message };
+    if (rowErr) return dbError('No se pudo registrar la factura', rowErr);
     inserted.push(row as OrderInvoiceRow);
   }
   return { success: true, invoices: inserted };
@@ -1827,7 +2015,7 @@ export async function deleteOrderInvoice(invoiceId: string) {
   }
   const { error } = await supabase.from('purchase_order_invoices')
     .delete().eq('id', invoiceId).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo borrar la factura', error);
   return { success: true };
 }
 
@@ -1890,7 +2078,7 @@ export async function postCaseLineMessage(formData: FormData): Promise<
     })
     .select('id, case_id, line_id, author_role, body, created_at')
     .single();
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo enviar el mensaje', error);
 
   const attachments: LineMessageAttachmentRow[] = [];
   for (const f of files) {
@@ -1899,7 +2087,7 @@ export async function postCaseLineMessage(formData: FormData): Promise<
     const { error: upErr } = await supabase.storage
       .from(CONSULTA_BUCKET)
       .upload(path, f, { contentType: f.type, upsert: false });
-    if (upErr) return { error: `No se pudo subir ${f.name}: ${upErr.message}` };
+    if (upErr) return dbError(`No se pudo subir ${f.name}`, upErr);
     const { data: att, error: attErr } = await supabase
       .from('purchase_line_message_attachments')
       .insert({
@@ -1908,7 +2096,7 @@ export async function postCaseLineMessage(formData: FormData): Promise<
       })
       .select('id')
       .single();
-    if (attErr) return { error: attErr.message };
+    if (attErr) return dbError('No se pudo adjuntar el archivo', attErr);
     const { data: signed } = await supabase.storage.from(CONSULTA_BUCKET).createSignedUrl(path, 3600);
     attachments.push({
       id: att.id, file_name: f.name, mime_type: f.type, storage_path: path,
@@ -1954,7 +2142,7 @@ export async function markLineReadComprasB(lineIds: string[]) {
     .from('purchase_case_lines')
     .update({ last_read_compras_b_at: new Date().toISOString() })
     .in('id', lineIds).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo marcar como leído', error);
   return { success: true };
 }
 

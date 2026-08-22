@@ -105,6 +105,10 @@ export type SegmentRow = {
    *  proveedor elegido en ese momento). NULL = vivo: se valoriza al proveedor
    *  elegido o, sin proveedor, a la referencia indexada. Nunca suma a caja. */
   stock_unit_value_ars: number | null;
+  /** B.6 (mig 075) — reserva de la porción de stock en Seguimiento: sellos de
+   *  seguimiento (reservada / entregada), no inventario. */
+  stock_reserved_at: string | null;
+  stock_delivered_at: string | null;
   quoted_at: string | null;
   created_at: string;
 };

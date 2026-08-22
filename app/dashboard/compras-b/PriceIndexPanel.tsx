@@ -20,6 +20,7 @@
 // día sin variación.
 
 import { useMemo, useState } from 'react';
+import { parseDecimalAr } from '@/lib/parseDecimalAr';
 import { CalendarCog, Download, Pencil, Trash2 } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
@@ -361,7 +362,7 @@ function LoadIndexModal({ code, meta, series, baseMonth, appliedMonth, onClose, 
   }, [series]);
 
   const saveMonth = (month: string, raw: string) => {
-    const value = Number(raw.replace(/\./g, '').replace(',', '.'));
+    const value = parseDecimalAr(raw);
     if (!Number.isFinite(value) || value <= 0) return;
     onAction(
       () => savePriceIndexValue({ indexCode: code, periodMonth: month, value }),
