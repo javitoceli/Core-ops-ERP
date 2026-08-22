@@ -12,6 +12,7 @@
 // purchase_cases que no participan de ninguna inmutabilidad.
 
 import { getActionCtx } from '@/lib/auth/getActionCtx';
+import { dbError } from '@/lib/dbError';
 import { fetchAutoIndexSeries } from '@/lib/priceIndexSource';
 import { monthKey, INDEX_CODES } from '@/lib/priceIndex';
 import type { PriceIndexValueRow } from './types';
@@ -62,7 +63,7 @@ export async function savePriceIndexValue(input: {
     }, { onConflict: 'organization_id,index_code,period_month,source' })
     .select('id, index_code, period_month, value, source, source_ref, published_at, note, loaded_at')
     .single();
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo guardar el valor del índice', error);
   return { success: true as const, row: data as PriceIndexValueRow };
 }
 
@@ -86,7 +87,7 @@ export async function deletePriceIndexValue(input: {
     .eq('index_code', code)
     .eq('period_month', month)
     .eq('source', 'manual');
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo borrar el valor del índice', error);
   return { success: true as const };
 }
 
@@ -118,7 +119,7 @@ export async function refreshAutoIndexSeries(indexCode: string) {
   const { error } = await supabase
     .from('price_index_values')
     .upsert(rows, { onConflict: 'organization_id,index_code,period_month,source' });
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudo actualizar la serie automática', error);
   return { success: true as const, count: rows.length };
 }
 
@@ -167,7 +168,7 @@ export async function setCaseIndexSettings(caseId: string, patch: {
     .update(update)
     .eq('id', caseId)
     .eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  if (error) return dbError('No se pudieron guardar los ajustes de indexación', error);
 
   // B.5 — tramos SELLADOS bajo un código distinto del que quedó activo. Los
   // vivos no cuentan: se recalculan solos y es lo esperado.
