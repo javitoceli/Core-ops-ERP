@@ -1333,6 +1333,25 @@ export default function SubcategoryComputeSection({
       }
     });
   }
+  // Mismo dato en dos lugares (header de categoría + fila interna "Varios"):
+  // un único elemento compartido garantiza que editar uno refleje el otro.
+  const variosPctInput = (
+    <span className="inline-flex items-center gap-0.5">
+      <input
+        type="text"
+        inputMode="decimal"
+        value={variosDraft}
+        onChange={(e) => setVariosDraft(e.target.value)}
+        onBlur={commitVariosPct}
+        onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+        disabled={locked || variosPending}
+        aria-label="Porcentaje Varios"
+        title="Default 15% material — editable"
+        className="w-12 rounded border border-line-2 bg-surface-2 px-1.5 py-0.5 text-xs leading-tight text-right text-fg focus:outline-none focus:ring-1 focus:ring-accent disabled:opacity-50"
+      />
+      <span className="text-[11px] text-muted">%</span>
+    </span>
+  );
 
   // ── handleEditSubmit: edit optimista ───────────────────────────────────
   // Lee los campos del form, arma EditItemPatch, dispara el handler del
@@ -1396,39 +1415,57 @@ export default function SubcategoryComputeSection({
       }`}
     >
       {confirmModal}
-      <button
-        type="button"
-        onClick={() => setOpen((p) => !p)}
-        className="grid w-full grid-cols-[3px_1fr_auto] items-center gap-2.5 bg-surface-2 px-3 py-2.5 text-left transition-theme hover:bg-row-hover"
-        aria-expanded={open}
-      >
-        <span
-          className={`h-4 w-[3px] rounded ${open ? 'bg-accent' : 'bg-line-2'}`}
-          style={open ? { boxShadow: 'var(--accent-glow)' } : undefined}
-          aria-hidden
-        />
-        <span className="flex min-w-0 items-center gap-2.5">
-          <span className={`truncate text-ui-heading font-semibold ${open ? 'text-fg' : 'text-muted'}`}>{subcategoryLabel}</span>
-          <span className="shrink-0 text-ui-label text-faint">{items.length} ítems</span>
-          {missingInSection > 0 && (
-            <span className="shrink-0 inline-flex items-center gap-1 rounded-chip bg-warn-soft px-1.5 py-0.5 text-ui-label text-warn">
-              <TriangleAlert size={12} strokeWidth={2} aria-hidden />
-              {missingInSection} sin precio
+      {/* Header partido en botón (zona izquierda) + celda derecha clickeable:
+          el % Varios editable no puede vivir dentro de un <button> (HTML
+          inválido), así que la celda derecha toglea por onClick y el input
+          corta la propagación. */}
+      <div className="flex w-full items-stretch bg-surface-2 transition-theme hover:bg-row-hover">
+        <button
+          type="button"
+          onClick={() => setOpen((p) => !p)}
+          className="grid min-w-0 flex-1 grid-cols-[3px_1fr] items-center gap-2.5 px-3 py-2.5 text-left"
+          aria-expanded={open}
+        >
+          <span
+            className={`h-4 w-[3px] rounded ${open ? 'bg-accent' : 'bg-line-2'}`}
+            style={open ? { boxShadow: 'var(--accent-glow)' } : undefined}
+            aria-hidden
+          />
+          <span className="flex min-w-0 items-center gap-2.5">
+            <span className={`truncate text-ui-heading font-semibold ${open ? 'text-fg' : 'text-muted'}`}>{subcategoryLabel}</span>
+            <span className="shrink-0 text-ui-label text-faint">{items.length} ítems</span>
+            {missingInSection > 0 && (
+              <span className="shrink-0 inline-flex items-center gap-1 rounded-chip bg-warn-soft px-1.5 py-0.5 text-ui-label text-warn">
+                <TriangleAlert size={12} strokeWidth={2} aria-hidden />
+                {missingInSection} sin precio
+              </span>
+            )}
+          </span>
+        </button>
+        {/* B10 — celda derecha de layout FIJO: % Varios (mismo dato que la fila
+            interna) · label anclado · número de ancho fijo right-aligned
+            tabular · chevron a x fija. Así el número y el chevron quedan
+            alineados entre todas las secciones sin importar el largo del monto. */}
+        <div
+          className="flex shrink-0 cursor-pointer items-center gap-2 py-2.5 pr-3 text-ui-sm text-muted"
+          onClick={() => setOpen((p) => !p)}
+        >
+          {showVarios && (
+            <span
+              className="inline-flex items-center gap-1"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <span className="text-faint">Varios</span>
+              {variosPctInput}
             </span>
           )}
-        </span>
-        {/* B10 — celda derecha de layout FIJO: label anclado · número de ancho
-            fijo right-aligned tabular · chevron a x fija. Así el número y el
-            chevron quedan alineados entre todas las secciones sin importar el
-            largo del monto. */}
-        <span className="flex items-center gap-2 text-ui-sm text-muted">
           <span className="text-faint">Subtotal</span>
           <span className="w-32 text-right font-semibold text-fg tabular-nums">{fmtPesos(totalBase + variosBase)}</span>
           <span className="flex w-4 items-center justify-center text-faint">
             {open ? <ChevronUp size={14} strokeWidth={2} aria-hidden /> : <ChevronDown size={14} strokeWidth={2} aria-hidden />}
           </span>
-        </span>
-      </button>
+        </div>
+      </div>
 
       {open && (
         <div className="bg-inset border-t border-line-2">
@@ -2007,21 +2044,7 @@ export default function SubcategoryComputeSection({
                     <td className="px-3 py-1.5 text-faint italic">—</td>
                     <td className="px-3 py-1.5 text-right text-faint">—</td>
                     <td className="px-3 py-1.5 text-right">
-                      <div className="inline-flex items-center gap-0.5">
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          value={variosDraft}
-                          onChange={(e) => setVariosDraft(e.target.value)}
-                          onBlur={commitVariosPct}
-                          onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
-                          disabled={locked || variosPending}
-                          aria-label="Porcentaje Varios"
-                          title="Default 15% material — editable"
-                          className="w-12 rounded border border-line-2 bg-surface-2 px-1.5 py-0.5 text-xs leading-tight text-right text-fg focus:outline-none focus:ring-1 focus:ring-accent disabled:opacity-50"
-                        />
-                        <span className="text-[11px] text-muted">%</span>
-                      </div>
+                      {variosPctInput}
                     </td>
                     {/* B14 — sólo el monto base; el "Apl: $X" se removió de la UI.
                         variosApplied sigue calculándose para los totales. */}

@@ -216,7 +216,9 @@ secciones, CRUD optimista, cálculo de totales, realtime y montaje de los panele
   hairline y glow de acento.
 - Tabla de cómputo por categoría (`TypologyComputeBlock` → `SubcategoryComputeSection`),
   con **omnibar** de carga rápida (`ComputeOmnibar`) y chips de categorías
-  (`CategoryChips`).
+  (`CategoryChips`). El encabezado de cada categoría material muestra, junto al subtotal,
+  el **% de Varios editable** (mismo dato que la fila "Varios" interna, sincronizados al
+  instante), visible y corregible con la categoría contraída.
 - Columna derecha **gadget de insight** (`InsightGadget`): totales, peso por rubro y
   cobertura de precios. El color de M.O. es teal (`--mdo`) y el de material lima
   (`--accent`) en todas las vistas del par.
