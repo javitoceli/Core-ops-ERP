@@ -1,4 +1,4 @@
-# CURRENT_STATE — Core Ops ERP · foto al 2026-08-22
+# CURRENT_STATE — Core Ops ERP · foto al 2026-08-23
 
 ---
 
@@ -78,7 +78,7 @@ contra el hosted. El hosted recibe el esquema y pruebas puntuales de latencia/fe
 
 - Perfiles: `npm run env:local` / `npm run env:hosted` / `npm run env:status`
   (`.env.local` / `.env.test.local`; el perfil hosted se preserva en `.env.hosted.local`).
-- Reconstrucción del local: `npm run db:reset` (reaplica las 67 migraciones + `supabase/seed.sql`)
+- Reconstrucción del local: `npm run db:reset` (reaplica las 76 migraciones + `supabase/seed.sql`)
   y luego `npm run db:bootstrap-admin`, que garantiza el login admin vía Auth Admin API en
   lugar de depender del hash del seed.
 - El seed local se regenera desde datos reales con `npm run db:seed:export`.
@@ -102,7 +102,7 @@ numérico `0NN` del archivo, `name` = sufijo sin `0NN_` ni `.sql`). El script Py
 escribe el tracking: hay que insertarlo explícitamente. Al terminar, el entorno vuelve a
 LOCAL. Procedimiento completo en `CLAUDE.md` §11.1.
 
-**Estado verificado (2026-08-22):** tracking de **local Y remoto en 001 → 075 continuo,
+**Estado verificado (2026-08-23):** tracking de **local Y remoto en 001 → 076 continuo,
 sin huecos**, coincidente con los archivos de `supabase/migrations/` (se reconcilió el
 tracking local de 070–072, que habían quedado aplicadas por script sin fila de registro).
 Las server actions escriben vía PostgREST: los índices únicos que un `.upsert()` usa de
@@ -151,6 +151,7 @@ Un cálculo o criterio compartido vive en un solo lugar. Los vigentes:
 | `lib/priceAging.ts` | Caducidad por antigüedad y competencia: `agedMaturity`, `competesForBestPrice`, `projectedArs`, `DEFAULT_PRICE_AGING`. |
 | `lib/priceRequests.ts` | Estados y rollup de solicitudes, etapas del carril (`deriveCarrilStage`, `deriveObraEstado`) y marcador de pedido de cancelación. |
 | `lib/textSearch.ts` | `normalizeIdentity` / `normalizeForSearch` / `matchesQuery` — identidad y búsqueda tolerante. |
+| `lib/parseDecimalAr.ts` | Parser ÚNICO de números tipeados es-AR (tipeando, el punto es coma decimal; los miles se tipean sin separador) + `normalizePastedNumber` (en el PEGADO, punto seguido de tres dígitos = miles). El comportamiento global de campos editables (focus selecciona el contenido, Escape restaura, Enter confirma, paste numérico normalizado) vive en `components/EditableFieldsBehavior`, montado en `AppShell` para toda la app. |
 | `lib/usdRateLive.ts` · `lib/usd-rate.ts` | Tasa oficial viva (cache DB) y serie histórica del sparkline. |
 | `lib/comprasExport.ts` | Export único: CSV para Excel es-AR (`downloadCsv`), ventana de impresión (`openPrintWindow`) y formatters `printMoney`/`printQty`/`printDate`. |
 | `lib/realtimeFallback.ts` | Realtime client-side: `createFallbackPoller`, `stableSignature`, `pickStr`, `createDebouncer`. |
@@ -350,9 +351,9 @@ leen como un flujo 1 → 6, no como filtros):
 
 | # | Paso | Componente | Qué hace |
 |---|---|---|---|
-| 1 | `Solicitud` | `RequestStage` | **La bolsa**: el listado completo de OT por categoría, sin precios. Asignar cantidad crea el tramo (el paquete en armado); historial de tramos resueltos subordinado por ítem. |
-| 2 | `Carga de precios` | `PricingStage` | SOLO el paquete en armado (tramos en cotización): 3 slots por tramo, referencia indexada, vista por compuesto (lectura). |
-| 3 | `Estrategia` | `StrategyStage` | Comparación, selección por línea y reglas automáticas + **armado del envío** (`PackageReviewPanel`): revisión del paquete y "Enviar a aprobación". |
+| 1 | `Solicitud` | `RequestStage` | **La bolsa**: compuestos ARMADOS como una línea + ítems sueltos por categoría, sin precios. El ÚNICO lugar donde se tocan cantidades; historial de tramos resueltos subordinado por ítem. |
+| 2 | `Carga de precios` | `PricingStage` | SOLO PRECIOS: el paquete en armado ya explotado y fusionado por producto — 3 slots por tramo, referencia actualizada. Sin selección, sin estado, sin fijado. |
+| 3 | `Estrategia` | `StrategyStage` | Tres mecanismos independientes (elegir proveedor · fijar · tilde de inclusión con modo sombra) + **armado del envío** (`PackageReviewPanel`): revisión del paquete y "Enviar a aprobación". |
 | 4 | `Órdenes de compra` | `OrdersListStage` | La orden en revisión (franja) y las aprobadas como bloques colapsables, con generación de pedidos multi-proveedor. |
 | 5 | `Seguimiento de pedidos` | `TrackingStage` | Tablero de carriles Pago → Facturas → Envío → Listo + **reserva de la porción de stock** por tramo. |
 | 6 | `Resumen de compra` | `SummaryStage` | La **radiografía**: un renglón por tramo resuelto, agrupado bajo su ítem en orden cronológico, con totales al pie e impresión A4. |
@@ -360,37 +361,53 @@ leen como un flujo 1 → 6, no como filtros):
 `FlowPanel` (pedir aprobación, aprobar como admin, anular, autorización urgente) queda
 visible en todos los pasos, arriba de los KPIs.
 
-**Solicitud (paso 1 — la bolsa).** La cantidad a comprar se decide ACÁ, antes de cotizar:
-celda editable por ítem (asignar > 0 crea el tramo y lo manda al paquete sin confirmación;
-0 lo quita y la cantidad vuelve al saldo), toggle **"usar stock"** que abre la casilla de
-cuánto de esa cantidad sale de stock (el stock es parte del tramo), y atajos por categoría
-**"Agregar todo" / "Quitar todo"** (`setCategoryAssignment`). El saldo disponible descuenta
-lo asignado a tramos vivos y sellados (no se puede asignar dos veces); la columna
-"Comprado / en curso" distingue lo aprobado/pagado de lo en revisión. Cada ítem con tramos
-resueltos se despliega (colapsado por defecto) a su historial subordinado: tramo, fecha de
-creación, cantidad, chip de estado. Sin precios ni proveedores en esta pestaña. Una línea
-sin tramos es válida (bolsa sin asignar): el congelado ya **no** crea el "Tramo 1"
-automático.
+**Solicitud (paso 1 — la bolsa).** REGLA MAESTRA: las cantidades se definen ÚNICAMENTE
+acá — ningún otro paso edita una cantidad. Los **compuestos llegan ARMADOS** como una sola
+línea (grupo "Compuestos armados", ícono + tooltip con los componentes por unidad): la
+cantidad se asigna sobre el compuesto entero y `setCompositeAssignment` la reparte a los
+tramos de sus componentes registrando el reparto exacto en
+`purchase_case_segment_composite_shares` (mig 076). Los ítems sueltos van por categoría,
+numerados, y su celda gobierna la porción DIRECTA del tramo (por encima del piso repartido
+por compuestos); toggle **"usar stock"** y atajos **"Agregar todo" / "Quitar todo"** como
+siempre. **Bajar una cantidad a cero NO destruye trabajo**: el tramo queda DURMIENTE
+(qty 0) reteniendo sus cotizaciones marcadas como heredadas — al re-asignar reaparecen con
+su antigüedad visible, igual que la herencia entre tramos; "Quitar todo" opera igual y por
+eso no pide confirmación. El saldo disponible descuenta lo asignado a tramos vivos y
+sellados; "Comprado / en curso" distingue lo aprobado/pagado de lo en revisión. El
+historial de tramos resueltos se despliega subordinado (indentación + tipografía liviana;
+estado corto, el detalle de pago en tooltip). Una línea sin tramos es válida (bolsa sin
+asignar).
 
-**Carga de precios (paso 2 — el paquete).** Muestra únicamente los ítems del paquete en
-armado: una fila = el tramo en cotización, con la cantidad **a comprar** (read-only; se
-edita en Solicitud), la indicación de stock (un tramo 100 % stock aparece marcado como
-búsqueda de precio de referencia) y la **referencia indexada como número principal** — el
-precio original y su fecha de congelamiento van juntos en tooltip. Cada fila
-(`ItemGridRow`) tiene hasta tres **slots** de cotización; el editor (`SlotEditor`) mantiene
-borradores en memoria, un **switch selecciona y FIJA** la opción, la marca exigida requiere
-reemplazo explícito señalizado y la fila en sobrecosto se pinta roja de punta a punta. La
+**Carga de precios (paso 2 — SOLO PRECIOS).** La pantalla de quien está llamando por
+teléfono y anotando: designación, cantidad a comprar (read-only — se edita en Solicitud),
+precio cotizado + actualizado, referencia (marca/proveedor cotizados, nota y chat) y los
+tres slots de proveedor. **Sin columna de selección, sin estado, sin fijado** — eso vive en
+Estrategia. Los compuestos llegan EXPLOTADOS y FUSIONADOS por producto (cada componente en
+su categoría real, una línea con la cantidad sumada y el desglose de procedencia en
+tooltip); el filtro "por compuesto" desapareció. El unitario mostrado es el ACTUALIZADO;
+su tooltip lleva precio base original, mes de congelamiento, USD + dólar de esa cotización
+y la leyenda en texto ("actualizado · base marzo 2026 → agosto 2026" — el coeficiente
+numérico sólo en tooltip). Al cargar un precio, el slot y el editor muestran DOS
+comparaciones en porcentaje con color (vs cotizado base y vs actualizado; los pesos en
+tooltip), y el editor queda visualmente vinculado a su fila (encuadre + conector en L). La
 herencia de proveedores entre tramos (T4) sigue igual (heredado sin validar, confirmable de
 un click).
 
-**Estrategia (paso 3 — comparación y armado del envío).** Switch por fila, por categoría y
-seleccionar/deseleccionar todo; muestra sólo los ítems del paquete con precios cargados.
-Las reglas automáticas (`lib/compras-b-strategy`), el resumen y la orden operan sobre los
-tildados; el server intersecta ese alcance con la elegibilidad real. Al cierre del paso
-vive **el PAQUETE a enviar a Gerencia** (`PackageReviewPanel`, mecánica T6 intacta): tramos
-listos con partida stock/compra, caja por fila, valor de referencia y Δ, totales con caja y
-valor de stock separados (nunca sumados), quitar/reincorporar un tramo del envío y **Enviar
-a aprobación**. El comentario de la última orden devuelta aparece junto al paquete.
+**Estrategia (paso 3 — tres mecanismos con nombres distintos).** Un ítem aparece
+automáticamente con al menos un precio válido cargado. (1) **Elegir proveedor**: manual con
+click en la opción (NO fija — es una prueba) o automático con los tres botones (menor
+precio / menor plazo / equilibrio), que operan sobre las filas vivas y son **de ida y
+vuelta**: re-apretar el activo QUITA sus elecciones (las fijadas no se tocan). (2)
+**Fijar**: columna propia (pin) que protege una elección de los botones; en su cabecera
+vive "desfijar todo" con confirmación breve; el motivo del fijado en sobrecosto sigue
+siendo un chip opcional. (3) **Incluir en el paquete**: columna de tilde a la izquierda —
+sin tildes TODAS participan; con al menos un tilde, las no tildadas pasan a **modo sombra**
+(atenuadas, sólo su casilla operable, sin reordenarse) y los indicadores y botones operan
+únicamente sobre las tildadas, con el conteo explícito ("X de N ítems en el paquete"). La
+fila del elegido muestra proveedor + unitario + total con tipografía diferenciada de las
+opciones. Al cierre del paso vive **el PAQUETE a enviar a Gerencia** (`PackageReviewPanel`,
+mecánica T6 intacta): quitar/reincorporar un tramo del envío y **Enviar a aprobación**; el
+comentario de la última orden devuelta aparece junto al paquete.
 
 **Ciclo del paquete.** Hay UN paquete en armado por solicitud (= todos los tramos en
 cotización). Al ENVIAR, los tramos salen de los pasos 2 y 3 y quedan en Órdenes, en
@@ -400,30 +417,39 @@ el tramo con más cotizaciones, absorbe las cantidades del otro — una línea n
 dos tramos en cotización). Aprobado y pagado: sello e inmutabilidad como siempre.
 
 **Órdenes y pedidos (paso 4).** La orden en revisión como franja informativa y las
-aprobadas como bloques colapsables con su total congelado y el dólar del momento, que
-generan pedidos nombrados por su contenido (un proveedor → ese nombre; varios →
-"Proveedores varios (N)"). El PDF de la orden es el documento de aprobación.
+aprobadas como bloques colapsables (total congelado, dólar del momento, filtro de lectura
+por categoría/proveedor). **Sin selección ítem por ítem**: los pedidos se generan
+automáticamente — "Generar pedidos por proveedor" (acción principal: N pedidos, uno por
+proveedor con pendiente) o "Pedido único" con todos juntos (`generatePurchaseOrders`);
+cada ítem va por su pendiente completo. Los pedidos se nombran por su contenido. El PDF de
+la orden es el documento de aprobación.
 
 **Seguimiento (paso 5).** Cada pedido recorre etapas 100 % derivadas (`derivePedidoStage`):
-**Pago** (confirmación explícita "¿se respetó lo aprobado?" — camino rápido de un click, o
-registro de **desvío** por ítem: precio real, proveedor real y motivo opcional que nunca
-bloquea), **Facturas** (adjuntos asociables a un ítem o al pedido), **Envío** (días de
-entrega por ítem, cuenta regresiva, llegadas parciales reversibles y resolución
-cancelado/devuelto con la única pregunta ¿hubo devolución del dinero?) y **Listo**. En un
-pedido cuyo tramo incluye stock, la porción de stock aparece como línea de **RESERVA**
-("Reservar N de stock") con checkboxes **reservada / entregada**
-(`setSegmentStockReserve`, sellos `stock_reserved_at`/`stock_delivered_at` — seguimiento,
-no inventario), separada de la porción comprada que sigue el circuito normal. Todo es
+**Pago** (confirmación "¿se respetó lo aprobado?" — camino rápido de un click, o registro
+de **desvío** por ítem con una sola línea de ayuda: "Si el precio o el proveedor difieren
+del aprobado, cargalos acá. El motivo es opcional."), **Facturas** (adjuntos asociables a
+un ítem o al pedido; con uno ya avanza — sin la palabra "completitud"), **Envío** (el plazo
+se lleva a nivel de PROVEEDOR con sus ítems agrupados debajo — el proveedor entrega en
+bloque; el plazo por ítem queda disponible para excepciones; cuenta regresiva, llegadas
+parciales reversibles, resolución cancelado/devuelto con la única pregunta ¿hubo devolución
+del dinero?) y **Listo**. La porción de stock de un tramo aparece como línea de **RESERVA**
+("Reservar N de stock") con checkboxes **reservada / entregada** (`setSegmentStockReserve`
+— seguimiento, no inventario); un tramo **100 % stock**, que no genera pedido, aparece
+igual en la sección "Reservas de stock sin pedido" con los mismos checkboxes. Todo es
 corregible: deshacer el pago conserva los desvíos, eliminar un pedido devuelve sus ítems al
 pendiente y un pedido pagado no se elimina sin deshacer el pago primero.
 
-**Cabecera (banda de KPIs).** Cuatro cards: **Total cotizado vigente** (indexado tramo a
-tramo, el número con peso, con el único cartel "+ IVA" del área y el original + mes base
-como secundario), **Avance** ("X de N ítems": un ítem cuenta como completo SÓLO con saldo
-en cero, sin fracciones ni categorías intermedias; congelada en "Todo en órdenes" al
-aprobarse todo), **Total estrategia / compra aprobada** y la **diferencia vs cotizado**
-(ahorro/sobrecosto — desempeño de compra, medido siempre sobre precios elegidos/aprobados,
-nunca sobre pagados).
+**Tarjetas por paso.** Cada paso muestra sólo lo que le sirve, compacto (nada empuja el
+área de trabajo fuera de pantalla). SOLICITUD: la tira de órdenes (`FlowPanel`), el
+**Avance sobre el total** ("X de N ítems completos" + desglose "N completos · N parciales ·
+N sin comprar") y la tarjeta fusionada **cotizado vigente + mejora acumulada** (número
+grande con el único cartel "+ IVA" del área + "mejora del X% sobre lo cotizado", medida
+sobre los tramos resueltos con la misma vara que el Resumen). CARGA DE PRECIOS: avance del
+paquete ("X de N con precio cargado"), total del paquete a referencia, tarjeta de índice
+CAC, dólar de referencia y Top 5 por impacto pendiente (sin precio cargado). ESTRATEGIA:
+sus indicadores viven dentro del paso (4.e). ÓRDENES: cantidad de órdenes, proveedores
+involucrados y total aprobado/restante. SEGUIMIENTO: pedidos por etapa y caja pagada.
+RESUMEN: sin tarjetas (sus totales van al pie).
 
 **Resumen (la radiografía).** La pestaña 5 es el informe de lo que pasó: **un renglón por
 tramo resuelto** (en orden aprobada o pagado), agrupado bajo su ítem en orden cronológico
@@ -453,11 +479,11 @@ barata cubriendo las mismas tablas.
 a la UI: el detalle técnico (SQL/PostgREST/Storage) va al log del server vía
 `lib/dbError.ts` y al banner llega un mensaje breve en lenguaje de usuario.
 
-**Pendiente:** smoke completo del usuario en los 3 temas sobre el flujo de seis pasos
-(asignar/quitar en la bolsa, atajos de categoría, envío y devolución con fusión, reserva de
-stock en Seguimiento, radiografía del Resumen e impresión A4). Deuda declarada: un tramo
-100 % stock no genera pedido, así que su reserva no aparece en Seguimiento (sólo la porción
-de stock de tramos que también compran).
+**Pendiente:** smoke completo del usuario en los 3 temas sobre el pulido mayor (compuestos
+armados en la bolsa y su reparto a componentes, tramos durmientes al poner cantidades en
+cero, la planilla sólo-precios con sus dos comparaciones, la Estrategia con tilde/sombra y
+fijar, la tarjeta CAC nueva con mes aplicado elegible, la generación de pedidos por
+proveedor, el envío agrupado por proveedor y las reservas de stock sin pedido).
 
 ### 2.5 Gerencia — parcial
 
@@ -729,6 +755,14 @@ el mismo tramo**, no son tramos distintos. Mientras está en cotización su coef
 **sella al enviarlo a aprobación** (mig 070, ver §3.8). **La cantidad se decide antes de
 cotizar**, nunca después de aprobar.
 
+**Tramos DURMIENTES y reparto por compuesto (mig 076).** Un tramo con cantidad 0 es
+DURMIENTE: retiene las cotizaciones cargadas (marcadas heredadas sin validar) para que
+editar la cantidad nunca destruya trabajo; no participa del paquete ni del envío, y si no
+tiene cotizaciones se elimina directamente. `purchase_case_segment_composite_shares`
+registra qué parte de la cantidad de cada tramo proviene de cada compuesto armado en la
+bolsa (el resto es cantidad suelta); la fusión de tramos (`mergeQuotingSiblings`) suma los
+repartos en el sobreviviente.
+
 **El STOCK es parte del tramo (T5, mig 072).** Es una cantidad **declarada** al asignar
 (sin módulo de inventario, sin descuento de existencias) que consume saldo igual que la
 compra. Se declara en la celda de asignación de la Solicitud: toggle "usar stock" + casilla
@@ -743,9 +777,10 @@ stock recorre el mismo circuito (cotizar → enviar → aprobar) con caja cero, 
 proveedor**: puede cotizarse para valorizarlo mejor, pero si no se cotiza se valoriza a la
 referencia vigente indexada y el envío procede igual (sólo la cantidad a comprar > 0 exige
 proveedor — ahí sí se gasta plata). Su orden se aprueba sin snapshot de compra (no hay
-compra que congelar); como no genera pedido, su reserva de stock hoy no aparece en
-Seguimiento (deuda declarada en §2.4). En un pedido, la porción de stock del tramo es una
-línea de **reserva** marcable (reservada/entregada, mig 075).
+compra que congelar); como no genera pedido, su reserva aparece en Seguimiento en la
+sección "Reservas de stock sin pedido", con los mismos checkboxes. En un pedido, la
+porción de stock del tramo es una línea de **reserva** marcable (reservada/entregada,
+mig 075).
 
 Al asignarse un tramo nuevo sobre una línea que ya tuvo tramos, el nuevo **hereda los
 proveedores y sus precios** del último tramo con cotizaciones, en estado *heredado sin
@@ -770,11 +805,13 @@ cotización); el historial de tramos resueltos se despliega subordinado bajo el 
 Solicitud, y la radiografía completa vive en el Resumen.
 
 **3 · Cotizar y elegir.** Compras carga hasta tres opciones **por tramo**
-(`purchase_quote_options.segment_id`) y elige una (`purchase_item_selections.segment_id`).
-Una selección puede quedar **fijada** (`fixed_manually`, con `fixed_by`/`fixed_at`): fijado
-gana siempre sobre cualquier estrategia automática. El motivo es opcional y sólo se pide,
-como chip discreto, cuando el fijado queda en sobrecosto contra el precio cotizado. Cotizar
-**no** persiste nada del índice: el tramo sigue vivo y su referencia se mueve con la tarjeta.
+(`purchase_quote_options.segment_id`, en el paso 2 — sólo precios) y ELIGE en el paso 3
+(`purchase_item_selections.segment_id`): manual con click en la opción (NO fija) o con los
+botones automáticos. **Fijar es un gesto aparte** (`setSelectionFixed`, columna propia):
+protege la elección de los botones (`fixed_manually` + `fixed_by`/`fixed_at`); el motivo es
+opcional y sólo se ofrece, como chip discreto, cuando el fijado queda en sobrecosto.
+Cotizar **no** persiste nada del índice: el tramo sigue vivo y su referencia se mueve con
+la tarjeta.
 
 **4 · Pedir aprobación.** "Solicitar aprobación de orden" crea una **Orden de compra** en
 estado `review` con el subconjunto de **tramos** elegidos, que quedan **lockeados** (sus
@@ -894,7 +931,20 @@ mes publicado anterior y se reporta el atraso (misma degradación que la tasa vi
 
 **Serie:** `price_index_values` (mig 068) — una fila por `(organización, código, mes, origen)`.
 `auto` y `manual` conviven para el mismo mes; el modo activo de la solicitud decide cuál
-gobierna y la tarjeta muestra los dos. RLS por organización y publicada a realtime.
+gobierna. RLS por organización y publicada a realtime.
+
+**La tarjeta (rediseñada).** "Actualización por índice CAC · Materiales", carga manual y
+sin alternativas en la interfaz de Compras B (sin selector de código, sin Auto/Manual, sin
+"Traer automático" ni diálogo de tabla mensual — el cliente ICC se conserva en el repo para
+los proyectados). Orden: mes base (de la cotización, con nombre de mes, editable explícito)
++ su valor de índice · mes aplicado (se elige mes y año — `purchase_cases.applied_index_month`,
+mig 076; null = mes corriente) + su valor · porcentaje grande calculado en vivo como
+(aplicado ÷ base − 1) × 100. Cambiar cualquier valor recalcula toda la planilla al
+instante; si falta un valor, guion y motivo — nunca "0%". El mes aplicado elegido gobierna
+también el sellado del envío. La tarjeta vive en Solicitud y en Carga de precios (mismo
+estado); en el resto de la app la actualización se lee como texto ("actualizado · base
+marzo 2026 → agosto 2026", `indexUpdateLegend`) con el coeficiente numérico sólo en
+tooltip, y los meses van con nombre (`fmtMonthAr` → "marzo 2026").
 
 **Códigos vigentes:** `CAC_MATERIALES` (CAMARCO, carga manual) e `ICC_MATERIALES` (INDEC,
 carga automática desde el CSV oficial — ver "Carga automática del ICC" más abajo). La API
@@ -955,16 +1005,16 @@ dura: si la descarga falla, la app sigue con el último valor cargado y lo dice.
 
 ---
 
-## 4. Migraciones aplicadas (001 → 075)
+## 4. Migraciones aplicadas (001 → 076)
 
-Las 75 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo cuatro
+Las 76 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo cuatro
 excepciones declaradas: **022** (reversa quirúrgica de la 021), **031** (drop de
 `catalog_families.code`, sin uso), **066** (drop de la capa de ejecución por bloques de la
 016, muerta y verificada en cero filas antes del drop) y **075** (borra tramos en
 cotización sin trabajo del demo, derivables — migración al modelo "la bolsa").
 
-**Tracking de local y remoto verificado en 001 → 075 continuo**, coincidente con los
-archivos (2026-08-22).
+**Tracking de local y remoto verificado en 001 → 076 continuo**, coincidente con los
+archivos (2026-08-23).
 
 | Bloque | Qué introduce |
 |---|---|
@@ -994,6 +1044,7 @@ archivos (2026-08-22).
 | **073** | Reprecio como registro de DESVÍO al pagar: `reprice_reason` (enum) + `reprice_reason_text` (motivo opcional, nunca bloquea) y `cancel_refunded` (¿hubo devolución del dinero? define si un cancelado/devuelto sigue sumando al costo real) en `purchase_order_items`. |
 | **074** | Fix del bug 42P10: los únicos por tramo de la 069 eran índices **parciales** y PostgREST no los puede usar como árbitro de `ON CONFLICT` — se recrean como índices únicos completos (misma semántica de unicidad con NULLS DISTINCT). |
 | **075** | Reserva de stock en Seguimiento (`stock_reserved_at` / `stock_delivered_at` en el tramo) + migración del demo al modelo "la bolsa": se disuelven los tramos en cotización sin trabajo (sin cotizaciones, sin selección activa, sin paso por órdenes ni pedidos) — su cantidad vuelve al saldo derivado. |
+| **076** | Pulido mayor: tramos **durmientes** (check de cantidad total relajado a ≥ 0 — poner en cero preserva las cotizaciones como heredadas), `purchase_cases.applied_index_month` (mes aplicado elegible de la tarjeta CAC) y `purchase_case_segment_composite_shares` (reparto exacto por compuesto de la cantidad de cada tramo — la bolsa asigna compuestos armados). |
 
 > **Excepciones autorizadas a "no tocar `_compute_recipe_impl`":** 035, 043, 044, 054, 058 y
 > 063 la reescriben con `CREATE OR REPLACE` y comportamiento compatible. 046, 048 y 049 sólo

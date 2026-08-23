@@ -8,7 +8,7 @@ import { openPrintWindow, escapeHtml, printMoney, printQty, printDate } from '@/
 import type {
   CaseRow, ApprovalRow, ApprovedItemRow, OrderRow, OrderItemRow,
 } from './types';
-import { createPurchaseOrder } from './actions';
+import { generatePurchaseOrders } from './actions';
 import { fmt, CaseMutateContext, type RunAction } from './caseShared';
 import {
   orderedQtyByApproved, pendingToOrder, fmtApprovalNumber, approvedItemTotal,
@@ -16,13 +16,14 @@ import {
 } from './ordersShared';
 import { Button } from '@/components/ui/Button';
 
-// ── PASO 4: ÓRDENES DE COMPRA (reestructura B.1) ────────────────────────────
+// ── PASO 4: ÓRDENES DE COMPRA (punto 10) ────────────────────────────────────
 // Las órdenes de la solicitud: la que está EN REVISIÓN de Gerencia (franja) y
-// las APROBADAS como bloques colapsables para GENERAR PEDIDOS. El paquete se
-// arma y se envía en «3. Estrategia» (PackageReviewPanel); acá llega lo que ya
-// salió de manos de Compras B. B.1 — sin repartición post-aprobación: lo
-// aprobado se compra completo (se eligen los ítems del pedido, nunca
-// cantidades). El seguimiento (llegadas, facturas, pagos) vive en el paso 5.
+// las APROBADAS como bloques colapsables. SIN edición de cantidades (regla
+// maestra, punto 1) y SIN selección ítem por ítem: los pedidos se generan
+// automáticamente — «Generar pedidos por proveedor» (uno por proveedor, la
+// acción principal) o un pedido único con todos juntos. Se conserva el filtro
+// por categoría y por proveedor para LEER la orden. El seguimiento vive en el
+// paso 5.
 
 const IN_S = 'rounded-input border border-line-2 bg-inset px-1.5 py-1 text-[11px] text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent';
 
@@ -147,15 +148,12 @@ function OrderBlock(props: {
   // B8 — navegar desde el rail abre el bloque de la orden clickeada.
   useEffect(() => { if (focused) setOpen(true); }, [focused]);
   const [view, setView] = useState<ViewKey>('categoria');
-  // B.1 (T6) — se eligen QUÉ ítems van al pedido, nunca cantidades: cada ítem
-  // va por su pendiente completo (lo aprobado se compra completo).
-  const [selected, setSelected] = useState<Set<string>>(new Set()); // approvedId
   const [expectedDate, setExpectedDate] = useState('');
   const [orderNotes, setOrderNotes] = useState('');
 
   const label = fmtApprovalNumber(approval.order_number);
 
-  // Grupos según la vista: por categoría (default) o por proveedor aprobado.
+  // Filtro de lectura: por categoría (default) o por proveedor aprobado.
   const groups = useMemo(() => {
     const order: string[] = [];
     const map = new Map<string, { a: ApprovedItemRow; pending: number }[]>();
@@ -169,97 +167,83 @@ function OrderBlock(props: {
     return order.map((g) => ({ label: g, rows: map.get(g)! }));
   }, [rows, view]);
 
-  const selectedRows = useMemo(() => {
-    const pendingById = new Map(rows.map((r) => [r.a.id, r.pending]));
-    const byId = new Map(items.map((a) => [a.id, a]));
-    const out: { a: ApprovedItemRow; qty: number }[] = [];
-    for (const id of selected) {
-      const a = byId.get(id);
-      if (!a) continue;
-      const qty = pendingById.get(id) ?? 0;
-      if (qty > 0) out.push({ a, qty });
+  // Punto 10 — pendiente agrupado por proveedor: alimenta los dos botones.
+  const pendingBySupplier = useMemo(() => {
+    const m = new Map<string, { a: ApprovedItemRow; pending: number }[]>();
+    for (const r of rows) {
+      if (r.pending <= 0) continue;
+      const key = r.a.supplier_name_snapshot ?? '— sin proveedor';
+      if (!m.has(key)) m.set(key, []);
+      m.get(key)!.push(r);
     }
-    return out;
-  }, [selected, items, rows]);
-  const selectionTotal = selectedRows.reduce((s, r) => s + r.qty * (r.a.net_price_ars_approved ?? 0), 0);
-  const selectionSuppliers = useMemo(() => {
-    const names = new Set(selectedRows.map((r) => r.a.supplier_name_snapshot ?? '—'));
-    return Array.from(names);
-  }, [selectedRows]);
+    return m;
+  }, [rows]);
+  const pendingRows = useMemo(() => rows.filter((r) => r.pending > 0), [rows]);
 
-  function toggleItem(a: ApprovedItemRow) {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(a.id)) next.delete(a.id);
-      else next.add(a.id);
-      return next;
-    });
-  }
-
-  // Selección por GRUPO: marcar selecciona todo su contenido (deseleccionable
-  // individualmente); desmarcar limpia el grupo.
-  function toggleGroup(groupRows: { a: ApprovedItemRow; pending: number }[], allSelected: boolean) {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      for (const r of groupRows) {
-        if (r.pending <= 0) continue;
-        if (allSelected) next.delete(r.a.id);
-        else next.add(r.a.id);
-      }
-      return next;
-    });
-  }
-
-  function handleCreatePedido() {
-    if (selectedRows.length === 0) return;
-    const tmpOrderId = `tmp-order-${Math.random().toString(36).slice(2)}`;
-    const nextNumber = orders.reduce((m, o) => Math.max(m, o.order_number), 0) + 1;
-    const tmpOrder: OrderRow = {
-      id: tmpOrderId,
-      case_id: purchaseCase.id,
-      order_number: nextNumber,
-      approval_id: approval.id,
-      supplier_id: null,
-      supplier_name: null,          // B4: el pedido se nombra por su contenido
-      expected_date: expectedDate || null,
-      notes: orderNotes.trim() || null,
-      real_total_ars: null,
-      paid_at: null,
-      real_supplier_id: null,
-      real_supplier_name: null,
-      created_at: new Date().toISOString(),
+  function tmpOrderId() { return `tmp-order-${Math.random().toString(36).slice(2)}`; }
+  function buildTmp(groupRows: { a: ApprovedItemRow; pending: number }[], orderNumber: number): { order: OrderRow; items: OrderItemRow[] } {
+    const id = tmpOrderId();
+    return {
+      order: {
+        id,
+        case_id: purchaseCase.id,
+        order_number: orderNumber,
+        approval_id: approval.id,
+        supplier_id: null,
+        supplier_name: null,          // B4: el pedido se nombra por su contenido
+        expected_date: expectedDate || null,
+        notes: orderNotes.trim() || null,
+        real_total_ars: null,
+        paid_at: null,
+        real_supplier_id: null,
+        real_supplier_name: null,
+        created_at: new Date().toISOString(),
+      },
+      items: groupRows.map((r) => ({
+        id: `tmp-oi-${id}-${r.a.id}`,
+        order_id: id,
+        approved_item_id: r.a.id,
+        line_id: r.a.line_id,
+        segment_id: r.a.segment_id ?? null,
+        qty_ordered: r.pending,
+        real_unit_price_ars: null,
+        real_supplier_name: null,
+        reprice_reason: null,
+        reprice_reason_text: null,
+        delivery_days: null,
+        cancelled_at: null,
+        cancel_kind: null,
+        cancel_note: null,
+        cancel_refunded: null,
+      })),
     };
-    const tmpItems: OrderItemRow[] = selectedRows.map((r) => ({
-      id: `tmp-oi-${r.a.id}`,
-      order_id: tmpOrderId,
-      approved_item_id: r.a.id,
-      line_id: r.a.line_id,
-      segment_id: r.a.segment_id ?? null,
-      qty_ordered: r.qty,
-      real_unit_price_ars: null,
-      real_supplier_name: null,
-      reprice_reason: null,
-      reprice_reason_text: null,
-      delivery_days: null,
-      cancelled_at: null,
-      cancel_kind: null,
-      cancel_note: null,
-      cancel_refunded: null,
-    }));
-    // B.1 — el server calcula la cantidad (pendiente completo); el optimista
-    // usa el mismo pendiente derivado localmente.
-    onAction(() => createPurchaseOrder({
+  }
+
+  function handleGenerate(mode: 'por_proveedor' | 'unico') {
+    if (pendingRows.length === 0) return;
+    const nextNumber = orders.reduce((m, o) => Math.max(m, o.order_number), 0) + 1;
+    onAction(() => generatePurchaseOrders({
       caseId: purchaseCase.id,
+      approvalId: approval.id,
+      mode,
       expectedDate: expectedDate || null,
       notes: orderNotes || undefined,
-      items: selectedRows.map((r) => ({ approvedItemId: r.a.id, lineId: r.a.line_id })),
     }), () => {
-      mut.addOrder(tmpOrder, tmpItems);
+      if (mode === 'unico') {
+        const t = buildTmp(pendingRows, nextNumber);
+        mut.addOrder(t.order, t.items);
+      } else {
+        let n = nextNumber;
+        for (const groupRows of pendingBySupplier.values()) {
+          const t = buildTmp(groupRows, n);
+          mut.addOrder(t.order, t.items);
+          n++;
+        }
+      }
       if (purchaseCase.status === 'strategy_approved') {
         mut.patchCase(purchaseCase.id, { status: 'tracking' });
       }
     });
-    setSelected(new Set());
     setExpectedDate('');
     setOrderNotes('');
   }
@@ -340,12 +324,12 @@ ${rows.map(({ a }) => `<tr>
 
       {open && (
         <>
-          {/* Selector de vista */}
+          {/* Selector de vista (lectura) */}
           <div className="flex items-center justify-between gap-2 px-4 py-1.5 border-b border-line">
             <span className="text-[10px] text-faint">
-              Seleccioná ítems (o un grupo entero) y generá el pedido — cada ítem
-              va por su pendiente completo (lo aprobado se compra completo; para
-              comprar menos, anulá la orden y rearmá el tramo).
+              Cada ítem se pide por su pendiente completo (lo aprobado se compra
+              completo; para comprar menos, anulá la orden y rearmá el tramo en
+              «1. Solicitud»).
             </span>
             <div className="flex items-center gap-1 rounded border border-line overflow-hidden shrink-0">
               {([['categoria', 'Por categoría'], ['proveedor', 'Por proveedor']] as [ViewKey, string][]).map(([k, lbl]) => (
@@ -365,10 +349,9 @@ ${rows.map(({ a }) => `<tr>
             </div>
           </div>
 
-          {/* C4 — rótulos de columna de la planilla. B.1: sin columna "A pedir"
-              — el pedido siempre toma el pendiente completo. */}
+          {/* Rótulos de columna (12.b — numeración por grupo) */}
           <div className="flex items-center gap-2 border-b border-line bg-inset px-4 py-1 text-[9px] uppercase tracking-label text-faint">
-            <span className="w-3.5 shrink-0" aria-hidden />
+            <span className="w-6 shrink-0 text-right">#</span>
             <span className="min-w-0 flex-1">Ítem</span>
             <span className="w-24 shrink-0 text-right">Cant. aprob.</span>
             <span className="w-24 shrink-0 text-right">Restan</span>
@@ -376,26 +359,13 @@ ${rows.map(({ a }) => `<tr>
             <span className="w-24 shrink-0 text-right">Total aprob.</span>
           </div>
 
-          {/* Grupos + ítems */}
+          {/* Grupos + ítems (sólo lectura) */}
           <div className="divide-y divide-line">
             {groups.map((g) => {
-              const selectable = g.rows.filter((r) => r.pending > 0);
-              const allSelected = selectable.length > 0 && selectable.every((r) => selected.has(r.a.id));
               const groupPendingTotal = g.rows.reduce((s, r) => s + r.pending * (r.a.net_price_ars_approved ?? 0), 0);
               return (
                 <div key={g.label}>
-                  {/* C4 — encabezado de grupo claramente diferenciado de las
-                      filas: fondo propio, tipografía de header y separadores. */}
                   <div className="flex items-center gap-2 border-y border-line bg-inset px-4 py-2">
-                    <input
-                      type="checkbox"
-                      checked={allSelected}
-                      disabled={readOnly || selectable.length === 0}
-                      onChange={() => toggleGroup(g.rows, allSelected)}
-                      className="h-3.5 w-3.5 shrink-0 cursor-pointer"
-                      aria-label={`Seleccionar todo ${g.label}`}
-                      title={selectable.length === 0 ? 'Sin pendiente en este grupo' : allSelected ? 'Quitar el grupo de la selección' : 'Seleccionar todo el grupo (deseleccionable por ítem)'}
-                    />
                     <span className="min-w-0 flex-1 truncate text-ui-label font-semibold uppercase tracking-label text-muted" title={g.label}>
                       {g.label}
                     </span>
@@ -405,20 +375,13 @@ ${rows.map(({ a }) => `<tr>
                     </span>
                   </div>
                   <ul>
-                    {g.rows.map(({ a, pending }) => {
-                      const isSel = selected.has(a.id);
+                    {g.rows.map(({ a, pending }, idx) => {
                       const done = pending <= 0;
                       return (
                         <li key={a.id} className={`flex items-center gap-2 px-4 py-1 ${done ? 'opacity-55' : 'hover:bg-row-hover'}`}>
-                          <input
-                            type="checkbox"
-                            checked={isSel}
-                            disabled={readOnly || done}
-                            onChange={() => toggleItem(a)}
-                            className="h-3.5 w-3.5 shrink-0 cursor-pointer"
-                            aria-label={`Incluir ${a.designation_snapshot}`}
-                            title="Incluir el ítem en el pedido (va por su pendiente completo)"
-                          />
+                          <span className="w-6 shrink-0 text-right text-[10px] tabular-nums text-faint">
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
                           <span className="min-w-0 flex-1 truncate text-[11px] text-fg" title={a.designation_snapshot}>
                             {a.designation_snapshot}
                             {a.brand_snapshot && <span className="ml-1.5 text-[10px] text-muted">{a.brand_snapshot}</span>}
@@ -432,7 +395,6 @@ ${rows.map(({ a }) => `<tr>
                           <span className={`w-24 shrink-0 text-right text-[10px] tabular-nums ${done ? 'text-accent-ink' : 'text-warn'}`} title="Pendiente de pedir (aprobado − ya pedido)">
                             {done ? 'completo' : fmtQty(pending)}
                           </span>
-                          {/* C4 — precio unitario aprobado (congelado) */}
                           <span className="w-24 shrink-0 text-right text-[10px] text-fg tabular-nums" title="Precio unitario aprobado (congelado)">
                             {fmt(a.net_price_ars_approved ?? 0)}
                           </span>
@@ -448,17 +410,16 @@ ${rows.map(({ a }) => `<tr>
             })}
           </div>
 
-          {/* Barra de generación del pedido (B4: sin pregunta de proveedor) */}
-          {selectedRows.length > 0 && !readOnly && (
+          {/* Punto 10 — generación automática: por proveedor (principal) o
+              pedido único. Sin selección ítem por ítem. */}
+          {hasPending && !readOnly && (
             <div className="px-4 py-2.5 bg-inset border-t border-line flex flex-wrap items-center gap-2">
               <Package className="h-4 w-4 shrink-0 text-muted" strokeWidth={2} aria-hidden />
               <span className="text-ui-sm text-fg font-medium tabular-nums">
-                {selectedRows.length} ítem{selectedRows.length !== 1 ? 's' : ''} · {fmt(selectionTotal)}
+                {pendingRows.length} ítem{pendingRows.length !== 1 ? 's' : ''} pendiente{pendingRows.length !== 1 ? 's' : ''} · {fmt(pendingTotal)}
               </span>
-              <span className="text-[10px] text-muted truncate max-w-64" title={selectionSuppliers.join(' · ')}>
-                {selectionSuppliers.length === 1
-                  ? selectionSuppliers[0]
-                  : `Proveedores varios (${selectionSuppliers.length})`}
+              <span className="text-[10px] text-muted tabular-nums">
+                {pendingBySupplier.size} proveedor{pendingBySupplier.size !== 1 ? 'es' : ''}
               </span>
               <input
                 type="date"
@@ -476,10 +437,20 @@ ${rows.map(({ a }) => `<tr>
               <Button
                 variant="primary"
                 size="sm"
-                disabled={isPending || selectedRows.length === 0}
-                onClick={handleCreatePedido}
+                disabled={isPending || pendingRows.length === 0}
+                onClick={() => handleGenerate('por_proveedor')}
+                title={`Crea ${pendingBySupplier.size} pedido${pendingBySupplier.size !== 1 ? 's' : ''}, uno por cada proveedor con pendiente`}
               >
-                Generar pedido
+                Generar pedidos por proveedor{pendingBySupplier.size > 1 ? ` (${pendingBySupplier.size})` : ''}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={isPending || pendingRows.length === 0}
+                onClick={() => handleGenerate('unico')}
+                title="Crea un solo pedido con todos los proveedores juntos"
+              >
+                Pedido único
               </Button>
             </div>
           )}

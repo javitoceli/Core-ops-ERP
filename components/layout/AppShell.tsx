@@ -6,6 +6,7 @@ import { Menu } from 'lucide-react';
 import Sidebar from './Sidebar';
 import NavViewSwitcher from './NavViewSwitcher';
 import { NavViewProvider } from './NavViewContext';
+import { EditableFieldsBehavior } from '@/components/EditableFieldsBehavior';
 
 export default function AppShell({
   children,
@@ -19,11 +20,17 @@ export default function AppShell({
 
   // El workspace de cómputo de revisión tiene su propio layout sin sidebar
   if (pathname.includes('/revisiones/')) {
-    return <>{children}</>;
+    return (
+      <>
+        <EditableFieldsBehavior />
+        {children}
+      </>
+    );
   }
 
   return (
     <NavViewProvider>
+      <EditableFieldsBehavior />
       <div className="flex h-screen overflow-hidden bg-bg">
         <Sidebar
           open={sidebarOpen}

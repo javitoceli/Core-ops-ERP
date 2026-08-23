@@ -123,11 +123,30 @@ export function monthsBetween(from: string, to: string): number {
   return (Number(b[1]) - Number(a[1])) * 12 + (Number(b[2]) - Number(a[2]));
 }
 
-/** Mes en formato argentino corto: 'MM/AA'. */
+const MONTH_NAMES_AR = [
+  'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+  'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
+];
+
+/** Mes en formato argentino con nombre de mes: 'marzo 2026'. El usuario lee
+ *  meses, no códigos ni coeficientes (pulido Compras B, punto 5). */
 export function fmtMonthAr(month: string | null | undefined): string {
   if (!month) return '—';
   const m = /^(\d{4})-(\d{2})/.exec(month);
-  return m ? `${m[2]}/${m[1].slice(2)}` : '—';
+  if (!m) return '—';
+  const idx = Number(m[2]) - 1;
+  if (idx < 0 || idx > 11) return '—';
+  return `${MONTH_NAMES_AR[idx]} ${m[1]}`;
+}
+
+/** Leyenda de actualización EN TEXTO (fuente única, punto 5): el usuario lee
+ *  meses, no coeficientes — "actualizado · base marzo 2026 → agosto 2026".
+ *  El coeficiente numérico va en tooltip (fmtCoefAr), nunca en la leyenda. */
+export function indexUpdateLegend(
+  baseMonth: string | null | undefined,
+  appliedMonth: string | null | undefined,
+): string {
+  return `actualizado · base ${fmtMonthAr(baseMonth)} → ${fmtMonthAr(appliedMonth)}`;
 }
 
 /** Desplaza un mes en N meses (N puede ser negativo). */

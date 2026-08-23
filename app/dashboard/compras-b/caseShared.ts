@@ -3,7 +3,7 @@
 import { createContext } from 'react';
 import type {
   CaseRow, CaseLineRow, QuoteOptionRow, SelectionRow, ConsultationRow,
-  ApprovalRow, PriceIndexValueRow, SegmentRow,
+  ApprovalRow, PriceIndexValueRow, SegmentRow, SegmentCompositeShareRow,
   OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
 } from './types';
 
@@ -132,6 +132,9 @@ export type CaseMutateApi = {
   /** Tramos (T2, mig 069) — reflejo optimista del alta/edición del tramo. */
   upsertSegments: (rows: SegmentRow[]) => void;
   removeSegment: (id: string) => void;
+  /** Reparto por compuesto (mig 076) — reflejo optimista de la asignación. */
+  upsertShares: (rows: SegmentCompositeShareRow[]) => void;
+  removeShares: (pred: (s: SegmentCompositeShareRow) => boolean) => void;
   /** Serie de índice (T1, mig 068) — reflejo optimista de la carga manual. */
   upsertIndexValues: (rows: PriceIndexValueRow[]) => void;
   removeIndexValue: (code: string, month: string, source: 'auto' | 'manual') => void;
@@ -147,6 +150,7 @@ const noopMutate: CaseMutateApi = {
   addLineMessage: () => {}, patchLine: () => {},
   addApproval: () => {}, patchApproval: () => {},
   upsertSegments: () => {}, removeSegment: () => {},
+  upsertShares: () => {}, removeShares: () => {},
   upsertIndexValues: () => {}, removeIndexValue: () => {},
   reloadCase: async () => {},
 };

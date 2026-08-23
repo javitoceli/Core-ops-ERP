@@ -3,11 +3,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { Switch } from '@/components/ui/Switch';
+import { PctComparison } from './PctComparison';
 import { netPriceArs } from '@/lib/money';
-import type { CaseLineRow, SupplierLite, QuoteOptionRow, SelectionRow } from './types';
+import { parseDecimalAr, fmtDecimalInput } from '@/lib/parseDecimalAr';
+import type { CaseLineRow, SupplierLite, QuoteOptionRow } from './types';
 import {
-  fmt, fmtUsd, pctStr, usdTag, netUsdUnit, effectiveNetArs, effectiveRate,
-  rateSourceLabel, REASON_LABEL,
+  fmt, usdTag, netUsdUnit, effectiveNetArs,
 } from './caseShared';
 
 // Variante compacta de IN/SEL (lib/ui-classes) para el form denso del slot:
@@ -35,10 +36,11 @@ export function SlotEditor(props: {
   line: CaseLineRow;
   suppliers: SupplierLite[];
   caseId: string;
-  isSelected: boolean;
   isPending: boolean;
   lockedCase: boolean;
   minNet: number;
+  /** Referencia ACTUALIZADA (indexada) del ítem — segunda comparación (3.a). */
+  refUnitIndexed: number | null;
   onSave: (payload: {
     supplierId?: string | null; supplierName?: string; brand?: string; altBrand?: string;
     currency: 'ARS' | 'USD'; unitPrice: number; discountPct: number;
@@ -46,12 +48,11 @@ export function SlotEditor(props: {
     leadTimeDays?: number | null; availability?: string; notes?: string; priceDate?: string;
   }) => void;
   onDelete: (id: string) => void;
-  currentSelection: SelectionRow | undefined;
   onClose?: () => void;
   globalUsdRate: number | null;
   globalUsdMode: 'auto' | 'manual';
 }) {
-  const { slot, option, line, suppliers, caseId, isSelected, isPending, lockedCase, minNet, onSave, onDelete, currentSelection, onClose, globalUsdRate, globalUsdMode } = props;
+  const { slot, option, line, suppliers, caseId, isPending, lockedCase, minNet, refUnitIndexed, onSave, onDelete, onClose, globalUsdRate, globalUsdMode } = props;
 
   // Á3.5 — marca patrón Compras A: sin candado hay UN solo campo, prellenado
   // con la marca cotizada (cambiarla es normal, sin señal). Con candado el
@@ -139,8 +140,8 @@ export function SlotEditor(props: {
     // C1 — guardar consume el borrador (el ciclo del borrador termina acá).
     slotDrafts.delete(draftKey);
     setHasDraft(false);
-    const up = parseFloat(unitPrice) || 0;
-    const dc = parseFloat(discount) || 0;
+    const up = parseDecimalAr(unitPrice) || 0;
+    const dc = parseDecimalAr(discount) || 0;
     // V1.5 — semántica explícita:
     // - usdOverride=true  → source='manual' (ignora el global, usa el rate puntual)
     // - usdOverride=false → source='auto'   (sigue al global vivo). Persistimos
@@ -150,7 +151,7 @@ export function SlotEditor(props: {
     let savedSource: 'auto' | 'manual' | null = null;
     if (currency === 'USD') {
       if (usdOverride) {
-        savedRate = parseFloat(usdRate) || null;
+        savedRate = parseDecimalAr(usdRate) || null;
         savedSource = 'manual';
       } else {
         savedRate = globalUsdRate;
@@ -175,28 +176,21 @@ export function SlotEditor(props: {
     });
   }
 
-  const diffVsCotizado = option ? effectiveNetArs(option, globalUsdRate) - (line.ref_unit_price_ars ?? 0) : 0;
-  const diffPct = option && (line.ref_unit_price_ars ?? 0) > 0
-    ? (diffVsCotizado / (line.ref_unit_price_ars ?? 1)) * 100 : 0;
-
   // Á3.5 — neto c/descuento EN VIVO desde el estado del form (no la opción
   // guardada): en la moneda cargada (misma fórmula única netUsdUnit, §7) + ARS
   // derivado por lib/money.
-  const liveUp = parseFloat(unitPrice) || 0;
-  const liveDc = parseFloat(discount) || 0;
+  const liveUp = parseDecimalAr(unitPrice) || 0;
+  const liveDc = parseDecimalAr(discount) || 0;
   const liveNetOrig = netUsdUnit({ unit_price: liveUp, discount_pct: liveDc });
   const liveRateForm = currency === 'USD'
-    ? (usdOverride ? (parseFloat(usdRate) || null) : globalUsdRate)
+    ? (usdOverride ? (parseDecimalAr(usdRate) || null) : globalUsdRate)
     : null;
   const liveNetArs: number | null = currency === 'USD' && liveRateForm == null
     ? null
     : netPriceArs({ unitPrice: liveUp, discountPct: liveDc, currency, usdRate: liveRateForm });
 
   return (
-    <div className={[
-      'rounded border px-3 py-2 text-[11px]',
-      isSelected ? 'border-accent bg-accent-soft' : 'border-line bg-surface-2',
-    ].join(' ')}>
+    <div className="rounded border border-line bg-surface-2 px-3 py-2 text-[11px]">
       <div className="flex items-center justify-between mb-1.5 flex-wrap gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-[10px] font-semibold text-info shrink-0">
@@ -219,8 +213,8 @@ export function SlotEditor(props: {
           )}
         </div>
         <div className="flex items-center gap-2">
-          {/* A1 — el form queda SOLO para cargar datos: seleccionar/fijar vive
-              en el toggle del slot (la selección con toggle ES el fijado). */}
+          {/* El form queda SOLO para cargar datos: elegir proveedor y fijar
+              viven en «3. Estrategia». */}
           {hasDraft && (
             <span className="inline-flex items-center gap-1.5 text-[9px] text-warn" title="Se restauró lo tipeado sin guardar de este proveedor">
               borrador sin guardar
@@ -336,11 +330,25 @@ export function SlotEditor(props: {
         </div>
         <div>
           <label className="text-[9px] text-faint block">Precio unit.</label>
-          <input value={unitPrice} onChange={(e) => setUnitPrice(e.target.value)} inputMode="decimal" className={`${IN_S} text-right`} />
+          <input
+            value={unitPrice}
+            onChange={(e) => setUnitPrice(e.target.value)}
+            // 8.a — al perder el foco, el valor queda formateado es-AR para que
+            // un error de magnitud se vea de inmediato.
+            onBlur={() => { const v = parseDecimalAr(unitPrice); if (Number.isFinite(v) && unitPrice.trim() !== '') setUnitPrice(fmtDecimalInput(v)); }}
+            inputMode="decimal"
+            className={`${IN_S} text-right tabular-nums`}
+          />
         </div>
         <div>
           <label className="text-[9px] text-faint block">Desc. %</label>
-          <input value={discount} onChange={(e) => setDiscount(e.target.value)} inputMode="decimal" className={`${IN_S} text-right`} />
+          <input
+            value={discount}
+            onChange={(e) => setDiscount(e.target.value)}
+            onBlur={() => { const v = parseDecimalAr(discount); if (Number.isFinite(v) && discount.trim() !== '') setDiscount(fmtDecimalInput(v, 2)); }}
+            inputMode="decimal"
+            className={`${IN_S} text-right tabular-nums`}
+          />
         </div>
         {/* Á3.5 — DATA-BOX no editable: neto c/descuento EN VIVO desde el form
             (moneda cargada + ARS derivado por lib/money). */}
@@ -427,25 +435,15 @@ export function SlotEditor(props: {
       </div>
 
       <div className="flex items-center justify-between mt-2 flex-wrap gap-2">
-        <div className="text-[10px] text-muted tabular-nums">
-          {option && (
+        {/* 3.a — DOS comparaciones EN VIVO desde el precio tipeado (widget
+            compartido PctComparison, §7). */}
+        <div className="flex items-center gap-3 text-[10px] font-medium tabular-nums">
+          {liveNetArs != null && liveNetArs > 0 && (
             <>
-              Neto ARS: <span className="font-medium text-fg">{fmt(effectiveNetArs(option, globalUsdRate))}</span>
-              {option.currency === 'USD' && (
-                <span
-                  className="ml-1.5 text-faint"
-                  title={`Bruto: ${fmtUsd(option.unit_price)} USD · Desc: ${option.discount_pct ?? 0}% · Neto: ${fmtUsd(netUsdUnit(option))} USD`}
-                >
-                  ({usdTag(netUsdUnit(option))}{(() => {
-                    const r = effectiveRate(option, globalUsdRate);
-                    return r != null ? ` @ ${r} ${rateSourceLabel(option, globalUsdMode)}` : '';
-                  })()})
-                </span>
-              )}
-              {(line.ref_unit_price_ars ?? 0) > 0 && (
-                <span className={`ml-2 ${diffVsCotizado < 0 ? 'text-accent-ink' : diffVsCotizado > 0 ? 'text-neg' : ''}`}>
-                  {diffVsCotizado > 0 ? '+' : ''}{fmt(diffVsCotizado)} ({pctStr(diffPct)} vs cot.)
-                </span>
+              <PctComparison label="vs cotizado base" value={liveNetArs} reference={line.ref_unit_price_ars} />
+              {refUnitIndexed != null && line.ref_unit_price_ars != null
+                && Math.abs(refUnitIndexed - line.ref_unit_price_ars) > 0.005 && (
+                <PctComparison label="vs actualizado" value={liveNetArs} reference={refUnitIndexed} />
               )}
             </>
           )}
@@ -459,15 +457,6 @@ export function SlotEditor(props: {
           {option ? 'Guardar cambios' : 'Cargar opción'}
         </button>
       </div>
-
-      {/* Si esta opción está seleccionada y fijada, mostrarla (motivo opcional) */}
-      {isSelected && currentSelection?.fixed_manually && (
-        <div className="mt-1.5 text-[10px] text-warn">
-          Fijada manualmente
-          {currentSelection.reason && <> — {REASON_LABEL[currentSelection.reason]}</>}
-          {currentSelection.reason_text && <> · {currentSelection.reason_text}</>}
-        </div>
-      )}
     </div>
   );
 }

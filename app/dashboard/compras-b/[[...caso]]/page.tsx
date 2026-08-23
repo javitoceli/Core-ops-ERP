@@ -8,7 +8,7 @@ import { COMPRAS_B_ATTACHMENTS_EMBED } from '@/lib/consultaAttachments';
 import { perfStart } from '@/lib/perf';
 import type {
   CaseLineRow, CaseLineOriginRow, QuoteOptionRow, SelectionRow,
-  ApprovalRow, ApprovalLineRow, SegmentRow,
+  ApprovalRow, ApprovalLineRow, SegmentRow, SegmentCompositeShareRow,
   OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
 } from '../types';
 
@@ -57,7 +57,7 @@ export default async function ComprasBPage({ params }: {
       .eq('organization_id', orgId),
     supabase
       .from('purchase_cases')
-      .select('id, project_id, revision_id, status, request_number, urgent_authorization_at, urgent_authorization_note, approved_at, notes, base_index_month, base_index_month_source, index_code, index_mode')
+      .select('id, project_id, revision_id, status, request_number, urgent_authorization_at, urgent_authorization_note, approved_at, notes, base_index_month, base_index_month_source, index_code, index_mode, applied_index_month')
       .eq('organization_id', orgId),
     supabase
       .from('suppliers')
@@ -211,6 +211,17 @@ export default async function ComprasBPage({ params }: {
       )
     : { data: [] as SegmentRow[] };
 
+  // Reparto por compuesto de cada tramo (mig 076): la bolsa asigna compuestos.
+  const { data: segmentCompositeShares } = caseIds.length
+    ? await fetchAllRows<SegmentCompositeShareRow>(() =>
+        supabase
+          .from('purchase_case_segment_composite_shares')
+          .select('id, case_id, segment_id, composite_key, composite_catalog_item_id, composite_designation, qty')
+          .eq('organization_id', orgId)
+          .in('case_id', caseIds),
+      )
+    : { data: [] as SegmentCompositeShareRow[] };
+
   // Hilo por línea Compras B ↔ OT (Tanda 3, mig 062).
   const { data: lineMessages } = caseIds.length
     ? await fetchAllRows<LineMessageRow>(() =>
@@ -249,6 +260,7 @@ export default async function ComprasBPage({ params }: {
       orderInvoices={orderInvoices ?? []}
       lineMessages={lineMessages ?? []}
       segments={segments ?? []}
+      segmentCompositeShares={segmentCompositeShares ?? []}
       priceIndexValues={priceIndexValues ?? []}
       usdRateInfo={usdRateInfo}
     />

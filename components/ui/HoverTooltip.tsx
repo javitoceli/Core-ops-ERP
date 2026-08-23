@@ -36,7 +36,7 @@ export function HoverTooltip({
         createPortal(
           <span
             style={{ position: 'fixed', left: pos.x, top: pos.y - 8, transform: 'translate(-50%, -100%)' }}
-            className="pointer-events-none z-[100] max-w-xs rounded-input border border-line-2 bg-card px-2 py-1 text-ui-sm leading-snug text-fg shadow-pop"
+            className="pointer-events-none z-[100] max-w-xs whitespace-pre-line rounded-input border border-line-2 bg-card px-2 py-1 text-ui-sm leading-snug text-fg shadow-pop"
           >
             {label}
           </span>,

@@ -11,16 +11,20 @@ import type {
   QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
   ApprovalRow, ApprovalLineRow,
   OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
-  PriceIndexValueRow, SegmentRow,
+  PriceIndexValueRow, SegmentRow, SegmentCompositeShareRow,
 } from './types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
+import { parseDecimalAr } from '@/lib/parseDecimalAr';
 import {
   fmt, fmtRev, pctStr, effectiveNetArs, isOverCotizado, isUnderCotizado,
   CaseMutateContext, type RunAction, type CaseMutateApi, type LineLock,
   type CaseNavRequest, type CaseStageKey,
 } from './caseShared';
-import { approvedItemTotal, deriveSegmentPaidDeviation } from './ordersShared';
-import { cotizadoOriginalTotal } from './resumen';
+import {
+  approvedItemTotal, orderedQtyByApproved,
+  pendingToOrder, arrivedQtyByOrderItem, derivePedidoStage, orderRealTotal,
+} from './ordersShared';
+import { cotizadoOriginalTotal, deriveCaseResumen } from './resumen';
 import {
   deriveSegmentContext, lineBalance, lineIndexedTotal, segmentQty, segmentCoefficient,
   stockUnitValueArs,
@@ -65,6 +69,8 @@ type Props = {
   lineMessages: LineMessageRow[];
   /** TRAMOS del caso (mig 069) — la unidad de compra. */
   segments: SegmentRow[];
+  /** Reparto por compuesto de cada tramo (mig 076). */
+  segmentCompositeShares: SegmentCompositeShareRow[];
   /** Serie de índice de la org (mig 068) — alimenta la tarjeta de indexación. */
   priceIndexValues: PriceIndexValueRow[];
   focusMode: boolean;
@@ -84,7 +90,8 @@ export default function CasePanel(props: Props) {
   const {
     project, revision, purchaseCase, suppliers, lines, origins,
     options, selections, approvals, approvalLines, approved, consultations,
-    orders, orderItems, orderArrivals, orderInvoices, lineMessages, segments, priceIndexValues,
+    orders, orderItems, orderArrivals, orderInvoices, lineMessages, segments,
+    segmentCompositeShares, priceIndexValues,
     focusMode, onToggleFocus, usdRateInfo, caseMutate,
     stage, onStageChange, navRequest, onBack,
   } = props;
@@ -101,7 +108,7 @@ export default function CasePanel(props: Props) {
   );
   const globalUsdRate: number | null = usdMode === 'auto'
     ? usdRateInfo.rate
-    : (parseFloat(manualRate) || null);
+    : (parseDecimalAr(manualRate) || null);
 
   // ── Locks por línea (B1, mig 065) ────────────────────────────────────────
   // Una línea dentro de una orden queda lockeada: 'review' = en revisión de
@@ -117,12 +124,6 @@ export default function CasePanel(props: Props) {
     () => deriveSegmentContext(segments, approvals, approvalLines, orders, orderItems),
     [segments, approvals, approvalLines, orders, orderItems],
   );
-  // T7 — desvío de pago por tramo pagado, visible en la fila (información, no
-  // error): precio/proveedor realmente pagados si difieren del aprobado.
-  const paidDevBySegment = useMemo(
-    () => deriveSegmentPaidDeviation(orders, orderItems, new Map(approved.map((a) => [a.id, a]))),
-    [orders, orderItems, approved],
-  );
   const balByLine = useMemo(() => {
     const m = new Map<string, LineBalance>();
     for (const l of lines) m.set(l.id, lineBalance(l, segments, segCtx.state));
@@ -134,6 +135,22 @@ export default function CasePanel(props: Props) {
     for (const [lineId, bal] of balByLine) if (bal.open) m.set(lineId, bal.open.id);
     return m;
   }, [balByLine]);
+
+  // Mig 076 — reparto por compuesto de cada tramo + tramos con cotizaciones
+  // (la bolsa preserva el trabajo al poner cantidades en cero).
+  const sharesBySegment = useMemo(() => {
+    const m = new Map<string, SegmentCompositeShareRow[]>();
+    for (const s of segmentCompositeShares) {
+      if (!m.has(s.segment_id)) m.set(s.segment_id, []);
+      m.get(s.segment_id)!.push(s);
+    }
+    return m;
+  }, [segmentCompositeShares]);
+  const segsWithOptions = useMemo(() => {
+    const s = new Set<string>();
+    for (const o of options) if (o.segment_id) s.add(o.segment_id);
+    return s;
+  }, [options]);
 
   // Coeficiente VIGENTE de la solicitud (A.0.1): gobierna TODOS los tramos en
   // cotización — incluidos los que ya tienen proveedores y elegido — y se
@@ -154,10 +171,13 @@ export default function CasePanel(props: Props) {
       points,
       code: purchaseCase.index_code ?? DEFAULT_INDEX_CODE,
       baseMonth: purchaseCase.base_index_month,
-      appliedMonth: monthKey(new Date()),
+      // Mig 076 — el MES APLICADO se elige en la tarjeta (null = corriente).
+      appliedMonth: purchaseCase.applied_index_month
+        ? monthKey(purchaseCase.applied_index_month)
+        : monthKey(new Date()),
       mode: purchaseCase.index_mode ?? DEFAULT_INDEX_MODE,
     });
-  }, [priceIndexValues, purchaseCase.index_code, purchaseCase.base_index_month, purchaseCase.index_mode]);
+  }, [priceIndexValues, purchaseCase.index_code, purchaseCase.base_index_month, purchaseCase.index_mode, purchaseCase.applied_index_month]);
   const liveCoef = liveCoefInfo.coefficient;
 
   // El lock que ve la LÍNEA es el de su tramo más avanzado cuando ya no le
@@ -313,6 +333,9 @@ export default function CasePanel(props: Props) {
     for (const r of rows) {
       const open = balByLine.get(r.id)?.open;
       if (!open) continue;
+      // Mig 076 — un tramo DURMIENTE (qty 0, sólo retiene precios) no está en
+      // el paquete ni se envía.
+      if (segmentQty(open) <= 1e-9) continue;
       const sel = selBySegment.get(open.id);
       const opt = sel?.selected_option_id
         ? (optsBySegment.get(open.id) ?? []).find((o) => o.id === sel.selected_option_id) ?? null
@@ -433,16 +456,95 @@ export default function CasePanel(props: Props) {
     return stats;
   }, [isApproved, approvedStats, stats]);
 
-  // Críticos pendientes: top 5 ítems del PAQUETE sin selección por impacto —
-  // orienta por dónde empezar a buscar precios en listas largas (conservado,
-  // acotado al paquete en armado — B.3).
+  // Críticos pendientes: top 5 ítems del PAQUETE sin precio cargado, por
+  // impacto — orienta por dónde empezar a llamar en listas largas (punto 9:
+  // opera sobre el paquete; sale al cargar precio).
   const criticalPending = useMemo(() => {
     return rows
-      .filter((r) => balByLine.get(r.id)?.open != null && !selByLine.get(r.id)?.selected_option_id)
+      .filter((r) => {
+        const open = balByLine.get(r.id)?.open;
+        if (!open || segmentQty(open) <= 1e-9) return false;
+        const opts = (optsBySegment.get(open.id) ?? []).filter((o) => !o.inherited_pending);
+        return opts.length === 0;
+      })
       .slice()
       .sort((a, b) => b.subtotal - a.subtotal)
       .slice(0, 5);
-  }, [rows, selByLine, balByLine]);
+  }, [rows, balByLine, optsBySegment]);
+
+  // ── Punto 9 — datos de las tarjetas por paso ─────────────────────────────
+  // SOLICITUD: avance con desglose + cotizado vigente fusionado con la mejora
+  // acumulada (desempeño de los tramos ya resueltos, del mismo derivador que
+  // el Resumen — §7 una sola vara).
+  const resumenTotals = useMemo(
+    () => deriveCaseResumen({
+      lines, segments, approvals, approvalLines, approved: approvedActive,
+      orders, orderItems, liveCoefficient: liveCoef,
+    }).totals,
+    [lines, segments, approvals, approvalLines, approvedActive, orders, orderItems, liveCoef],
+  );
+  const avance = useMemo(() => {
+    let completos = 0, parciales = 0, sinComprar = 0;
+    for (const r of rows) {
+      const bal = balByLine.get(r.id);
+      const committed = bal?.committed ?? 0;
+      const saldo = bal?.saldo ?? Number(r.qty_total);
+      if (saldo <= 1e-9) completos++;
+      else if (committed > 1e-9) parciales++;
+      else sinComprar++;
+    }
+    return { completos, parciales, sinComprar };
+  }, [rows, balByLine]);
+  // CARGA DE PRECIOS: avance y total del paquete en armado.
+  const paquete = useMemo(() => {
+    let count = 0; let withPrice = 0; let total = 0;
+    for (const r of rows) {
+      const open = balByLine.get(r.id)?.open;
+      if (!open || segmentQty(open) <= 1e-9) continue;
+      count++;
+      const opts = (optsBySegment.get(open.id) ?? []).filter((o) => !o.inherited_pending);
+      if (opts.length > 0) withPrice++;
+      total += r.refUnitIndexed != null ? segmentQty(open) * r.refUnitIndexed : 0;
+    }
+    return { count, withPrice, total };
+  }, [rows, balByLine, optsBySegment]);
+  // ÓRDENES: cantidad de órdenes, proveedores involucrados y plata.
+  const ordersCards = useMemo(() => {
+    const nApproved = approvals.filter((a) => a.status === 'approved').length;
+    const nReview = approvals.filter((a) => a.status === 'review').length;
+    const supplierNames = new Set<string>();
+    let totalAprobado = 0;
+    for (const a of approvedActive) {
+      if (a.supplier_name_snapshot) supplierNames.add(a.supplier_name_snapshot);
+      totalAprobado += approvedItemTotal(a);
+    }
+    const ordered = orderedQtyByApproved(orderItems);
+    let pendiente = 0;
+    for (const a of approvedActive) {
+      pendiente += pendingToOrder(a, ordered) * (a.net_price_ars_approved ?? 0);
+    }
+    return { nApproved, nReview, suppliers: supplierNames.size, totalAprobado, pendiente };
+  }, [approvals, approvedActive, orderItems]);
+  // SEGUIMIENTO: pedidos por etapa y caja pagada.
+  const trackingCards = useMemo(() => {
+    const itemsByOrder = new Map<string, OrderItemRow[]>();
+    for (const it of orderItems) {
+      if (!itemsByOrder.has(it.order_id)) itemsByOrder.set(it.order_id, []);
+      itemsByOrder.get(it.order_id)!.push(it);
+    }
+    const invoicesByOrder = new Map<string, number>();
+    for (const v of orderInvoices) invoicesByOrder.set(v.order_id, (invoicesByOrder.get(v.order_id) ?? 0) + 1);
+    const arrived = arrivedQtyByOrderItem(orderArrivals);
+    const counts = { pago: 0, facturas: 0, envio: 0, listo: 0 };
+    let cajaPagada = 0;
+    const apById = new Map(approvedActive.map((a) => [a.id, a]));
+    for (const o of orders) {
+      const its = itemsByOrder.get(o.id) ?? [];
+      counts[derivePedidoStage(o, its, arrived, invoicesByOrder.get(o.id) ?? 0)]++;
+      if (o.paid_at) cajaPagada += orderRealTotal(its, apById);
+    }
+    return { total: orders.length, ...counts, cajaPagada };
+  }, [orders, orderItems, orderArrivals, orderInvoices, approvedActive]);
 
   // B.1 — el tren de seis pasos: cada tarjeta con su pulso (conteo vivo).
   const steps = useMemo<StepDef[]>(() => {
@@ -692,99 +794,155 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
       {/* B.1 — el tren de seis pasos, prominente en la parte superior */}
       <StepNav steps={steps} active={stage} onChange={onStageChange} />
 
-      {/* Flujo de órdenes de compra — panel superior consolidado (B1) */}
-      <FlowPanel
-        purchaseCase={purchaseCase}
-        approvals={approvals}
-        approvalLines={approvalLines}
-        approvedActive={approvedActive}
-        orders={orders}
-        liveSendableSegmentIds={packageRows.map((p) => p.segmentId)}
-        strategySelection={Array.from(strategySel)
-          .map((id) => openSegIdByLine.get(id))
-          .filter((v): v is string => !!v)}
-        inheritedPendingSegmentIds={inheritedPendingSegments}
-        isPending={isPending}
-        onAction={runAction}
-        globalUsdRate={globalUsdRate}
-      />
+      {/* Punto 9 — cada paso muestra SOLO lo que le sirve (tarjetas por paso,
+          compactas: no empujan el área de trabajo fuera de pantalla). */}
 
-      {/* Banda de KPIs — sensación de avance (conservada; congelada si aprobado) */}
-      <div className="mb-4 grid grid-cols-2 md:grid-cols-4 gap-3">
-        <Card
-          // T8.1 — el VIGENTE (indexado, tramo a tramo) lleva el peso visual;
-          // el original con su mes base acompaña para dar contexto a la
-          // diferencia (sin él, que el gasto supere al cotizado alarma solo).
-          label="Total cotizado vigente"
-          value={fmt(totalMaterial)}
-          // T7 — ÚNICO cartel de IVA del área: todo el circuito compara netos
-          // (el renglón de material, nunca el total de factura). No repetir.
-          valueSuffix="+ IVA"
-          sub={[
-            `original ${fmt(totalOriginal)}${purchaseCase.base_index_month ? ` · base ${fmtMonthAr(purchaseCase.base_index_month)}` : ''}`,
-            sinPrecio.length > 0
-              ? `${rows.length - sinPrecio.length} de ${rows.length} con referencia`
-              : `${rows.length} ítem${rows.length === 1 ? '' : 's'} material`,
-          ].join(' · ')}
-          warnSub={sinPrecio.length > 0 ? `${sinPrecio.length} sin precio — fuera del total` : undefined}
+      {/* SOLICITUD: órdenes existentes (tira) + avance + cotizado∪mejora */}
+      {(stage === 'request' || stage === 'orders') && (
+        <FlowPanel
+          purchaseCase={purchaseCase}
+          approvals={approvals}
+          approvalLines={approvalLines}
+          approvedActive={approvedActive}
+          orders={orders}
+          liveSendableSegmentIds={packageRows.map((p) => p.segmentId)}
+          strategySelection={Array.from(strategySel)
+            .map((id) => openSegIdByLine.get(id))
+            .filter((v): v is string => !!v)}
+          inheritedPendingSegmentIds={inheritedPendingSegments}
+          isPending={isPending}
+          onAction={runAction}
+          globalUsdRate={globalUsdRate}
         />
-        {isApproved ? (
-          <Card
-            label="Avance"
-            value="Todo en órdenes"
-            accent="green"
-            sub={`${approvedActive.length} ítem${approvedActive.length === 1 ? '' : 's'} congelados`}
-          />
-        ) : (
-          // T8.2 — "X de N ítems": un ítem cuenta como COMPLETO sólo cuando su
-          // saldo llega a cero (comprometido en tramos: stock o compra por
-          // igual). Sin categorías intermedias ni fracciones — completo o no.
-          // Las dos líneas secundarias siguen orientando qué falta trabajar.
+      )}
+
+      {stage === 'request' && (
+        <div className="mb-3 grid grid-cols-2 gap-3">
           <ProgressCard
-            selectedCount={rows.filter((r) => (balByLine.get(r.id)?.saldo ?? Number(r.qty_total)) <= 1e-9).length}
+            completos={avance.completos}
+            parciales={avance.parciales}
+            sinComprar={avance.sinComprar}
             totalCount={rows.length}
-            unselectedWithOptions={liveRows.filter((r) => !selByLine.get(r.id)?.selected_option_id && (optsByLine.get(r.id) ?? []).length > 0).length}
-            withoutProviders={liveRows.filter((r) => (optsByLine.get(r.id) ?? []).length === 0).length}
           />
-        )}
-        <Card
-          label={isApproved ? 'Total compra aprobado' : 'Total estrategia de compra elegida'}
-          value={fmt(effStats.selectedTotal)}
-          sub={isApproved ? 'snapshot inmutable' : pctStr(stats.progressPct) + ' avance'}
-        />
-        <DiffCard
-          diff={effStats.diff}
-          diffPct={effStats.diffPct}
-          isApproved={isApproved}
-          hasChoice={isApproved
-            ? approvedActive.length > 0
-            : Array.from(selByLine.values()).some((s) => s.selected_option_id)}
-          progressPct={effStats.progressPct}
-        />
-      </div>
+          <CotizadoCard
+            vigente={totalMaterial}
+            original={totalOriginal}
+            baseMonth={purchaseCase.base_index_month}
+            mejora={-resumenTotals.desempeno}
+            sinPrecio={sinPrecio.length}
+          />
+        </div>
+      )}
 
-      {/* T1 — control de indexación de la referencia congelada. Visible en toda
-          la solicitud: el coeficiente gobierna la comparación de cualquier
-          etapa, no sólo la carga de precios. */}
-      <PriceIndexPanel
-        purchaseCase={purchaseCase}
-        values={priceIndexValues}
-        segments={segments}
-        isApproved={isApproved}
-        onAction={runAction}
-        mutate={caseMutate}
-      />
+      {stage === 'pricing' && (
+        <>
+          <div className="mb-3 grid grid-cols-2 gap-3">
+            <Card
+              label="Avance del paquete"
+              value={`${paquete.withPrice} de ${paquete.count}`}
+              sub="con precio cargado"
+              accent={paquete.count > 0 && paquete.withPrice >= paquete.count ? 'green' : undefined}
+            />
+            <Card
+              label="Total del paquete"
+              value={fmt(paquete.total)}
+              valueSuffix="+ IVA"
+              sub="a precio de referencia actualizado"
+            />
+          </div>
+          <PriceIndexPanel
+            purchaseCase={purchaseCase}
+            values={priceIndexValues}
+            isApproved={isApproved}
+            onAction={runAction}
+            mutate={caseMutate}
+          />
+          <UsdRatePanel
+            info={usdRateInfo}
+            mode={usdMode}
+            manualRate={manualRate}
+            onChangeMode={setUsdMode}
+            onChangeManualRate={setManualRate}
+            isApproved={isApproved}
+          />
+          {/* Top por impacto pendiente — opera sobre el paquete; sale al
+              cargar precio. */}
+          {criticalPending.length > 0 && (
+            <div className="mb-3 rounded-lg border border-line bg-surface-2 px-4 py-2">
+              <div className="flex items-baseline justify-between gap-3">
+                <h3 className="text-ui-label font-semibold uppercase tracking-label text-muted">
+                  Top {criticalPending.length} por impacto pendiente
+                </h3>
+                <span className="text-ui-label text-faint">sin precio cargado — salen al cotizar</span>
+              </div>
+              <ol className="mt-1 divide-y divide-line">
+                {criticalPending.map((r, i) => (
+                  <li key={r.id} className="flex items-center gap-3 py-1">
+                    <span className="w-4 shrink-0 text-right text-ui-body font-semibold tabular-nums text-faint">{i + 1}</span>
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn" aria-hidden />
+                    <span className="min-w-0 flex-1 truncate text-ui-base text-fg" title={r.designation}>
+                      {r.designation}
+                      <span className="ml-2 text-ui-sm text-faint">{r.categoryName}</span>
+                    </span>
+                    <span className="shrink-0 text-ui-base font-medium tabular-nums text-fg">{fmt(r.subtotal)}</span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+        </>
+      )}
 
-      {/* USD rate global — visible en pricing/strategy */}
-      {(stage === 'pricing' || stage === 'strategy') && (
-        <UsdRatePanel
-          info={usdRateInfo}
-          mode={usdMode}
-          manualRate={manualRate}
-          onChangeMode={setUsdMode}
-          onChangeManualRate={setManualRate}
+      {stage === 'request' && (
+        <PriceIndexPanel
+          purchaseCase={purchaseCase}
+          values={priceIndexValues}
           isApproved={isApproved}
+          onAction={runAction}
+          mutate={caseMutate}
         />
+      )}
+
+      {stage === 'orders' && (
+        <div className="mb-3 grid grid-cols-3 gap-3">
+          <Card
+            label="Órdenes de compra"
+            value={String(ordersCards.nApproved)}
+            sub={ordersCards.nReview > 0
+              ? `aprobadas · ${ordersCards.nReview} en revisión de Gerencia`
+              : 'aprobadas'}
+          />
+          <Card
+            label="Proveedores involucrados"
+            value={String(ordersCards.suppliers)}
+            sub="en las órdenes aprobadas"
+          />
+          <Card
+            label="Total aprobado"
+            value={fmt(ordersCards.totalAprobado)}
+            sub={ordersCards.pendiente > 1 ? `restan pedir ${fmt(ordersCards.pendiente)}` : 'todo pedido'}
+          />
+        </div>
+      )}
+
+      {stage === 'tracking' && trackingCards.total > 0 && (
+        <div className="mb-3 grid grid-cols-2 gap-3">
+          <Card
+            label="Pedidos"
+            value={String(trackingCards.total)}
+            sub={[
+              trackingCards.pago > 0 ? `${trackingCards.pago} por pagar` : null,
+              trackingCards.facturas > 0 ? `${trackingCards.facturas} sin comprobante` : null,
+              trackingCards.envio > 0 ? `${trackingCards.envio} en camino` : null,
+              trackingCards.listo > 0 ? `${trackingCards.listo} listos` : null,
+            ].filter(Boolean).join(' · ') || 'sin movimientos'}
+          />
+          <Card
+            label="Caja pagada"
+            value={fmt(trackingCards.cajaPagada)}
+            sub="pedidos pagados, a precio real"
+          />
+        </div>
       )}
 
       {error && (
@@ -794,10 +952,13 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
       {stage === 'request' && (
         <RequestStage
           rows={rows}
+          origins={origins}
+          shares={segmentCompositeShares}
           balByLine={balByLine}
           segStates={segCtx.state}
           segOrderNumber={segCtx.orderNumber}
           segClosedOn={segCtx.closedOn}
+          segsWithOptions={segsWithOptions}
           purchaseCase={purchaseCase}
           isPending={isPending}
           onAction={runAction}
@@ -806,20 +967,14 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
       {stage === 'pricing'  && (
         <PricingStage
           rows={rows}
-          origins={origins}
           purchaseCase={purchaseCase}
           suppliers={suppliers}
           optsBySegment={optsBySegment}
-          selBySegment={selBySegment}
-          segStates={segCtx.state}
-          segOrderNumber={segCtx.orderNumber}
-          segClosedOn={segCtx.closedOn}
-          segPaidDev={paidDevBySegment}
+          sharesBySegment={sharesBySegment}
           balByLine={balByLine}
           liveCoef={liveCoef}
           isPending={isPending}
           onAction={runAction}
-          criticalPending={criticalPending}
           activeStrategy={activeStrategy}
           caseId={purchaseCase.id}
           globalUsdRate={globalUsdRate}
@@ -835,6 +990,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           stats={effStats}
           rows={rows}
           lineLocks={lineLocks}
+          balByLine={balByLine}
           options={options}
           selByLine={selByLine}
           consultations={consultations}
@@ -872,6 +1028,8 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
         <TrackingStage
           purchaseCase={purchaseCase}
           approvals={approvals}
+          approvalLines={approvalLines}
+          lines={lines}
           approved={approvedActive}
           orders={orders}
           orderItems={orderItems}
@@ -922,63 +1080,35 @@ function Card({ label, value, valueSuffix, sub, warnSub, accent }: {
   );
 }
 
-// Diferencia vs cotizado — psicología invertida: monto grande + porcentaje.
-// Mejora = verde silencioso; empeora = rojo y el card respira (alerta viva).
-// Neutro cuando no hay selección. Congelado si el caso está aprobado.
-// Con carga incompleta, una leyenda secundaria recuerda cuánto falta cargar
-// para que el ahorro/sobrecosto parcial no se lea como resultado final.
-function DiffCard({ diff, diffPct, isApproved, hasChoice, progressPct }: {
-  diff: number; diffPct: number; isApproved: boolean; hasChoice: boolean; progressPct: number;
+// Punto 9 (Solicitud) — cotizado vigente FUSIONADO con la mejora acumulada:
+// número grande (vigente indexado) + «mejora del X% sobre lo cotizado» con la
+// plata ya resuelta (desempeño de tramos aprobados/pagados, misma vara que el
+// Resumen). Lleva el único cartel «+ IVA» del área.
+function CotizadoCard({ vigente, original, baseMonth, mejora, sinPrecio }: {
+  vigente: number; original: number; baseMonth: string | null;
+  /** Positivo = mejora (desempeño acumulado con signo invertido). */
+  mejora: number; sinPrecio: number;
 }) {
-  const improves = hasChoice && diff < 0;
-  const worse    = hasChoice && diff > 0;
-  const missingPct = Math.max(0, 100 - progressPct);
-  const incomplete = hasChoice && missingPct > 0.05;
-  const label = !hasChoice
-    ? 'Diferencia vs cotizado'
-    : isApproved
-      ? (improves ? 'Ahorro aprobado' : worse ? 'Sobrecosto aprobado' : 'Diferencia aprobada')
-      : (improves ? 'Ahorro estimado' : worse ? 'Sobrecosto estimado' : 'Diferencia vs cotizado');
-  const valueCls = improves ? 'text-accent-ink' : worse ? 'text-neg' : 'text-fg';
+  const pct = vigente > 0 ? (Math.abs(mejora) / vigente) * 100 : 0;
+  const hasResult = Math.abs(mejora) > 1;
   return (
-    <div className={[
-      'relative overflow-hidden rounded-lg border px-4 py-3 transition-theme',
-      worse
-        ? 'border-neg bg-surface-2 motion-safe:animate-breathe-urgent'
-        : 'border-line bg-surface-2',
-    ].join(' ')}>
-      {worse && (
-        // Á3.8 — reflejo (sheen) periódico que recorre el card: hace la alerta
-        // claramente visible sin estridencia. Sólo transform (anti-bug de
-        // theming); el tinte sale del token --neg → funciona en los 3 temas.
-        <span
-          aria-hidden
-          className="pointer-events-none absolute inset-y-0 left-0 w-1/2 motion-safe:animate-kpi-sheen"
-          style={{ background: 'linear-gradient(105deg, transparent 0%, color-mix(in srgb, var(--neg) 14%, transparent) 50%, transparent 100%)' }}
-        />
-      )}
-      <p className="text-ui-label text-muted leading-none">{label}</p>
-      <p className={`mt-1.5 text-lg font-semibold tabular-nums leading-none ${valueCls}`}>
-        {hasChoice ? `${diff < 0 ? '−' : diff > 0 ? '+' : ''}${fmt(Math.abs(diff))}` : '—'}
+    <div className="rounded-lg border border-line bg-surface-2 px-4 py-3">
+      <p className="text-ui-label text-muted leading-none">Total cotizado vigente</p>
+      <p className="mt-1.5 text-lg font-semibold tabular-nums leading-none text-fg">
+        {fmt(vigente)}
+        <span className="ml-1 text-[10px] font-normal text-faint">+ IVA</span>
       </p>
-      {!hasChoice ? (
-        <p className="mt-1 text-ui-label text-faint">Sin selecciones todavía</p>
-      ) : improves ? (
-        <p className="mt-1 text-ui-label font-medium text-accent-ink">
-          mejora del {pctStr(Math.abs(diffPct))} sobre lo cotizado
-        </p>
-      ) : worse ? (
-        <p className="mt-1 text-ui-label font-medium text-neg">
-          sobrecosto del {pctStr(Math.abs(diffPct))} sobre lo cotizado
+      {hasResult ? (
+        <p className={`mt-1 text-ui-label font-medium ${mejora > 0 ? 'text-accent-ink' : 'text-neg'}`}>
+          {mejora > 0 ? 'mejora' : 'sobrecosto'} del {pctStr(pct)} sobre lo cotizado — {fmt(Math.abs(mejora))} hasta ahora
         </p>
       ) : (
-        <p className="mt-1 text-ui-label text-faint">igual a lo cotizado</p>
+        <p className="mt-1 text-ui-label text-faint">sin compras resueltas todavía</p>
       )}
-      {incomplete && (
-        <p className="mt-0.5 text-ui-label text-faint">
-          parcial — falta cargar el {pctStr(missingPct)}
-        </p>
-      )}
+      <p className="mt-0.5 text-ui-label text-faint">
+        original {fmt(original)}{baseMonth ? ` · base ${fmtMonthAr(baseMonth)}` : ''}
+        {sinPrecio > 0 && <span className="text-warn"> · {sinPrecio} sin precio, fuera del total</span>}
+      </p>
     </div>
   );
 }
@@ -991,7 +1121,7 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
   onChangeManualRate: (v: string) => void;
   isApproved?: boolean;
 }) {
-  const effective = mode === 'auto' ? info.rate : (parseFloat(manualRate) || null);
+  const effective = mode === 'auto' ? info.rate : (parseDecimalAr(manualRate) || null);
   const dateStr = info.date
     ? new Date(info.date).toLocaleDateString('es-AR', { day: '2-digit', month: 'short', year: '2-digit' })
     : null;
@@ -1062,21 +1192,20 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
   );
 }
 
-// C2 — el dato principal es "X de Y" GRANDE (líneas con precio seleccionado /
-// total de líneas de la solicitud); la barra deriva del MISMO conteo (guardian:
-// una sola base por card) y debajo van las dos líneas que explican qué falta.
-function ProgressCard({ selectedCount, totalCount, unselectedWithOptions, withoutProviders }: {
-  selectedCount: number; totalCount: number;
-  unselectedWithOptions: number; withoutProviders: number;
+// Punto 9 (Solicitud) — avance sobre el total: «X de N ítems completos» con el
+// desglose «N completos · N parciales · N sin comprar». Un ítem cuenta como
+// COMPLETO sólo con saldo en cero (T8.2 — sin fracciones ni intermedios).
+function ProgressCard({ completos, parciales, sinComprar, totalCount }: {
+  completos: number; parciales: number; sinComprar: number; totalCount: number;
 }) {
-  const pct = totalCount > 0 ? (selectedCount / totalCount) * 100 : 0;
+  const pct = totalCount > 0 ? (completos / totalCount) * 100 : 0;
   const clamped = Math.max(0, Math.min(100, pct));
   const barColor = pct >= 80 ? 'bg-pos' : pct >= 40 ? 'bg-info' : 'bg-warn';
   return (
     <div className="rounded-lg border border-line bg-surface-2 px-4 py-3">
-      <p className="text-ui-label text-muted leading-none">Avance</p>
+      <p className="text-ui-label text-muted leading-none">Avance sobre el total</p>
       <p className="mt-1.5 text-lg font-semibold leading-none tabular-nums text-fg">
-        {selectedCount}
+        {completos}
         <span className="mx-1 text-ui-sm font-normal text-muted">de</span>
         {totalCount}
         <span className="ml-1.5 text-ui-sm font-normal text-faint">ítems completos</span>
@@ -1084,14 +1213,9 @@ function ProgressCard({ selectedCount, totalCount, unselectedWithOptions, withou
       <div className="mt-2 h-1.5 rounded-full bg-bar-track overflow-hidden">
         <div className={`h-full transition-all ${barColor}`} style={{ width: `${clamped}%` }} />
       </div>
-      <div className="mt-1.5 space-y-0.5 text-ui-label">
-        <p className={unselectedWithOptions > 0 ? 'text-warn tabular-nums' : 'text-faint tabular-nums'}>
-          {unselectedWithOptions} ítem{unselectedWithOptions !== 1 ? 's' : ''} con proveedor sin seleccionar
-        </p>
-        <p className={withoutProviders > 0 ? 'text-warn tabular-nums' : 'text-faint tabular-nums'}>
-          {withoutProviders} ítem{withoutProviders !== 1 ? 's' : ''} sin proveedor
-        </p>
-      </div>
+      <p className="mt-1.5 text-ui-label tabular-nums text-muted">
+        {completos} completo{completos !== 1 ? 's' : ''} · {parciales} parcial{parciales !== 1 ? 'es' : ''} · {sinComprar} sin comprar
+      </p>
     </div>
   );
 }

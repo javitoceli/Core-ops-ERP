@@ -133,6 +133,8 @@ export async function setCaseIndexSettings(caseId: string, patch: {
   indexCode?: string;
   indexMode?: 'auto' | 'manual';
   baseIndexMonth?: string | null;
+  /** Mig 076 — mes APLICADO elegido en la tarjeta (null = mes corriente). */
+  appliedIndexMonth?: string | null;
 }) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
@@ -159,6 +161,15 @@ export async function setCaseIndexSettings(caseId: string, patch: {
       update.base_index_month = month;
       // Editado a mano: deja de derivarse del envío de la cotización.
       update.base_index_month_source = 'manual';
+    }
+  }
+  if (patch.appliedIndexMonth !== undefined) {
+    if (patch.appliedIndexMonth === null) {
+      update.applied_index_month = null;
+    } else {
+      const month = normalizeMonth(patch.appliedIndexMonth);
+      if (!month) return { error: 'Mes aplicado inválido' };
+      update.applied_index_month = month;
     }
   }
   if (Object.keys(update).length === 0) return { success: true as const, sealedCount: 0 };

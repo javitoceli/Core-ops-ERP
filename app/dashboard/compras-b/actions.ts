@@ -23,6 +23,7 @@ import type {
   ApprovedItemRow, ConsultationRow, OrderRow, OrderItemRow, OrderArrivalRow,
   OrderInvoiceRow, LineMessageRow, LineMessageAttachmentRow,
   ApprovalRow, ApprovalLineRow, PriceIndexValueRow, SegmentRow, RepriceReasonCode,
+  SegmentCompositeShareRow,
 } from './types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -96,6 +97,8 @@ async function eligibleSegmentFilter(
 const SEGMENT_COLS = 'id, case_id, line_id, seq, qty_stock, qty_buy, index_code, index_mode, index_coefficient, index_base_month, index_applied_month, index_base_value, index_applied_value, index_sealed_at, stock_unit_value_ars, stock_reserved_at, stock_delivered_at, quoted_at, created_at';
 /** Columnas completas de la cotización (mig 069 + herencia 071). */
 const OPTION_COLS = 'id, case_id, line_id, segment_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date, inherited_pending';
+/** Columnas del reparto por compuesto (mig 076). */
+const SHARE_COLS = 'id, case_id, segment_id, composite_key, composite_catalog_item_id, composite_designation, qty';
 
 /** Datos mínimos de un tramo para validar y escribir. */
 type SegmentLite = { id: string; case_id: string; line_id: string; qty_stock: number; qty_buy: number; index_coefficient: number | null };
@@ -128,7 +131,7 @@ async function sealSegmentIndex(
   try {
     const { data: pc } = await supabase
       .from('purchase_cases')
-      .select('base_index_month, index_code, index_mode')
+      .select('base_index_month, index_code, index_mode, applied_index_month')
       .eq('id', caseId).eq('organization_id', orgId).maybeSingle();
     if (!pc) return;
     const code = (pc.index_code as string | null) ?? DEFAULT_INDEX_CODE;
@@ -145,7 +148,11 @@ async function sealSegmentIndex(
       publishedAt: (v.published_at as string | null) ?? null,
       note: (v.note as string | null) ?? null,
     }));
-    const applied = monthKey(new Date());
+    // Mig 076 — el mes aplicado elegido en la tarjeta gobierna también el
+    // sello (mismo mes que el coeficiente vivo); sin elección, mes corriente.
+    const applied = pc.applied_index_month
+      ? monthKey(pc.applied_index_month as string)
+      : monthKey(new Date());
     const coef = resolveCoefficient({
       points, code, baseMonth: pc.base_index_month as string | null, appliedMonth: applied, mode,
     });
@@ -302,6 +309,30 @@ async function mergeQuotingSiblings(
       .update({ qty_stock: qtyStock, qty_buy: qtyBuy })
       .eq('id', survivor.id).eq('organization_id', orgId);
     if (upErr) return dbError('Los tramos se liberaron pero no se pudo fusionar el paquete en armado', upErr);
+    // Mig 076 — el reparto por compuesto de los absorbidos pasa al
+    // sobreviviente (sumando por compuesto) antes de que caigan por cascade.
+    const { data: mergedShares } = await supabase
+      .from('purchase_case_segment_composite_shares')
+      .select(SHARE_COLS)
+      .in('segment_id', list.map((s) => s.id)).eq('organization_id', orgId);
+    const byKey = new Map<string, SegmentCompositeShareRow>();
+    for (const sh of (mergedShares ?? []) as SegmentCompositeShareRow[]) {
+      const cur = byKey.get(sh.composite_key);
+      if (cur) cur.qty = Number(cur.qty) + Number(sh.qty);
+      else byKey.set(sh.composite_key, { ...sh, qty: Number(sh.qty) });
+    }
+    for (const sh of byKey.values()) {
+      const { error: shErr } = await supabase
+        .from('purchase_case_segment_composite_shares')
+        .upsert({
+          organization_id: orgId, case_id: caseId, segment_id: survivor.id,
+          composite_key: sh.composite_key,
+          composite_catalog_item_id: sh.composite_catalog_item_id,
+          composite_designation: sh.composite_designation,
+          qty: sh.qty,
+        }, { onConflict: 'segment_id,composite_key' });
+      if (shErr) return dbError('Los tramos se liberaron pero no se pudo fusionar el paquete en armado', shErr);
+    }
     const { error: delErr } = await supabase
       .from('purchase_case_line_segments')
       .delete().in('id', absorbed.map((s) => s.id)).eq('organization_id', orgId);
@@ -404,8 +435,56 @@ async function inheritOptionsInto(
   return (created ?? []) as QuoteOptionRow[];
 }
 
+/** Punto 2 — al DORMIR un tramo (cantidad a cero) el trabajo NO se pierde:
+ *  sus cotizaciones quedan marcadas como HEREDADAS sin validar (al re-asignar
+ *  reaparecen con su antigüedad, igual que la herencia entre tramos) y la
+ *  selección se limpia (la decisión de compra es la decisión del tramo). */
+async function parkSegmentWork(
+  supabase: SupabaseClient, orgId: string, segmentIds: string[],
+): Promise<void> {
+  if (segmentIds.length === 0) return;
+  await supabase
+    .from('purchase_quote_options')
+    .update({ inherited_pending: true })
+    .in('segment_id', segmentIds).eq('organization_id', orgId);
+  await supabase
+    .from('purchase_item_selections')
+    .update({ selected_option_id: null, fixed_manually: false, reason: null, reason_text: null, fixed_by: null, fixed_at: null })
+    .in('segment_id', segmentIds).eq('organization_id', orgId);
+}
+
+/** Cantidad del tramo → 0: si tiene cotizaciones queda DURMIENTE (qty 0,
+ *  precios preservados como heredados); sin cotizaciones se elimina (no hay
+ *  trabajo que preservar). Devuelve qué pasó para el reflejo optimista. */
+async function zeroOrDeleteSegment(
+  supabase: SupabaseClient, orgId: string, segmentId: string,
+): Promise<{ error?: string; kept?: boolean }> {
+  const { data: opts } = await supabase
+    .from('purchase_quote_options')
+    .select('id').eq('segment_id', segmentId).eq('organization_id', orgId).limit(1);
+  if ((opts ?? []).length > 0) {
+    const { error } = await supabase
+      .from('purchase_case_line_segments')
+      .update({ qty_stock: 0, qty_buy: 0 })
+      .eq('id', segmentId).eq('organization_id', orgId);
+    if (error) return dbError('No se pudo guardar la cantidad del tramo', error);
+    await parkSegmentWork(supabase, orgId, [segmentId]);
+    // El reparto por compuesto de un durmiente también queda en cero.
+    await supabase.from('purchase_case_segment_composite_shares')
+      .delete().eq('segment_id', segmentId).eq('organization_id', orgId);
+    return { kept: true };
+  }
+  const { error } = await supabase
+    .from('purchase_case_line_segments')
+    .delete().eq('id', segmentId).eq('organization_id', orgId);
+  if (error) return dbError('No se pudo eliminar el tramo', error);
+  return { kept: false };
+}
+
 /** Reparte la cantidad de un tramo EN COTIZACIÓN entre stock y compra. La
- *  partición ocurre acá, ANTES de cotizar — nunca después de aprobar. */
+ *  partición ocurre acá, ANTES de cotizar — nunca después de aprobar.
+ *  Punto 2: total 0 NO destruye los precios cargados — el tramo queda
+ *  durmiente (o se elimina si no tenía cotizaciones). */
 export async function setSegmentQty(input: {
   segmentId: string; qtyStock: number; qtyBuy: number;
 }) {
@@ -420,7 +499,11 @@ export async function setSegmentQty(input: {
   const qtyStock = Math.max(0, Number(input.qtyStock ?? 0));
   const qtyBuy = Math.max(0, Number(input.qtyBuy ?? 0));
   const total = qtyStock + qtyBuy;
-  if (total <= 0) return { error: 'La cantidad del tramo debe ser mayor que cero' };
+  if (total <= 1e-9) {
+    const r = await zeroOrDeleteSegment(supabase, orgId, seg.id);
+    if (r.error) return { error: r.error };
+    return { success: true as const, kept: r.kept };
+  }
 
   const [{ data: line }, { data: siblings }] = await Promise.all([
     supabase.from('purchase_case_lines').select('qty_total').eq('id', seg.line_id).maybeSingle(),
@@ -438,33 +521,33 @@ export async function setSegmentQty(input: {
     .update({ qty_stock: qtyStock, qty_buy: qtyBuy })
     .eq('id', seg.id).eq('organization_id', orgId);
   if (error) return dbError('No se pudo guardar la cantidad del tramo', error);
-  return { success: true as const };
-}
 
-/** Elimina un tramo EN COTIZACIÓN (su cantidad vuelve al saldo sin asignar).
- *  Sus cotizaciones y su selección se van con él (FK on delete cascade).
- *  Reestructura B.2: una línea SIN tramos es válida — es la bolsa sin asignar. */
-export async function deleteSegment(segmentId: string) {
-  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
-  const { supabase, orgId } = ctx;
-
-  const seg = await loadSegment(supabase, orgId, segmentId);
-  if (!seg) return { error: 'Tramo no encontrado' };
-  const locked = await lockedSegmentIds(supabase, orgId, seg.case_id);
-  if (locked.has(seg.id)) return { error: 'El tramo está en una orden de compra — no se puede eliminar' };
-
-  const { error } = await supabase
-    .from('purchase_case_line_segments')
-    .delete().eq('id', segmentId).eq('organization_id', orgId);
-  if (error) return dbError('No se pudo eliminar el tramo', error);
-  return { success: true as const };
+  // Guardian (MP §8) — el reparto por compuesto nunca puede superar la
+  // cantidad del tramo: si la reducción dejó Σ shares > total, se escala cada
+  // share proporcionalmente (espejo server-side del piso que aplica la UI).
+  const { data: segShares } = await supabase
+    .from('purchase_case_segment_composite_shares')
+    .select('id, qty')
+    .eq('segment_id', seg.id).eq('organization_id', orgId);
+  const shareSum = (segShares ?? []).reduce((acc, x) => acc + Number(x.qty), 0);
+  if (shareSum > total + 1e-9 && shareSum > 0) {
+    const factor = total / shareSum;
+    for (const sh of segShares ?? []) {
+      await supabase
+        .from('purchase_case_segment_composite_shares')
+        .update({ qty: Number(sh.qty) * factor })
+        .eq('id', sh.id).eq('organization_id', orgId);
+    }
+  }
+  return { success: true as const, kept: true };
 }
 
 /** B.2 — atajos por categoría de la pestaña Solicitud. 'all' asigna el saldo
  *  completo de cada ítem de la categoría (absorbe el saldo libre en su tramo
  *  en cotización, creándolo si no existe — con herencia T4); 'none' quita la
- *  asignación (elimina los tramos en cotización de la categoría: su cantidad
- *  vuelve al saldo y sus cotizaciones se van con ellos, FK cascade). */
+ *  asignación SUELTA (directa) de la categoría SIN destruir precios (punto 2):
+ *  cada tramo baja hasta su piso de reparto por compuesto; sin compuesto ni
+ *  cotizaciones se elimina, con cotizaciones queda durmiente. */
 export async function setCategoryAssignment(
   caseId: string,
   categoryName: string | null,
@@ -497,14 +580,36 @@ export async function setCategoryAssignment(
   }
 
   if (mode === 'none') {
-    const toDelete = (segs ?? []).filter((s) => !locked.has(s.id)).map((s) => s.id);
-    if (toDelete.length > 0) {
-      const { error } = await supabase
-        .from('purchase_case_line_segments')
-        .delete().in('id', toDelete).eq('organization_id', orgId);
-      if (error) return dbError('No se pudo quitar la asignación de la categoría', error);
+    const openIds = (segs ?? []).filter((s) => !locked.has(s.id)).map((s) => s.id);
+    if (openIds.length === 0) return { success: true as const, affected: 0 };
+    // Piso por reparto de compuesto: quitar la categoría sólo libera lo suelto.
+    const { data: shareRows } = await fetchAllRows<{ segment_id: string; qty: number }>(() =>
+      supabase.from('purchase_case_segment_composite_shares')
+        .select('segment_id, qty')
+        .eq('organization_id', orgId).in('segment_id', openIds));
+    const shareFloor = new Map<string, number>();
+    for (const sh of shareRows ?? []) {
+      shareFloor.set(sh.segment_id, (shareFloor.get(sh.segment_id) ?? 0) + Number(sh.qty));
     }
-    return { success: true as const, affected: toDelete.length };
+    let affected = 0;
+    for (const s of segs ?? []) {
+      if (locked.has(s.id)) continue;
+      const floor = shareFloor.get(s.id) ?? 0;
+      const total = Number(s.qty_stock) + Number(s.qty_buy);
+      if (total <= floor + 1e-9 && total > 1e-9) continue; // ya está en el piso
+      if (floor > 1e-9) {
+        const { error } = await supabase
+          .from('purchase_case_line_segments')
+          .update({ qty_stock: 0, qty_buy: floor })
+          .eq('id', s.id).eq('organization_id', orgId);
+        if (error) return dbError('No se pudo quitar la asignación de la categoría', error);
+      } else {
+        const r = await zeroOrDeleteSegment(supabase, orgId, s.id);
+        if (r.error) return { error: r.error };
+      }
+      affected++;
+    }
+    return { success: true as const, affected };
   }
 
   let affected = 0;
@@ -538,6 +643,162 @@ export async function setCategoryAssignment(
     affected++;
   }
   return { success: true as const, affected };
+}
+
+// ── Punto 6 — asignación por COMPUESTO en la bolsa (mig 076) ────────────────
+
+/** Asigna la cantidad de un COMPUESTO armado (paso 1): reparte A × cantidad
+ *  por unidad a cada línea componente (sobre su tramo en cotización, creándolo
+ *  o despertándolo si hace falta) y registra el reparto exacto en
+ *  purchase_case_segment_composite_shares. Poner 0 libera lo aportado por el
+ *  compuesto SIN destruir precios (los tramos que quedan en 0 duermen). */
+export async function setCompositeAssignment(input: {
+  caseId: string;
+  compositeKey: string;
+  qty: number;
+}) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, user, orgId } = ctx;
+
+  const target = Math.max(0, Number(input.qty) || 0);
+
+  const { data: origins } = await fetchAllRows<CaseLineOriginRow>(() =>
+    supabase.from('purchase_case_line_origins')
+      .select('id, case_id, line_id, budget_item_id, origin_kind, composite_catalog_item_id, composite_designation, composite_qty, per_unit_qty, qty, ref_unit_price_ars')
+      .eq('organization_id', orgId).eq('case_id', input.caseId)
+      .eq('origin_kind', 'component'));
+  const mine = (origins ?? []).filter(
+    (o) => (o.composite_catalog_item_id ?? o.composite_designation ?? '') === input.compositeKey,
+  );
+  if (mine.length === 0) return { error: 'Compuesto no encontrado en la solicitud' };
+
+  // Unidades pedidas del compuesto (una vez por budget_item) y aporte por línea.
+  const seenBudget = new Set<string>();
+  let compositeQty = 0;
+  for (const o of mine) {
+    const bid = o.budget_item_id ?? o.id;
+    if (seenBudget.has(bid)) continue;
+    seenBudget.add(bid);
+    compositeQty += Number(o.composite_qty ?? 0);
+  }
+  if (compositeQty <= 1e-9) return { error: 'El compuesto no tiene cantidad pedida' };
+  const qtyByLine = new Map<string, number>();
+  for (const o of mine) {
+    qtyByLine.set(o.line_id, (qtyByLine.get(o.line_id) ?? 0) + Number(o.qty));
+  }
+  const perUnitByLine = new Map<string, number>();
+  for (const [lineId, q] of qtyByLine) perUnitByLine.set(lineId, q / compositeQty);
+  const lineIds = Array.from(perUnitByLine.keys());
+
+  const [{ data: lines }, { data: segs }, locked] = await Promise.all([
+    fetchAllRows<{ id: string; qty_total: number }>(() =>
+      supabase.from('purchase_case_lines')
+        .select('id, qty_total')
+        .eq('organization_id', orgId).in('id', lineIds)),
+    fetchAllRows<{ id: string; line_id: string; seq: number; qty_stock: number; qty_buy: number }>(() =>
+      supabase.from('purchase_case_line_segments')
+        .select('id, line_id, seq, qty_stock, qty_buy')
+        .eq('organization_id', orgId).in('line_id', lineIds)),
+    lockedSegmentIds(supabase, orgId, input.caseId),
+  ]);
+  const lineQtyTotal = new Map((lines ?? []).map((l) => [l.id, Number(l.qty_total)]));
+  const segsByLine = new Map<string, { id: string; line_id: string; seq: number; qty_stock: number; qty_buy: number }[]>();
+  for (const s of segs ?? []) {
+    if (!segsByLine.has(s.line_id)) segsByLine.set(s.line_id, []);
+    segsByLine.get(s.line_id)!.push(s);
+  }
+  const openByLine = new Map<string, { id: string; line_id: string; seq: number; qty_stock: number; qty_buy: number }>();
+  for (const [lineId, own] of segsByLine) {
+    const open = own.find((s) => !locked.has(s.id));
+    if (open) openByLine.set(lineId, open);
+  }
+  const openIds = Array.from(openByLine.values()).map((s) => s.id);
+  const { data: shareRows } = openIds.length > 0
+    ? await fetchAllRows<SegmentCompositeShareRow>(() =>
+        supabase.from('purchase_case_segment_composite_shares')
+          .select(SHARE_COLS)
+          .eq('organization_id', orgId).in('segment_id', openIds))
+    : { data: [] as SegmentCompositeShareRow[] };
+  const myShareBySegment = new Map<string, number>();
+  for (const sh of shareRows ?? []) {
+    if (sh.composite_key === input.compositeKey) {
+      myShareBySegment.set(sh.segment_id, Number(sh.qty));
+    }
+  }
+
+  // Tope real: lo que el saldo de CADA componente permite (el share actual se
+  // libera al recalcular) y las unidades pedidas del compuesto.
+  let maxAssignable = compositeQty;
+  for (const [lineId, perUnit] of perUnitByLine) {
+    if (perUnit <= 1e-12) continue;
+    const own = segsByLine.get(lineId) ?? [];
+    const assigned = own.reduce((s, x) => s + Number(x.qty_stock) + Number(x.qty_buy), 0);
+    const open = openByLine.get(lineId);
+    const currentShare = open ? (myShareBySegment.get(open.id) ?? 0) : 0;
+    const capacity = (lineQtyTotal.get(lineId) ?? 0) - assigned + currentShare;
+    maxAssignable = Math.min(maxAssignable, capacity / perUnit);
+  }
+  const applied = Math.min(target, Math.max(0, maxAssignable));
+
+  const meta = mine[0];
+  for (const [lineId, perUnit] of perUnitByLine) {
+    const share = applied * perUnit;
+    let open = openByLine.get(lineId) ?? null;
+    const currentShare = open ? (myShareBySegment.get(open.id) ?? 0) : 0;
+    const delta = share - currentShare;
+    if (Math.abs(delta) < 1e-9) continue;
+
+    if (!open) {
+      const own = segsByLine.get(lineId) ?? [];
+      const nextSeq = own.reduce((m, x) => Math.max(m, Number(x.seq)), 0) + 1;
+      const { data: created, error } = await supabase
+        .from('purchase_case_line_segments')
+        .insert({
+          organization_id: orgId, case_id: input.caseId, line_id: lineId,
+          seq: nextSeq, qty_stock: 0, qty_buy: 0, created_by: user.id,
+        })
+        .select('id, line_id, seq, qty_stock, qty_buy').single();
+      if (error) return dbError('No se pudo asignar el compuesto', error);
+      open = created as { id: string; line_id: string; seq: number; qty_stock: number; qty_buy: number };
+      await inheritOptionsInto(
+        supabase, orgId, input.caseId, lineId, created.id,
+        own.map((s) => ({ id: s.id, seq: Number(s.seq) })),
+      );
+    }
+
+    const total = Number(open!.qty_stock) + Number(open!.qty_buy) + delta;
+    const newTotal = Math.max(0, total);
+    const newStock = Math.min(Number(open!.qty_stock), newTotal);
+    const newBuy = newTotal - newStock;
+    if (newTotal <= 1e-9) {
+      const r = await zeroOrDeleteSegment(supabase, orgId, open!.id);
+      if (r.error) return { error: r.error };
+      continue; // el share cayó con el tramo (delete/limpieza del durmiente)
+    }
+    const { error: upErr } = await supabase
+      .from('purchase_case_line_segments')
+      .update({ qty_stock: newStock, qty_buy: newBuy })
+      .eq('id', open!.id).eq('organization_id', orgId);
+    if (upErr) return dbError('No se pudo asignar el compuesto', upErr);
+
+    if (share <= 1e-9) {
+      await supabase.from('purchase_case_segment_composite_shares')
+        .delete().eq('segment_id', open!.id).eq('composite_key', input.compositeKey)
+        .eq('organization_id', orgId);
+    } else {
+      const { error: shErr } = await supabase
+        .from('purchase_case_segment_composite_shares')
+        .upsert({
+          organization_id: orgId, case_id: input.caseId, segment_id: open!.id,
+          composite_key: input.compositeKey,
+          composite_catalog_item_id: meta.composite_catalog_item_id,
+          composite_designation: meta.composite_designation,
+          qty: share,
+        }, { onConflict: 'segment_id,composite_key' });
+      if (shErr) return dbError('No se pudo asignar el compuesto', shErr);
+    }
+  }
+  return { success: true as const, applied };
 }
 
 /** B.6 — reserva de la porción de STOCK de un tramo (Seguimiento): sellos
@@ -700,23 +961,31 @@ export async function requestOrderApproval(
       .eq('case_id', caseId).eq('organization_id', orgId)
       .not('segment_id', 'is', null)
       .not('selected_option_id', 'is', null),
-    fetchAllRows<{ id: string; line_id: string; qty_buy: number }>(() => supabase
+    fetchAllRows<{ id: string; line_id: string; qty_buy: number; qty_stock: number }>(() => supabase
       .from('purchase_case_line_segments')
-      .select('id, line_id, qty_buy')
+      .select('id, line_id, qty_buy, qty_stock')
       .eq('case_id', caseId).eq('organization_id', orgId)),
   ]);
+  // Mig 076 — un tramo DURMIENTE (cantidad total 0, sólo retiene precios) no
+  // participa del envío: ni como tildado ni como enteramente-de-stock.
+  const dormant = new Set(
+    (caseSegRows ?? [])
+      .filter((s) => Number(s.qty_buy) + Number(s.qty_stock) <= 1e-9)
+      .map((s) => s.id as string),
+  );
   const selectedLive = new Set(
     (sels ?? [])
       .map((s) => s.segment_id as string)
-      .filter((id) => !locked.has(id)),
+      .filter((id) => !locked.has(id) && !dormant.has(id)),
   );
   const buyQtyById = new Map((caseSegRows ?? []).map((s) => [s.id as string, Number(s.qty_buy)]));
   const lineBySegment = new Map((caseSegRows ?? []).map((s) => [s.id as string, s.line_id as string]));
-  // T6.A — un tramo enteramente de STOCK (qty_buy = 0) se envía SIN proveedor:
-  // no se gasta plata; sin elegido, el stock se valoriza a la referencia
-  // indexada. Con cantidad a comprar > 0 el proveedor sigue siendo obligatorio.
+  // T6.A — un tramo enteramente de STOCK (qty_buy = 0, con stock declarado) se
+  // envía SIN proveedor: no se gasta plata; sin elegido, el stock se valoriza
+  // a la referencia indexada. Con cantidad a comprar > 0 el proveedor sigue
+  // siendo obligatorio.
   const stockOnlyLive = (caseSegRows ?? [])
-    .filter((s) => Number(s.qty_buy) <= 1e-9 && !locked.has(s.id as string))
+    .filter((s) => Number(s.qty_buy) <= 1e-9 && Number(s.qty_stock) > 1e-9 && !locked.has(s.id as string))
     .map((s) => s.id as string);
   let subset: string[];
   if (scopeSegmentIds && scopeSegmentIds.length > 0) {
@@ -731,6 +1000,10 @@ export async function requestOrderApproval(
     const lockedTicked = scoped.filter((id) => locked.has(id));
     if (lockedTicked.length > 0) {
       return { error: 'Hay tramos tildados que ya están en órdenes — destildalos y volvé a intentar' };
+    }
+    const dormantTicked = scoped.filter((id) => dormant.has(id));
+    if (dormantTicked.length > 0) {
+      return { error: 'Hay tramos sin cantidad asignada en el envío — asignales cantidad en «1. Solicitud»' };
     }
     const withoutSel = scoped.filter(
       (id) => !selectedLive.has(id) && (buyQtyById.get(id) ?? 0) > 1e-9,
@@ -989,6 +1262,77 @@ export async function setItemSelection(input: {
   return { success: true };
 }
 
+/** 4.c — FIJAR una elección (columna propia de Estrategia): protege la
+ *  selección actual de los botones automáticos. Elegir a mano NO fija (es una
+ *  prueba); fijar es un gesto aparte. El motivo es opcional. */
+export async function setSelectionFixed(input: {
+  caseId: string;
+  segmentId: string;
+  fixed: boolean;
+  reason?: string | null;
+  reasonText?: string | null;
+}) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, user, orgId } = ctx;
+
+  const segment = await loadSegment(supabase, orgId, input.segmentId);
+  if (!segment || segment.case_id !== input.caseId) return { error: 'Tramo no encontrado' };
+  const locked = await lockedSegmentIds(supabase, orgId, input.caseId);
+  if (locked.has(input.segmentId)) {
+    return { error: 'El tramo ya está incluido en una orden de compra — su selección quedó congelada' };
+  }
+
+  const { data: sel } = await supabase
+    .from('purchase_item_selections')
+    .select('id, selected_option_id, fixed_manually, fixed_by, fixed_at')
+    .eq('case_id', input.caseId).eq('segment_id', input.segmentId)
+    .eq('organization_id', orgId).maybeSingle();
+  if (input.fixed && !sel?.selected_option_id) {
+    return { error: 'Elegí un proveedor antes de fijarlo' };
+  }
+  if (!sel) return { success: true as const };
+
+  const patch: Record<string, unknown> = { fixed_manually: input.fixed };
+  if (input.fixed) {
+    patch.fixed_by = sel.fixed_manually ? (sel.fixed_by ?? user.id) : user.id;
+    patch.fixed_at = sel.fixed_manually ? (sel.fixed_at ?? new Date().toISOString()) : new Date().toISOString();
+    if (input.reason !== undefined) patch.reason = input.reason;
+    if (input.reasonText !== undefined) patch.reason_text = input.reasonText?.trim() || null;
+  } else {
+    patch.fixed_by = null;
+    patch.fixed_at = null;
+    patch.reason = null;
+    patch.reason_text = null;
+  }
+  const { error } = await supabase
+    .from('purchase_item_selections')
+    .update(patch)
+    .eq('id', sel.id).eq('organization_id', orgId);
+  if (error) return dbError('No se pudo guardar el fijado', error);
+  return { success: true as const };
+}
+
+/** 4.c — «desfijar todo» de la cabecera de la columna Fijar: suelta todos los
+ *  fijados vivos de la solicitud (las selecciones quedan, sólo se desprotegen).
+ *  Los tramos en órdenes no se tocan. */
+export async function unfixAllSelections(caseId: string) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+
+  const locked = await lockedSegmentIds(supabase, orgId, caseId);
+  let q = supabase
+    .from('purchase_item_selections')
+    .update({ fixed_manually: false, fixed_by: null, fixed_at: null, reason: null, reason_text: null })
+    .eq('case_id', caseId).eq('organization_id', orgId)
+    .eq('fixed_manually', true);
+  if (locked.size > 0) {
+    q = q.not('segment_id', 'in', `(${Array.from(locked).join(',')})`);
+  }
+  const { error } = await q;
+  if (error) return dbError('No se pudo desfijar', error);
+  return { success: true as const };
+}
+
 /** Aplica regla automática (menor precio o menor plazo) salvo líneas fijadas.
  *  V1.5: acepta globalUsdRate para recomputar net efectivo de slots USD que
  *  siguen al global (source='auto'); los override (source='manual') usan el
@@ -1180,8 +1524,14 @@ export async function applyEquilibrioRule(
 
 /** Á3.9 — limpia las selecciones del caso. respectFixed=true conserva los
  *  ítems fijados manualmente (A1: fixed_manually, motivo opcional — misma
- *  definición que las reglas automáticas); false limpia todo, incluidos fijados. */
-export async function clearCaseSelections(caseId: string, respectFixed: boolean) {
+ *  definición que las reglas automáticas); false limpia todo, incluidos
+ *  fijados. 4.b — scopeSegmentIds acota la limpieza (des-aplicar un botón
+ *  automático limpia sólo las filas sobre las que operó). */
+export async function clearCaseSelections(
+  caseId: string,
+  respectFixed: boolean,
+  scopeSegmentIds?: string[],
+) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
 
@@ -1194,6 +1544,9 @@ export async function clearCaseSelections(caseId: string, respectFixed: boolean)
     .update({ selected_option_id: null, fixed_manually: false, reason: null, reason_text: null, fixed_by: null, fixed_at: null })
     .eq('case_id', caseId)
     .eq('organization_id', orgId);
+  if (scopeSegmentIds && scopeSegmentIds.length > 0) {
+    q = q.in('segment_id', scopeSegmentIds);
+  }
   if (locked.size > 0) {
     q = q.not('segment_id', 'in', `(${Array.from(locked).join(',')})`);
   }
@@ -1588,25 +1941,22 @@ export async function updateConsultationStatus(id: string, status: 'abierta' | '
 
 const ORDER_OPERATIVE_STATUSES = ['strategy_approved', 'tracking'];
 
-/** Crea un pedido al proveedor con ítems de una orden aprobada.
- *  B.1 (T6) — LO APROBADO SE COMPRA COMPLETO: el pedido toma la cantidad
- *  pendiente ENTERA de cada ítem (aprobado − ya pedido); el cliente elige QUÉ
- *  ítems van al pedido, nunca cuánto. La partición de cantidades ocurre aguas
- *  arriba, al armar el TRAMO; para comprar menos se anula la orden y se rearma
- *  el tramo. Las entregas parciales del proveedor (llegadas) no cambian.
- *  El primer uso pasa el caso a 'tracking' (compra en curso). */
-export async function createPurchaseOrder(input: {
+/** Punto 10 — generación AUTOMÁTICA de pedidos de una orden aprobada. Dos
+ *  modos, sin selección ítem por ítem:
+ *    · 'por_proveedor' (acción principal): un pedido por cada proveedor con
+ *      pendiente, con todos sus ítems.
+ *    · 'unico': un solo pedido con todos los proveedores juntos.
+ *  Cada ítem va por su pendiente COMPLETO (aprobado − ya pedido), calculado
+ *  server-side — lo aprobado se compra completo (B.1/T6). */
+export async function generatePurchaseOrders(input: {
   caseId: string;
-  supplierId?: string | null;
-  supplierName?: string;
+  approvalId: string;
+  mode: 'por_proveedor' | 'unico';
   expectedDate?: string | null;
   notes?: string;
-  items: { approvedItemId: string; lineId?: string | null }[];
 }) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
-
-  if (!input.items?.length) return { error: 'Elegí al menos un ítem para el pedido' };
 
   const { data: pc } = await supabase
     .from('purchase_cases')
@@ -1616,100 +1966,98 @@ export async function createPurchaseOrder(input: {
   if (!ORDER_OPERATIVE_STATUSES.includes(pc.status)) {
     return { error: 'Los pedidos se generan sobre órdenes de compra aprobadas' };
   }
+  const { data: ap } = await supabase
+    .from('purchase_approvals')
+    .select('id, case_id, status')
+    .eq('id', input.approvalId).eq('organization_id', orgId).maybeSingle();
+  if (!ap || ap.case_id !== input.caseId) return { error: 'Orden no encontrada' };
+  if (ap.status !== 'approved') return { error: 'La orden no está aprobada' };
 
-  // Pendiente real por ítem aprobado (aprobado − ya pedido en otros pedidos).
-  const approvedIds = input.items.map((i) => i.approvedItemId);
-  const [{ data: approvedRows }, { data: existingItems }] = await Promise.all([
-    supabase.from('purchase_approved_items')
-      .select('id, line_id, segment_id, approval_id, quantity_approved, designation_snapshot')
-      .in('id', approvedIds).eq('case_id', input.caseId).eq('organization_id', orgId),
-    supabase.from('purchase_order_items')
-      .select('approved_item_id, qty_ordered')
-      .in('approved_item_id', approvedIds).eq('organization_id', orgId),
-  ]);
-  const approvedMap = new Map((approvedRows ?? []).map((a) => [a.id, a]));
-
-  // B1 — sólo se piden ítems de ÓRDENES aprobadas (anuladas quedan afuera).
-  const approvalIds = Array.from(new Set(
-    (approvedRows ?? []).map((a) => a.approval_id).filter((x): x is string => !!x),
-  ));
-  if (approvalIds.length > 0) {
-    const { data: aps } = await supabase
-      .from('purchase_approvals')
-      .select('id, status')
-      .in('id', approvalIds).eq('organization_id', orgId);
-    const bad = (aps ?? []).find((a) => a.status !== 'approved');
-    if (bad) return { error: 'Alguno de los ítems pertenece a una orden anulada o no aprobada' };
-  }
-  // El pedido cuelga de la orden de sus ítems (una sola en el flujo nuevo;
-  // null si ítems legacy mezclados — la UI del paso 4 (Órdenes) lo garantiza).
-  const orderApprovalId = approvalIds.length === 1 ? approvalIds[0] : null;
+  const { data: items } = await fetchAllRows<{
+    id: string; line_id: string | null; segment_id: string | null;
+    quantity_approved: number; supplier_name_snapshot: string | null;
+  }>(() => supabase
+    .from('purchase_approved_items')
+    .select('id, line_id, segment_id, quantity_approved, supplier_name_snapshot')
+    .eq('approval_id', input.approvalId).eq('case_id', input.caseId).eq('organization_id', orgId));
+  const approvedIds = (items ?? []).map((a) => a.id);
+  const { data: existing } = approvedIds.length > 0
+    ? await fetchAllRows<{ approved_item_id: string; qty_ordered: number }>(() =>
+        supabase.from('purchase_order_items')
+          .select('approved_item_id, qty_ordered')
+          .in('approved_item_id', approvedIds).eq('organization_id', orgId))
+    : { data: [] };
   const ordered = new Map<string, number>();
-  for (const e of existingItems ?? []) {
+  for (const e of existing ?? []) {
     ordered.set(e.approved_item_id, (ordered.get(e.approved_item_id) ?? 0) + Number(e.qty_ordered));
   }
-  // B.1 — la cantidad del pedido ES el pendiente completo, calculado acá (el
-  // input del cliente no trae cantidades — no hay repartición post-aprobación).
-  const pendingById = new Map<string, number>();
-  for (const it of input.items) {
-    const a = approvedMap.get(it.approvedItemId);
-    if (!a) return { error: 'Ítem aprobado no encontrado en el caso' };
-    const pending = Number(a.quantity_approved) - (ordered.get(it.approvedItemId) ?? 0);
-    if (pending <= 1e-9) {
-      return { error: `"${a.designation_snapshot}": ya está pedido por completo` };
+  const pendientes = (items ?? [])
+    .map((a) => ({ ...a, pending: Number(a.quantity_approved) - (ordered.get(a.id) ?? 0) }))
+    .filter((a) => a.pending > 1e-9);
+  if (pendientes.length === 0) return { error: 'No queda nada pendiente de pedir en esta orden' };
+
+  // Grupos: uno por proveedor aprobado, o uno solo con todo.
+  const groups = new Map<string, typeof pendientes>();
+  if (input.mode === 'por_proveedor') {
+    for (const a of pendientes) {
+      const key = a.supplier_name_snapshot ?? '— sin proveedor';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(a);
     }
-    pendingById.set(it.approvedItemId, pending);
+  } else {
+    groups.set('*', pendientes);
   }
 
-  // Nº secuencial por caso.
   const { data: last } = await supabase
     .from('purchase_orders')
     .select('order_number')
     .eq('case_id', input.caseId).eq('organization_id', orgId)
     .order('order_number', { ascending: false })
     .limit(1).maybeSingle();
-  const orderNumber = (last?.order_number ?? 0) + 1;
+  let nextNumber = (last?.order_number ?? 0) + 1;
 
-  const { data: order, error: ordErr } = await supabase
-    .from('purchase_orders')
-    .insert({
-      organization_id: orgId,
-      case_id: input.caseId,
-      order_number: orderNumber,
-      approval_id: orderApprovalId,
-      supplier_id: input.supplierId || null,
-      supplier_name: input.supplierName?.trim() || null,
-      expected_date: input.expectedDate || null,
-      notes: input.notes?.trim() || null,
-      created_by: user.id,
-    })
-    .select('id, case_id, order_number, approval_id, supplier_id, supplier_name, expected_date, notes, real_total_ars, paid_at, real_supplier_id, real_supplier_name, created_at')
-    .single();
-  if (ordErr) return dbError('No se pudo crear el pedido', ordErr);
-
-  const itemRows = input.items.map((it) => ({
-    organization_id: orgId,
-    order_id: order.id,
-    approved_item_id: it.approvedItemId,
-    line_id: it.lineId ?? approvedMap.get(it.approvedItemId)?.line_id ?? null,
-    // mig 069 — el ítem del pedido consume un TRAMO concreto.
-    segment_id: approvedMap.get(it.approvedItemId)?.segment_id ?? null,
-    // B.1 — siempre el pendiente completo.
-    qty_ordered: pendingById.get(it.approvedItemId)!,
-  }));
-  const { error: itErr } = await supabase.from('purchase_order_items').insert(itemRows);
-  if (itErr) {
-    // No dejar la orden vacía colgada.
-    await supabase.from('purchase_orders').delete().eq('id', order.id);
-    return dbError('No se pudo crear el pedido', itErr);
+  let created = 0;
+  for (const groupItems of groups.values()) {
+    const { data: order, error: ordErr } = await supabase
+      .from('purchase_orders')
+      .insert({
+        organization_id: orgId,
+        case_id: input.caseId,
+        order_number: nextNumber,
+        approval_id: input.approvalId,
+        supplier_id: null,
+        supplier_name: null,           // B4: el pedido se nombra por su contenido
+        expected_date: input.expectedDate || null,
+        notes: input.notes?.trim() || null,
+        created_by: user.id,
+      })
+      .select('id').single();
+    if (ordErr) return dbError('No se pudo generar el pedido', ordErr);
+    const { error: itErr } = await supabase.from('purchase_order_items').insert(
+      groupItems.map((a) => ({
+        organization_id: orgId,
+        order_id: order.id,
+        approved_item_id: a.id,
+        line_id: a.line_id,
+        segment_id: a.segment_id,
+        qty_ordered: a.pending,
+      })),
+    );
+    if (itErr) {
+      await supabase.from('purchase_orders').delete().eq('id', order.id);
+      return dbError('No se pudo generar el pedido', itErr);
+    }
+    nextNumber++;
+    created++;
   }
-
+  // El primer pedido pasa la solicitud a 'tracking' (compra en curso) — espejo
+  // exacto del optimista del cliente (MP §6).
   if (pc.status === 'strategy_approved') {
     await supabase.from('purchase_cases')
       .update({ status: 'tracking' })
       .eq('id', input.caseId).eq('organization_id', orgId);
   }
-  return { success: true, order: order as OrderRow };
+  return { success: true as const, created };
 }
 
 /** Edita los campos opcionales del pedido (fecha esperada, notas, total real
@@ -1828,6 +2176,23 @@ export async function setOrderItemDelivery(orderItemId: string, deliveryDays: nu
     .eq('id', orderItemId).eq('organization_id', orgId);
   if (error) return dbError('No se pudo guardar el plazo de entrega', error);
   return { success: true };
+}
+
+/** 11.c — plazo de entrega del PROVEEDOR: aplica los mismos días a un lote de
+ *  ítems del pedido en una sola action (sin aplicación parcial por ítem). */
+export async function setOrderItemsDelivery(orderItemIds: string[], deliveryDays: number | null) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+  if (orderItemIds.length === 0) return { success: true as const };
+  if (deliveryDays != null && (!Number.isInteger(deliveryDays) || deliveryDays < 0)) {
+    return { error: 'Días de entrega inválidos' };
+  }
+  const { error } = await supabase
+    .from('purchase_order_items')
+    .update({ delivery_days: deliveryDays })
+    .in('id', orderItemIds).eq('organization_id', orgId);
+  if (error) return dbError('No se pudo guardar el plazo del proveedor', error);
+  return { success: true as const };
 }
 
 /** C6/T7 — resolución sin entrega de un ítem del pedido: 'cancelado' o
@@ -2161,6 +2526,8 @@ export type CaseDataBundle = {
   approved: ApprovedItemRow[];
   /** TRAMOS del caso (mig 069) — la unidad de compra. */
   segments: SegmentRow[];
+  /** Reparto por compuesto de cada tramo (mig 076). */
+  segmentCompositeShares: SegmentCompositeShareRow[];
   consultations: ConsultationRow[];
   orders: OrderRow[];
   orderItems: OrderItemRow[];
@@ -2193,9 +2560,10 @@ export async function getCaseData(
     { data: consultations },
     { data: priceIndexValues },
     { data: segments },
+    { data: segmentCompositeShares },
   ] = await Promise.all([
     supabase.from('purchase_cases')
-      .select('id, project_id, revision_id, status, request_number, urgent_authorization_at, urgent_authorization_note, approved_at, notes, base_index_month, base_index_month_source, index_code, index_mode')
+      .select('id, project_id, revision_id, status, request_number, urgent_authorization_at, urgent_authorization_note, approved_at, notes, base_index_month, base_index_month_source, index_code, index_mode, applied_index_month')
       .eq('id', caseId).eq('organization_id', orgId).maybeSingle(),
     fetchAllRows<CaseLineRow>(() => supabase.from('purchase_case_lines')
       .select('id, case_id, catalog_item_id, designation, family_code, category_id, category_name, unit_symbol, brand, brand_locked, qty_total, ref_unit_price_ars, ref_maturity, ref_supplier_name, ref_currency, ref_unit_price_usd, ref_usd_rate, ref_price_date, is_component, display_order, notes, last_read_compras_b_at, last_read_ot_at')
@@ -2230,6 +2598,9 @@ export async function getCaseData(
       .order('period_month', { ascending: true }),
     fetchAllRows<SegmentRow>(() => supabase.from('purchase_case_line_segments')
       .select(SEGMENT_COLS)
+      .eq('organization_id', orgId).eq('case_id', caseId)),
+    fetchAllRows<SegmentCompositeShareRow>(() => supabase.from('purchase_case_segment_composite_shares')
+      .select(SHARE_COLS)
       .eq('organization_id', orgId).eq('case_id', caseId)),
   ]);
 
@@ -2290,6 +2661,7 @@ export async function getCaseData(
     lineMessages: (lineMessages ?? []) as LineMessageRow[],
     priceIndexValues: (priceIndexValues ?? []) as PriceIndexValueRow[],
     segments: (segments ?? []) as SegmentRow[],
+    segmentCompositeShares: (segmentCompositeShares ?? []) as SegmentCompositeShareRow[],
   };
   return { success: true as const, data };
 }

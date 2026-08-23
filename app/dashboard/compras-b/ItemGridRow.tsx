@@ -6,39 +6,33 @@ import {
 } from 'lucide-react';
 import { netPriceArs } from '@/lib/money';
 import { HoverTooltip } from '@/components/ui/HoverTooltip';
-import { Switch } from '@/components/ui/Switch';
-import AnchoredPopover from '@/components/ui/AnchoredPopover';
 import type {
-  CaseRow, SupplierLite, CaseLineRow, QuoteOptionRow, SelectionRow, LineMessageRow,
-  SegmentRow,
+  CaseRow, SupplierLite, CaseLineRow, QuoteOptionRow, LineMessageRow,
+  SegmentRow, SegmentCompositeShareRow,
 } from './types';
 import {
-  setItemSelection, saveQuoteOption, deleteQuoteOption, postCaseLineMessage,
+  saveQuoteOption, deleteQuoteOption, postCaseLineMessage,
   getLineAttachmentUrl, markLineReadComprasB,
   confirmInheritedOption,
 } from './actions';
 import {
-  fmt, fmtUsd, usdTag, netUsdUnit, effectiveNetArs, effectiveRate, rateSourceLabel,
-  isOverCotizado, isUnderCotizado, REASON_LABEL, CaseMutateContext,
-  type RunAction,
+  fmt, usdTag, netUsdUnit, effectiveNetArs,
+  CaseMutateContext, type RunAction,
 } from './caseShared';
+import { segmentQty, segmentCoefficient, type LineBalance } from './segments';
 import {
-  segmentQty, segmentCoefficient, isSegmentLocked, segmentChip, stockUnitValueArs,
-  type SegmentState, type LineBalance,
-} from './segments';
-import { REPRICE_REASON_LABEL, type SegmentPaidDeviation } from './ordersShared';
-import {
-  fmtMonthAr, indexedRefArs, indexCodeMeta, monthKey, monthsBetween, DEFAULT_INDEX_CODE,
+  fmtMonthAr, indexedRefArs, indexUpdateLegend, fmtCoefAr, monthKey, monthsBetween,
 } from '@/lib/priceIndex';
 import { SlotEditor } from './SlotEditor';
+import { PctComparison } from './PctComparison';
 import { ConsultaThread, type ThreadMessage, type ThreadAttachment } from '@/components/ui/ConsultaThread';
 
-// ── LineRows — un ÍTEM del PAQUETE EN ARMADO (reestructura B.3) ─────────────
-// La planilla de precios muestra ÚNICAMENTE el tramo en cotización de cada
-// ítem asignado: una fila = un tramo del paquete. La cantidad se decide ANTES,
-// en «1. Solicitud» (acá se muestra la cantidad A COMPRAR, sin edición); los
-// tramos cerrados y las órdenes viven en Solicitud (historial), Órdenes y
-// Resumen. La zona de cotización (3 slots + selección) no cambia de mecánica.
+// ── LineRows — un ÍTEM del PAQUETE EN ARMADO (pulido punto 3) ───────────────
+// La planilla de precios es SOLO PRECIOS: la pantalla de quien está llamando
+// por teléfono y anotando. Queda: designación, cantidad (read-only — se edita
+// en «1. Solicitud»), precio cotizado + actualizado, referencia (marca y
+// proveedor cotizados), notas/mensajes y los tres slots de proveedor. La
+// SELECCIÓN, el ESTADO y el FIJADO viven en «3. Estrategia», no acá.
 
 type Line = CaseLineRow & { categoryName: string; subtotal: number; refUnitIndexed: number | null };
 
@@ -68,14 +62,11 @@ type CommonProps = {
 };
 
 export function LineRows(props: CommonProps & {
+  index: number;
   balance: LineBalance;
-  segStates: Map<string, SegmentState>;
-  segOrderNumber: Map<string, number | null>;
-  segClosedOn: Map<string, string>;
-  /** T7 — desvío de pago registrado del tramo pagado (información, no error). */
-  segPaidDev: Map<string, SegmentPaidDeviation>;
+  /** Fusión (punto 6): desglose de procedencia del tramo (compuestos + suelto). */
+  shares: SegmentCompositeShareRow[];
   optsBySegment: Map<string, QuoteOptionRow[]>;
-  selBySegment: Map<string, SelectionRow>;
   editing: EditingCell;
   onEdit: (segmentId: string, slot: number) => void;
   onCloseEdit: () => void;
@@ -84,26 +75,23 @@ export function LineRows(props: CommonProps & {
   onToggleThread: () => void;
 }) {
   const {
-    line, balance, segStates, segOrderNumber, segClosedOn, segPaidDev, optsBySegment, selBySegment,
+    index, line, balance, shares, optsBySegment,
     editing, onEdit, onCloseEdit, messages, threadOpen, onToggleThread, ...common
   } = props;
 
-  // B.3 — la fila del ítem ES la de su tramo en cotización (el paquete).
+  // B.3 — la fila del ítem ES la de su tramo en cotización con cantidad
+  // asignada (un tramo durmiente no está en el paquete).
   const seg = balance.open;
-  if (!seg) return null;
+  if (!seg || segmentQty(seg) <= 1e-9) return null;
 
   return (
     <SegmentRowView
       {...common}
+      index={index}
       line={line}
       segment={seg}
-      state={segStates.get(seg.id) ?? 'quoting'}
-      orderNumber={segOrderNumber.get(seg.id) ?? null}
-      closedOn={segClosedOn.get(seg.id) ?? null}
-      paidDev={segPaidDev.get(seg.id) ?? null}
+      shares={shares}
       options={optsBySegment.get(seg.id) ?? []}
-      selection={selBySegment.get(seg.id)}
-      identityCell={<LineIdentity line={line} segmentCount={balance.segments.length} />}
       referenceCell={
         <LineReference
           line={line}
@@ -112,7 +100,6 @@ export function LineRows(props: CommonProps & {
           onToggleThread={onToggleThread}
         />
       }
-      qtyCell={<QtyCell qty={Number(seg.qty_buy)} stock={Number(seg.qty_stock)} unit={line.unit_symbol} />}
       editing={editing && editing.segmentId === seg.id ? editing.slot : null}
       onEdit={(slot) => onEdit(seg.id, slot)}
       onCloseEdit={onCloseEdit}
@@ -121,53 +108,49 @@ export function LineRows(props: CommonProps & {
   );
 }
 
-// ── Celdas compartidas ──────────────────────────────────────────────────────
+// ── Celdas ──────────────────────────────────────────────────────────────────
 
-function LineIdentity({ line, segmentCount }: { line: Line; segmentCount: number }) {
-  return (
-    <div className="flex min-w-0 items-center gap-1.5">
-      <div className="min-w-0 truncate font-medium text-fg" title={line.designation}>
-        {line.designation}
-      </div>
-      {line.is_component && (
-        <span
-          title="Cantidad consolidada: incluye componentes de compuestos (ver vista Por compuesto)"
-          className="shrink-0 text-[8px] rounded px-1 py-0.5 bg-raise text-muted border border-transparent cursor-help"
-        >
-          comp.
-        </span>
-      )}
-      {segmentCount > 1 && (
-        <span className="shrink-0 text-[9px] text-faint tabular-nums">{segmentCount} tramos</span>
-      )}
-    </div>
-  );
-}
-
-/** B.3 — cantidad A COMPRAR del tramo (= asignada − stock). Si hay stock
- *  declarado se indica la cantidad; un tramo 100% stock aparece igual, marcado
- *  como búsqueda de precio de referencia (cotizarlo es opcional — T6). La
- *  cantidad se edita en «1. Solicitud», no acá. */
-function QtyCell({ qty, stock, unit }: { qty: number; stock: number; unit: string | null }) {
+/** Cantidad A COMPRAR del tramo, read-only (regla maestra: se edita en
+ *  «1. Solicitud»). Punto 6 — si la cantidad viene fusionada de varias
+ *  procedencias (compuestos y/o suelto), el desglose va en tooltip. */
+function QtyCell({ qty, stock, unit, shares }: {
+  qty: number; stock: number; unit: string | null;
+  shares: SegmentCompositeShareRow[];
+}) {
   const hasStock = stock > 1e-9;
   const allStock = qty <= 1e-9 && hasStock;
+  const shareSum = shares.reduce((s, x) => s + Number(x.qty), 0);
+  const direct = Math.max(0, qty + stock - shareSum);
+  const originTip = shares.length > 0
+    ? [
+        ...shares.map((s) => `${fmtQty(Number(s.qty))}${unit ? ` ${unit}` : ''} del compuesto ${s.composite_designation ?? '—'}`),
+        direct > 1e-9 ? `${fmtQty(direct)}${unit ? ` ${unit}` : ''} suelto` : null,
+      ].filter(Boolean).join(' · ')
+    : null;
+
+  const main = allStock ? (
+    <div
+      className="flex items-center justify-end gap-0.5 text-[10px] text-muted tabular-nums cursor-help"
+      title="Tramo enteramente de stock: no se compra nada. Cotizar es opcional — sirve como búsqueda de precio de referencia."
+    >
+      <Package className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
+      {fmtQty(stock)}
+      {unit && <span className="text-[10px]">{unit}</span>}
+    </div>
+  ) : (
+    <div className="tabular-nums text-fg whitespace-nowrap">
+      {fmtQty(qty)}
+      {unit && <span className="ml-1 text-[10px] text-muted">{unit}</span>}
+    </div>
+  );
+
   return (
     <>
-      {allStock ? (
-        <div
-          className="flex items-center justify-end gap-0.5 text-[10px] text-muted tabular-nums cursor-help"
-          title="Tramo enteramente de stock: no se compra nada. Cotizar es opcional — sirve como búsqueda de precio de referencia."
-        >
-          <Package className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
-          {fmtQty(stock)}
-          {unit && <span className="text-[10px]">{unit}</span>}
-        </div>
-      ) : (
-        <div className="tabular-nums text-fg whitespace-nowrap">
-          {fmtQty(qty)}
-          {unit && <span className="ml-1 text-[10px] text-muted">{unit}</span>}
-        </div>
-      )}
+      {originTip ? (
+        <HoverTooltip label={`Procedencia: ${originTip}`}>
+          <div className="cursor-help underline decoration-dotted decoration-[color:var(--line-2)] underline-offset-2">{main}</div>
+        </HoverTooltip>
+      ) : main}
       {allStock ? (
         <div className="text-[9px] text-faint">ref. de stock</div>
       ) : hasStock && (
@@ -180,22 +163,23 @@ function QtyCell({ qty, stock, unit }: { qty: number; stock: number; unit: strin
   );
 }
 
-/** B.3 — la referencia que gobierna es el unitario INDEXADO (número
- *  principal). El precio original y su fecha de congelamiento van JUNTOS en
- *  tooltip al pasar el cursor — la fecha dejó de ser dato permanente de la
- *  fila. */
-function RefPriceCell({ line, coefficient, qty, totalOverride }: {
-  line: Line; coefficient: number; qty: number; totalOverride?: number;
+/** El unitario mostrado es el ACTUALIZADO (indexado). Punto 7 — el tooltip
+ *  lleva: precio base original, mes de congelamiento, USD + valor del dólar de
+ *  esa cotización, y la leyenda de actualización EN TEXTO (meses, no
+ *  coeficientes; el coeficiente numérico acompaña como dato menor). */
+function RefPriceCell({ line, coefficient, qty, appliedMonth }: {
+  line: Line; coefficient: number; qty: number; appliedMonth: string;
 }) {
   if (line.ref_unit_price_ars == null) return <span className="text-faint">—</span>;
   const indexed = indexedRefArs(line.ref_unit_price_ars, coefficient) ?? 0;
   const originTip = [
-    `Original: ${fmt(line.ref_unit_price_ars)} · congelado ${fmtMonthAr(line.ref_price_date)}`,
+    `Base original: ${fmt(line.ref_unit_price_ars)}`,
+    `Congelado: ${fmtMonthAr(line.ref_price_date ? monthKey(line.ref_price_date) : null)}`,
     line.ref_currency === 'USD' && line.ref_unit_price_usd != null
-      ? `(${usdTag(line.ref_unit_price_usd)})`
+      ? `Cotizado en ${usdTag(line.ref_unit_price_usd)}${line.ref_usd_rate != null ? ` · dólar de esa cotización $${Number(line.ref_usd_rate).toLocaleString('es-AR')}` : ''}`
       : null,
     Math.abs(coefficient - 1) > 0.0005
-      ? `Indexado ×${coefficient.toLocaleString('es-AR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}`
+      ? `${indexUpdateLegend(line.ref_price_date ? monthKey(line.ref_price_date) : null, appliedMonth)} (${fmtCoefAr(coefficient)})`
       : null,
   ].filter(Boolean).join(' · ');
   return (
@@ -210,48 +194,32 @@ function RefPriceCell({ line, coefficient, qty, totalOverride }: {
       </div>
       <div className="flex items-baseline justify-between gap-1">
         <span className="shrink-0 text-[8px] text-faint">tot:</span>
-        <span className="text-[9px] text-faint italic">{fmt(totalOverride ?? indexed * qty)}</span>
+        <span className="text-[9px] text-faint italic">{fmt(indexed * qty)}</span>
       </div>
     </>
   );
 }
 
-// ── Fila de TRAMO (la zona de trabajo) ──────────────────────────────────────
+// ── Fila de TRAMO (la zona de trabajo: sólo precios) ────────────────────────
 
 function SegmentRowView(props: CommonProps & {
-  segment: SegmentRow | null;
-  state: SegmentState;
-  orderNumber: number | null;
-  closedOn: string | null;
-  /** T7 — desvío de pago del tramo pagado (null = se respetó lo aprobado). */
-  paidDev: SegmentPaidDeviation | null;
+  index: number;
+  segment: SegmentRow;
+  shares: SegmentCompositeShareRow[];
   options: QuoteOptionRow[];
-  selection: SelectionRow | undefined;
-  identityCell: ReactNode;
   referenceCell: ReactNode;
-  qtyCell: ReactNode;
   editing: number | null;
   onEdit: (slot: number) => void;
   onCloseEdit: () => void;
   extraRows: ReactNode;
 }) {
   const {
-    line, segment, state, orderNumber, closedOn, paidDev, options, selection,
-    identityCell, referenceCell, qtyCell, editing, onEdit, onCloseEdit,
-    extraRows,
-    suppliers, purchaseCase, isPending, lockedCase: lockedCaseProp,
+    index, line, segment, shares, options,
+    referenceCell, editing, onEdit, onCloseEdit, extraRows,
+    suppliers, purchaseCase, isPending, lockedCase,
     onAction, onSaveOrDelete, globalUsdRate, globalUsdMode, liveCoef,
   } = props;
   const mut = useContext(CaseMutateContext);
-
-  const segLocked = isSegmentLocked(state);
-  const lockedCase = lockedCaseProp || segLocked || !segment;
-
-  const [reasonAnchor, setReasonAnchor] = useState<HTMLElement | null>(null);
-  const [reasonDraft, setReasonDraft] = useState<string>('');
-  const [reasonTextDraft, setReasonTextDraft] = useState<string>('');
-
-  const selOpt = options.find((o) => o.id === selection?.selected_option_id) ?? null;
 
   // Menor neto efectivo entre slots — PISTA (★), nunca alarma.
   const minNet = options.reduce((m, o) => {
@@ -259,42 +227,16 @@ function SegmentRowView(props: CommonProps & {
     return eff > 0 && (m === 0 || eff < m) ? eff : m;
   }, 0);
 
-  const segQty = segment ? segmentQty(segment) : line.qty_total;
-  // Un tramo SELLADO (enviado a aprobación en adelante) compara contra SU
-  // coeficiente sellado; uno vivo, con el vigente de la solicitud (se mueve al
-  // tocar el índice, sin recarga — incluso con proveedores ya cargados).
+  const segQty = segmentQty(segment);
   const coef = segmentCoefficient(segment, liveCoef);
-  // B.3 — tramo sellado bajo un código de índice distinto del vigente: marca
-  // fina con el detalle al pasar el cursor (sólo sellados; los vivos usan
-  // siempre el vigente y no pueden divergir).
-  const caseIndexCode = purchaseCase.index_code ?? DEFAULT_INDEX_CODE;
-  const sealedOtherCode = segLocked && segment?.index_code != null && segment.index_code !== caseIndexCode
-    ? segment.index_code : null;
-  const refUnit = indexedRefArs(line.ref_unit_price_ars, coef) ?? 0;
-  const selEff = selOpt ? effectiveNetArs(selOpt, globalUsdRate) : 0;
-  const overCotizado = !!selOpt && isOverCotizado(selEff, refUnit);
+  const refUnitIndexed = indexedRefArs(line.ref_unit_price_ars, coef);
+  const appliedMonth = purchaseCase.applied_index_month
+    ? monthKey(purchaseCase.applied_index_month)
+    : monthKey(new Date());
 
   const isEditing = editing !== null;
 
-  function quickSelect(optId: string, next: boolean) {
-    if (!segment) return;
-    onAction(() => setItemSelection({
-      caseId: purchaseCase.id, segmentId: segment.id,
-      optionId: next ? optId : null,
-      fixedManually: next, reason: null, reasonText: null,
-    }), () => {
-      mut.upsertSelections([{
-        id: selection?.id ?? `tmp-${segment.id}`,
-        case_id: purchaseCase.id, line_id: line.id, segment_id: segment.id, budget_item_id: null,
-        selected_option_id: next ? optId : null, fixed_manually: next,
-        reason: null, reason_text: null,
-        fixed_at: next ? new Date().toISOString() : null,
-      }]);
-    });
-  }
-
-  // C.2 (T4) — validar un heredado sin tocarlo: un click, sin diálogo. La vía
-  // equivalente es escribir un precio encima desde el editor del slot.
+  // C.2 (T4) — validar un heredado sin tocarlo: un click, sin diálogo.
   function confirmInherited(opt: QuoteOptionRow) {
     onAction(
       () => confirmInheritedOption(opt.id),
@@ -302,63 +244,24 @@ function SegmentRowView(props: CommonProps & {
     );
   }
 
-  function saveFixReason() {
-    if (!segment || !selection?.selected_option_id) { setReasonAnchor(null); return; }
-    const optionId = selection.selected_option_id;
-    const reason = reasonDraft || null;
-    const reasonText = reasonTextDraft.trim() || null;
-    setReasonAnchor(null);
-    onAction(() => setItemSelection({
-      caseId: purchaseCase.id, segmentId: segment.id,
-      optionId, fixedManually: true, reason, reasonText,
-    }), () => {
-      mut.upsertSelections([{ ...(selection as SelectionRow), reason, reason_text: reasonText }]);
-    });
-  }
-
-  // §5 — UN SOLO chip de estado por fila de tramo (etiqueta de segments.ts, no
-  // inventada acá). Un tramo congelado no muestra contadores de cotización.
-  const stateChip = state === 'quoting' ? null : segmentChip(state, orderNumber);
-
-  const priceBadge = (() => {
-    const n = options.length;
-    if (n === 0) return { label: '0 prov.', cls: 'bg-raise text-faint border-line' };
-    if (n === 1) return { label: '1 prov.', cls: 'bg-warn-soft text-warn border-warn' };
-    if (n === 2) return { label: '2 prov.', cls: 'bg-info-soft text-info border-info' };
-    return { label: '3 prov.', cls: 'bg-accent-soft text-accent-ink border-accent' };
-  })();
-
-  const selBadge = (() => {
-    if (!selection?.selected_option_id) {
-      return options.length > 0 ? { label: 'Sin sel.', cls: 'bg-warn-soft text-warn border-warn' } : null;
-    }
-    if (selection.fixed_manually) return { label: 'Fijado', cls: 'bg-info-violet-soft text-info-violet border-transparent' };
-    if (overCotizado) return { label: 'Sobrecosto', cls: 'bg-neg-soft text-neg border-neg' };
-    if (selOpt && isUnderCotizado(selEff, refUnit)) return { label: 'Ahorro', cls: 'bg-accent-soft text-accent-ink border-accent' };
-    return { label: 'OK', cls: 'bg-info-soft text-info border-info' };
-  })();
-
   return (
     <>
-      <tr className={`group border-t border-line ${state === 'closed' ? 'text-muted' : ''} ${segLocked && state !== 'closed' ? 'opacity-55' : ''} ${overCotizado ? 'bg-neg-soft' : 'hover:bg-row-hover'}`}>
-        <td
-          className={`px-2 py-1.5 sticky left-0 bg-surface-2 z-10 border-l-2 ${overCotizado ? 'border-l-neg' : 'border-l-transparent'}`}
-          style={overCotizado ? { background: 'linear-gradient(0deg, var(--neg-soft), var(--neg-soft)), var(--surface-2)' } : undefined}
-        >
-          {identityCell}
+      <tr className="group border-t border-line hover:bg-row-hover">
+        <td className="px-2 py-1.5 text-right text-[10px] tabular-nums text-faint sticky left-0 bg-surface-2 z-10">
+          {String(index + 1).padStart(2, '0')}
         </td>
-        <td className="px-1.5 py-1.5 text-right">{qtyCell}</td>
+        <td className="px-2 py-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <div className="min-w-0 truncate font-medium text-fg" title={line.designation}>
+              {line.designation}
+            </div>
+          </div>
+        </td>
+        <td className="px-1.5 py-1.5 text-right">
+          <QtyCell qty={Number(segment.qty_buy)} stock={Number(segment.qty_stock)} unit={line.unit_symbol} shares={shares} />
+        </td>
         <td className="px-1.5 py-1.5 text-right tabular-nums border-l border-line">
-          <RefPriceCell line={line} coefficient={coef} qty={segQty} />
-          {sealedOtherCode && segment && (
-            <HoverTooltip
-              label={`Sellado bajo ${indexCodeMeta(sealedOtherCode).label} · coeficiente ×${Number(segment.index_coefficient ?? 1).toLocaleString('es-AR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} (base ${fmtMonthAr(segment.index_base_month)} → aplicado ${fmtMonthAr(segment.index_applied_month)}). El índice vigente de la solicitud es ${indexCodeMeta(caseIndexCode).label}; el sello no se recalcula.`}
-            >
-              <span className="text-[8px] text-faint underline decoration-dotted underline-offset-2 cursor-help">
-                ≠ {indexCodeMeta(sealedOtherCode).label}
-              </span>
-            </HoverTooltip>
-          )}
+          <RefPriceCell line={line} coefficient={coef} qty={segQty} appliedMonth={appliedMonth} />
         </td>
         <td className="px-1.5 py-1.5">{referenceCell}</td>
 
@@ -366,23 +269,13 @@ function SegmentRowView(props: CommonProps & {
           const opt = options.find((o) => o.slot === slot);
           const eff = opt ? effectiveNetArs(opt, globalUsdRate) : 0;
           const isMin = opt && minNet > 0 && eff === minNet;
-          const isSel = opt && selOpt?.id === opt.id;
           const isEditingThis = editing === slot;
-          const effRate = opt ? effectiveRate(opt, globalUsdRate) : null;
           return (
             <td
               key={slot}
               className={[
-                'px-2 py-1.5 border-l border-line',
-                segLocked
-                  ? (state === 'closed' ? 'cursor-not-allowed' : 'sent-texture cursor-not-allowed')
-                  : [
-                      'cursor-pointer',
-                      overCotizado ? 'bg-neg-soft' : 'hover:bg-row-hover',
-                      isSel && !overCotizado ? 'bg-accent-soft' : '',
-                      isSel && overCotizado && !isEditingThis ? 'ring-1 ring-neg ring-inset' : '',
-                      isEditingThis ? `ring-2 ring-info ring-inset ${overCotizado ? '' : 'bg-info-soft'}` : '',
-                    ].join(' '),
+                'px-2 py-1.5 border-l border-line cursor-pointer hover:bg-row-hover',
+                isEditingThis ? 'ring-2 ring-info ring-inset bg-info-soft' : '',
               ].join(' ')}
               onClick={() => {
                 if (lockedCase) return;
@@ -392,16 +285,8 @@ function SegmentRowView(props: CommonProps & {
             >
               {opt ? (
                 <div className="space-y-0.5">
-                  <div className="flex items-center gap-1">
-                    <div className={`min-w-0 flex-1 truncate font-medium ${opt.inherited_pending ? 'text-muted' : 'text-fg'}`}>{opt.supplier_name_snapshot ?? '—'}</div>
-                    <span onClick={(e) => e.stopPropagation()} className="shrink-0">
-                      <Switch
-                        checked={!!isSel}
-                        disabled={isPending || lockedCase}
-                        onChange={(next) => quickSelect(opt.id, next)}
-                        title={isSel ? 'Seleccionado — click para quitar la selección' : 'Seleccionar este proveedor para el tramo'}
-                      />
-                    </span>
+                  <div className={`min-w-0 truncate font-medium ${opt.inherited_pending ? 'text-muted' : 'text-fg'}`}>
+                    {opt.supplier_name_snapshot ?? '—'}
                   </div>
                   <div className="min-h-[14px] text-[9px] text-muted truncate">
                     {opt.alt_brand ? (
@@ -426,18 +311,22 @@ function SegmentRowView(props: CommonProps & {
                     {fmt(eff)}
                     {isMin && <span className="ml-1 text-accent-ink">★</span>}
                     {opt.currency === 'USD' && (
-                      <HoverTooltip
-                        label={`Bruto: USD ${fmtUsd(opt.unit_price)} · Desc: ${opt.discount_pct ?? 0}% · Neto: USD ${fmtUsd(netUsdUnit(opt))} · Tasa: $${effRate != null ? effRate.toLocaleString('es-AR') : '—'} (${rateSourceLabel(opt, globalUsdMode)})`}
-                      >
-                        <span className="ml-1 cursor-help text-[9px] font-normal tabular-nums text-faint">
-                          {usdTag(netUsdUnit(opt))}
-                        </span>
-                      </HoverTooltip>
+                      <span className="ml-1 text-[9px] font-normal tabular-nums text-faint">
+                        {usdTag(netUsdUnit(opt))}
+                      </span>
                     )}
                   </div>
-                  {opt.inherited_pending && !segLocked ? (
-                    // C.3 — antigüedad EN LA FILA + validación de un click (C.5:
-                    // confirmar tres líneas toma segundos).
+                  {/* 3.a — DOS comparaciones en porcentaje (montos en tooltip):
+                      vs cotizado base y vs actualizado. */}
+                  {!opt.inherited_pending && eff > 0 && line.ref_unit_price_ars != null && (
+                    <SlotComparisons
+                      eff={eff}
+                      base={line.ref_unit_price_ars}
+                      indexed={refUnitIndexed}
+                    />
+                  )}
+                  {opt.inherited_pending ? (
+                    // C.3 — antigüedad EN LA FILA + validación de un click.
                     <div className="flex items-center justify-between gap-1 text-[9px]">
                       <span className="truncate text-faint italic">{inheritedAgeLabel(opt.price_date)}</span>
                       {/* Una fila tmp (herencia optimista en vuelo) todavía no
@@ -459,224 +348,96 @@ function SegmentRowView(props: CommonProps & {
                   )}
                 </div>
               ) : (
-                <span className="text-[10px] text-faint italic">{segLocked ? '' : '+ cargar'}</span>
+                <span className="text-[10px] text-faint italic">+ cargar</span>
               )}
             </td>
           );
         })}
-
-        <td className={`px-2 py-1.5 border-l-2 border-line-2 ${segLocked && state !== 'closed' ? 'sent-texture cursor-not-allowed' : overCotizado ? 'bg-neg-soft' : 'bg-accent-soft'}`}>
-          {selOpt ? (
-            <div className="space-y-0.5">
-              <div className="font-medium text-fg truncate">{selOpt.supplier_name_snapshot ?? '—'}</div>
-              {segment && Number(segment.qty_stock) > 1e-9 ? (
-                // T5 — CAJA vs VALOR: el stock no sale de caja y su valor va
-                // APARTE, etiquetado. Los dos montos nunca se suman.
-                <>
-                  <div className="flex items-baseline justify-between gap-1">
-                    <span className="shrink-0 text-[8px] text-faint">caja:</span>
-                    <span className="text-[10px] tabular-nums text-fg">{fmt(selEff * Number(segment.qty_buy))}</span>
-                  </div>
-                  <div
-                    className="flex items-baseline justify-between gap-1"
-                    title="Valor del stock declarado — no sale de caja y no se suma al monto de compra"
-                  >
-                    <span className="shrink-0 text-[8px] text-faint">stock:</span>
-                    <span className="text-[9px] tabular-nums text-faint">
-                      {fmt((stockUnitValueArs(segment, line.ref_unit_price_ars, liveCoef, selEff) ?? 0) * Number(segment.qty_stock))}
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <div className="text-[10px] tabular-nums text-fg">{fmt(selEff * segQty)}</div>
-              )}
-              {selOpt.currency === 'USD' && (
-                <div className="text-[9px] tabular-nums text-faint">
-                  ({usdTag(netUsdUnit(selOpt) * (segment && Number(segment.qty_stock) > 1e-9 ? Number(segment.qty_buy) : segQty))} · {rateSourceLabel(selOpt, globalUsdMode)})
-                </div>
-              )}
-              {selection?.fixed_manually && (
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className="text-[9px] text-info-violet">
-                    Fijado{selection.reason ? `: ${REASON_LABEL[selection.reason]}` : ''}
-                  </span>
-                  {overCotizado && !lockedCase && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        setReasonDraft(selection.reason ?? '');
-                        setReasonTextDraft(selection.reason_text ?? '');
-                        setReasonAnchor(e.currentTarget);
-                      }}
-                      className="rounded-chip border border-line-2 bg-surface-2 px-1 py-px text-[9px] text-muted transition-theme hover:border-neg hover:text-neg"
-                      title={selection.reason ? 'Editar el motivo del fijado' : 'Registrar un motivo del sobrecosto (opcional)'}
-                    >
-                      {selection.reason ? '✎ motivo' : '+ motivo'}
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          ) : (
-            <span className="text-[10px] text-faint italic">—</span>
-          )}
-          {reasonAnchor && (
-            <AnchoredPopover anchorEl={reasonAnchor} open onClose={() => setReasonAnchor(null)} minWidth={240} desiredHeight={190}>
-              <div className="space-y-1.5 p-2.5">
-                <p className="text-[10px] font-semibold text-fg">Motivo del fijado (opcional)</p>
-                <select
-                  value={reasonDraft}
-                  onChange={(e) => setReasonDraft(e.target.value)}
-                  className="w-full rounded-input border border-line-2 bg-inset px-1.5 py-1 text-[11px] text-fg transition-theme focus:outline-none focus:border-accent"
-                >
-                  <option value="">— sin motivo —</option>
-                  {Object.entries(REASON_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                </select>
-                <input
-                  type="text"
-                  value={reasonTextDraft}
-                  onChange={(e) => setReasonTextDraft(e.target.value)}
-                  placeholder="Detalle (opcional)"
-                  className="w-full rounded-input border border-line-2 bg-inset px-1.5 py-1 text-[11px] text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent"
-                />
-                <div className="flex items-center justify-end gap-2">
-                  <button type="button" onClick={() => setReasonAnchor(null)} className="text-[10px] text-muted hover:text-fg">Cancelar</button>
-                  <button
-                    type="button"
-                    onClick={saveFixReason}
-                    className="rounded-btn border border-cta-border bg-cta-bg px-2 py-0.5 text-[10px] font-medium text-white hover:brightness-110"
-                  >
-                    Guardar
-                  </button>
-                </div>
-              </div>
-            </AnchoredPopover>
-          )}
-        </td>
-
-        <td className="px-2 py-1.5">
-          <div className="flex flex-col gap-0.5">
-            {stateChip ? (
-              <>
-                <span className={`text-[9px] rounded px-1.5 py-0.5 border w-fit font-medium ${stateChip.cls}`}>
-                  {stateChip.label}
-                </span>
-                {state === 'closed' && closedOn && (
-                  <span className="text-[9px] text-faint tabular-nums">
-                    pagado {new Date(closedOn).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: '2-digit' })}
-                  </span>
-                )}
-                {/* T7 — desvío de pago visible en la fila del tramo pagado:
-                    información, no error (sin badge de alarma). */}
-                {state === 'closed' && paidDev && (
-                  <HoverTooltip
-                    label={[
-                      paidDev.realUnit != null
-                        ? `Pagado a ${fmt(paidDev.realUnit)} (aprobado ${fmt(paidDev.approvedUnit)})`
-                        : null,
-                      paidDev.realSupplier ? `Proveedor real: ${paidDev.realSupplier}` : null,
-                      paidDev.reason ? `Motivo: ${REPRICE_REASON_LABEL[paidDev.reason]}` : null,
-                      paidDev.reasonText,
-                    ].filter(Boolean).join(' · ')}
-                  >
-                    <span className="w-fit text-[9px] text-faint tabular-nums underline decoration-dotted underline-offset-2 cursor-help">
-                      {paidDev.realUnit != null ? `a ${fmt(paidDev.realUnit)}` : 'otro proveedor'}
-                    </span>
-                  </HoverTooltip>
-                )}
-              </>
-            ) : (
-              <>
-                <span className={`text-[9px] rounded px-1.5 py-0.5 border w-fit ${priceBadge.cls}`}>{priceBadge.label}</span>
-                {selBadge && <span className={`text-[9px] rounded px-1.5 py-0.5 border w-fit ${selBadge.cls}`}>{selBadge.label}</span>}
-              </>
-            )}
-          </div>
-          {!segLocked && selection?.selected_option_id && segment && (
-            <button
-              type="button"
-              disabled={isPending || lockedCase}
-              onClick={() => onAction(() => setItemSelection({
-                caseId: purchaseCase.id, segmentId: segment.id,
-                optionId: null, fixedManually: false, reason: null, reasonText: null,
-              }), () => {
-                mut.upsertSelections([{
-                  id: selection?.id ?? `tmp-${segment.id}`,
-                  case_id: purchaseCase.id, line_id: line.id, segment_id: segment.id, budget_item_id: null,
-                  selected_option_id: null, fixed_manually: false, reason: null, reason_text: null,
-                }]);
-              })}
-              className="block mt-1 text-[9px] text-faint hover:text-neg underline"
-              title="Limpiar selección y fijación"
-            >
-              Limpiar
-            </button>
-          )}
-        </td>
       </tr>
 
-      {isEditing && editing != null && segment && (
+      {isEditing && editing != null && (
         <tr>
-          <td colSpan={9} className="bg-inset px-4 py-3 border-t border-line">
-            <SlotEditor
-              key={`${segment.id}-slot-${editing}`}
-              slot={editing}
-              option={options.find((o) => o.slot === editing)}
-              line={line}
-              suppliers={suppliers}
-              caseId={purchaseCase.id}
-              isSelected={!!selOpt && selOpt.slot === editing}
-              isPending={isPending}
-              lockedCase={lockedCase}
-              minNet={minNet}
-              onSave={(payload) => {
-                const existing = options.find((o) => o.slot === editing);
-                const usdRate = payload.currency === 'USD' ? (payload.usdRate ?? null) : null;
-                onSaveOrDelete(() => saveQuoteOption({
-                  caseId: purchaseCase.id,
-                  segmentId: segment.id,
-                  slot: editing,
-                  ...payload,
-                }), () => mut.upsertOptions([{
-                  id: existing?.id ?? `tmp-${segment.id}-${editing}`,
-                  case_id: purchaseCase.id, line_id: line.id, segment_id: segment.id, budget_item_id: null,
-                  slot: editing,
-                  supplier_id: payload.supplierId ?? null,
-                  supplier_name_snapshot: payload.supplierName?.trim() || null,
-                  brand: payload.brand?.trim() || null,
-                  alt_brand: payload.altBrand?.trim() || null,
-                  currency: payload.currency,
-                  unit_price: payload.unitPrice,
-                  discount_pct: payload.discountPct,
-                  net_price_ars: netPriceArs({
-                    unitPrice: payload.unitPrice, discountPct: payload.discountPct,
-                    currency: payload.currency, usdRate,
-                  }),
-                  usd_rate: usdRate,
-                  usd_rate_source: payload.currency === 'USD' ? (payload.usdRateSource ?? 'manual') : null,
-                  lead_time_days: payload.leadTimeDays ?? null,
-                  availability: payload.availability?.trim() || null,
-                  notes: payload.notes?.trim() || null,
-                  // El server re-fecha SIEMPRE al guardar (price_date = hoy);
-                  // mismo reflejo acá. Sobre un heredado además lo valida (C.2).
-                  price_date: new Date().toISOString().slice(0, 10),
-                  inherited_pending: false,
-                }]));
-              }}
-              onDelete={(id) => onSaveOrDelete(
-                () => deleteQuoteOption(id),
-                () => mut.removeOptions((o) => o.id === id),
-              )}
-              currentSelection={selection}
-              onClose={onCloseEdit}
-              globalUsdRate={globalUsdRate}
-              globalUsdMode={globalUsdMode}
-            />
+          {/* 3.b — el editor queda VISUALMENTE VINCULADO a su fila: encuadre
+              con el mismo tono info del slot en edición + conector en L. */}
+          <td colSpan={8} className="bg-inset px-4 pb-3 pt-0 border-t-0">
+            <div className="relative ml-6 border-l-2 border-info pl-3 pt-3">
+              <span
+                aria-hidden
+                className="absolute -top-px left-0 h-px w-3 bg-info"
+              />
+              <SlotEditor
+                key={`${segment.id}-slot-${editing}`}
+                slot={editing}
+                option={options.find((o) => o.slot === editing)}
+                line={line}
+                suppliers={suppliers}
+                caseId={purchaseCase.id}
+                isPending={isPending}
+                lockedCase={lockedCase}
+                minNet={minNet}
+                refUnitIndexed={refUnitIndexed}
+                onSave={(payload) => {
+                  const existing = options.find((o) => o.slot === editing);
+                  const usdRate = payload.currency === 'USD' ? (payload.usdRate ?? null) : null;
+                  onSaveOrDelete(() => saveQuoteOption({
+                    caseId: purchaseCase.id,
+                    segmentId: segment.id,
+                    slot: editing,
+                    ...payload,
+                  }), () => mut.upsertOptions([{
+                    id: existing?.id ?? `tmp-${segment.id}-${editing}`,
+                    case_id: purchaseCase.id, line_id: line.id, segment_id: segment.id, budget_item_id: null,
+                    slot: editing,
+                    supplier_id: payload.supplierId ?? null,
+                    supplier_name_snapshot: payload.supplierName?.trim() || null,
+                    brand: payload.brand?.trim() || null,
+                    alt_brand: payload.altBrand?.trim() || null,
+                    currency: payload.currency,
+                    unit_price: payload.unitPrice,
+                    discount_pct: payload.discountPct,
+                    net_price_ars: netPriceArs({
+                      unitPrice: payload.unitPrice, discountPct: payload.discountPct,
+                      currency: payload.currency, usdRate,
+                    }),
+                    usd_rate: usdRate,
+                    usd_rate_source: payload.currency === 'USD' ? (payload.usdRateSource ?? 'manual') : null,
+                    lead_time_days: payload.leadTimeDays ?? null,
+                    availability: payload.availability?.trim() || null,
+                    notes: payload.notes?.trim() || null,
+                    // El server re-fecha SIEMPRE al guardar (price_date = hoy);
+                    // mismo reflejo acá. Sobre un heredado además lo valida (C.2).
+                    price_date: new Date().toISOString().slice(0, 10),
+                    inherited_pending: false,
+                  }]));
+                }}
+                onDelete={(id) => onSaveOrDelete(
+                  () => deleteQuoteOption(id),
+                  () => mut.removeOptions((o) => o.id === id),
+                )}
+                onClose={onCloseEdit}
+                globalUsdRate={globalUsdRate}
+                globalUsdMode={globalUsdMode}
+              />
+            </div>
           </td>
         </tr>
       )}
       {extraRows}
     </>
+  );
+}
+
+// 3.a — las dos comparaciones del slot (widget compartido PctComparison, §7).
+function SlotComparisons({ eff, base, indexed }: {
+  eff: number; base: number; indexed: number | null;
+}) {
+  return (
+    <div className="flex flex-col gap-0 text-[8.5px] leading-tight">
+      <PctComparison label="vs cotizado base" value={eff} reference={base} />
+      {indexed != null && Math.abs(indexed - base) > 0.005 && (
+        <PctComparison label="vs actualizado" value={eff} reference={indexed} />
+      )}
+    </div>
   );
 }
 
@@ -825,7 +586,7 @@ function ThreadRow({ line, messages, onAction, purchaseCase }: {
 
   return (
     <tr>
-      <td colSpan={9} className="bg-inset px-4 py-3 border-t border-line">
+      <td colSpan={8} className="bg-inset px-4 py-3 border-t border-line">
         <div className="max-w-2xl">
           <p className="text-[10px] font-semibold text-info mb-0.5">
             Consulta a Oficina Técnica — {line.designation}

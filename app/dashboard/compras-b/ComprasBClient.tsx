@@ -19,7 +19,7 @@ import type {
   QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
   ApprovalRow, ApprovalLineRow,
   OrderRow, OrderItemRow, OrderArrivalRow, OrderInvoiceRow, LineMessageRow,
-  PriceIndexValueRow, SegmentRow,
+  PriceIndexValueRow, SegmentRow, SegmentCompositeShareRow,
 } from './types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import { effectiveNetArs } from '@/lib/compras-b-strategy';
@@ -54,6 +54,8 @@ type Props = {
   lineMessages: LineMessageRow[];
   /** TRAMOS (mig 069) — la unidad de compra de cada línea. */
   segments: SegmentRow[];
+  /** Reparto por compuesto de cada tramo (mig 076). */
+  segmentCompositeShares: SegmentCompositeShareRow[];
   /** Serie de índice de la org (mig 068) — dato de organización, no del caso. */
   priceIndexValues: PriceIndexValueRow[];
   usdRateInfo: UsdRateInfo;
@@ -98,6 +100,7 @@ export default function ComprasBClient(props: Props) {
   const [orderInvoices, setOrderInvoices] = useState(props.orderInvoices);
   const [lineMessages, setLineMessages]   = useState(props.lineMessages);
   const [segments, setSegments]           = useState(props.segments);
+  const [segmentCompositeShares, setSegmentCompositeShares] = useState(props.segmentCompositeShares);
   const [priceIndexValues, setPriceIndexValues] = useState(props.priceIndexValues);
   useEffect(() => { setCases(props.cases); }, [props.cases]);
   useEffect(() => { setLines(props.lines); }, [props.lines]);
@@ -114,6 +117,7 @@ export default function ComprasBClient(props: Props) {
   useEffect(() => { setOrderInvoices(props.orderInvoices); }, [props.orderInvoices]);
   useEffect(() => { setLineMessages(props.lineMessages); }, [props.lineMessages]);
   useEffect(() => { setSegments(props.segments); }, [props.segments]);
+  useEffect(() => { setSegmentCompositeShares(props.segmentCompositeShares); }, [props.segmentCompositeShares]);
   useEffect(() => { setPriceIndexValues(props.priceIndexValues); }, [props.priceIndexValues]);
 
   // Refs espejo para que reloadCase (callback estable) scopee órdenes/ítems del
@@ -310,6 +314,10 @@ export default function ComprasBClient(props: Props) {
     () => (activeCase ? segments.filter((s) => s.case_id === activeCase.id) : []),
     [segments, activeCase],
   );
+  const caseShares = useMemo(
+    () => (activeCase ? segmentCompositeShares.filter((s) => s.case_id === activeCase.id) : []),
+    [segmentCompositeShares, activeCase],
+  );
 
   // Reload acotado: trae del server TODO lo scoped al caso y reemplaza su slice
   // en cada colección local (reconcilia el optimista con la verdad de la DB).
@@ -341,6 +349,7 @@ export default function ComprasBClient(props: Props) {
     setOrderInvoices((prev) => [...prev.filter((v) => !inCase(v.order_id)), ...d.orderInvoices]);
     setLineMessages((prev) => [...prev.filter((m) => m.case_id !== caseId), ...d.lineMessages]);
     setSegments((prev) => [...prev.filter((s) => s.case_id !== caseId), ...d.segments]);
+    setSegmentCompositeShares((prev) => [...prev.filter((s) => s.case_id !== caseId), ...d.segmentCompositeShares]);
     // La serie de índice es de la ORG (no del caso): se reemplaza entera.
     setPriceIndexValues(d.priceIndexValues);
   }, []);
@@ -401,7 +410,16 @@ export default function ComprasBClient(props: Props) {
       const ids = new Set(rows.map((r) => r.id));
       return [...prev.filter((s) => !ids.has(s.id)), ...rows];
     }),
-    removeSegment: (id) => setSegments((prev) => prev.filter((s) => s.id !== id)),
+    removeSegment: (id) => {
+      setSegments((prev) => prev.filter((s) => s.id !== id));
+      setSegmentCompositeShares((prev) => prev.filter((s) => s.segment_id !== id));
+    },
+    // Reparto por compuesto (mig 076) — clave (segment, composite).
+    upsertShares: (rows) => setSegmentCompositeShares((prev) => {
+      const keys = new Set(rows.map((r) => r.segment_id + '|' + r.composite_key));
+      return [...prev.filter((s) => !keys.has(s.segment_id + '|' + s.composite_key)), ...rows];
+    }),
+    removeShares: (pred) => setSegmentCompositeShares((prev) => prev.filter((s) => !pred(s))),
     // Índice (T1): la serie es de la org — clave (código, mes, origen).
     upsertIndexValues: (rows) => setPriceIndexValues((prev) => {
       const keys = new Set(rows.map((r) => r.index_code + '|' + r.period_month + '|' + r.source));
@@ -447,7 +465,7 @@ export default function ComprasBClient(props: Props) {
               // El mes base real lo resuelve el server (mig 068) y llega con el
               // reloadCase de la línea siguiente; el optimista arranca vacío.
               base_index_month: null, base_index_month_source: null,
-              index_code: null, index_mode: null,
+              index_code: null, index_mode: null, applied_index_month: null,
             }]));
         // Traer la planilla recién congelada (y todo lo scoped al caso).
         await reloadCase(newId);
@@ -682,6 +700,7 @@ export default function ComprasBClient(props: Props) {
             orderInvoices={caseOrderInvoices}
             lineMessages={caseLineMessages}
             segments={caseSegments}
+            segmentCompositeShares={caseShares}
             priceIndexValues={priceIndexValues}
             focusMode={focusMode}
             onToggleFocus={() => setFocusMode((v) => !v)}

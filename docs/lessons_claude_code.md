@@ -239,3 +239,21 @@ NULL en una columna, el índice completo ya lo da gratis (NULLS DISTINCT es el
 default) — el parcial no aporta nada y rompe el upsert. Fix en la mig 074.
 Síntoma para diagnosticar rápido: mutación optimista que se revierte + banner
 con SQL crudo ⇒ mirar el error del server, no adivinar desde el cliente.
+
+
+---
+
+## 2026-08-23 — NUNCA re-emitir un entero agrupado es-AR dentro de un input editable
+
+**Contexto**: el pulido mayor de Compras B introdujo la regla de tipeo "el
+punto es coma decimal" (`parseDecimalAr`) y, en la misma tanda, un formateo
+`toLocaleString('es-AR')` al perder foco. El guardián detectó la colisión:
+tipear `1500` → blur → el input muestra `"1.500"` → guardar re-parsea `"1.500"`
+como **1,5** — corrupción ×1000 determinística en el rango típico de precios.
+
+**Regla**: todo número que se re-emite dentro de un input editable se formatea
+con `fmtDecimalInput` (`lib/parseDecimalAr`): coma decimal y **sin separador de
+miles**. El agrupado (`fmtQty`/`printQty`/`toLocaleString` con miles) queda
+para display de sólo lectura. Ante cualquier formateo nuevo de inputs
+numéricos, verificar el round-trip formato → parseo con la regla de tipeo
+vigente antes de cerrar.

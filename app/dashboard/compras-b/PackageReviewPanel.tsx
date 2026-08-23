@@ -6,8 +6,8 @@ import { requestOrderApproval } from './actions';
 import { fmt, pctStr, CaseMutateContext, type RunAction } from './caseShared';
 import { fmtQty } from './ordersShared';
 import {
-  fmtMonthAr, indexCodeMeta, coefficientComputed, coefficientStatusLabel,
-  type IndexCoefficient,
+  indexCodeMeta, coefficientComputed, coefficientStatusLabel, indexUpdateLegend,
+  fmtCoefAr, type IndexCoefficient,
 } from '@/lib/priceIndex';
 import { Button } from '@/components/ui/Button';
 
@@ -112,10 +112,12 @@ export function PackageReviewPanel({ purchaseCase, rows, liveCoefInfo, globalUsd
         ? 'El paquete está vacío'
         : null;
 
+  // Punto 5 — el usuario lee MESES, no coeficientes (el número va en tooltip).
   const meta = indexCodeMeta(liveCoefInfo.code);
   const coefLegend = coefficientComputed(liveCoefInfo)
-    ? `${meta.label} · coef ×${liveCoefInfo.coefficient.toLocaleString('es-AR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} · base ${fmtMonthAr(liveCoefInfo.baseMonth)}`
+    ? `${meta.label} · ${indexUpdateLegend(liveCoefInfo.baseMonth, liveCoefInfo.appliedPoint?.periodMonth ?? liveCoefInfo.appliedMonth)}`
     : `${meta.label} · ${coefficientStatusLabel(liveCoefInfo)}`;
+  const coefTip = coefficientComputed(liveCoefInfo) ? fmtCoefAr(liveCoefInfo.coefficient) : undefined;
 
   return (
     <div className="rounded-lg border border-line bg-surface-2 overflow-hidden">
@@ -125,8 +127,11 @@ export function PackageReviewPanel({ purchaseCase, rows, liveCoefInfo, globalUsd
           {included.length} tramo{included.length !== 1 ? 's' : ''}
           {excluded.size > 0 && ` · ${excluded.size} fuera`}
         </span>
-        <span className="text-[10px] text-faint" title="Referencia contra la que se compara el paquete (vigente de la solicitud)">
-          Comparado contra referencia indexada — {coefLegend}
+        <span
+          className="text-[10px] text-faint"
+          title={`Referencia contra la que se compara el paquete (vigente de la solicitud)${coefTip ? ` · coeficiente ${coefTip}` : ''}`}
+        >
+          Comparado contra referencia actualizada — {coefLegend}
         </span>
         <div className="ml-auto">
           <Button

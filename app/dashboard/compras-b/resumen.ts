@@ -48,6 +48,7 @@ export type ResumenTramo = {
   indexCode: string | null;
   indexMode: 'auto' | 'manual' | null;
   baseMonth: string | null;
+  appliedMonth: string | null;
   /** Desempeño del tramo: qty_buy × (aprobado − ref indexada). null = sin
    *  compra o sin referencia. Positivo = sobrecosto. */
   performance: number | null;
@@ -232,6 +233,7 @@ export function deriveCaseResumen(input: {
       indexCode: seg.index_code,
       indexMode: seg.index_mode,
       baseMonth: seg.index_base_month,
+      appliedMonth: seg.index_applied_month,
       performance,
       deviation,
       deviationReason,

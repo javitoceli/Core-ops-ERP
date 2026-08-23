@@ -11,7 +11,7 @@ import { fmtDateAr, fmtQty, fmtApprovalNumber, REPRICE_REASON_LABEL } from './or
 import {
   deriveCaseResumen, type ResumenTramo, type ResumenItem, type ResumenTotals,
 } from './resumen';
-import { fmtMonthAr, fmtCoefAr, indexCodeMeta, INDEX_MODE_LABEL } from '@/lib/priceIndex';
+import { fmtCoefAr, indexCodeMeta, indexUpdateLegend } from '@/lib/priceIndex';
 import { openPrintWindow, escapeHtml, printMoney, printQty, printDate } from '@/lib/comprasExport';
 
 // ── PESTAÑA 5: RESUMEN DE COMPRA — LA RADIOGRAFÍA (T8) ──────────────────────
@@ -170,8 +170,8 @@ ${it.tramos.map((tr) => `
                   <td className="px-2 py-1.5 text-right text-[10px] font-medium tabular-nums text-muted">{fmt(g.caja)}</td>
                   <td />
                 </tr>
-                {g.items.map((it) => (
-                  <ItemBlock key={it.lineId} it={it} />
+                {g.items.map((it, idx) => (
+                  <ItemBlock key={it.lineId} it={it} index={idx} />
                 ))}
               </tbody>
             ))}
@@ -184,16 +184,18 @@ ${it.tramos.map((tr) => `
   );
 }
 
-// Celda de referencia: "original ×coeficiente → indexada" + serie/modo/base.
+// Celda de referencia: "original → actualizada" + leyenda EN TEXTO (punto 5:
+// el usuario lee meses; el coeficiente numérico acompaña como dato menor).
 function refMainText(tr: ResumenTramo, money: (v: number) => string): string {
   if (tr.refUnitOriginal == null) return '—';
   return tr.coefficient != null
-    ? `${money(tr.refUnitOriginal)} ${fmtCoefAr(tr.coefficient)} → ${money(tr.refUnitIndexed ?? tr.refUnitOriginal)}`
+    ? `${money(tr.refUnitOriginal)} → ${money(tr.refUnitIndexed ?? tr.refUnitOriginal)}`
     : money(tr.refUnitOriginal);
 }
 function refDetailText(tr: ResumenTramo): string | null {
   if (!tr.indexCode) return null;
-  return `${indexCodeMeta(tr.indexCode).label} · ${tr.indexMode ? INDEX_MODE_LABEL[tr.indexMode] : '—'} · base ${fmtMonthAr(tr.baseMonth)}`;
+  const coefNote = tr.coefficient != null ? ` (${fmtCoefAr(tr.coefficient)})` : '';
+  return `${indexUpdateLegend(tr.baseMonth, tr.appliedMonth)} · ${indexCodeMeta(tr.indexCode).label}${coefNote}`;
 }
 function refCellText(tr: ResumenTramo): string {
   const main = refMainText(tr, printMoney);
@@ -215,11 +217,13 @@ function devDetailText(tr: ResumenTramo): string {
 }
 
 
-function ItemBlock({ it }: { it: ResumenItem }) {
+function ItemBlock({ it, index }: { it: ResumenItem; index: number }) {
   return (
     <>
       <tr className="border-t border-line hover:bg-row-hover">
         <td className="px-3 py-1.5" colSpan={2}>
+          {/* 12.b — numeración correlativa dentro de la categoría */}
+          <span className="mr-1.5 text-[10px] tabular-nums text-faint">{String(index + 1).padStart(2, '0')}</span>
           <span className="font-medium text-fg">{it.designation}</span>
           {it.brand && <span className="ml-1.5 text-[10px] text-muted">{it.brand}</span>}
         </td>

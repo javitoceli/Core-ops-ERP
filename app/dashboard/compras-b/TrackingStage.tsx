@@ -6,15 +6,16 @@ import {
   BadgeDollarSign, Check, CheckCircle2, Ban, Clock, Package,
 } from 'lucide-react';
 import { openPrintWindow, escapeHtml, printMoney, printQty, printDate } from '@/lib/comprasExport';
+import { parseDecimalAr } from '@/lib/parseDecimalAr';
 import type {
-  CaseRow, ApprovalRow, ApprovedItemRow, OrderRow, OrderItemRow,
-  OrderArrivalRow, OrderInvoiceRow, SupplierLite, SegmentRow,
+  CaseRow, ApprovalRow, ApprovalLineRow, ApprovedItemRow, OrderRow, OrderItemRow,
+  OrderArrivalRow, OrderInvoiceRow, SupplierLite, SegmentRow, CaseLineRow,
 } from './types';
 import {
   deletePurchaseOrder,
   addOrderArrival, deleteOrderArrival, uploadOrderInvoice, deleteOrderInvoice,
   getOrderInvoiceUrl, setOrderPaid, saveOrderReprices,
-  setOrderItemDelivery, setOrderItemResolution, setSegmentStockReserve,
+  setOrderItemDelivery, setOrderItemsDelivery, setOrderItemResolution, setSegmentStockReserve,
 } from './actions';
 import { fmt, CaseMutateContext, type RunAction } from './caseShared';
 import {
@@ -69,6 +70,9 @@ type PrintHeader = { projectName: string; projectClient: string | null; revision
 export function TrackingStage(props: {
   purchaseCase: CaseRow;
   approvals: ApprovalRow[];
+  /** 11.d — para detectar tramos 100 % stock aprobados sin pedido. */
+  approvalLines: ApprovalLineRow[];
+  lines: CaseLineRow[];
   approved: ApprovedItemRow[];
   orders: OrderRow[];
   orderItems: OrderItemRow[];
@@ -85,12 +89,14 @@ export function TrackingStage(props: {
   printHeader: PrintHeader;
 }) {
   const {
-    purchaseCase, approvals, approved, orders, orderItems, arrivals, invoices,
+    purchaseCase, approvals, approvalLines, lines, approved, orders, orderItems,
+    arrivals, invoices,
     suppliers, segments, isPending, onAction, focusOrderId, printHeader,
   } = props;
 
   const segmentById = useMemo(() => new Map(segments.map((s) => [s.id, s])), [segments]);
   const { confirm, confirmModal } = useConfirmModal();
+  const mut = useContext(CaseMutateContext);
 
   const readOnly = purchaseCase.status === 'closed' || (purchaseCase.status as string) === 'superseded';
 
@@ -152,14 +158,43 @@ export function TrackingStage(props: {
     return out;
   }, [orders, approvals]);
 
-  if (orders.length === 0) {
+  // 11.d — RESERVAS de stock SIN pedido: un tramo de una orden aprobada con
+  // stock declarado que no aparece en ningún carril (típicamente 100 % stock:
+  // no genera pedido) igual se sigue acá — sin esta línea, el material
+  // reservado queda invisible y la obra recibe de menos.
+  const orphanStockReserves = useMemo(() => {
+    const inLanes = new Set(orderItems.map((it) => it.segment_id).filter(Boolean));
+    const lineById = new Map(lines.map((l) => [l.id, l]));
+    const approvedApprovals = new Map(
+      approvals.filter((a) => a.status === 'approved').map((a) => [a.id, a]),
+    );
+    const out: { segment: SegmentRow; designation: string; unit: string | null; orderLabel: string }[] = [];
+    const seen = new Set<string>();
+    for (const al of approvalLines) {
+      if (!al.segment_id || seen.has(al.segment_id) || inLanes.has(al.segment_id)) continue;
+      const ap = approvedApprovals.get(al.approval_id);
+      if (!ap) continue;
+      const seg = segmentById.get(al.segment_id);
+      if (!seg || Number(seg.qty_stock) <= 1e-9) continue;
+      seen.add(al.segment_id);
+      const line = lineById.get(seg.line_id);
+      out.push({
+        segment: seg,
+        designation: line?.designation ?? '—',
+        unit: line?.unit_symbol ?? null,
+        orderLabel: fmtApprovalNumber(ap.order_number),
+      });
+    }
+    return out;
+  }, [approvalLines, approvals, orderItems, segmentById, lines]);
+
+  if (orders.length === 0 && orphanStockReserves.length === 0) {
     return (
       <div className="rounded-lg border border-dashed border-line bg-surface-2 px-6 py-12 text-center">
         <p className="text-ui-body font-medium text-fg">Seguimiento de pedidos</p>
         <p className="mt-1.5 text-ui-base text-faint max-w-md mx-auto">
-          Todavía no hay pedidos. Generalos desde el paso «4. Órdenes de compra»
-          seleccionando ítems de una orden aprobada; acá cada pedido avanza por el
-          tablero: Pago → Facturas → Envío → Listo.
+          Todavía no hay pedidos. Generalos desde el paso «4. Órdenes de compra»;
+          acá cada pedido avanza por el tablero: Pago → Facturas → Envío → Listo.
         </p>
       </div>
     );
@@ -168,6 +203,37 @@ export function TrackingStage(props: {
   return (
     <div>
       {confirmModal}
+
+      {/* 11.d — reservas de stock sin pedido (tramos 100 % stock aprobados) */}
+      {orphanStockReserves.length > 0 && (
+        <div className="mb-3 rounded-lg border border-line bg-surface-2 px-4 py-2.5">
+          <div className="flex items-center gap-1.5 text-ui-sm font-medium text-fg">
+            <Package className="h-3.5 w-3.5 text-muted" strokeWidth={2} aria-hidden />
+            Reservas de stock sin pedido
+            <span className="text-[10px] font-normal text-faint">
+              — tramos aprobados que se cubren enteramente con stock; marcá la reserva y la entrega a obra
+            </span>
+          </div>
+          <ul className="mt-1.5 space-y-1.5">
+            {orphanStockReserves.map(({ segment, designation, unit, orderLabel }) => (
+              <li key={segment.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-input border border-line bg-inset px-2.5 py-1.5">
+                <span className="text-[10px] text-faint tabular-nums">{orderLabel}</span>
+                <span className="min-w-0 flex-1 truncate text-[11px] text-fg" title={designation}>{designation}</span>
+                <span className="shrink-0 text-[10px] text-muted tabular-nums">
+                  Reservar {fmtQty(Number(segment.qty_stock))}{unit ? ` ${unit}` : ''} de stock
+                </span>
+                <StockReserveChecks
+                  segment={segment}
+                  disabled={isPending || readOnly}
+                  onAction={onAction}
+                  patchSegment={(patch) => mut.upsertSegments([{ ...segment, ...patch }])}
+                />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {orders.length > 0 && (
       <div className="overflow-x-auto">
         <div className="min-w-[880px] overflow-hidden rounded-card border border-line-2 bg-surface-2 shadow-card">
           {/* Cabecera de etapas */}
@@ -216,8 +282,10 @@ export function TrackingStage(props: {
           ))}
         </div>
       </div>
+      )}
 
       {/* Leyenda */}
+      {orders.length > 0 && (
       <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1.5 border-t border-line pt-3 text-ui-sm text-muted">
         <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-pos" /> ítem llegado / resuelto</span>
         <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-warn" /> en camino</span>
@@ -228,7 +296,58 @@ export function TrackingStage(props: {
           <span className="ml-1 inline-block h-0 w-5 border-t-2 border-dotted border-line-2" /> por recorrer
         </span>
       </div>
+      )}
     </div>
+  );
+}
+
+// ── Checkboxes de reserva de stock (fuente única: carril + reservas sin pedido) ──
+
+function StockReserveChecks({ segment, disabled, onAction, patchSegment }: {
+  segment: SegmentRow;
+  disabled: boolean;
+  onAction: RunAction;
+  patchSegment: (patch: Partial<SegmentRow>) => void;
+}) {
+  const reserved = !!segment.stock_reserved_at;
+  const delivered = !!segment.stock_delivered_at;
+  return (
+    <span className="flex shrink-0 items-center gap-3 text-[10px] text-muted">
+      <label className="flex cursor-pointer items-center gap-1">
+        <input
+          type="checkbox"
+          checked={reserved}
+          disabled={disabled}
+          onChange={(e) => {
+            const next = e.target.checked;
+            onAction(
+              () => setSegmentStockReserve(segment.id, { reserved: next }),
+              () => patchSegment({ stock_reserved_at: next ? new Date().toISOString() : null }),
+            );
+          }}
+          className="h-3 w-3 shrink-0 cursor-pointer"
+          aria-label="Stock reservado"
+        />
+        <span className={reserved ? 'text-fg' : ''}>reservada</span>
+      </label>
+      <label className="flex cursor-pointer items-center gap-1">
+        <input
+          type="checkbox"
+          checked={delivered}
+          disabled={disabled}
+          onChange={(e) => {
+            const next = e.target.checked;
+            onAction(
+              () => setSegmentStockReserve(segment.id, { delivered: next }),
+              () => patchSegment({ stock_delivered_at: next ? new Date().toISOString() : null }),
+            );
+          }}
+          className="h-3 w-3 shrink-0 cursor-pointer"
+          aria-label="Stock entregado"
+        />
+        <span className={delivered ? 'text-fg' : ''}>entregada</span>
+      </label>
+    </span>
   );
 }
 
@@ -418,8 +537,6 @@ ${printReal != null ? `<p class="meta">Total real pagado: ${printMoney(printReal
         {stockReserves.length > 0 && (
           <div className="mt-1 space-y-1.5 border-t border-line pt-1.5">
             {stockReserves.map(({ segment, designation, unit }) => {
-              const reserved = !!segment.stock_reserved_at;
-              const delivered = !!segment.stock_delivered_at;
               return (
                 <div key={segment.id}>
                   <div
@@ -431,41 +548,13 @@ ${printReal != null ? `<p class="meta">Total real pagado: ${printMoney(printReal
                       Reservar {fmtQty(Number(segment.qty_stock))}{unit ? ` ${unit}` : ''} de stock
                     </span>
                   </div>
-                  <div className="mt-0.5 flex items-center gap-3 pl-4 text-[10px] text-muted">
-                    <label className="flex cursor-pointer items-center gap-1">
-                      <input
-                        type="checkbox"
-                        checked={reserved}
-                        disabled={isPending || readOnly}
-                        onChange={(e) => {
-                          const next = e.target.checked;
-                          onAction(
-                            () => setSegmentStockReserve(segment.id, { reserved: next }),
-                            () => mut.upsertSegments([{ ...segment, stock_reserved_at: next ? new Date().toISOString() : null }]),
-                          );
-                        }}
-                        className="h-3 w-3 shrink-0 cursor-pointer"
-                        aria-label="Stock reservado"
-                      />
-                      <span className={reserved ? 'text-fg' : ''}>reservada</span>
-                    </label>
-                    <label className="flex cursor-pointer items-center gap-1">
-                      <input
-                        type="checkbox"
-                        checked={delivered}
-                        disabled={isPending || readOnly}
-                        onChange={(e) => {
-                          const next = e.target.checked;
-                          onAction(
-                            () => setSegmentStockReserve(segment.id, { delivered: next }),
-                            () => mut.upsertSegments([{ ...segment, stock_delivered_at: next ? new Date().toISOString() : null }]),
-                          );
-                        }}
-                        className="h-3 w-3 shrink-0 cursor-pointer"
-                        aria-label="Stock entregado"
-                      />
-                      <span className={delivered ? 'text-fg' : ''}>entregada</span>
-                    </label>
+                  <div className="mt-0.5 pl-4">
+                    <StockReserveChecks
+                      segment={segment}
+                      disabled={isPending || readOnly}
+                      onAction={onAction}
+                      patchSegment={(patch) => mut.upsertSegments([{ ...segment, ...patch }])}
+                    />
                   </div>
                 </div>
               );
@@ -806,10 +895,10 @@ function PagoPanel(props: {
   function draftDeviation(it: OrderItemRow) {
     const a = approvedById.get(it.approved_item_id);
     const approvedUnit = a?.net_price_ars_approved ?? 0;
-    const raw = (priceDrafts[it.id] ?? '').trim().replace(',', '.');
+    const raw = (priceDrafts[it.id] ?? '').trim();
     let real: number | null = null;
     if (raw !== '') {
-      const v = parseFloat(raw);
+      const v = parseDecimalAr(raw);
       if (Number.isFinite(v) && v >= 0 && Math.abs(v - approvedUnit) > 1e-9) real = v;
     }
     const supp = (suppDrafts[it.id] ?? '').trim();
@@ -872,10 +961,6 @@ function PagoPanel(props: {
       {!order.paid_at && !readOnly && !hasStoredDeviation && (
         <div className="rounded-input border border-line bg-inset px-3 py-2.5">
           <p className="text-[11px] font-medium text-fg">¿Se respetó lo aprobado?</p>
-          <p className="mt-0.5 text-[10px] text-muted">
-            Si se pagó al precio y proveedor aprobados, confirmalo en un click.
-            Registrar un desvío es el camino menos frecuente.
-          </p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -903,13 +988,9 @@ function PagoPanel(props: {
 
       {showDeviation && (
         <>
+          {/* 11.a — una sola línea de ayuda. */}
           <p className="text-[11px] text-muted">
-            Precio unitario aprobado a la izquierda (solo lectura). Cargá el
-            precio realmente pagado donde difiera y, si se compró a otro
-            proveedor, el <strong>proveedor real</strong> del ítem (vacío =
-            igual al aprobado). El motivo es opcional — nunca bloquea el pago.
-            Los montos son netos: se compara el renglón de material, no el
-            total de factura.
+            Si el precio o el proveedor difieren del aprobado, cargalos acá. El motivo es opcional.
           </p>
           <datalist id={sugListId}>
             {suppliers.map((s) => <option key={s.id} value={s.name} />)}
@@ -1093,11 +1174,12 @@ function FacturasPanel(props: {
 
   return (
     <div className="space-y-3">
+      {/* 11.b — sin la palabra «completitud»: lenguaje corriente. */}
       <p className="text-[11px] text-muted">
         Adjuntá facturas o fotos de comprobantes (imagen o PDF, hasta 8 MB cada
         uno). Cada adjunto puede asociarse a un ítem específico o al pedido
-        entero. Con al menos un adjunto el pedido avanza a Envío — no se exige
-        completitud.
+        entero. Con un adjunto el pedido ya avanza a Envío — no hace falta
+        tenerlas todas.
       </p>
 
       {invoices.length === 0 ? (
@@ -1201,11 +1283,56 @@ function EnvioPanel(props: {
   const { order, items, approvedById, arrivedByItem, arrivalsByItem, isPending, readOnly, onAction } = props;
   const mut = useContext(CaseMutateContext);
 
+  // 11.c — el plazo se muestra a nivel de PROVEEDOR (en la práctica el
+  // proveedor entrega en bloque), con sus ítems agrupados debajo. El plazo por
+  // ítem sigue disponible pero no es el eje.
+  const supplierGroups = useMemo(() => {
+    const order2: string[] = [];
+    const map = new Map<string, OrderItemRow[]>();
+    for (const it of items) {
+      const a = approvedById.get(it.approved_item_id);
+      const key = it.real_supplier_name ?? a?.supplier_name_snapshot ?? '— sin proveedor';
+      if (!map.has(key)) { order2.push(key); map.set(key, []); }
+      map.get(key)!.push(it);
+    }
+    return order2.map((label) => ({ label, items: map.get(label)! }));
+  }, [items, approvedById]);
+
   const [dayDrafts, setDayDrafts] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {};
     for (const it of items) init[it.id] = it.delivery_days != null ? String(it.delivery_days) : '';
     return init;
   });
+  const [supplierDayDrafts, setSupplierDayDrafts] = useState<Record<string, string>>({});
+
+  // Plazo efectivo de un ítem (editado ?? aprobado).
+  const effDays = (it: OrderItemRow): number | null =>
+    it.delivery_days ?? approvedById.get(it.approved_item_id)?.lead_time_days_approved ?? null;
+
+  // Plazo del PROVEEDOR: el común de sus ítems (o null si difieren).
+  function supplierDays(group: OrderItemRow[]): { value: number | null; uniform: boolean } {
+    const vals = group.map(effDays);
+    const first = vals[0] ?? null;
+    const uniform = vals.every((v) => v === first);
+    return { value: uniform ? first : null, uniform };
+  }
+
+  function commitSupplierDays(label: string, group: OrderItemRow[]) {
+    const raw = (supplierDayDrafts[label] ?? '').trim();
+    setSupplierDayDrafts((prev) => { const n = { ...prev }; delete n[label]; return n; });
+    if (raw === '') return;
+    const next = Math.max(0, parseInt(raw, 10) || 0);
+    // Aplica el plazo del proveedor a TODOS sus ítems en un solo round-trip
+    // (el por-ítem queda disponible para excepciones).
+    onAction(() => setOrderItemsDelivery(group.map((it) => it.id), next), () => {
+      for (const it of group) mut.patchOrderItem(it.id, { delivery_days: next });
+      setDayDrafts((prev) => {
+        const n = { ...prev };
+        for (const it of group) n[it.id] = String(next);
+        return n;
+      });
+    });
+  }
   const [arrivalDraft, setArrivalDraft] = useState<{ itemId: string; qty: string; date: string } | null>(null);
   // T7 — al resolver se pregunta UNA sola cosa: ¿hubo devolución del dinero?
   const [resolving, setResolving] = useState<{ itemId: string; kind: 'cancelado' | 'devuelto'; note: string; refunded: boolean } | null>(null);
@@ -1219,7 +1346,7 @@ function EnvioPanel(props: {
 
   function submitArrival(it: OrderItemRow) {
     if (!arrivalDraft) return;
-    const qty = parseFloat(arrivalDraft.qty.replace(',', '.'));
+    const qty = parseDecimalAr(arrivalDraft.qty);
     if (!Number.isFinite(qty) || qty <= 0) return;
     const tmp: OrderArrivalRow = {
       id: `tmp-arr-${Math.random().toString(36).slice(2)}`,
@@ -1252,14 +1379,52 @@ function EnvioPanel(props: {
   return (
     <div className="space-y-3">
       <p className="text-[11px] text-muted">
-        Días de entrega por ítem (default = plazo del proveedor aprobado; el
-        proveedor pudo cambiarlo al confirmar — editá el valor). La cuenta
-        regresiva corre desde el pago del pedido. Las llegadas parciales son
-        siempre reversibles; un ítem que no va a llegar se resuelve como
-        cancelado o devuelto, sin afectar al resto.
+        El plazo se lleva por proveedor (entrega en bloque); el plazo por ítem
+        queda disponible para excepciones. La cuenta regresiva corre desde el
+        pago. Las llegadas parciales son siempre reversibles.
       </p>
-      <ul className="space-y-2">
-        {items.map((it) => {
+      {supplierGroups.map((g) => {
+        const sd = supplierDays(g.items);
+        // Cuenta regresiva del proveedor: el vencimiento más próximo entre sus
+        // ítems sin resolver.
+        const nextDue = g.items.reduce<number | null>((min, it) => {
+          if (orderItemResolved(it, arrivedByItem)) return min;
+          const a = approvedById.get(it.approved_item_id);
+          const due = orderItemDueDate(order, it, a?.lead_time_days_approved ?? null);
+          if (due == null) return min;
+          const d = daysUntil(due);
+          return min == null || d < min ? d : min;
+        }, null);
+        return (
+      <div key={g.label} className="rounded-input border border-line-2 bg-surface-2">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-inset px-3 py-1.5">
+          <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-fg" title={g.label}>{g.label}</span>
+          <label className="flex items-center gap-1 text-[10px] text-muted">
+            Plazo del proveedor
+            <input
+              value={supplierDayDrafts[g.label] ?? (sd.value != null ? String(sd.value) : '')}
+              onChange={(e) => setSupplierDayDrafts((prev) => ({ ...prev, [g.label]: e.target.value }))}
+              onBlur={() => commitSupplierDays(g.label, g.items)}
+              onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+              inputMode="numeric"
+              placeholder={sd.uniform ? '—' : 'varios'}
+              disabled={readOnly}
+              className={`${IN_S} w-14 text-right tabular-nums`}
+              title="Días de entrega del proveedor — se aplica a todos sus ítems (el por-ítem queda para excepciones)"
+            />
+            días
+          </label>
+          {nextDue != null && (
+            <span className={`inline-flex items-center gap-1 text-[10px] tabular-nums ${nextDue < 0 ? 'font-medium text-neg' : 'text-muted'}`}>
+              <Clock className="h-3 w-3" strokeWidth={2} aria-hidden />
+              {nextDue > 0 ? `faltan ${nextDue} día${nextDue !== 1 ? 's' : ''}`
+                : nextDue === 0 ? 'vence hoy'
+                : `vencido hace ${Math.abs(nextDue)} día${Math.abs(nextDue) !== 1 ? 's' : ''}`}
+            </span>
+          )}
+        </div>
+      <ul className="space-y-2 p-2">
+        {g.items.map((it) => {
           const a = approvedById.get(it.approved_item_id);
           const got = arrivedByItem.get(it.id) ?? 0;
           const qty = Number(it.qty_ordered);
@@ -1480,6 +1645,9 @@ function EnvioPanel(props: {
           );
         })}
       </ul>
+      </div>
+        );
+      })}
     </div>
   );
 }

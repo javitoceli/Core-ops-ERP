@@ -28,6 +28,9 @@ export type CaseRow = {
   base_index_month_source: 'cotizacion' | 'manual' | null;
   index_code: string | null;
   index_mode: 'auto' | 'manual' | null;
+  /** Mes APLICADO elegido en la tarjeta de índice (mig 076). NULL = mes
+   *  corriente. Gobierna el coeficiente vivo y el sellado del envío. */
+  applied_index_month: string | null;
 };
 
 // ── Serie de índice (mig 068) ───────────────────────────────────────────────
@@ -174,6 +177,19 @@ export type LineMessageRow = {
   body: string;
   created_at: string;
   attachments?: LineMessageAttachmentRow[];
+};
+
+/** Reparto por COMPUESTO de la cantidad de un tramo (mig 076): qué parte de
+ *  la cantidad del tramo proviene de la asignación del compuesto armado en la
+ *  bolsa. El resto del tramo es cantidad suelta (directa). */
+export type SegmentCompositeShareRow = {
+  id: string;
+  case_id: string;
+  segment_id: string;
+  composite_key: string;
+  composite_catalog_item_id: string | null;
+  composite_designation: string | null;
+  qty: number;
 };
 
 export type CaseLineOriginRow = {
