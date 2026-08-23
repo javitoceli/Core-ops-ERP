@@ -92,6 +92,8 @@ type Occurrence = {
     kind: 'direct' | 'component';
     compositeCatalogItemId: string | null;
     compositeDesignation: string | null;
+    /** Categoría (id) en la que el compuesto fue computado en OT (mig 077). */
+    compositeCategoryId: string | null;
     compositeQty: number | null;
     perUnitQty: number | null;
   };
@@ -427,6 +429,7 @@ export async function freezeCaseLines(
             kind: 'component',
             compositeCatalogItemId: it.catalog_item_id,
             compositeDesignation: compositeName,
+            compositeCategoryId: it.subcategory_key,
             compositeQty: appliedQty,
             perUnitQty: leaf.qtyPerRoot,
           },
@@ -495,7 +498,7 @@ export async function freezeCaseLines(
       origin: {
         budgetItemId: it.id, kind: 'direct',
         compositeCatalogItemId: null, compositeDesignation: null,
-        compositeQty: null, perUnitQty: null,
+        compositeCategoryId: null, compositeQty: null, perUnitQty: null,
       },
     });
   }
@@ -519,7 +522,12 @@ export async function freezeCaseLines(
       occ.unitSymbol = ci?.unit_id ? (unitSym.get(ci.unit_id) ?? null) : null;
     }
   }
-  const catIds = Array.from(new Set(occurrences.map((o) => o.categoryId).filter((x): x is string => !!x)));
+  const catIds = Array.from(new Set([
+    ...occurrences.map((o) => o.categoryId),
+    // Mig 077 — la categoría del COMPUESTO (donde fue computado en OT) también
+    // se resuelve a nombre para congelarla en el origen.
+    ...occurrences.map((o) => o.origin.compositeCategoryId),
+  ].filter((x): x is string => !!x)));
   const catName = new Map<string, string>();
   if (catIds.length > 0) {
     const rows = await fetchIn<{ id: string; name: string }>(
@@ -590,6 +598,9 @@ export async function freezeCaseLines(
         origin_kind: o.origin.kind,
         composite_catalog_item_id: o.origin.compositeCatalogItemId,
         composite_designation: o.origin.compositeDesignation,
+        composite_category_name: o.origin.compositeCategoryId
+          ? (catName.get(o.origin.compositeCategoryId) ?? null)
+          : null,
         composite_qty: o.origin.compositeQty,
         per_unit_qty: o.origin.perUnitQty,
         qty: Math.round(o.qty * 10000) / 10000,

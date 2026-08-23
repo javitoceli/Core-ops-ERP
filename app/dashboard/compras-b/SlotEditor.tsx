@@ -190,7 +190,9 @@ export function SlotEditor(props: {
     : netPriceArs({ unitPrice: liveUp, discountPct: liveDc, currency, usdRate: liveRateForm });
 
   return (
-    <div className="rounded border border-line bg-surface-2 px-3 py-2 text-[11px]">
+    // E.1 — sin marco propio: el editor comparte el fondo de su fila (bg-raise
+    // del contenedor) y se lee como parte del ítem, no como panel aparte.
+    <div className="py-1 text-[11px]">
       <div className="flex items-center justify-between mb-1.5 flex-wrap gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-[10px] font-semibold text-info shrink-0">
@@ -355,7 +357,7 @@ export function SlotEditor(props: {
         <div>
           <label className="text-[9px] text-faint block">Neto c/desc.</label>
           <div
-            className="rounded-input border border-line-2 bg-raise px-1.5 py-1 text-right text-[11px] tabular-nums text-fg"
+            className="rounded-input border border-line-2 bg-inset px-1.5 py-1 text-right text-[11px] tabular-nums text-fg"
             title="Precio unitario neto con el descuento aplicado"
           >
             {currency === 'USD' ? (
@@ -440,7 +442,7 @@ export function SlotEditor(props: {
         <div className="flex items-center gap-3 text-[10px] font-medium tabular-nums">
           {liveNetArs != null && liveNetArs > 0 && (
             <>
-              <PctComparison label="vs cotizado base" value={liveNetArs} reference={line.ref_unit_price_ars} />
+              <PctComparison label="vs base" value={liveNetArs} reference={line.ref_unit_price_ars} />
               {refUnitIndexed != null && line.ref_unit_price_ars != null
                 && Math.abs(refUnitIndexed - line.ref_unit_price_ars) > 0.005 && (
                 <PctComparison label="vs actualizado" value={liveNetArs} reference={refUnitIndexed} />

@@ -1,25 +1,26 @@
 'use client';
 
-// ── PriceIndexPanel — actualización por índice CAC (punto 5, reescrita) ─────
-// La tarjeta es el control de sanidad del usuario, con la fórmula a la vista:
+// ── PriceIndexPanel — actualización por índice CAC (tarjeta compacta, D) ────
+// Tarjeta de cabecera (una de las cuatro de la fila, C): control de sanidad
+// del usuario con la fórmula a la vista y el MISMO patrón de interacción para
+// los dos extremos (D.2): mes + valor contiguos, alineados (D.1).
 //
-//   [ Actualización por índice CAC · Materiales ]
-//   MES BASE (de la cotización, editable explícito) + su valor de índice
-//   MES APLICADO (se elige mes y año) + su valor de índice
-//   = porcentaje GRANDE, en vivo: (aplicado ÷ base − 1) × 100
+//   Mes base   [mes][valor]   ← editable; si difiere del COTIZADO (D.3), el
+//                                cotizado queda visible como dato fijo atenuado
+//   Mes aplicado [mes][valor]
+//   = porcentaje GRANDE — con el aviso de atraso al lado (D.5)
 //
-// Carga manual, sin alternativas: sin selector de código, sin Auto/Manual,
-// sin «Traer automático» ni diálogo de tabla mensual (el cliente ICC se
-// conserva en el repo para los proyectados; sólo salió de esta interfaz).
-// Si falta un valor: guion y motivo — nunca «0%». Cambiar cualquier valor
-// recalcula toda la planilla al instante (el coeficiente vivo no se persiste).
-// La tarjeta aparece en «1. Solicitud» y «2. Carga de precios» (mismo estado).
+// Carga manual, sin alternativas. Si falta un valor: guion y motivo — nunca
+// «0%». Cambiar cualquier valor recalcula toda la planilla al instante (el
+// coeficiente vivo no se persiste). D.6 — botón de consulta que abre la fuente
+// en pestaña nueva; la URL es editable y se guarda por organización (mig 077).
 
 import { useMemo, useState } from 'react';
 import { parseDecimalAr } from '@/lib/parseDecimalAr';
-import { Pencil } from 'lucide-react';
+import { ExternalLink, Pencil } from 'lucide-react';
+import AnchoredPopover from '@/components/ui/AnchoredPopover';
 import {
-  DEFAULT_INDEX_CODE, DEFAULT_INDEX_MODE,
+  DEFAULT_INDEX_CODE, DEFAULT_INDEX_MODE, DEFAULT_INDEX_CONSULT_URL,
   coefficientComputed, coefficientPct, coefficientStatusLabel,
   fmtMonthAr, indexCodeMeta, mixedSourceLabel,
   monthKey, resolveCoefficient, seriesFor,
@@ -27,7 +28,7 @@ import {
 } from '@/lib/priceIndex';
 import type { CaseRow, PriceIndexValueRow } from './types';
 import { pctStr, type RunAction, type CaseMutateApi } from './caseShared';
-import { savePriceIndexValue, deletePriceIndexValue, setCaseIndexSettings } from './indexActions';
+import { savePriceIndexValue, deletePriceIndexValue, setCaseIndexSettings, saveIndexConsultUrl } from './indexActions';
 
 /** Valor del índice: número plano, sin símbolo de moneda (no es dinero). */
 function fmtIndexValue(v: number): string {
@@ -55,15 +56,17 @@ function toPoints(rows: PriceIndexValueRow[]): PriceIndexPoint[] {
 type Props = {
   purchaseCase: CaseRow;
   values: PriceIndexValueRow[];
+  /** D.3 — mes base COTIZADO (del envío de la cotización): dato fijo. */
+  quotedBaseMonth: string | null;
+  /** D.6 — URL de consulta de la org (null = default en código). */
+  consultUrl: string | null;
   /** Congelado = la solicitud ya no admite cambios de indexación. */
   isApproved: boolean;
   onAction: RunAction;
   mutate: CaseMutateApi;
 };
 
-export function PriceIndexPanel({ purchaseCase, values, isApproved, onAction, mutate }: Props) {
-  const [editingBase, setEditingBase] = useState(false);
-
+export function PriceIndexPanel({ purchaseCase, values, quotedBaseMonth, consultUrl, isApproved, onAction, mutate }: Props) {
   const code = purchaseCase.index_code ?? DEFAULT_INDEX_CODE;
   const mode: IndexSourceKind = purchaseCase.index_mode ?? DEFAULT_INDEX_MODE;
   const meta = indexCodeMeta(code);
@@ -72,6 +75,15 @@ export function PriceIndexPanel({ purchaseCase, values, isApproved, onAction, mu
     ? monthKey(purchaseCase.applied_index_month)
     : monthKey(new Date());
   const baseMonth = purchaseCase.base_index_month ? monthKey(purchaseCase.base_index_month) : null;
+  const quoted = quotedBaseMonth ? monthKey(quotedBaseMonth) : null;
+  const baseDiffers = quoted != null && baseMonth != null && quoted !== baseMonth;
+
+  // D.6 — URL vigente con reflejo optimista local (dato de org, no del caso).
+  const [urlOverride, setUrlOverride] = useState<string | null | undefined>(undefined);
+  const [urlPop, setUrlPop] = useState<HTMLElement | null>(null);
+  const [urlDraft, setUrlDraft] = useState('');
+  const [urlError, setUrlError] = useState<string | null>(null);
+  const effectiveUrl = (urlOverride !== undefined ? urlOverride : consultUrl) || DEFAULT_INDEX_CONSULT_URL;
 
   const points = useMemo(() => toPoints(values), [values]);
   const series = useMemo(() => seriesFor(points, code), [points, code]);
@@ -116,7 +128,7 @@ export function PriceIndexPanel({ purchaseCase, values, isApproved, onAction, mu
   };
 
   // Quitar un valor manual mal cargado (el automático del mes, si existe,
-  // vuelve a gobernar). Reemplaza al borrado que vivía en el diálogo retirado.
+  // vuelve a gobernar).
   const removeValue = (month: string) => {
     onAction(
       () => deletePriceIndexValue({ indexCode: code, periodMonth: month }),
@@ -137,47 +149,68 @@ export function PriceIndexPanel({ purchaseCase, values, isApproved, onAction, mu
     return p ? p.value : null;
   };
 
-  return (
-    <div className="mb-3 rounded-lg border border-line bg-surface-2 px-3 py-2.5 flex items-center gap-x-5 gap-y-2 flex-wrap">
-      {/* 1 · Identidad: carga manual, sin alternativas */}
-      <span className="text-ui-label font-semibold uppercase tracking-wider text-muted">
-        Actualización por índice {meta.label}
-      </span>
+  function saveUrl() {
+    const next = urlDraft.trim() || null;
+    setUrlPop(null);
+    setUrlError(null);
+    const prev = effectiveUrl;
+    setUrlOverride(next);
+    void (async () => {
+      const r = await saveIndexConsultUrl(next);
+      if ('error' in r && r.error) {
+        setUrlOverride(prev);
+        setUrlError(r.error as string);
+      }
+    })();
+  }
 
-      {/* 2 · MES BASE (de la cotización; editable explícito) + su valor */}
+  // D.5 — TODO el estado en un mismo foco: el aviso va al lado del porcentaje.
+  const statusSuffix = coef.status === 'ok' ? null : coefficientStatusLabel(coef);
+
+  return (
+    <div className="h-full rounded-lg border border-line bg-surface-2 px-4 py-3 flex flex-col gap-1.5">
       <div className="flex items-center gap-1.5">
-        <div className="leading-none">
-          <p className="text-ui-label text-muted">Mes base</p>
-          <p className="mt-1 flex items-center gap-1 text-ui-sm font-medium text-fg">
-            {editingBase && !isApproved ? (
-              <input
-                type="month"
-                autoFocus
-                defaultValue={baseMonth ? baseMonth.slice(0, 7) : ''}
-                onBlur={() => setEditingBase(false)}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setSettings({ baseIndexMonth: v ? `${v}-01` : null });
-                }}
-                className="w-32 rounded-input border border-line-2 bg-inset px-1.5 py-0.5 text-ui-sm tabular-nums text-fg focus:outline-none focus:border-accent"
-              />
-            ) : (
-              <>
-                <span>{fmtMonthAr(baseMonth)}</span>
-                {!isApproved && (
-                  <button
-                    type="button"
-                    onClick={() => setEditingBase(true)}
-                    title="Editar el mes base (viene de la cotización enviada al cliente)"
-                    className="rounded p-0.5 text-faint hover:bg-raise hover:text-fg transition-theme"
-                  >
-                    <Pencil size={12} strokeWidth={2} />
-                  </button>
-                )}
-              </>
-            )}
-          </p>
-        </div>
+        <p className="min-w-0 flex-1 truncate text-ui-label text-muted leading-none">
+          Actualización por índice {meta.label}
+        </p>
+        {/* D.6 — consulta de la fuente + edición del enlace (por organización) */}
+        <a
+          href={effectiveUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={`Consultar el índice en la fuente (pestaña nueva) — ${effectiveUrl}`}
+          className="shrink-0 rounded p-0.5 text-faint transition-theme hover:bg-raise hover:text-fg"
+        >
+          <ExternalLink className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+          <span className="sr-only">Consultar la fuente del índice</span>
+        </a>
+        {!isApproved && (
+          <button
+            type="button"
+            onClick={(e) => { setUrlDraft(effectiveUrl); setUrlError(null); setUrlPop(e.currentTarget); }}
+            title="Editar el enlace de consulta (se guarda para toda la organización)"
+            className="shrink-0 rounded p-0.5 text-faint transition-theme hover:bg-raise hover:text-fg"
+          >
+            <Pencil className="h-3 w-3" strokeWidth={2} aria-hidden />
+            <span className="sr-only">Editar enlace de consulta</span>
+          </button>
+        )}
+      </div>
+
+      {/* D.1/D.2 — los dos extremos con el MISMO patrón, alineados en grilla */}
+      <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1">
+        <span className="text-[10px] text-muted">Mes base</span>
+        <input
+          type="month"
+          value={baseMonth ? baseMonth.slice(0, 7) : ''}
+          disabled={isApproved}
+          onChange={(e) => {
+            const v = e.target.value;
+            setSettings({ baseIndexMonth: v ? `${v}-01` : null });
+          }}
+          title="Mes base APLICADO (por defecto, el de la cotización; cambiarlo es un gesto explícito)"
+          className="w-full min-w-0 rounded-input border border-line-2 bg-inset px-1.5 py-0.5 text-[11px] tabular-nums text-fg transition-theme focus:outline-none focus:border-accent disabled:opacity-60"
+        />
         <ValueCell
           month={baseMonth}
           manual={manualValueAt(baseMonth)}
@@ -187,28 +220,24 @@ export function PriceIndexPanel({ purchaseCase, values, isApproved, onAction, mu
           onClear={baseMonth && !isApproved ? () => removeValue(baseMonth) : undefined}
           ariaLabel="Valor del índice del mes base"
         />
-      </div>
-
-      <span className="text-ui-sm text-faint">→</span>
-
-      {/* 3 · MES APLICADO (se elige mes y año) + su valor */}
-      <div className="flex items-center gap-1.5">
-        <div className="leading-none">
-          <p className="text-ui-label text-muted">Mes aplicado</p>
-          <p className="mt-1">
-            <input
-              type="month"
-              value={appliedMonth.slice(0, 7)}
-              disabled={isApproved}
-              onChange={(e) => {
-                const v = e.target.value;
-                setSettings({ appliedIndexMonth: v ? `${v}-01` : null });
-              }}
-              title="Mes al que se actualiza la referencia (escalón mensual)"
-              className="w-32 rounded-input border border-line-2 bg-inset px-1.5 py-0.5 text-ui-sm tabular-nums text-fg focus:outline-none focus:border-accent disabled:opacity-60"
-            />
+        {/* D.3 — cuando el base aplicado difiere del cotizado, ambos visibles */}
+        {baseDiffers && (
+          <p className="col-span-3 -mt-0.5 text-[9px] leading-tight text-faint">
+            cotizado: {fmtMonthAr(quoted)} <span className="opacity-70">(de la cotización, fijo)</span>
           </p>
-        </div>
+        )}
+        <span className="text-[10px] text-muted">Mes aplicado</span>
+        <input
+          type="month"
+          value={appliedMonth.slice(0, 7)}
+          disabled={isApproved}
+          onChange={(e) => {
+            const v = e.target.value;
+            setSettings({ appliedIndexMonth: v ? `${v}-01` : null });
+          }}
+          title="Mes al que se actualiza la referencia (escalón mensual)"
+          className="w-full min-w-0 rounded-input border border-line-2 bg-inset px-1.5 py-0.5 text-[11px] tabular-nums text-fg transition-theme focus:outline-none focus:border-accent disabled:opacity-60"
+        />
         <ValueCell
           month={appliedMonth}
           manual={manualValueAt(appliedMonth)}
@@ -220,41 +249,66 @@ export function PriceIndexPanel({ purchaseCase, values, isApproved, onAction, mu
         />
       </div>
 
-      {/* 4 · Resultado: porcentaje grande, en vivo. 5 · Sin valor: guion + motivo. */}
-      <div className="flex items-center gap-2">
-        <span className="text-ui-sm text-faint">=</span>
+      {/* Resultado: porcentaje grande + estado en el MISMO foco visual (D.5) */}
+      <div className="mt-auto flex items-baseline gap-1.5 min-w-0">
         <p
-          className={`text-xl font-bold tabular-nums tracking-ui-tight ${!computed ? 'text-faint' : degraded ? 'text-muted' : pct > 0.05 ? 'text-warn' : pct < -0.05 ? 'text-pos' : 'text-fg'}`}
+          className={`text-lg font-bold leading-none tabular-nums tracking-ui-tight ${!computed ? 'text-faint' : degraded ? 'text-muted' : pct > 0.05 ? 'text-warn' : pct < -0.05 ? 'text-pos' : 'text-fg'}`}
           title={computed
             ? `Referencia actualizada = congelada × (${coef.appliedPoint ? fmtIndexValue(coef.appliedPoint.value) : '—'} ÷ ${coef.basePoint ? fmtIndexValue(coef.basePoint.value) : '—'})`
             : coefficientStatusLabel(coef)}
         >
           {computed ? signedPct(pct) : '—'}
         </p>
-      </div>
-
-      {/* Estado honesto: al día / atrasado / falta dato — nunca «0%» mudo. */}
-      <div className="ml-auto flex items-center gap-3">
+        {statusSuffix && (
+          <p className="min-w-0 truncate text-[10px] leading-none text-warn" title={statusSuffix}>
+            — {statusSuffix}
+          </p>
+        )}
         {mixed && (
-          <span
-            className="text-ui-label text-warn"
+          <p
+            className="min-w-0 truncate text-[9px] leading-none text-warn"
             title="El mes base y el mes aplicado se resolvieron de orígenes distintos (auto/manual). Revisá que sea intencional."
           >
-            {mixed}
-          </span>
+            · {mixed}
+          </p>
         )}
-        <span className={`text-ui-label ${degraded ? 'text-warn' : 'text-faint'}`}>
-          {coefficientStatusLabel(coef)}
-          {!degraded && ` · carga manual (${meta.publisher})`}
-        </span>
       </div>
+      {urlError && <p className="text-[9px] leading-tight text-neg">{urlError}</p>}
+
+      {urlPop && (
+        <AnchoredPopover anchorEl={urlPop} open onClose={() => setUrlPop(null)} minWidth={320} desiredHeight={120}>
+          <div className="space-y-1.5 p-2.5">
+            <p className="text-[10px] font-semibold text-fg">Enlace de consulta del índice</p>
+            <input
+              type="url"
+              value={urlDraft}
+              onChange={(e) => setUrlDraft(e.target.value)}
+              placeholder={DEFAULT_INDEX_CONSULT_URL}
+              className="w-full rounded-input border border-line-2 bg-inset px-1.5 py-1 text-[11px] text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[9px] text-faint">Se guarda para toda la organización.</span>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setUrlPop(null)} className="text-[10px] text-muted hover:text-fg">Cancelar</button>
+                <button
+                  type="button"
+                  onClick={saveUrl}
+                  className="rounded-btn border border-cta-border bg-cta-bg px-2 py-0.5 text-[10px] font-medium text-white hover:brightness-110"
+                >
+                  Guardar
+                </button>
+              </div>
+            </div>
+          </div>
+        </AnchoredPopover>
+      )}
     </div>
   );
 }
 
 // Celda de valor del índice: editable en la misma tarjeta. Muestra el valor
-// manual (o el efectivo si no hay manual, atenuado como referencia). El «×»
-// quita un valor manual mal cargado (el automático del mes vuelve a gobernar).
+// manual (o el efectivo si no hay manual, como referencia). El «×» quita un
+// valor manual mal cargado (el automático del mes vuelve a gobernar).
 function ValueCell({ month, manual, effective, disabled, onCommit, onClear, ariaLabel }: {
   month: string | null;
   manual: number | null;
@@ -283,7 +337,7 @@ function ValueCell({ month, manual, effective, disabled, onCommit, onClear, aria
           if (draft != null && e.target.value.trim() !== '') onCommit(e.target.value);
           setDraft(null);
         }}
-        className={`w-24 rounded-input border border-line-2 bg-inset px-2 py-1 text-right text-ui-sm tabular-nums text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent disabled:opacity-60 ${manual != null && onClear ? 'pr-5' : ''}`}
+        className={`w-20 rounded-input border border-line-2 bg-inset px-1.5 py-0.5 text-right text-[11px] tabular-nums text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent disabled:opacity-60 ${manual != null && onClear ? 'pr-5' : ''}`}
       />
       {manual != null && onClear && !disabled && (
         <button

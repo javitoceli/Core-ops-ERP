@@ -58,6 +58,8 @@ type Props = {
   segmentCompositeShares: SegmentCompositeShareRow[];
   /** Serie de índice de la org (mig 068) — dato de organización, no del caso. */
   priceIndexValues: PriceIndexValueRow[];
+  /** D.6 (mig 077) — URL de consulta del índice de la org (null = default). */
+  indexConsultUrl: string | null;
   usdRateInfo: UsdRateInfo;
 };
 
@@ -702,6 +704,7 @@ export default function ComprasBClient(props: Props) {
             segments={caseSegments}
             segmentCompositeShares={caseShares}
             priceIndexValues={priceIndexValues}
+            indexConsultUrl={props.indexConsultUrl}
             focusMode={focusMode}
             onToggleFocus={() => setFocusMode((v) => !v)}
             usdRateInfo={usdRateInfo}

@@ -360,55 +360,72 @@ leen como un flujo 1 → 6, no como filtros):
 | 5 | `Seguimiento de pedidos` | `TrackingStage` | Tablero de carriles Pago → Facturas → Envío → Listo + **reserva de la porción de stock** por tramo. |
 | 6 | `Resumen de compra` | `SummaryStage` | La **radiografía**: un renglón por tramo resuelto, agrupado bajo su ítem en orden cronológico, con totales al pie e impresión A4. |
 
-`FlowPanel` (pedir aprobación, aprobar como admin, anular, autorización urgente) queda
-visible en todos los pasos, arriba de los KPIs.
+`FlowPanel` (pedir aprobación, aprobar como admin, anular, autorización urgente) vive
+SÓLO en el paso Órdenes de compra: la aprobación se dispara desde Estrategia
+(`PackageReviewPanel`) y las órdenes se ven en el rail y en su paso.
 
 **Solicitud (paso 1 — la bolsa).** REGLA MAESTRA: las cantidades se definen ÚNICAMENTE
-acá — ningún otro paso edita una cantidad. Los **compuestos llegan ARMADOS** como una sola
-línea (grupo "Compuestos armados", ícono + tooltip con los componentes por unidad): la
-cantidad se asigna sobre el compuesto entero y `setCompositeAssignment` la reparte a los
-tramos de sus componentes registrando el reparto exacto en
-`purchase_case_segment_composite_shares` (mig 076). Los ítems sueltos van por categoría,
-numerados, y su celda gobierna la porción DIRECTA del tramo (por encima del piso repartido
-por compuestos); toggle **"usar stock"** y atajos **"Agregar todo" / "Quitar todo"** como
-siempre. **Bajar una cantidad a cero NO destruye trabajo**: el tramo queda DURMIENTE
-(qty 0) reteniendo sus cotizaciones marcadas como heredadas — al re-asignar reaparecen con
-su antigüedad visible, igual que la herencia entre tramos; "Quitar todo" opera igual y por
-eso no pide confirmación. El saldo disponible descuenta lo asignado a tramos vivos y
-sellados; "Comprado / en curso" distingue lo aprobado/pagado de lo en revisión. El
-historial de tramos resueltos se despliega subordinado (indentación + tipografía liviana;
-estado corto, el detalle de pago en tooltip). Una línea sin tramos es válida (bolsa sin
-asignar).
+acá — ningún otro paso edita una cantidad. Los **compuestos llegan ARMADOS** y viven
+**DENTRO de la categoría en la que se computaron en OT** (mig 077:
+`composite_category_name` congelada en los origins), mezclados con los ítems simples en la
+misma tabla, distinguidos sólo por el MISMO ícono de compuesto de OT (`Stack2Icon`) + el
+tooltip con los componentes por unidad. La cantidad se asigna sobre el compuesto entero y
+`setCompositeAssignment` la reparte a los tramos de sus componentes registrando el reparto
+exacto en `purchase_case_segment_composite_shares` (mig 076); la fila del ítem simple
+gobierna la porción DIRECTA (por encima del piso repartido por compuestos) + toggle
+**"usar stock"**. Asignación en bloque con **botones de dos estados** ("Asignar todo" /
+"Quitar todo"): uno GLOBAL arriba de las categorías y uno por categoría, ambos con los
+compuestos incluidos (`setBagAssignment`). **Bajar una cantidad a cero NO destruye
+trabajo**: el tramo queda DURMIENTE (qty 0) reteniendo sus cotizaciones marcadas como
+heredadas — al re-asignar reaparecen con su antigüedad; "Quitar todo" opera igual y por eso
+no pide confirmación. Estado en **cuatro columnas**: CANT. PEDIDA (fija, de OT) ·
+COMPRADO (sólo lo PAGADO en Seguimiento) · EN CURSO (asignado sin pagar, con dónde está en
+la misma celda: "— carga de precios / — estrategia / — en revisión / — orden 03", señal
+celeste con respiración lenta) · SALDO DISP. (pedida − comprado − en curso: lo asignado
+descuenta saldo desde que se asigna — protección contra la doble compra). Un ítem con
+saldo cero y nada en curso se muestra **atenuado**, y un filtro de dos estados ("Ocultar
+completos") los saca de la vista. El historial de tramos resueltos se despliega como
+**bloque de contraste** (`bg-inset`, contenido dentro del ítem, sin líneas divisorias),
+con indentación. Una línea sin tramos es válida (bolsa sin asignar).
 
 **Carga de precios (paso 2 — SOLO PRECIOS).** La pantalla de quien está llamando por
-teléfono y anotando: designación, cantidad a comprar (read-only — se edita en Solicitud),
-precio cotizado + actualizado, referencia (marca/proveedor cotizados, nota y chat) y los
-tres slots de proveedor. **Sin columna de selección, sin estado, sin fijado** — eso vive en
-Estrategia. Los compuestos llegan EXPLOTADOS y FUSIONADOS por producto (cada componente en
-su categoría real, una línea con la cantidad sumada y el desglose de procedencia en
-tooltip); el filtro "por compuesto" desapareció. El unitario mostrado es el ACTUALIZADO;
-su tooltip lleva precio base original, mes de congelamiento, USD + dólar de esa cotización
-y la leyenda en texto ("actualizado · base marzo 2026 → agosto 2026" — el coeficiente
-numérico sólo en tooltip). Al cargar un precio, el slot y el editor muestran DOS
-comparaciones en porcentaje con color (vs cotizado base y vs actualizado; los pesos en
-tooltip), y el editor queda visualmente vinculado a su fila (encuadre + conector en L). La
-herencia de proveedores entre tramos (T4) sigue igual (heredado sin validar, confirmable de
-un click).
+teléfono y anotando: designación (comprimida, trunca con tooltip), cantidad a comprar
+(read-only — se edita en Solicitud), precio cotizado + actualizado, referencia
+(marca/proveedor cotizados, nota y chat) y los tres slots de proveedor (descomprimidos).
+**Sin columna de selección, sin estado, sin fijado** — eso vive en Estrategia. Los
+compuestos llegan EXPLOTADOS y FUSIONADOS por producto (cada componente en su categoría
+real, con el desglose de procedencia en tooltip). El unitario mostrado es el ACTUALIZADO;
+su tooltip es CORTO y de formato fijo: «Precio original: $X (MM/AAAA) — actualizado
+<mes> (+N%)» (sin "congelado", el porcentaje reemplaza al coeficiente; si el ítem se
+cotizó en USD suma el monto USD y el dólar de esa cotización). Un proveedor nuevo **se
+carga siempre en el primer casillero libre** (1 → 2 → 3, sin huecos intermedios). El
+editor de proveedor se abre como **extensión de su fila** (fila y panel comparten fondo
+`bg-raise`, sin línea de acento suelta ni corte). Las comparaciones van con etiquetas
+cortas ("vs base: −3,5%" / "vs actualizado: −7,2%"), y la etiqueta de antigüedad de un
+heredado muestra la fecha exacta de carga en tooltip. La herencia de proveedores entre
+tramos (T4) sigue igual (heredado sin validar, confirmable de un click).
 
 **Estrategia (paso 3 — tres mecanismos con nombres distintos).** Un ítem aparece
-automáticamente con al menos un precio válido cargado. (1) **Elegir proveedor**: manual con
-click en la opción (NO fija — es una prueba) o automático con los tres botones (menor
-precio / menor plazo / equilibrio), que operan sobre las filas vivas y son **de ida y
-vuelta**: re-apretar el activo QUITA sus elecciones (las fijadas no se tocan). (2)
-**Fijar**: columna propia (pin) que protege una elección de los botones; en su cabecera
-vive "desfijar todo" con confirmación breve; el motivo del fijado en sobrecosto sigue
-siendo un chip opcional. (3) **Incluir en el paquete**: columna de tilde a la izquierda —
-sin tildes TODAS participan; con al menos un tilde, las no tildadas pasan a **modo sombra**
-(atenuadas, sólo su casilla operable, sin reordenarse) y los indicadores y botones operan
-únicamente sobre las tildadas, con el conteo explícito ("X de N ítems en el paquete"). La
-fila del elegido muestra proveedor + unitario + total con tipografía diferenciada de las
-opciones. Al cierre del paso vive **el PAQUETE a enviar a Gerencia** (`PackageReviewPanel`,
-mecánica T6 intacta): quitar/reincorporar un tramo del envío y **Enviar a aprobación**; el
+automáticamente con al menos un precio válido cargado, **sin proveedor preelegido**. (1)
+**Elegir proveedor**: manual con click en la opción (NO fija — es una prueba) o automático
+con los tres botones, ahora con **color e ícono por estrategia** (menor precio = pos ·
+menor plazo = info · equilibrio = info-violet; color como código, recuadro teñido sólo en
+activo), de ida y vuelta: re-apretar el activo QUITA sus elecciones (las fijadas no se
+tocan). "Limpiar estrategia" (ex "Limpiar selecciones") limpia elecciones, no
+inclusiones. (2) **Fijar**: columna propia (pin) con "desfijar todo" en su cabecera; el
+motivo del fijado en sobrecosto sigue siendo un chip opcional. (3) **Incluir en el
+paquete**: tilde por fila + **tilde por categoría** (mismo control, incluye/excluye todo
+el grupo) + botón **"Incluir todo" / "Quitar todo"** en la cabecera de «Comparación y
+elección». **Al INCLUIR un ítem sin proveedor elegido se le asigna automáticamente el de
+menor precio** (sólo en el gesto de incluir; elegido o fijado previos se respetan). Regla
+de inclusión SIN excepciones: sin tildes el paquete lo componen todos los tramos listos;
+con al menos un tilde, EXCLUSIVAMENTE los tildados (los demás quedan en modo sombra y NO
+entran aunque tengan proveedor). Encabezados de OPCIÓN 1/2/3 con el tratamiento azul de
+las columnas de proveedor; ELEGIDO conserva el verde; el chip de la opción elegida con
+sobrecosto se muestra en la **variante roja** del mismo diseño. Al cierre del paso vive la
+**«Solicitud de orden a Gerencia»** (`PackageReviewPanel`, mecánica T6 intacta), ahora con
+jerarquía de CONCLUSIÓN (barra CTA `bg-cta-bg` con ícono de envío) para diferenciarse de
+la mesa de trabajo: quitar/reincorporar un tramo del envío y **Enviar a aprobación**; el
 comentario de la última orden devuelta aparece junto al paquete.
 
 **Ciclo del paquete.** Hay UN paquete en armado por solicitud (= todos los tramos en
@@ -441,17 +458,17 @@ igual en la sección "Reservas de stock sin pedido" con los mismos checkboxes. T
 corregible: deshacer el pago conserva los desvíos, eliminar un pedido devuelve sus ítems al
 pendiente y un pedido pagado no se elimina sin deshacer el pago primero.
 
-**Tarjetas por paso.** Cada paso muestra sólo lo que le sirve, compacto (nada empuja el
-área de trabajo fuera de pantalla). SOLICITUD: la tira de órdenes (`FlowPanel`), el
-**Avance sobre el total** ("X de N ítems completos" + desglose "N completos · N parciales ·
-N sin comprar") y la tarjeta fusionada **cotizado vigente + mejora acumulada** (número
-grande con el único cartel "+ IVA" del área + "mejora del X% sobre lo cotizado", medida
-sobre los tramos resueltos con la misma vara que el Resumen). CARGA DE PRECIOS: avance del
-paquete ("X de N con precio cargado"), total del paquete a referencia, tarjeta de índice
-CAC, dólar de referencia y Top 5 por impacto pendiente (sin precio cargado). ESTRATEGIA:
-sus indicadores viven dentro del paso (4.e). ÓRDENES: cantidad de órdenes, proveedores
-involucrados y total aprobado/restante. SEGUIMIENTO: pedidos por etapa y caja pagada.
-RESUMEN: sin tarjetas (sus totales van al pie).
+**Tarjetas de cabecera (compactas).** En Solicitud y Carga de precios la cabecera es UNA
+sola fila de cuatro tarjetas del mismo alto, en este orden: **1. Avance** (según el paso:
+"X de N ítems completos" con desglose, o "Avance de carga de precios" — "X de N con precio
+cargado") · **2. Total** (según el paso, con "+ IVA": cotizado vigente + mejora acumulada
+en Solicitud; total del paquete en Carga de precios) · **3. Actualización por índice CAC**
+(§3.8) · **4. Dólar de referencia** (tarjeta compacta con toggle Auto/Manual). Debajo, el
+**Top 5 por impacto pendiente** a ancho completo (sólo Carga de precios), y recién después
+el área de trabajo — el objetivo es que el área de trabajo quede visible sin scroll.
+ESTRATEGIA: sus indicadores viven dentro del paso (4.e). ÓRDENES: cantidad de órdenes,
+proveedores involucrados y total aprobado/restante + `FlowPanel`. SEGUIMIENTO: pedidos por
+etapa y caja pagada. RESUMEN: sin tarjetas (sus totales van al pie).
 
 **Resumen (la radiografía).** La pestaña 5 es el informe de lo que pasó: **un renglón por
 tramo resuelto** (en orden aprobada o pagado), agrupado bajo su ítem en orden cronológico
@@ -466,9 +483,13 @@ porta el significado (sobrevive impreso en B/N) y hay botón **Imprimir resumen*
 `openPrintWindow`). La derivación es 100 % pura en `resumen.ts` (`deriveCaseResumen`) — el
 mismo dato tipado queda disponible para Gerencia sin depender de la UI de Compras B.
 
-**Exports** (`lib/comprasExport`): planilla completa en PDF y Excel desde el breadcrumb del
-caso —del snapshot inmutable si el caso está aprobado—, PDF por orden, PDF por pedido y
-la impresión del Resumen.
+**Exports** (`lib/comprasExport`): los botones PDF/Excel del breadcrumb exportan **lo del
+paso activo** — en Solicitud, sólo categorías + numeración + designación + cantidad pedida
++ unidad (sin proveedores, precios ni estados); en Carga de precios, el paquete con
+cantidad, precio cotizado, marca y proveedor de referencia (sin columnas de proveedor
+1/2/3, apto A4 vertical para anotar a mano); en el resto de los pasos, la planilla
+completa (del snapshot inmutable si el caso está aprobado). Además: PDF por orden, PDF por
+pedido y la impresión del Resumen.
 
 **Realtime:** canal `compras-b-case-${caseId}` sobre ocho tablas
 (`purchase_line_messages`, `purchase_line_message_attachments`, `purchase_approvals`,
@@ -481,11 +502,12 @@ barata cubriendo las mismas tablas.
 a la UI: el detalle técnico (SQL/PostgREST/Storage) va al log del server vía
 `lib/dbError.ts` y al banner llega un mensaje breve en lenguaje de usuario.
 
-**Pendiente:** smoke completo del usuario en los 3 temas sobre el pulido mayor (compuestos
-armados en la bolsa y su reparto a componentes, tramos durmientes al poner cantidades en
-cero, la planilla sólo-precios con sus dos comparaciones, la Estrategia con tilde/sombra y
-fijar, la tarjeta CAC nueva con mes aplicado elegible, la generación de pedidos por
-proveedor, el envío agrupado por proveedor y las reservas de stock sin pedido).
+**Pendiente:** smoke completo del usuario en los 3 temas sobre el pulido final de los
+pasos 1–3 (compuestos dentro de su categoría con el ícono de OT, botones de asignación en
+bloque con compuestos, columnas Comprado / En curso / Saldo, filtro de completos, tarjetas
+de cabecera en una fila, tarjeta CAC compacta con mes base cotizado vs aplicado y enlace
+de consulta editable, editor de proveedor como extensión de fila, primer casillero libre,
+auto-elección al incluir, tilde por categoría e "Incluir todo", exports por paso).
 
 ### 2.5 Gerencia — parcial
 
@@ -935,18 +957,24 @@ mes publicado anterior y se reporta el atraso (misma degradación que la tasa vi
 `auto` y `manual` conviven para el mismo mes; el modo activo de la solicitud decide cuál
 gobierna. RLS por organización y publicada a realtime.
 
-**La tarjeta (rediseñada).** "Actualización por índice CAC · Materiales", carga manual y
-sin alternativas en la interfaz de Compras B (sin selector de código, sin Auto/Manual, sin
-"Traer automático" ni diálogo de tabla mensual — el cliente ICC se conserva en el repo para
-los proyectados). Orden: mes base (de la cotización, con nombre de mes, editable explícito)
-+ su valor de índice · mes aplicado (se elige mes y año — `purchase_cases.applied_index_month`,
-mig 076; null = mes corriente) + su valor · porcentaje grande calculado en vivo como
-(aplicado ÷ base − 1) × 100. Cambiar cualquier valor recalcula toda la planilla al
-instante; si falta un valor, guion y motivo — nunca "0%". El mes aplicado elegido gobierna
-también el sellado del envío. La tarjeta vive en Solicitud y en Carga de precios (mismo
-estado); en el resto de la app la actualización se lee como texto ("actualizado · base
-marzo 2026 → agosto 2026", `indexUpdateLegend`) con el coeficiente numérico sólo en
-tooltip, y los meses van con nombre (`fmtMonthAr` → "marzo 2026").
+**La tarjeta (compacta).** "Actualización por índice CAC · Materiales", una de las cuatro
+tarjetas de cabecera (§2.4), carga manual y sin alternativas en la interfaz de Compras B
+(sin selector de código, sin Auto/Manual, sin "Traer automático" — el cliente ICC se
+conserva en el repo para los proyectados). Los dos extremos usan el MISMO patrón de
+interacción, alineados: mes (input month) + valor del índice contiguos, para el mes base y
+para el aplicado (`purchase_cases.applied_index_month`, mig 076; null = mes corriente).
+**Mes base cotizado vs aplicado:** el cotizado (derivado de `budget_revisions.emitted_at`)
+es dato fijo; el aplicado (columna `base_index_month`) por defecto es el cotizado y puede
+cambiarse explícitamente — cuando difieren, ambos quedan visibles (el cotizado atenuado).
+El porcentaje grande se calcula en vivo como (aplicado ÷ base − 1) × 100; el aviso de
+estado ("índice sin actualizar hace N meses", falta de dato) va AL LADO del porcentaje,
+separado por guion — sin leyenda "Índice al día · carga manual". Si falta un valor: guion
+y motivo, nunca "0%". Un **botón de consulta** abre la fuente en pestaña nueva; la URL es
+editable desde la tarjeta y se guarda por organización (`org_index_settings.consult_url`,
+mig 077; default `cifrasonline.com.ar/indice-cac`). Cambiar cualquier valor recalcula
+toda la planilla al instante; el mes aplicado elegido gobierna también el sellado del
+envío. En el resto de la app la actualización se lee como texto (`indexUpdateLegend`) con
+el coeficiente numérico sólo en tooltip, y los meses van con nombre (`fmtMonthAr`).
 
 **Códigos vigentes:** `CAC_MATERIALES` (CAMARCO, carga manual) e `ICC_MATERIALES` (INDEC,
 carga automática desde el CSV oficial — ver "Carga automática del ICC" más abajo). La API
@@ -1007,15 +1035,15 @@ dura: si la descarga falla, la app sigue con el último valor cargado y lo dice.
 
 ---
 
-## 4. Migraciones aplicadas (001 → 076)
+## 4. Migraciones aplicadas (001 → 077)
 
-Las 76 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo cuatro
+Las 77 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo cuatro
 excepciones declaradas: **022** (reversa quirúrgica de la 021), **031** (drop de
 `catalog_families.code`, sin uso), **066** (drop de la capa de ejecución por bloques de la
 016, muerta y verificada en cero filas antes del drop) y **075** (borra tramos en
 cotización sin trabajo del demo, derivables — migración al modelo "la bolsa").
 
-**Tracking de local y remoto verificado en 001 → 076 continuo**, coincidente con los
+**Tracking de local y remoto verificado en 001 → 077 continuo**, coincidente con los
 archivos (2026-08-23).
 
 | Bloque | Qué introduce |
@@ -1047,6 +1075,7 @@ archivos (2026-08-23).
 | **074** | Fix del bug 42P10: los únicos por tramo de la 069 eran índices **parciales** y PostgREST no los puede usar como árbitro de `ON CONFLICT` — se recrean como índices únicos completos (misma semántica de unicidad con NULLS DISTINCT). |
 | **075** | Reserva de stock en Seguimiento (`stock_reserved_at` / `stock_delivered_at` en el tramo) + migración del demo al modelo "la bolsa": se disuelven los tramos en cotización sin trabajo (sin cotizaciones, sin selección activa, sin paso por órdenes ni pedidos) — su cantidad vuelve al saldo derivado. |
 | **076** | Pulido mayor: tramos **durmientes** (check de cantidad total relajado a ≥ 0 — poner en cero preserva las cotizaciones como heredadas), `purchase_cases.applied_index_month` (mes aplicado elegible de la tarjeta CAC) y `purchase_case_segment_composite_shares` (reparto exacto por compuesto de la cantidad de cada tramo — la bolsa asigna compuestos armados). |
+| **077** | Pulido final pasos 1–3: `purchase_case_line_origins.composite_category_name` (categoría congelada donde el compuesto se computó en OT, con backfill desde `budget_items` — la bolsa lo agrupa en su categoría) y `org_index_settings` (URL de consulta del índice editable por organización). |
 
 > **Excepciones autorizadas a "no tocar `_compute_recipe_impl`":** 035, 043, 044, 054, 058 y
 > 063 la reescriben con `CREATE OR REPLACE` y comportamiento compatible. 046, 048 y 049 sólo
@@ -1151,6 +1180,7 @@ archivos (2026-08-23).
 | `supplier_prices` | catalog_item_id, supplier_id, brand, net_price (computed), currency, usd_rate (referencia histórica), **source** (`oficial`/`manual_ot`/`proyectado`/`sugerido`), active, pack_quantity, pack_unit_id, is_min_price. FKs entrantes `on delete set null`. |
 | `org_usd_rate` | Tasa oficial vigente por organización (cache de la fuente viva) |
 | `org_price_aging_settings` | t1_days, t2_days, coeficiente de proyección, por organización |
+| `org_index_settings` | URL de consulta del índice de actualización, por organización (mig 077) |
 | `item_price_min_weekly` | Menor precio comparable por ítem y semana (unidad base, ARS) |
 
 **Compuestos**

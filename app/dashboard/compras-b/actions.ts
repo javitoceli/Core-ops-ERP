@@ -548,21 +548,26 @@ export async function setSegmentQty(input: {
  *  asignación SUELTA (directa) de la categoría SIN destruir precios (punto 2):
  *  cada tramo baja hasta su piso de reparto por compuesto; sin compuesto ni
  *  cotizaciones se elimina, con cotizaciones queda durmiente. */
-export async function setCategoryAssignment(
+async function bagAssignLines(
+  supabase: SupabaseClient,
+  userId: string,
+  orgId: string,
   caseId: string,
-  categoryName: string | null,
+  /** null = toda la solicitud; { name } = una categoría (name null = sin categoría). */
+  category: { name: string | null } | null,
   mode: 'all' | 'none',
-) {
-  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
-  const { supabase, user, orgId } = ctx;
-
+): Promise<{ error?: string; affected?: number }> {
   let linesQ = supabase
     .from('purchase_case_lines')
     .select('id, qty_total')
     .eq('case_id', caseId).eq('organization_id', orgId);
-  linesQ = categoryName == null ? linesQ.is('category_name', null) : linesQ.eq('category_name', categoryName);
+  if (category) {
+    linesQ = category.name == null ? linesQ.is('category_name', null) : linesQ.eq('category_name', category.name);
+  }
   const { data: lines } = await fetchAllRows<{ id: string; qty_total: number }>(() => linesQ);
-  if (!lines || lines.length === 0) return { error: 'Categoría sin ítems' };
+  if (!lines || lines.length === 0) {
+    return category ? { error: 'Categoría sin ítems' } : { affected: 0 };
+  }
   const lineIds = lines.map((l) => l.id);
 
   const [{ data: segs }, locked] = await Promise.all([
@@ -581,7 +586,7 @@ export async function setCategoryAssignment(
 
   if (mode === 'none') {
     const openIds = (segs ?? []).filter((s) => !locked.has(s.id)).map((s) => s.id);
-    if (openIds.length === 0) return { success: true as const, affected: 0 };
+    if (openIds.length === 0) return { affected: 0 };
     // Piso por reparto de compuesto: quitar la categoría sólo libera lo suelto.
     const { data: shareRows } = await fetchAllRows<{ segment_id: string; qty: number }>(() =>
       supabase.from('purchase_case_segment_composite_shares')
@@ -609,7 +614,7 @@ export async function setCategoryAssignment(
       }
       affected++;
     }
-    return { success: true as const, affected };
+    return { affected };
   }
 
   let affected = 0;
@@ -631,7 +636,7 @@ export async function setCategoryAssignment(
         .from('purchase_case_line_segments')
         .insert({
           organization_id: orgId, case_id: caseId, line_id: l.id,
-          seq: nextSeq, qty_stock: 0, qty_buy: free, created_by: user.id,
+          seq: nextSeq, qty_stock: 0, qty_buy: free, created_by: userId,
         })
         .select('id').single();
       if (error) return dbError('No se pudo asignar el saldo de la categoría', error);
@@ -642,7 +647,50 @@ export async function setCategoryAssignment(
     }
     affected++;
   }
-  return { success: true as const, affected };
+  return { affected };
+}
+
+/** B.2 — asignación de la bolsa EN BLOQUE (global o por categoría), con los
+ *  COMPUESTOS incluidos. 'all' asigna primero cada compuesto del alcance a su
+ *  máximo (el reparto queda atribuido al compuesto) y después el saldo suelto
+ *  de cada línea; 'none' revierte en el mismo orden (los compuestos liberan su
+ *  piso y lo suelto termina de vaciar; punto 2 — sin destruir precios). */
+export async function setBagAssignment(
+  caseId: string,
+  mode: 'all' | 'none',
+  /** Sin argumento = toda la solicitud; { name } = una categoría. */
+  category?: { name: string | null },
+) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, user, orgId } = ctx;
+
+  // Compuestos del alcance (mig 077 — la categoría del compuesto viaja en el origen).
+  let originsQ = supabase
+    .from('purchase_case_line_origins')
+    .select('composite_catalog_item_id, composite_designation, composite_category_name')
+    .eq('organization_id', orgId).eq('case_id', caseId)
+    .eq('origin_kind', 'component');
+  if (category) {
+    originsQ = category.name == null
+      ? originsQ.is('composite_category_name', null)
+      : originsQ.eq('composite_category_name', category.name);
+  }
+  const { data: comps } = await fetchAllRows<{
+    composite_catalog_item_id: string | null;
+    composite_designation: string | null;
+    composite_category_name: string | null;
+  }>(() => originsQ);
+  const keys = Array.from(new Set(
+    (comps ?? []).map((o) => o.composite_catalog_item_id ?? o.composite_designation ?? 'compuesto'),
+  ));
+
+  for (const key of keys) {
+    const r = await bagAssignComposite(supabase, user.id, orgId, caseId, key, mode === 'all' ? 'max' : 0);
+    if (r.error) return { error: r.error };
+  }
+  const r = await bagAssignLines(supabase, user.id, orgId, caseId, category ?? null, mode);
+  if (r.error) return { error: r.error };
+  return { success: true as const };
 }
 
 // ── Punto 6 — asignación por COMPUESTO en la bolsa (mig 076) ────────────────
@@ -659,16 +707,30 @@ export async function setCompositeAssignment(input: {
 }) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
+  const r = await bagAssignComposite(
+    supabase, user.id, orgId, input.caseId, input.compositeKey,
+    Math.max(0, Number(input.qty) || 0),
+  );
+  if (r.error) return { error: r.error };
+  return { success: true as const, applied: r.applied };
+}
 
-  const target = Math.max(0, Number(input.qty) || 0);
-
+async function bagAssignComposite(
+  supabase: SupabaseClient,
+  userId: string,
+  orgId: string,
+  caseId: string,
+  compositeKey: string,
+  /** 'max' = asignar todo lo que los saldos de los componentes permitan. */
+  target: number | 'max',
+): Promise<{ error?: string; applied?: number }> {
   const { data: origins } = await fetchAllRows<CaseLineOriginRow>(() =>
     supabase.from('purchase_case_line_origins')
-      .select('id, case_id, line_id, budget_item_id, origin_kind, composite_catalog_item_id, composite_designation, composite_qty, per_unit_qty, qty, ref_unit_price_ars')
-      .eq('organization_id', orgId).eq('case_id', input.caseId)
+      .select('id, case_id, line_id, budget_item_id, origin_kind, composite_catalog_item_id, composite_designation, composite_category_name, composite_qty, per_unit_qty, qty, ref_unit_price_ars')
+      .eq('organization_id', orgId).eq('case_id', caseId)
       .eq('origin_kind', 'component'));
   const mine = (origins ?? []).filter(
-    (o) => (o.composite_catalog_item_id ?? o.composite_designation ?? '') === input.compositeKey,
+    (o) => (o.composite_catalog_item_id ?? o.composite_designation ?? '') === compositeKey,
   );
   if (mine.length === 0) return { error: 'Compuesto no encontrado en la solicitud' };
 
@@ -699,7 +761,7 @@ export async function setCompositeAssignment(input: {
       supabase.from('purchase_case_line_segments')
         .select('id, line_id, seq, qty_stock, qty_buy')
         .eq('organization_id', orgId).in('line_id', lineIds)),
-    lockedSegmentIds(supabase, orgId, input.caseId),
+    lockedSegmentIds(supabase, orgId, caseId),
   ]);
   const lineQtyTotal = new Map((lines ?? []).map((l) => [l.id, Number(l.qty_total)]));
   const segsByLine = new Map<string, { id: string; line_id: string; seq: number; qty_stock: number; qty_buy: number }[]>();
@@ -721,7 +783,7 @@ export async function setCompositeAssignment(input: {
     : { data: [] as SegmentCompositeShareRow[] };
   const myShareBySegment = new Map<string, number>();
   for (const sh of shareRows ?? []) {
-    if (sh.composite_key === input.compositeKey) {
+    if (sh.composite_key === compositeKey) {
       myShareBySegment.set(sh.segment_id, Number(sh.qty));
     }
   }
@@ -738,7 +800,7 @@ export async function setCompositeAssignment(input: {
     const capacity = (lineQtyTotal.get(lineId) ?? 0) - assigned + currentShare;
     maxAssignable = Math.min(maxAssignable, capacity / perUnit);
   }
-  const applied = Math.min(target, Math.max(0, maxAssignable));
+  const applied = Math.max(0, Math.min(target === 'max' ? Infinity : target, Math.max(0, maxAssignable)));
 
   const meta = mine[0];
   for (const [lineId, perUnit] of perUnitByLine) {
@@ -754,14 +816,14 @@ export async function setCompositeAssignment(input: {
       const { data: created, error } = await supabase
         .from('purchase_case_line_segments')
         .insert({
-          organization_id: orgId, case_id: input.caseId, line_id: lineId,
-          seq: nextSeq, qty_stock: 0, qty_buy: 0, created_by: user.id,
+          organization_id: orgId, case_id: caseId, line_id: lineId,
+          seq: nextSeq, qty_stock: 0, qty_buy: 0, created_by: userId,
         })
         .select('id, line_id, seq, qty_stock, qty_buy').single();
       if (error) return dbError('No se pudo asignar el compuesto', error);
       open = created as { id: string; line_id: string; seq: number; qty_stock: number; qty_buy: number };
       await inheritOptionsInto(
-        supabase, orgId, input.caseId, lineId, created.id,
+        supabase, orgId, caseId, lineId, created.id,
         own.map((s) => ({ id: s.id, seq: Number(s.seq) })),
       );
     }
@@ -783,14 +845,14 @@ export async function setCompositeAssignment(input: {
 
     if (share <= 1e-9) {
       await supabase.from('purchase_case_segment_composite_shares')
-        .delete().eq('segment_id', open!.id).eq('composite_key', input.compositeKey)
+        .delete().eq('segment_id', open!.id).eq('composite_key', compositeKey)
         .eq('organization_id', orgId);
     } else {
       const { error: shErr } = await supabase
         .from('purchase_case_segment_composite_shares')
         .upsert({
-          organization_id: orgId, case_id: input.caseId, segment_id: open!.id,
-          composite_key: input.compositeKey,
+          organization_id: orgId, case_id: caseId, segment_id: open!.id,
+          composite_key: compositeKey,
           composite_catalog_item_id: meta.composite_catalog_item_id,
           composite_designation: meta.composite_designation,
           qty: share,
@@ -798,7 +860,7 @@ export async function setCompositeAssignment(input: {
       if (shErr) return dbError('No se pudo asignar el compuesto', shErr);
     }
   }
-  return { success: true as const, applied };
+  return { applied };
 }
 
 /** B.6 — reserva de la porción de STOCK de un tramo (Seguimiento): sellos
@@ -2569,7 +2631,7 @@ export async function getCaseData(
       .select('id, case_id, catalog_item_id, designation, family_code, category_id, category_name, unit_symbol, brand, brand_locked, qty_total, ref_unit_price_ars, ref_maturity, ref_supplier_name, ref_currency, ref_unit_price_usd, ref_usd_rate, ref_price_date, is_component, display_order, notes, last_read_compras_b_at, last_read_ot_at')
       .eq('organization_id', orgId).eq('case_id', caseId)),
     fetchAllRows<CaseLineOriginRow>(() => supabase.from('purchase_case_line_origins')
-      .select('id, case_id, line_id, budget_item_id, origin_kind, composite_catalog_item_id, composite_designation, composite_qty, per_unit_qty, qty, ref_unit_price_ars')
+      .select('id, case_id, line_id, budget_item_id, origin_kind, composite_catalog_item_id, composite_designation, composite_category_name, composite_qty, per_unit_qty, qty, ref_unit_price_ars')
       .eq('organization_id', orgId).eq('case_id', caseId)),
     fetchAllRows<QuoteOptionRow>(() => supabase.from('purchase_quote_options')
       .select(OPTION_COLS)

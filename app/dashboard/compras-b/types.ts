@@ -10,6 +10,9 @@ export type RevisionRow = {
   id: string; project_id: string; revision_number: number;
   name: string | null; status: string; created_at: string;
   replaces_revision_id?: string | null;
+  /** Último envío congelado al cliente — de acá sale el MES BASE COTIZADO de
+   *  la indexación (D.3): dato fijo, no editable, distinto del mes aplicado. */
+  emitted_at?: string | null;
 };
 
 // SOLICITUD DE COMPRA (reestructura B1): el caso ES la solicitud — hoy 1:1 con
@@ -200,6 +203,9 @@ export type CaseLineOriginRow = {
   origin_kind: 'direct' | 'component';
   composite_catalog_item_id: string | null;
   composite_designation: string | null;
+  /** Categoría congelada en la que el compuesto fue computado en OT (mig 077).
+   *  La bolsa agrupa el compuesto armado dentro de esta categoría (B.3). */
+  composite_category_name: string | null;
   composite_qty: number | null;
   per_unit_qty: number | null;
   qty: number;

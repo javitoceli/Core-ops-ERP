@@ -123,6 +123,29 @@ export async function refreshAutoIndexSeries(indexCode: string) {
   return { success: true as const, count: rows.length };
 }
 
+/** D.6 (mig 077) — URL de CONSULTA del índice, por organización. La usa el
+ *  botón de la tarjeta de índice; editable desde la propia interfaz para que
+ *  un cambio de fuente no requiera tocar código. NULL/vacío = volver al
+ *  default en código (lib/priceIndex.DEFAULT_INDEX_CONSULT_URL). */
+export async function saveIndexConsultUrl(url: string | null) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+
+  const trimmed = (url ?? '').trim();
+  if (trimmed && !/^https?:\/\/.+/i.test(trimmed)) {
+    return { error: 'El enlace debe empezar con http:// o https://' };
+  }
+  const { error } = await supabase
+    .from('org_index_settings')
+    .upsert({
+      organization_id: orgId,
+      consult_url: trimmed || null,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'organization_id' });
+  if (error) return dbError('No se pudo guardar el enlace de consulta', error);
+  return { success: true as const, url: trimmed || null };
+}
+
 /** Ajustes de indexación de la SOLICITUD: qué código gobierna, con qué origen
  *  se lee la serie y —sólo si se edita explícitamente— cuál es el mes base.
  *  Cambiar cualquiera de los tres recalcula EN VIVO los tramos en cotización

@@ -35,7 +35,7 @@ import {
 } from '@/lib/priceIndex';
 import { FlowPanel } from './FlowPanel';
 import { StepNav, type StepDef } from './StepNav';
-import { RequestStage } from './RequestStage';
+import { RequestStage, buildComposites } from './RequestStage';
 import { PricingStage, type LineRow } from './PricingStage';
 import { StrategyStage } from './StrategyStage';
 import { type PackageRow } from './PackageReviewPanel';
@@ -73,6 +73,8 @@ type Props = {
   segmentCompositeShares: SegmentCompositeShareRow[];
   /** Serie de índice de la org (mig 068) — alimenta la tarjeta de indexación. */
   priceIndexValues: PriceIndexValueRow[];
+  /** D.6 (mig 077) — URL de consulta del índice de la org (null = default). */
+  indexConsultUrl: string | null;
   focusMode: boolean;
   onToggleFocus: () => void;
   usdRateInfo: UsdRateInfo;
@@ -91,7 +93,7 @@ export default function CasePanel(props: Props) {
     project, revision, purchaseCase, suppliers, lines, origins,
     options, selections, approvals, approvalLines, approved, consultations,
     orders, orderItems, orderArrivals, orderInvoices, lineMessages, segments,
-    segmentCompositeShares, priceIndexValues,
+    segmentCompositeShares, priceIndexValues, indexConsultUrl,
     focusMode, onToggleFocus, usdRateInfo, caseMutate,
     stage, onStageChange, navRequest, onBack,
   } = props;
@@ -149,6 +151,13 @@ export default function CasePanel(props: Props) {
   const segsWithOptions = useMemo(() => {
     const s = new Set<string>();
     for (const o of options) if (o.segment_id) s.add(o.segment_id);
+    return s;
+  }, [options]);
+  // B.4 — tramos con al menos una cotización VÁLIDA (no heredada sin validar):
+  // la bolsa distingue «en curso — estrategia» de «— carga de precios».
+  const segsWithValidOptions = useMemo(() => {
+    const s = new Set<string>();
+    for (const o of options) if (o.segment_id && !o.inherited_pending) s.add(o.segment_id);
     return s;
   }, [options]);
 
@@ -330,7 +339,13 @@ export default function CasePanel(props: Props) {
   // el PackageReviewPanel de Estrategia (revisión + envío) y el FlowPanel (mismo subset).
   const packageRows = useMemo<PackageRow[]>(() => {
     const out: PackageRow[] = [];
+    // A.1 — regla de inclusión SIN excepciones: sin tildes, el paquete lo
+    // componen todos los tramos listos; con AL MENOS UN tilde, EXCLUSIVAMENTE
+    // los tildados (los demás quedan en sombra y NO entran, aunque tengan
+    // proveedor elegido).
+    const scoped = strategySel.size > 0;
     for (const r of rows) {
+      if (scoped && !strategySel.has(r.id)) continue;
       const open = balByLine.get(r.id)?.open;
       if (!open) continue;
       // Mig 076 — un tramo DURMIENTE (qty 0, sólo retiene precios) no está en
@@ -361,7 +376,7 @@ export default function CasePanel(props: Props) {
       });
     }
     return out;
-  }, [rows, balByLine, selBySegment, optsBySegment, globalUsdRate, liveCoef, inheritedPendingSegments]);
+  }, [rows, balByLine, selBySegment, optsBySegment, globalUsdRate, liveCoef, inheritedPendingSegments, strategySel]);
 
   // Stats agregados vivos — SOLO líneas fuera de órdenes (B2: el resumen de
   // estrategia opera sobre lo aún no ordenado; el avance se mide contra el
@@ -716,6 +731,136 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
     openPrintWindow(exportTitle, body);
   }
 
+  // ── B.8 — export del PASO 1 (Solicitud): SOLO categorías, numeración,
+  // designación, cantidad pedida y unidad. Nada de proveedores, precios ni
+  // estados. Espeja la estructura de la bolsa: compuestos armados dentro de
+  // su categoría, ítems simples por su porción suelta.
+  type BagExportGroup = { categoria: string; items: { num: string; designacion: string; cant: number; unidad: string }[] };
+  function buildBagExportGroups(): BagExportGroup[] {
+    const composites = buildComposites(rows, origins);
+    const compQtyByLine = new Map<string, number>();
+    for (const o of origins) {
+      if (o.origin_kind !== 'component') continue;
+      compQtyByLine.set(o.line_id, (compQtyByLine.get(o.line_id) ?? 0) + Number(o.qty));
+    }
+    const order: string[] = [];
+    const byCat = new Map<string, { composites: typeof composites; lines: { designacion: string; cant: number; unidad: string }[] }>();
+    const ensure = (label: string) => {
+      if (!byCat.has(label)) { order.push(label); byCat.set(label, { composites: [], lines: [] }); }
+      return byCat.get(label)!;
+    };
+    for (const r of rows) {
+      const direct = Number(r.qty_total) - (compQtyByLine.get(r.id) ?? 0);
+      if (direct <= 1e-9) continue;
+      ensure(r.categoryName).lines.push({ designacion: r.designation, cant: direct, unidad: r.unit_symbol ?? '' });
+    }
+    for (const c of composites) ensure(c.category).composites.push(c);
+    return order.map((categoria) => {
+      const g = byCat.get(categoria)!;
+      const items = [
+        ...g.composites.map((c) => ({ designacion: c.designation, cant: c.qty, unidad: 'u' })),
+        ...g.lines,
+      ].map((it, i) => ({ ...it, num: String(i + 1).padStart(2, '0') }));
+      return { categoria, items };
+    });
+  }
+  function handleExportRequestCsv() {
+    const groups = buildBagExportGroups();
+    const rowsCsv: CsvCell[][] = [['Categoría', '#', 'Designación', 'Cant. pedida', 'Unidad']];
+    for (const g of groups) {
+      for (const it of g.items) rowsCsv.push([g.categoria, it.num, it.designacion, it.cant, it.unidad]);
+      rowsCsv.push([g.categoria, '', `Subtotal — ${g.items.length} ítem${g.items.length !== 1 ? 's' : ''}`, '', '']);
+    }
+    downloadCsv(`solicitud-${exportBaseName}.csv`, rowsCsv);
+  }
+  function handleExportRequestPdf() {
+    const groups = buildBagExportGroups();
+    const title = `Solicitud de materiales — ${project.name} · ${fmtRev(revision.revision_number)}`;
+    const body = `
+<h1>${escapeHtml(title)}</h1>
+<p class="meta">${project.client ? escapeHtml(project.client) + ' · ' : ''}Emitido: ${printDate(new Date().toISOString())}</p>
+<table>
+<thead><tr><th style="width:36px" class="num">#</th><th>Designación</th><th class="num" style="width:90px">Cant. pedida</th><th style="width:60px">Un.</th></tr></thead>
+<tbody>
+${groups.map((g) => `
+<tr class="total"><td colspan="4">${escapeHtml(g.categoria)} <span class="muted">· ${g.items.length} ítem${g.items.length !== 1 ? 's' : ''}</span></td></tr>
+${g.items.map((it) => `<tr>
+<td class="num">${it.num}</td><td>${escapeHtml(it.designacion)}</td>
+<td class="num">${printQty(it.cant)}</td><td>${escapeHtml(it.unidad)}</td>
+</tr>`).join('')}`).join('')}
+</tbody>
+</table>`;
+    openPrintWindow(title, body);
+  }
+
+  // ── E.5 — export del PASO 2 (Carga de precios): el paquete en armado con
+  // precio cotizado, marca y proveedor de referencia. SIN columnas de
+  // proveedor 1/2/3 — pensado para imprimir en A4 vertical y anotar a mano.
+  type PricingExportGroup = { categoria: string; subtotal: number; items: { num: string; designacion: string; cant: number; unidad: string; precio: number | null; marca: string; proveedor: string }[] };
+  function buildPricingExportGroups(): PricingExportGroup[] {
+    const order: string[] = [];
+    const byCat = new Map<string, PricingExportGroup['items']>();
+    for (const r of rows) {
+      const open = balByLine.get(r.id)?.open;
+      if (!open || segmentQty(open) <= 1e-9) continue;
+      if (!byCat.has(r.categoryName)) { order.push(r.categoryName); byCat.set(r.categoryName, []); }
+      byCat.get(r.categoryName)!.push({
+        num: '', designacion: r.designation, cant: segmentQty(open),
+        unidad: r.unit_symbol ?? '', precio: r.refUnitIndexed,
+        marca: r.brand ?? '', proveedor: r.ref_supplier_name ?? '',
+      });
+    }
+    return order.map((categoria) => {
+      const items = byCat.get(categoria)!.map((it, i) => ({ ...it, num: String(i + 1).padStart(2, '0') }));
+      const subtotal = items.reduce((s, it) => s + (it.precio ?? 0) * it.cant, 0);
+      return { categoria, subtotal, items };
+    });
+  }
+  function handleExportPricingCsv() {
+    const groups = buildPricingExportGroups();
+    const rowsCsv: CsvCell[][] = [['Categoría', '#', 'Designación', 'Cant.', 'Unidad', 'Precio cot. unit. (ARS)', 'Marca', 'Proveedor ref.']];
+    for (const g of groups) {
+      for (const it of g.items) rowsCsv.push([g.categoria, it.num, it.designacion, it.cant, it.unidad, it.precio, it.marca, it.proveedor]);
+      rowsCsv.push([g.categoria, '', 'Subtotal', '', '', g.subtotal, '', '']);
+    }
+    downloadCsv(`carga-precios-${exportBaseName}.csv`, rowsCsv);
+  }
+  function handleExportPricingPdf() {
+    const groups = buildPricingExportGroups();
+    const title = `Carga de precios — ${project.name} · ${fmtRev(revision.revision_number)}`;
+    const body = `
+<h1>${escapeHtml(title)}</h1>
+<p class="meta">${project.client ? escapeHtml(project.client) + ' · ' : ''}Emitido: ${printDate(new Date().toISOString())} · precios de referencia actualizados</p>
+<table>
+<thead><tr>
+<th style="width:30px" class="num">#</th><th>Designación</th>
+<th class="num" style="width:64px">Cant.</th><th style="width:44px">Un.</th>
+<th class="num" style="width:86px">Precio cot.</th><th style="width:90px">Marca</th><th style="width:110px">Proveedor ref.</th>
+</tr></thead>
+<tbody>
+${groups.map((g) => `
+<tr class="total"><td colspan="4">${escapeHtml(g.categoria)}</td><td class="num">${printMoney(g.subtotal)}</td><td colspan="2" class="muted">subtotal ref.</td></tr>
+${g.items.map((it) => `<tr>
+<td class="num">${it.num}</td><td>${escapeHtml(it.designacion)}</td>
+<td class="num">${printQty(it.cant)}</td><td>${escapeHtml(it.unidad)}</td>
+<td class="num">${it.precio != null ? printMoney(it.precio) : '—'}</td>
+<td>${escapeHtml(it.marca) || '<span class="muted">—</span>'}</td>
+<td>${escapeHtml(it.proveedor) || '<span class="muted">—</span>'}</td>
+</tr>`).join('')}`).join('')}
+</tbody>
+</table>`;
+    openPrintWindow(title, body);
+  }
+
+  // Los botones de la cabecera exportan LO DEL PASO activo (B.8 / E.5); el
+  // resto de los pasos conserva la planilla completa (cotizado vs elegido).
+  const exportPdfForStage = stage === 'request' ? handleExportRequestPdf
+    : stage === 'pricing' ? handleExportPricingPdf
+    : handleExportPdf;
+  const exportCsvForStage = stage === 'request' ? handleExportRequestCsv
+    : stage === 'pricing' ? handleExportPricingCsv
+    : handleExportCsv;
+
   return (
     <CaseMutateContext.Provider value={caseMutate}>
     <div className="px-6 py-5">
@@ -765,18 +910,26 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
               impresión del navegador. Exporta cotizado vs elegido por línea. */}
           <button
             type="button"
-            onClick={handleExportPdf}
+            onClick={exportPdfForStage}
             className="inline-flex items-center gap-1 text-ui-sm text-muted hover:text-fg border border-line rounded px-2 py-1 transition-theme"
-            title="Exportar la planilla como PDF (diálogo de impresión → Guardar como PDF)"
+            title={stage === 'request'
+              ? 'Exportar la solicitud (categorías, designación, cantidad y unidad) como PDF'
+              : stage === 'pricing'
+                ? 'Exportar el paquete en armado (con referencia, sin proveedores) como PDF — apto A4 vertical'
+                : 'Exportar la planilla como PDF (diálogo de impresión → Guardar como PDF)'}
           >
             <FileDown className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
             PDF
           </button>
           <button
             type="button"
-            onClick={handleExportCsv}
+            onClick={exportCsvForStage}
             className="inline-flex items-center gap-1 text-ui-sm text-muted hover:text-fg border border-line rounded px-2 py-1 transition-theme"
-            title="Exportar la planilla como Excel (CSV con separador ; y acentos)"
+            title={stage === 'request'
+              ? 'Exportar la solicitud (categorías, designación, cantidad y unidad) como Excel'
+              : stage === 'pricing'
+                ? 'Exportar el paquete en armado (con referencia, sin proveedores) como Excel'
+                : 'Exportar la planilla como Excel (CSV con separador ; y acentos)'}
           >
             <FileSpreadsheet className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
             Excel
@@ -797,8 +950,9 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
       {/* Punto 9 — cada paso muestra SOLO lo que le sirve (tarjetas por paso,
           compactas: no empujan el área de trabajo fuera de pantalla). */}
 
-      {/* SOLICITUD: órdenes existentes (tira) + avance + cotizado∪mejora */}
-      {(stage === 'request' || stage === 'orders') && (
+      {/* B.1 — la barra de órdenes/aprobación NO pertenece al paso 1 (las
+          órdenes viven en el rail y en su paso; la aprobación, en Estrategia). */}
+      {stage === 'orders' && (
         <FlowPanel
           purchaseCase={purchaseCase}
           approvals={approvals}
@@ -816,8 +970,11 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
         />
       )}
 
+      {/* C — cabecera COMPACTA: una sola fila de tarjetas del mismo alto
+          (1. avance · 2. total · 3. índice CAC · 4. dólar), después el Top a
+          ancho completo, y recién entonces el área de trabajo. */}
       {stage === 'request' && (
-        <div className="mb-3 grid grid-cols-2 gap-3">
+        <div className="mb-3 grid grid-cols-2 items-stretch gap-3 xl:grid-cols-4">
           <ProgressCard
             completos={avance.completos}
             parciales={avance.parciales}
@@ -831,14 +988,31 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
             mejora={-resumenTotals.desempeno}
             sinPrecio={sinPrecio.length}
           />
+          <PriceIndexPanel
+            purchaseCase={purchaseCase}
+            values={priceIndexValues}
+            quotedBaseMonth={revision.emitted_at ? monthKey(new Date(revision.emitted_at)) : null}
+            consultUrl={indexConsultUrl}
+            isApproved={isApproved}
+            onAction={runAction}
+            mutate={caseMutate}
+          />
+          <UsdRateCard
+            info={usdRateInfo}
+            mode={usdMode}
+            manualRate={manualRate}
+            onChangeMode={setUsdMode}
+            onChangeManualRate={setManualRate}
+            isApproved={isApproved}
+          />
         </div>
       )}
 
       {stage === 'pricing' && (
         <>
-          <div className="mb-3 grid grid-cols-2 gap-3">
+          <div className="mb-3 grid grid-cols-2 items-stretch gap-3 xl:grid-cols-4">
             <Card
-              label="Avance del paquete"
+              label="Avance de carga de precios"
               value={`${paquete.withPrice} de ${paquete.count}`}
               sub="con precio cargado"
               accent={paquete.count > 0 && paquete.withPrice >= paquete.count ? 'green' : undefined}
@@ -849,24 +1023,26 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
               valueSuffix="+ IVA"
               sub="a precio de referencia actualizado"
             />
+            <PriceIndexPanel
+              purchaseCase={purchaseCase}
+              values={priceIndexValues}
+              quotedBaseMonth={revision.emitted_at ? monthKey(new Date(revision.emitted_at)) : null}
+              consultUrl={indexConsultUrl}
+              isApproved={isApproved}
+              onAction={runAction}
+              mutate={caseMutate}
+            />
+            <UsdRateCard
+              info={usdRateInfo}
+              mode={usdMode}
+              manualRate={manualRate}
+              onChangeMode={setUsdMode}
+              onChangeManualRate={setManualRate}
+              isApproved={isApproved}
+            />
           </div>
-          <PriceIndexPanel
-            purchaseCase={purchaseCase}
-            values={priceIndexValues}
-            isApproved={isApproved}
-            onAction={runAction}
-            mutate={caseMutate}
-          />
-          <UsdRatePanel
-            info={usdRateInfo}
-            mode={usdMode}
-            manualRate={manualRate}
-            onChangeMode={setUsdMode}
-            onChangeManualRate={setManualRate}
-            isApproved={isApproved}
-          />
-          {/* Top por impacto pendiente — opera sobre el paquete; sale al
-              cargar precio. */}
+          {/* Top por impacto pendiente — a ancho completo, opera sobre el
+              paquete; sale al cargar precio. */}
           {criticalPending.length > 0 && (
             <div className="mb-3 rounded-lg border border-line bg-surface-2 px-4 py-2">
               <div className="flex items-baseline justify-between gap-3">
@@ -891,16 +1067,6 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
             </div>
           )}
         </>
-      )}
-
-      {stage === 'request' && (
-        <PriceIndexPanel
-          purchaseCase={purchaseCase}
-          values={priceIndexValues}
-          isApproved={isApproved}
-          onAction={runAction}
-          mutate={caseMutate}
-        />
       )}
 
       {stage === 'orders' && (
@@ -959,6 +1125,7 @@ ${sinPrecio.length > 0 ? `<p class="warn">${sinPrecio.length} ítem${sinPrecio.l
           segOrderNumber={segCtx.orderNumber}
           segClosedOn={segCtx.closedOn}
           segsWithOptions={segsWithOptions}
+          segsWithValidOptions={segsWithValidOptions}
           purchaseCase={purchaseCase}
           isPending={isPending}
           onAction={runAction}
@@ -1068,7 +1235,7 @@ function Card({ label, value, valueSuffix, sub, warnSub, accent }: {
 }) {
   const cls = accent === 'green' ? 'text-accent-ink' : accent === 'red' ? 'text-neg' : 'text-fg';
   return (
-    <div className="rounded-lg border border-line bg-surface-2 px-4 py-3">
+    <div className="h-full rounded-lg border border-line bg-surface-2 px-4 py-3">
       <p className="text-ui-label text-muted leading-none">{label}</p>
       <p className={`mt-1.5 text-base font-semibold tabular-nums ${cls}`}>
         {value}
@@ -1092,7 +1259,7 @@ function CotizadoCard({ vigente, original, baseMonth, mejora, sinPrecio }: {
   const pct = vigente > 0 ? (Math.abs(mejora) / vigente) * 100 : 0;
   const hasResult = Math.abs(mejora) > 1;
   return (
-    <div className="rounded-lg border border-line bg-surface-2 px-4 py-3">
+    <div className="h-full rounded-lg border border-line bg-surface-2 px-4 py-3">
       <p className="text-ui-label text-muted leading-none">Total cotizado vigente</p>
       <p className="mt-1.5 text-lg font-semibold tabular-nums leading-none text-fg">
         {fmt(vigente)}
@@ -1113,7 +1280,9 @@ function CotizadoCard({ vigente, original, baseMonth, mejora, sinPrecio }: {
   );
 }
 
-function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate, isApproved }: {
+// C — tarjeta compacta del dólar de referencia (misma fila y alto que las
+// otras tres tarjetas de cabecera; antes era una franja a ancho completo).
+function UsdRateCard({ info, mode, manualRate, onChangeMode, onChangeManualRate, isApproved }: {
   info: UsdRateInfo;
   mode: 'auto' | 'manual';
   manualRate: string;
@@ -1126,40 +1295,37 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
     ? new Date(info.date).toLocaleDateString('es-AR', { day: '2-digit', month: 'short', year: '2-digit' })
     : null;
   return (
-    <div className={[
-      'mb-3 rounded-lg border px-3 py-2 flex items-center gap-3 flex-wrap',
-      isApproved ? 'border-line bg-inset' : 'border-line bg-surface-2',
-    ].join(' ')}>
-      <div className="flex items-center gap-1.5">
-        <span className="text-ui-label font-semibold uppercase tracking-wider text-muted">Dólar referencia</span>
-      </div>
-      <div className={[
-        'flex items-center gap-1 rounded border border-line overflow-hidden',
-        isApproved ? 'opacity-60' : '',
-      ].join(' ')}>
-        <button
-          type="button"
-          onClick={() => onChangeMode('auto')}
-          disabled={!info.available || isApproved}
-          className={[
-            'text-ui-label font-medium px-2 py-1 transition-theme disabled:opacity-40 disabled:cursor-not-allowed',
-            mode === 'auto' ? 'bg-raise text-fg' : 'bg-surface-2 text-muted hover:bg-row-hover',
-          ].join(' ')}
-          title={info.available ? `Auto: ${info.source}` : 'Fuente automática no disponible'}
-        >
-          Auto
-        </button>
-        <button
-          type="button"
-          onClick={() => onChangeMode('manual')}
-          disabled={isApproved}
-          className={[
-            'text-ui-label font-medium px-2 py-1 transition-theme disabled:opacity-50 disabled:cursor-not-allowed',
-            mode === 'manual' ? 'bg-raise text-fg' : 'bg-surface-2 text-muted hover:bg-row-hover',
-          ].join(' ')}
-        >
-          Manual
-        </button>
+    <div className="h-full rounded-lg border border-line bg-surface-2 px-4 py-3 flex flex-col gap-1.5">
+      <div className="flex items-center gap-2">
+        <p className="min-w-0 flex-1 truncate text-ui-label text-muted leading-none">Dólar de referencia</p>
+        <div className={[
+          'flex shrink-0 items-center rounded border border-line overflow-hidden',
+          isApproved ? 'opacity-60' : '',
+        ].join(' ')}>
+          <button
+            type="button"
+            onClick={() => onChangeMode('auto')}
+            disabled={!info.available || isApproved}
+            className={[
+              'px-1.5 py-0.5 text-[9px] font-medium transition-theme disabled:cursor-not-allowed disabled:opacity-40',
+              mode === 'auto' ? 'bg-raise text-fg' : 'bg-surface-2 text-muted hover:bg-row-hover',
+            ].join(' ')}
+            title={info.available ? `Auto: ${info.source}` : 'Fuente automática no disponible'}
+          >
+            Auto
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeMode('manual')}
+            disabled={isApproved}
+            className={[
+              'px-1.5 py-0.5 text-[9px] font-medium transition-theme disabled:cursor-not-allowed disabled:opacity-50',
+              mode === 'manual' ? 'bg-raise text-fg' : 'bg-surface-2 text-muted hover:bg-row-hover',
+            ].join(' ')}
+          >
+            Manual
+          </button>
+        </div>
       </div>
       {mode === 'manual' ? (
         <input
@@ -1169,25 +1335,23 @@ function UsdRatePanel({ info, mode, manualRate, onChangeMode, onChangeManualRate
           onChange={(e) => onChangeManualRate(e.target.value)}
           placeholder="rate"
           disabled={isApproved}
-          className="w-24 rounded-input border border-line-2 bg-inset px-2 py-1 text-ui-sm text-right tabular-nums text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent disabled:text-muted disabled:opacity-70"
+          className="w-28 rounded-input border border-line-2 bg-inset px-2 py-1 text-right text-base font-semibold tabular-nums text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent disabled:text-muted disabled:opacity-70"
         />
       ) : (
-        <span className="text-[12px] font-semibold tabular-nums text-fg">
+        <p className="text-base font-semibold leading-none tabular-nums text-fg">
           ${effective != null ? effective.toLocaleString('es-AR') : '—'}
-        </span>
+        </p>
       )}
-      <span className="text-ui-label text-faint">
+      <p className="mt-auto text-ui-label leading-tight text-faint">
         {isApproved
           ? 'Dólar actual — no modifica estrategia aprobada'
           : mode === 'auto'
             ? (info.available ? `${info.source}${dateStr ? ` · ${dateStr}` : ''}` : 'Fuente automática no disponible — usando manual')
             : 'Aplicado a todos los slots USD sin override puntual'}
-      </span>
-      {!info.available && info.error && !isApproved && (
-        <span className="text-ui-label text-warn" title={info.error}>
-          No se pudo actualizar dólar automático.
-        </span>
-      )}
+        {!info.available && info.error && !isApproved && (
+          <span className="ml-1 text-warn" title={info.error}>Sin actualización automática.</span>
+        )}
+      </p>
     </div>
   );
 }
@@ -1202,7 +1366,7 @@ function ProgressCard({ completos, parciales, sinComprar, totalCount }: {
   const clamped = Math.max(0, Math.min(100, pct));
   const barColor = pct >= 80 ? 'bg-pos' : pct >= 40 ? 'bg-info' : 'bg-warn';
   return (
-    <div className="rounded-lg border border-line bg-surface-2 px-4 py-3">
+    <div className="h-full rounded-lg border border-line bg-surface-2 px-4 py-3">
       <p className="text-ui-label text-muted leading-none">Avance sobre el total</p>
       <p className="mt-1.5 text-lg font-semibold leading-none tabular-nums text-fg">
         {completos}

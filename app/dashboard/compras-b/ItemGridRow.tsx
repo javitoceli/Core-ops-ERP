@@ -16,12 +16,13 @@ import {
   confirmInheritedOption,
 } from './actions';
 import {
-  fmt, usdTag, netUsdUnit, effectiveNetArs,
+  fmt, usdTag, netUsdUnit, effectiveNetArs, pctStr,
   CaseMutateContext, type RunAction,
 } from './caseShared';
+import { fmtDateAr } from './ordersShared';
 import { segmentQty, segmentCoefficient, type LineBalance } from './segments';
 import {
-  fmtMonthAr, indexedRefArs, indexUpdateLegend, fmtCoefAr, monthKey, monthsBetween,
+  fmtMonthAr, indexedRefArs, monthKey, monthsBetween,
 } from '@/lib/priceIndex';
 import { SlotEditor } from './SlotEditor';
 import { PctComparison } from './PctComparison';
@@ -163,25 +164,30 @@ function QtyCell({ qty, stock, unit, shares }: {
   );
 }
 
-/** El unitario mostrado es el ACTUALIZADO (indexado). Punto 7 — el tooltip
- *  lleva: precio base original, mes de congelamiento, USD + valor del dólar de
- *  esa cotización, y la leyenda de actualización EN TEXTO (meses, no
- *  coeficientes; el coeficiente numérico acompaña como dato menor). */
+/** El unitario mostrado es el ACTUALIZADO (indexado). E.2 — tooltip CORTO con
+ *  formato fijo: «Precio original: $X (MM/AAAA) — actualizado <mes> (+N%)».
+ *  Sin la palabra "congelado" y sin coeficiente numérico (lo reemplaza el
+ *  porcentaje). Ítem cotizado en USD: se agrega el monto USD y el dólar de esa
+ *  cotización. */
 function RefPriceCell({ line, coefficient, qty, appliedMonth }: {
   line: Line; coefficient: number; qty: number; appliedMonth: string;
 }) {
   if (line.ref_unit_price_ars == null) return <span className="text-faint">—</span>;
   const indexed = indexedRefArs(line.ref_unit_price_ars, coefficient) ?? 0;
+  const mm = line.ref_price_date ? monthKey(line.ref_price_date) : null;
+  const mmStr = mm ? `${mm.slice(5, 7)}/${mm.slice(0, 4)}` : null;
+  const coefPct = (coefficient - 1) * 100;
   const originTip = [
-    `Base original: ${fmt(line.ref_unit_price_ars)}`,
-    `Congelado: ${fmtMonthAr(line.ref_price_date ? monthKey(line.ref_price_date) : null)}`,
-    line.ref_currency === 'USD' && line.ref_unit_price_usd != null
-      ? `Cotizado en ${usdTag(line.ref_unit_price_usd)}${line.ref_usd_rate != null ? ` · dólar de esa cotización $${Number(line.ref_usd_rate).toLocaleString('es-AR')}` : ''}`
-      : null,
+    [
+      `Precio original: ${fmt(line.ref_unit_price_ars)}${mmStr ? ` (${mmStr})` : ''}`,
+      line.ref_currency === 'USD' && line.ref_unit_price_usd != null
+        ? `${usdTag(line.ref_unit_price_usd)}${line.ref_usd_rate != null ? ` · dólar $${Number(line.ref_usd_rate).toLocaleString('es-AR')}` : ''}`
+        : null,
+    ].filter(Boolean).join(' · '),
     Math.abs(coefficient - 1) > 0.0005
-      ? `${indexUpdateLegend(line.ref_price_date ? monthKey(line.ref_price_date) : null, appliedMonth)} (${fmtCoefAr(coefficient)})`
+      ? `actualizado ${fmtMonthAr(appliedMonth)} (${coefPct > 0 ? '+' : '−'}${pctStr(Math.abs(coefPct))})`
       : null,
-  ].filter(Boolean).join(' · ');
+  ].filter(Boolean).join(' — ');
   return (
     <>
       <div className="flex items-baseline justify-between gap-1">
@@ -246,8 +252,10 @@ function SegmentRowView(props: CommonProps & {
 
   return (
     <>
-      <tr className="group border-t border-line hover:bg-row-hover">
-        <td className="px-2 py-1.5 text-right text-[10px] tabular-nums text-faint sticky left-0 bg-surface-2 z-10">
+      {/* E.1 — con el editor abierto, la fila y el panel comparten fondo
+          (bg-raise): el editor se lee como EXTENSIÓN de su fila. */}
+      <tr className={`group border-t border-line ${isEditing ? 'bg-raise' : 'hover:bg-row-hover'}`}>
+        <td className={`px-2 py-1.5 text-right text-[10px] tabular-nums text-faint sticky left-0 z-10 ${isEditing ? 'bg-raise' : 'bg-surface-2'}`}>
           {String(index + 1).padStart(2, '0')}
         </td>
         <td className="px-2 py-1.5">
@@ -279,8 +287,15 @@ function SegmentRowView(props: CommonProps & {
               ].join(' ')}
               onClick={() => {
                 if (lockedCase) return;
-                if (isEditingThis) onCloseEdit();
-                else onEdit(slot);
+                if (isEditingThis) { onCloseEdit(); return; }
+                // A.3 — cargar un proveedor NUEVO siempre abre el PRIMER
+                // casillero libre (1 → 2 → 3): nunca quedan huecos intermedios.
+                if (!opt) {
+                  const firstFree = [1, 2, 3].find((s) => !options.some((o) => o.slot === s));
+                  onEdit(firstFree ?? slot);
+                  return;
+                }
+                onEdit(slot);
               }}
             >
               {opt ? (
@@ -327,8 +342,11 @@ function SegmentRowView(props: CommonProps & {
                   )}
                   {opt.inherited_pending ? (
                     // C.3 — antigüedad EN LA FILA + validación de un click.
+                    // E.3 — la fecha EXACTA de carga va en el tooltip.
                     <div className="flex items-center justify-between gap-1 text-[9px]">
-                      <span className="truncate text-faint italic">{inheritedAgeLabel(opt.price_date)}</span>
+                      <HoverTooltip label={`Cargado el ${fmtDateAr(opt.price_date)}`}>
+                        <span className="cursor-help truncate text-faint italic">{inheritedAgeLabel(opt.price_date)}</span>
+                      </HoverTooltip>
                       {/* Una fila tmp (herencia optimista en vuelo) todavía no
                           existe en el server: se confirma al llegar su id real. */}
                       <button
@@ -357,14 +375,11 @@ function SegmentRowView(props: CommonProps & {
 
       {isEditing && editing != null && (
         <tr>
-          {/* 3.b — el editor queda VISUALMENTE VINCULADO a su fila: encuadre
-              con el mismo tono info del slot en edición + conector en L. */}
-          <td colSpan={8} className="bg-inset px-4 pb-3 pt-0 border-t-0">
-            <div className="relative ml-6 border-l-2 border-info pl-3 pt-3">
-              <span
-                aria-hidden
-                className="absolute -top-px left-0 h-px w-3 bg-info"
-              />
+          {/* E.1 — el editor es una EXTENSIÓN de la fila: mismo fondo que la
+              fila en edición (bg-raise), sin línea de acento suelta ni corte
+              de fondo. El slot en edición queda marcado en la propia fila. */}
+          <td colSpan={8} className="bg-raise px-4 pb-3 pt-1 border-t-0">
+            <div className="ml-6">
               <SlotEditor
                 key={`${segment.id}-slot-${editing}`}
                 slot={editing}
@@ -428,12 +443,13 @@ function SegmentRowView(props: CommonProps & {
 }
 
 // 3.a — las dos comparaciones del slot (widget compartido PctComparison, §7).
+// E.4 — etiquetas cortas: «vs base» / «vs actualizado».
 function SlotComparisons({ eff, base, indexed }: {
   eff: number; base: number; indexed: number | null;
 }) {
   return (
     <div className="flex flex-col gap-0 text-[8.5px] leading-tight">
-      <PctComparison label="vs cotizado base" value={eff} reference={base} />
+      <PctComparison label="vs base" value={eff} reference={base} />
       {indexed != null && Math.abs(indexed - base) > 0.005 && (
         <PctComparison label="vs actualizado" value={eff} reference={indexed} />
       )}

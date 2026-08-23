@@ -32,17 +32,20 @@ export type LineRow = CaseLineRow & {
 // romper por construcción (patrón OT · PriceRequestPanel). Designación =
 // flexible (col sin width). OJO: <colgroup> sólo admite <col> como hijos —
 // sin espacios ni comentarios (hydration error de React).
+// E.4 — densidad: DESIGNACIÓN comprimida (flexible, trunca con tooltip) y
+// CANT./PRECIO COT./REFERENCIA más juntas; el ancho ganado descomprime las
+// tres columnas de proveedor (que apilan varios datos en vertical).
 function colGroup() {
   return (
     <colgroup>
       <col style={{ width: 36 }} />
       <col />
-      <col style={{ width: 84 }} />
-      <col style={{ width: 104 }} />
-      <col style={{ width: 150 }} />
-      <col style={{ width: 172 }} />
-      <col style={{ width: 172 }} />
-      <col style={{ width: 172 }} />
+      <col style={{ width: 68 }} />
+      <col style={{ width: 92 }} />
+      <col style={{ width: 128 }} />
+      <col style={{ width: 188 }} />
+      <col style={{ width: 188 }} />
+      <col style={{ width: 188 }} />
     </colgroup>
   );
 }

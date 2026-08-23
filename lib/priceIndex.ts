@@ -83,6 +83,11 @@ export const INDEX_CODES: IndexCodeMeta[] = [
 export const DEFAULT_INDEX_CODE = 'CAC_MATERIALES';
 export const DEFAULT_INDEX_MODE: IndexSourceKind = 'manual';
 
+/** URL default de CONSULTA del índice (botón de la tarjeta, D.6). La vigente
+ *  por organización vive en org_index_settings.consult_url (mig 077): editable
+ *  desde la UI, sin tocar código si la fuente cambia. */
+export const DEFAULT_INDEX_CONSULT_URL = 'https://www.cifrasonline.com.ar/indice-cac/';
+
 export function indexCodeMeta(code: string | null | undefined): IndexCodeMeta {
   const c = code ?? DEFAULT_INDEX_CODE;
   return INDEX_CODES.find((m) => m.code === c)

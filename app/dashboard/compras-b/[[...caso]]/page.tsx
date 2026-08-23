@@ -47,7 +47,7 @@ export default async function ComprasBPage({ params }: {
   ] = await Promise.all([
     supabase
       .from('budget_revisions')
-      .select('id, project_id, revision_number, name, status, created_at, replaces_revision_id')
+      .select('id, project_id, revision_number, name, status, created_at, replaces_revision_id, emitted_at')
       .eq('organization_id', orgId)
       .in('status', VISIBLE_REV_STATUSES)
       .order('revision_number', { ascending: false }),
@@ -74,6 +74,12 @@ export default async function ComprasBPage({ params }: {
       .order('period_month', { ascending: true }),
     fetchOfficialUsdRate(),
   ]);
+  // D.6 (mig 077) — URL de consulta del índice de la org (null = default en código).
+  const { data: indexSettings } = await supabase
+    .from('org_index_settings')
+    .select('consult_url')
+    .eq('organization_id', orgId)
+    .maybeSingle();
   t.lap('skeleton');
 
   const caseIds = ((cases ?? []) as Array<{ id: string }>).map((c) => c.id);
@@ -101,7 +107,7 @@ export default async function ComprasBPage({ params }: {
       ? fetchAllRows<CaseLineOriginRow>(() =>
           supabase
             .from('purchase_case_line_origins')
-            .select('id, case_id, line_id, budget_item_id, origin_kind, composite_catalog_item_id, composite_designation, composite_qty, per_unit_qty, qty, ref_unit_price_ars')
+            .select('id, case_id, line_id, budget_item_id, origin_kind, composite_catalog_item_id, composite_designation, composite_category_name, composite_qty, per_unit_qty, qty, ref_unit_price_ars')
             .eq('organization_id', orgId)
             .in('case_id', caseIds),
         )
@@ -262,6 +268,7 @@ export default async function ComprasBPage({ params }: {
       segments={segments ?? []}
       segmentCompositeShares={segmentCompositeShares ?? []}
       priceIndexValues={priceIndexValues ?? []}
+      indexConsultUrl={indexSettings?.consult_url ?? null}
       usdRateInfo={usdRateInfo}
     />
   );

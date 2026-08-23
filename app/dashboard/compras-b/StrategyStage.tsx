@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState, useContext } from 'react';
-import { Lock, Pin } from 'lucide-react';
+import { Lock, Pin, TrendingDown, Timer, Scale } from 'lucide-react';
 import type {
   CaseRow, QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
   ApprovalRow,
@@ -88,8 +88,9 @@ export function StrategyStage(props: {
   const { confirm, confirmModal } = useConfirmModal();
 
   // Líneas vivas (fuera de órdenes) — la zona de trabajo de la estrategia.
+  // (A.4 — el aviso de "N líneas en órdenes" se eliminó: esa información vive
+  // en Solicitud (columna EN CURSO) y en el paso de Órdenes.)
   const rows = useMemo(() => allRows.filter((r) => !lineLocks.has(r.id)), [allRows, lineLocks]);
-  const lockedCount = allRows.length - rows.length;
 
   const segIdOf = (lineId: string) => openSegIdByLine.get(lineId);
 
@@ -102,6 +103,17 @@ export function StrategyStage(props: {
     if (next) s.add(lineId);
     else s.delete(lineId);
     onSetStrategySel(s);
+    // A.2 — SOLO el gesto de incluir auto-elige: si el ítem no tenía proveedor
+    // elegido, se le asigna el de menor precio (elegido o fijado se respetan).
+    if (next) autoChooseCheapest([lineId]);
+  }
+
+  // F.3 — tilde por categoría: incluye/excluye todos los ítems del grupo.
+  function toggleCategory(lineIds: string[], next: boolean) {
+    const s = new Set(strategySel);
+    for (const id of lineIds) { if (next) s.add(id); else s.delete(id); }
+    onSetStrategySel(s);
+    if (next) autoChooseCheapest(lineIds);
   }
 
   const consTarget = 'gerencia' as const;
@@ -157,6 +169,35 @@ export function StrategyStage(props: {
       };
     });
   }, [rows, options, selByLine, globalUsdRate, balByLine, openSegIdByLine]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A.2 — auto-elección al INCLUIR: los ítems sin proveedor elegido reciben el
+  // de menor precio (una llamada por tramo, con reflejo optimista en bloque).
+  function autoChooseCheapest(lineIds: string[]) {
+    if (lockedFromCase) return;
+    const targets = lineIds
+      .map((id) => itemReview.find((i) => i.id === id))
+      .filter((r): r is (typeof itemReview)[number] =>
+        !!r && !!r.segId && !r.sel?.selected_option_id && !!r.cheapest);
+    if (targets.length === 0) return;
+    onAction(async () => {
+      for (const r of targets) {
+        const res = await setItemSelection({
+          caseId: purchaseCase.id, segmentId: r.segId!,
+          optionId: r.cheapest!.id, fixedManually: false,
+          reason: null, reasonText: null,
+        });
+        if (res && 'error' in res && res.error) return res;
+      }
+      return { success: true as const };
+    }, () => {
+      mut.upsertSelections(targets.map((r) => ({
+        id: r.sel?.id ?? `tmp-${r.id}`,
+        case_id: purchaseCase.id, line_id: r.id, segment_id: r.segId!, budget_item_id: null,
+        selected_option_id: r.cheapest!.id, fixed_manually: false,
+        reason: null, reason_text: null,
+      })));
+    });
+  }
 
   // 4.a — aparecen automáticamente los ítems con al menos un precio cargado.
   const visibleReview = useMemo(
@@ -372,8 +413,20 @@ export function StrategyStage(props: {
     : activeStrategy === 'equilibrio' ? `Equilibrio (umbral ${equilibrioThreshold}d)`
     : null;
 
-  const ruleBtn = (rule: 'min_price' | 'min_lead' | 'equilibrio', label: string, title: string) => {
+  // F.7 — color e ícono POR ESTRATEGIA (código, no decoración): el ícono lleva
+  // siempre su color; el recuadro se tiñe sólo en activo. Tokens semánticos:
+  // menor precio = pos (plata) · menor plazo = info (velocidad) · equilibrio =
+  // info-violet (balance). Estilo formal del sistema, sin volverse llamativo.
+  const RULE_META: Record<'min_price' | 'min_lead' | 'equilibrio', {
+    label: string; Icon: typeof TrendingDown; iconCls: string; onCls: string;
+  }> = {
+    min_price:  { label: 'Menor precio', Icon: TrendingDown, iconCls: 'text-pos',         onCls: 'border-win bg-win-soft text-pos' },
+    min_lead:   { label: 'Menor plazo',  Icon: Timer,        iconCls: 'text-info',        onCls: 'border-info bg-info-soft text-info' },
+    equilibrio: { label: 'Equilibrio',   Icon: Scale,        iconCls: 'text-info-violet', onCls: 'border-info-violet bg-info-violet-soft text-info-violet' },
+  };
+  const ruleBtn = (rule: 'min_price' | 'min_lead' | 'equilibrio', title: string) => {
     const on = activeStrategy === rule;
+    const m = RULE_META[rule];
     return (
       <button
         type="button"
@@ -381,15 +434,14 @@ export function StrategyStage(props: {
         onClick={() => toggleRule(rule)}
         aria-pressed={on}
         className={[
-          'rounded-btn border px-3 py-1.5 text-[11px] font-medium transition-theme disabled:opacity-50',
-          on
-            ? 'border-accent bg-accent-soft text-accent-ink'
-            : 'border-line-2 bg-surface-2 text-fg hover:bg-raise',
+          'inline-flex items-center gap-1.5 rounded-btn border px-3 py-1.5 text-[11px] font-medium transition-theme disabled:opacity-50',
+          on ? m.onCls : 'border-line-2 bg-surface-2 text-fg hover:bg-raise',
         ].join(' ')}
-        title={on ? `Quitar «${label}»: las filas que eligió quedan sin proveedor (las fijadas no se tocan)` : title}
+        title={on ? `Quitar «${m.label}»: las filas que eligió quedan sin proveedor (las fijadas no se tocan)` : title}
       >
-        {label}
-        {on && <span className="ml-1.5 text-[9px] font-normal">✓ activa — click para quitar</span>}
+        <m.Icon className={`h-3.5 w-3.5 shrink-0 ${m.iconCls}`} strokeWidth={2} aria-hidden />
+        {m.label}
+        {on && <span className="text-[9px] font-normal">✓ activa — click para quitar</span>}
       </button>
     );
   };
@@ -432,20 +484,13 @@ export function StrategyStage(props: {
         </dl>
       </div>
 
-      {/* B1 — con órdenes parciales, la estrategia trabaja las líneas vivas. */}
-      {!isApproved && lockedCount > 0 && (
-        <div className="rounded-md border border-line bg-inset px-3 py-2 text-[11px] text-muted">
-          {lockedCount} línea{lockedCount === 1 ? '' : 's'} ya {lockedCount === 1 ? 'está' : 'están'} en órdenes de compra (o en revisión) — no aparece{lockedCount === 1 ? '' : 'n'} en esta tabla.
-        </div>
-      )}
-
       {/* 4.b — elegir proveedor: los tres botones automáticos, de ida y vuelta */}
       <div className="rounded-lg border border-line bg-surface-2 px-5 py-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[10px] font-semibold uppercase tracking-label text-muted">Elegir automático</span>
-          {ruleBtn('min_price', 'Menor precio', 'Elige el proveedor más barato de cada fila viva (no pisa fijadas)')}
-          {ruleBtn('min_lead', 'Menor plazo', 'Elige el proveedor más rápido de cada fila viva (no pisa fijadas)')}
-          {ruleBtn('equilibrio', 'Equilibrio', 'Menor precio, salvo que la opción más rápida ahorre más días que el umbral (no pisa fijadas)')}
+          {ruleBtn('min_price', 'Elige el proveedor más barato de cada fila viva (no pisa fijadas)')}
+          {ruleBtn('min_lead', 'Elige el proveedor más rápido de cada fila viva (no pisa fijadas)')}
+          {ruleBtn('equilibrio', 'Menor precio, salvo que la opción más rápida ahorre más días que el umbral (no pisa fijadas)')}
           <label className="flex items-center gap-1.5 text-[10px] text-muted">
             Umbral
             <input
@@ -457,24 +502,14 @@ export function StrategyStage(props: {
             días
           </label>
           <span className="mx-1 h-4 w-px bg-line-2" aria-hidden />
-          {scopeActive && (
-            <button
-              type="button"
-              onClick={() => onSetStrategySel(new Set())}
-              className="rounded-btn border border-line-2 bg-surface-2 px-2.5 py-1 text-[10px] font-medium text-muted transition-theme hover:text-fg"
-              title="Destildar todo: todas las filas vuelven a modo vivo"
-            >
-              Destildar todo
-            </button>
-          )}
           <button
             type="button"
             disabled={isPending || lockedFromCase}
             onClick={() => setShowClear(true)}
             className="rounded-btn border border-line-2 bg-surface-2 px-2.5 py-1 text-[10px] font-medium text-muted transition-theme hover:text-fg"
-            title="Limpia las selecciones de la solicitud (pregunta si respeta las fijadas)"
+            title="Limpia las elecciones de proveedor de la solicitud (pregunta si respeta las fijadas); no toca las inclusiones"
           >
-            Limpiar selecciones
+            Limpiar estrategia
           </button>
           <span className="ml-auto text-[10px] text-faint">
             {scopeActive
@@ -483,9 +518,9 @@ export function StrategyStage(props: {
           </span>
         </div>
         {showClear && (
-          <Modal onClose={() => setShowClear(false)} ariaLabel="Limpiar selecciones">
+          <Modal onClose={() => setShowClear(false)} ariaLabel="Limpiar estrategia">
             <div className="w-80 rounded-lg border border-line bg-surface-2 p-4 shadow-modal">
-              <p className="text-[13px] font-semibold text-fg">Limpiar selecciones</p>
+              <p className="text-[13px] font-semibold text-fg">Limpiar estrategia</p>
               <p className="mt-1.5 text-[11px] text-muted">
                 ¿Respetar los ítems fijados?
               </p>
@@ -520,9 +555,36 @@ export function StrategyStage(props: {
       {/* Tabla de trabajo — tilde · opciones · elegido · fijar */}
       <div className="rounded-lg border border-line bg-surface-2 overflow-hidden">
         <div className="px-5 py-2.5 border-b border-line flex items-center justify-between gap-3 flex-wrap">
-          <h3 className="text-[12px] font-semibold text-fg">
-            {isApproved ? 'Snapshot aprobado (congelado)' : 'Comparación y elección'}
-          </h3>
+          <div className="flex items-center gap-2.5">
+            <h3 className="text-[12px] font-semibold text-fg">
+              {isApproved ? 'Snapshot aprobado (congelado)' : 'Comparación y elección'}
+            </h3>
+            {/* F.4 — inclusión en bloque, de dos estados (todas las categorías) */}
+            {!isApproved && visibleReview.length > 0 && (() => {
+              const allIncluded = visibleReview.every((r) => strategySel.has(r.id));
+              return (
+                <button
+                  type="button"
+                  disabled={lockedFromCase}
+                  onClick={() => {
+                    if (allIncluded) onSetStrategySel(new Set());
+                    else toggleCategory(visibleReview.map((r) => r.id), true);
+                  }}
+                  className={[
+                    'rounded-chip border px-2 py-0.5 text-ui-label font-medium transition-theme disabled:opacity-40',
+                    allIncluded
+                      ? 'border-line-2 bg-surface-2 text-muted hover:text-neg hover:border-neg'
+                      : 'border-cta-border bg-accent-soft text-accent-ink hover:brightness-110',
+                  ].join(' ')}
+                  title={allIncluded
+                    ? 'Quitar todas las inclusiones: el paquete vuelve a componerse con todo lo que tiene proveedor'
+                    : 'Incluir todos los ítems de todas las categorías (los sin proveedor reciben el de menor precio)'}
+                >
+                  {allIncluded ? 'Quitar todo' : 'Incluir todo'}
+                </button>
+              );
+            })()}
+          </div>
           <span className="text-[10px] text-muted">
             {isApproved
               ? `${approved.length} ítem${approved.length === 1 ? '' : 's'} aprobado${approved.length === 1 ? '' : 's'}`
@@ -540,13 +602,16 @@ export function StrategyStage(props: {
             <table className="w-full text-[11px] border-collapse min-w-[1240px]">
               <thead className="bg-inset text-[9px] uppercase tracking-wider text-muted">
                 <tr>
-                  <th className="w-8 px-2 py-1.5 font-semibold text-left" title="Incluir en el paquete a enviar (sin tildes, va todo)">Incluir</th>
+                  {/* F.3 — INCLUIR pegada al contenido (centrada, sin aire extra) */}
+                  <th className="w-9 px-1 py-1.5 font-semibold text-center" title="Incluir en el paquete a enviar (sin tildes, va todo)">Incluir</th>
                   <th className="w-8 px-1 py-1.5 font-semibold text-right">#</th>
                   <th className="text-left px-2 py-1.5 font-semibold">Designación</th>
                   <th className="text-right px-1.5 py-1.5 font-semibold w-16">Cant.</th>
                   <th className="text-right px-1.5 py-1.5 font-semibold w-24" title="Referencia actualizada (indexada) por unidad">Ref. unit.</th>
+                  {/* F.1 — encabezado de opciones con el tratamiento azul de las
+                      columnas de proveedor (mismo tono que Carga de precios) */}
                   {[1, 2, 3].map((s) => (
-                    <th key={s} className="text-left px-2 py-1.5 font-semibold border-l border-line w-40">Opción {s}</th>
+                    <th key={s} className="text-left px-2 py-1.5 font-semibold border-l border-line w-40 bg-info-soft text-info">Opción {s}</th>
                   ))}
                   <th className="text-left px-2 py-1.5 font-semibold border-l-2 border-line-2 bg-accent-soft text-accent-ink w-48">Elegido</th>
                   <th className="text-right px-1.5 py-1.5 font-semibold w-20">Δ %</th>
@@ -565,10 +630,26 @@ export function StrategyStage(props: {
                   </th>
                 </tr>
               </thead>
-              {groupedReview.map((g) => (
+              {groupedReview.map((g) => {
+                const catIncluded = g.items.filter((r) => strategySel.has(r.id)).length;
+                const catAll = catIncluded === g.items.length && g.items.length > 0;
+                return (
                 <tbody key={g.cat}>
                   <tr className="bg-inset border-t border-line">
-                    <td colSpan={11} className="px-3 py-1.5">
+                    {/* F.3 — tilde por categoría: mismo control que el de fila */}
+                    <td className="px-1 py-1.5 text-center">
+                      <input
+                        type="checkbox"
+                        checked={catAll}
+                        ref={(el) => { if (el) el.indeterminate = catIncluded > 0 && !catAll; }}
+                        disabled={lockedFromCase}
+                        onChange={(e) => toggleCategory(g.items.map((r) => r.id), e.target.checked)}
+                        className="h-3.5 w-3.5 cursor-pointer"
+                        aria-label={`Incluir todos los ítems de ${g.cat}`}
+                        title="Tildar incluye todos los ítems de la categoría; destildar los excluye a todos"
+                      />
+                    </td>
+                    <td colSpan={10} className="px-2 py-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-semibold text-fg">{g.cat}</span>
                         <span className="text-[10px] text-muted tabular-nums">{g.items.length} ítem{g.items.length === 1 ? '' : 's'}</span>
@@ -584,7 +665,7 @@ export function StrategyStage(props: {
                     const shadowCls = live ? '' : 'opacity-35';
                     return (
                       <tr key={r.id} className={`border-t border-line ${live ? 'hover:bg-row-hover' : ''}`}>
-                        <td className="px-2 py-1">
+                        <td className="px-1 py-1 text-center">
                           <input
                             type="checkbox"
                             checked={strategySel.has(r.id)}
@@ -592,7 +673,7 @@ export function StrategyStage(props: {
                             onChange={(e) => toggleLine(r.id, e.target.checked)}
                             className="h-3.5 w-3.5 cursor-pointer"
                             aria-label={`Incluir ${r.designation} en el paquete`}
-                            title="Tildar: el paquete, los indicadores y los botones automáticos pasan a operar sólo sobre lo tildado"
+                            title="Tildar: el paquete, los indicadores y los botones automáticos pasan a operar sólo sobre lo tildado. Si el ítem no tenía proveedor, recibe el de menor precio."
                           />
                         </td>
                         <td className={`px-1 py-1 text-right text-[10px] tabular-nums text-faint ${shadowCls}`}>
@@ -624,6 +705,9 @@ export function StrategyStage(props: {
                           const eff = effectiveNetArs(opt, globalUsdRate);
                           const isSel = r.selOpt?.id === opt.id;
                           const inherited = opt.inherited_pending;
+                          // F.2 — la opción elegida CON sobrecosto lleva la
+                          // variante roja del mismo chip (recuadro + acento).
+                          const selRed = isSel && overCot;
                           return (
                             <td key={slot} className={`px-1 py-1 border-l border-line ${shadowCls} ${live ? '' : 'pointer-events-none'}`}>
                               <button
@@ -635,16 +719,18 @@ export function StrategyStage(props: {
                                   inherited
                                     ? 'cursor-not-allowed border-transparent bg-transparent'
                                     : isSel
-                                      ? 'border-accent bg-accent-soft'
+                                      ? selRed ? 'border-neg bg-neg-soft' : 'border-accent bg-accent-soft'
                                       : 'border-transparent hover:border-line-2 hover:bg-raise',
                                 ].join(' ')}
                                 title={inherited
                                   ? 'Precio heredado sin validar — confirmalo en «2. Carga de precios»'
                                   : isSel
-                                    ? 'Elegida — click para quitar la elección'
+                                    ? selRed
+                                      ? 'Elegida con SOBRECOSTO sobre la referencia — click para quitar la elección'
+                                      : 'Elegida — click para quitar la elección'
                                     : 'Elegir este proveedor (no fija: un botón automático puede pisarlo)'}
                               >
-                                <span className={`block truncate text-[10px] ${inherited ? 'italic text-faint' : isSel ? 'font-medium text-accent-ink' : 'text-muted'}`}>
+                                <span className={`block truncate text-[10px] ${inherited ? 'italic text-faint' : isSel ? `font-medium ${selRed ? 'text-neg' : 'text-accent-ink'}` : 'text-muted'}`}>
                                   {opt.supplier_name_snapshot ?? '—'}
                                 </span>
                                 <span className={`block tabular-nums text-[10px] ${inherited ? 'italic text-faint' : 'text-fg'}`}>
@@ -729,7 +815,8 @@ export function StrategyStage(props: {
                     );
                   })}
                 </tbody>
-              ))}
+                );
+              })}
             </table>
           </div>
         )}

@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState, useContext } from 'react';
+import { Send } from 'lucide-react';
 import type { CaseRow } from './types';
 import { requestOrderApproval } from './actions';
 import { fmt, pctStr, CaseMutateContext, type RunAction } from './caseShared';
@@ -120,15 +121,22 @@ export function PackageReviewPanel({ purchaseCase, rows, liveCoefInfo, globalUsd
   const coefTip = coefficientComputed(liveCoefInfo) ? fmtCoefAr(liveCoefInfo.coefficient) : undefined;
 
   return (
-    <div className="rounded-lg border border-line bg-surface-2 overflow-hidden">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-inset px-4 py-2.5">
-        <span className="text-ui-base font-semibold text-fg">Paquete a enviar a Gerencia</span>
-        <span className="text-[10px] text-muted tabular-nums">
+    // F.6 — este bloque es la CONCLUSIÓN del paso (lo que se envía), no otra
+    // mesa de trabajo: barra CTA del sistema (bg-cta-bg, título blanco, ícono
+    // acento — DS §7) para diferenciarlo de «Comparación y elección».
+    <div className="rounded-lg border border-cta-border bg-surface-2 overflow-hidden">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-cta-border bg-cta-bg px-4 py-2.5">
+        <span className="grid h-5 w-5 shrink-0 place-items-center rounded bg-accent" aria-hidden>
+          <Send className="h-3 w-3 text-bg" strokeWidth={2.5} />
+        </span>
+        {/* F.5 — el paquete ES la solicitud de orden que va a Gerencia */}
+        <span className="text-ui-base font-semibold text-white">Solicitud de orden a Gerencia</span>
+        <span className="text-[10px] tabular-nums text-white/70">
           {included.length} tramo{included.length !== 1 ? 's' : ''}
           {excluded.size > 0 && ` · ${excluded.size} fuera`}
         </span>
         <span
-          className="text-[10px] text-faint"
+          className="text-[10px] text-white/60"
           title={`Referencia contra la que se compara el paquete (vigente de la solicitud)${coefTip ? ` · coeficiente ${coefTip}` : ''}`}
         >
           Comparado contra referencia actualizada — {coefLegend}
