@@ -6,7 +6,7 @@ import type {
   CaseLineRow, SegmentRow, ApprovalRow, ApprovalLineRow, ApprovedItemRow,
   OrderRow, OrderItemRow,
 } from './types';
-import { fmt } from './caseShared';
+import { fmt, resultAmount, resultCls } from './caseShared';
 import { fmtDateAr, fmtQty, fmtApprovalNumber, REPRICE_REASON_LABEL } from './ordersShared';
 import {
   deriveCaseResumen, type ResumenTramo, type ResumenItem, type ResumenTotals,
@@ -26,10 +26,13 @@ import { openPrintWindow, escapeHtml, printMoney, printQty, printDate } from '@/
 // Derivación 100 % pura en `resumen.ts` — el mismo dato tipado disponible
 // para Gerencia. Montos netos (el único cartel "+ IVA" vive en la cabecera).
 
-/** Signo explícito: en papel B/N el color se pierde — el signo es el portador.
- *  Única definición (fmt === printMoney): sirve a pantalla e impresión. */
-const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt(Math.abs(v))}`;
-const signedCls = (v: number) => (v > 0 ? 'text-neg' : v < 0 ? 'text-accent-ink' : 'text-faint');
+/** G.5 — signo explícito referido al RESULTADO (no al costo): un AHORRO se
+ *  escribe «+$175.538» en verde y un SOBRECOSTO «−$123.790» en rojo. El dato
+ *  interno sigue midiendo costo (+ = sobrecosto, `resumen.ts`): la inversión es
+ *  de display y vive una sola vez en `caseShared` (fuente única del área).
+ *  En papel B/N el color se pierde — el signo es el portador. */
+const signed = (v: number) => resultAmount(v, fmt);
+const signedCls = (v: number) => resultCls(v);
 
 type PrintHeader = { projectName: string; projectClient: string | null; revisionLabel: string };
 
@@ -80,19 +83,19 @@ export function SummaryStage(props: {
 <table>
 <thead><tr>
 <th>Ítem / tramo</th><th>Fecha</th><th class="num">Cant.</th><th>Proveedor</th>
-<th class="num">Aprob. unit.</th><th>Referencia indexada</th>
-<th class="num">Mejora/Sobrec.</th><th class="num">Desvío pago</th>
+<th class="num">Aprob. unit.</th><th class="num">Total aprob.</th><th>Referencia indexada</th>
+<th class="num">Mejora/Sobrec.</th><th class="num">Desvío de pago</th>
 <th class="num">Caja</th><th class="num">Stock (valor)</th>
 </tr></thead>
 <tbody>
 ${resumen.groups.map((g) => `
-<tr class="total"><td colspan="8">${escapeHtml(g.category)}</td><td class="num">${printMoney(g.caja)}</td><td></td></tr>
+<tr class="total"><td colspan="9">${escapeHtml(g.category)}</td><td class="num">${printMoney(g.caja)}</td><td></td></tr>
 ${g.items.map((it) => `
 <tr>
 <td><strong>${escapeHtml(it.designation)}</strong>${it.brand ? ` <span class="muted">${escapeHtml(it.brand)}</span>` : ''}</td>
 <td></td>
 <td class="num">${printQty(it.qtyResolved)}${it.qtyTotal > it.qtyResolved + 1e-9 ? ` de ${printQty(it.qtyTotal)}` : ''}${it.unitSymbol ? ` ${escapeHtml(it.unitSymbol)}` : ''}</td>
-<td></td><td></td><td></td>
+<td></td><td></td><td></td><td></td>
 <td class="num">${it.performance !== 0 ? signed(it.performance) : '—'}</td>
 <td class="num">${it.deviation !== 0 ? signed(it.deviation) : '—'}</td>
 <td class="num">${printMoney(it.caja)}</td>
@@ -100,11 +103,12 @@ ${g.items.map((it) => `
 </tr>
 ${it.tramos.map((tr) => `
 <tr>
-<td class="muted">· ${escapeHtml(fmtApprovalNumber(tr.orderNumber))}</td>
-<td>${tr.resolvedOn ? printDate(tr.resolvedOn) : '—'}${tr.paidOn ? ` · pagado ${printDate(tr.paidOn)}` : ' · sin pagar'}</td>
+<td class="muted">Tramo ${tr.seq} — ${escapeHtml(fmtApprovalNumber(tr.orderNumber))}</td>
+<td>${tr.resolvedOn ? printDate(tr.resolvedOn) : '—'}${tr.paidOn ? ` — pagado ${printDate(tr.paidOn)}` : ' — sin pagar'}</td>
 <td class="num">${printQty(tr.qtyStock + tr.qtyBuy)}${tr.qtyStock > 1e-9 ? ` (${printQty(tr.qtyBuy)} compra · ${printQty(tr.qtyStock)} stock)` : ''}</td>
 <td>${tr.supplierName ? escapeHtml(tr.supplierName) : '<span class="muted">a referencia indexada</span>'}${tr.realSupplierName ? ` <span class="muted">(real: ${escapeHtml(tr.realSupplierName)})</span>` : ''}</td>
 <td class="num">${tr.approvedUnit != null ? printMoney(tr.approvedUnit) : '—'}</td>
+<td class="num">${tr.approvedUnit != null ? printMoney(tr.approvedUnit * (tr.qtyStock + tr.qtyBuy)) : '—'}</td>
 <td>${refCellText(tr)}</td>
 <td class="num">${tr.performance != null && tr.performance !== 0 ? signed(tr.performance) : '—'}</td>
 <td class="num">${tr.deviation != null ? signed(tr.deviation) : '—'}${devDetailText(tr)}</td>
@@ -157,9 +161,9 @@ ${it.tramos.map((tr) => `
                 <th className="text-left px-2 py-1.5 font-semibold">Proveedor</th>
                 <th className="text-right px-2 py-1.5 font-semibold">Aprob. unit.</th>
                 <th className="text-left px-2 py-1.5 font-semibold">Referencia indexada</th>
-                <th className="text-right px-2 py-1.5 font-semibold">Mejora/Sobrec.</th>
-                <th className="text-right px-2 py-1.5 font-semibold">Desvío pago</th>
-                <th className="text-right px-2 py-1.5 font-semibold">Caja</th>
+                <th className="text-right px-2 py-1.5 font-semibold" title="Desempeño de compra: precio aprobado contra la referencia indexada sellada del tramo">Mejora/Sobrec.</th>
+                <th className="border-l border-line-2 text-right px-2 py-1.5 font-semibold" title="Desvío de pago: plata realmente pagada de más o de menos respecto de lo aprobado. Es OTRA cosa que la mejora/sobrecosto — nunca se suman.">Desvío de pago</th>
+                <th className="border-l border-line-2 text-right px-2 py-1.5 font-semibold">Caja</th>
                 <th className="text-right px-2 py-1.5 font-semibold">Stock (valor)</th>
               </tr>
             </thead>
@@ -184,23 +188,35 @@ ${it.tramos.map((tr) => `
   );
 }
 
-// Celda de referencia: "original → actualizada" + leyenda EN TEXTO (punto 5:
-// el usuario lee meses; el coeficiente numérico acompaña como dato menor).
+// G.4 — REFERENCIA INDEXADA EN UNA SOLA LÍNEA:
+//   «base marzo 26: $106.055 → act. junio 26: $110.334 (+4%)»
+// El índice y su origen (CAC · Materiales, coeficiente) ya están declarados en
+// la cabecera de la solicitud: repetirlos en cada fila era ruido. El detalle
+// completo del sello queda en el tooltip, para quien lo necesite auditar.
+function fmtMonthShort(month: string | null | undefined): string {
+  if (!month) return '—';
+  const m = /^(\d{4})-(\d{2})/.exec(month);
+  if (!m) return '—';
+  const d = new Date(`${m[1]}-${m[2]}-01T12:00:00`);
+  return d.toLocaleDateString('es-AR', { month: 'short', year: '2-digit' }).replace('.', '');
+}
 function refMainText(tr: ResumenTramo, money: (v: number) => string): string {
   if (tr.refUnitOriginal == null) return '—';
-  return tr.coefficient != null
-    ? `${money(tr.refUnitOriginal)} → ${money(tr.refUnitIndexed ?? tr.refUnitOriginal)}`
-    : money(tr.refUnitOriginal);
+  if (tr.coefficient == null) {
+    return `base ${fmtMonthShort(tr.baseMonth)}: ${money(tr.refUnitOriginal)}`;
+  }
+  const pct = Math.round((tr.coefficient - 1) * 1000) / 10;
+  const pctStr = `${pct > 0 ? '+' : pct < 0 ? '−' : ''}${Math.abs(pct).toLocaleString('es-AR', { maximumFractionDigits: 1 })}%`;
+  return `base ${fmtMonthShort(tr.baseMonth)}: ${money(tr.refUnitOriginal)} → act. ${fmtMonthShort(tr.appliedMonth)}: ${money(tr.refUnitIndexed ?? tr.refUnitOriginal)} (${pctStr})`;
 }
+/** Detalle completo del sello — sólo tooltip (ya no se imprime por fila). */
 function refDetailText(tr: ResumenTramo): string | null {
   if (!tr.indexCode) return null;
   const coefNote = tr.coefficient != null ? ` (${fmtCoefAr(tr.coefficient)})` : '';
   return `${indexUpdateLegend(tr.baseMonth, tr.appliedMonth)} · ${indexCodeMeta(tr.indexCode).label}${coefNote}`;
 }
 function refCellText(tr: ResumenTramo): string {
-  const main = refMainText(tr, printMoney);
-  const detail = refDetailText(tr);
-  return detail ? `${main}<br><span class="muted">${escapeHtml(detail)}</span>` : main;
+  return escapeHtml(refMainText(tr, printMoney));
 }
 
 // Detalle del desvío (motivo / resolución) — sólo impresión; en pantalla va
@@ -238,10 +254,10 @@ function ItemBlock({ it, index }: { it: ResumenItem; index: number }) {
         <td className={`px-2 py-1.5 text-right tabular-nums font-medium ${signedCls(it.performance)}`}>
           {it.performance !== 0 ? signed(it.performance) : '—'}
         </td>
-        <td className={`px-2 py-1.5 text-right tabular-nums ${signedCls(it.deviation)}`}>
+        <td className={`border-l border-line px-2 py-1.5 text-right tabular-nums ${signedCls(it.deviation)}`}>
           {it.deviation !== 0 ? signed(it.deviation) : '—'}
         </td>
-        <td className="px-2 py-1.5 text-right tabular-nums font-medium text-fg">{fmt(it.caja)}</td>
+        <td className="border-l border-line px-2 py-1.5 text-right tabular-nums font-medium text-fg">{fmt(it.caja)}</td>
         <td className="px-2 py-1.5 text-right tabular-nums text-muted">
           {it.stockValue > 0 ? fmt(it.stockValue) : '—'}
         </td>
@@ -258,45 +274,58 @@ function TramoRow({ tr, unitSymbol }: { tr: ResumenTramo; unitSymbol: string | n
     tr.deviationReasonText,
   ].filter(Boolean).join(' — ');
   return (
-    <tr className="border-t border-line/50 bg-inset/40">
-      <td className="py-1 pl-8 pr-3 text-[10px] text-muted whitespace-nowrap">
-        {fmtApprovalNumber(tr.orderNumber)}
+    <tr className="bg-inset/60">
+      {/* G.2 — identificación del tramo: «Tramo N — Orden 0X». */}
+      <td className="py-0.5 pl-8 pr-3 text-[10px] text-muted whitespace-nowrap">
+        Tramo {tr.seq}
+        <span className="text-faint"> — {fmtApprovalNumber(tr.orderNumber)}</span>
       </td>
-      <td className="px-2 py-1 text-[10px] tabular-nums text-muted whitespace-nowrap">
+      {/* G.2 — fecha Y estado en UNA sola línea (antes iban en dos renglones). */}
+      <td className="px-2 py-0.5 text-[10px] tabular-nums text-muted whitespace-nowrap">
         {tr.resolvedOn ? fmtDateAr(tr.resolvedOn) : '—'}
-        <div className="text-[9px] text-faint">
-          {tr.paidOn ? `pagado ${fmtDateAr(tr.paidOn)}` : 'sin pagar'}
-        </div>
+        <span className={tr.paidOn ? 'text-faint' : 'text-warn'}>
+          {tr.paidOn ? ` — pagado ${fmtDateAr(tr.paidOn)}` : ' — sin pagar'}
+        </span>
       </td>
-      <td className="px-2 py-1 text-right text-[10px] tabular-nums text-muted">
+      <td className="px-2 py-0.5 text-right text-[10px] tabular-nums text-muted whitespace-nowrap">
         {fmtQty(qtyTotal)}{unitSymbol ? ` ${unitSymbol}` : ''}
         {tr.qtyStock > 1e-9 && (
-          <div className="text-[9px] text-faint">
-            {fmtQty(tr.qtyBuy)} compra · {fmtQty(tr.qtyStock)} stock
-          </div>
+          <span className="ml-1 text-[9px] text-faint" title={`${fmtQty(tr.qtyBuy)} de compra · ${fmtQty(tr.qtyStock)} de stock`}>
+            ({fmtQty(tr.qtyStock)} stock)
+          </span>
         )}
       </td>
-      <td className="px-2 py-1 text-[10px] text-muted">
-        {tr.supplierName ?? <span className="italic text-faint">a referencia indexada</span>}
-        {tr.realSupplierName && (
-          <div className="text-[9px] text-faint" title="Proveedor real registrado al pagar (T7)">
-            real: {tr.realSupplierName}
-          </div>
-        )}
+      <td className="px-2 py-0.5 text-[10px] text-muted">
+        <span className="block truncate" title={tr.realSupplierName ? `Proveedor real registrado al pagar: ${tr.realSupplierName}` : undefined}>
+          {tr.supplierName ?? <span className="italic text-faint">a referencia indexada</span>}
+          {tr.realSupplierName && <span className="ml-1 text-[9px] text-faint">· real: {tr.realSupplierName}</span>}
+        </span>
       </td>
-      <td className="px-2 py-1 text-right text-[10px] tabular-nums text-muted">
-        {tr.approvedUnit != null ? fmt(tr.approvedUnit) : '—'}
+      {/* G.3 — unitario aprobado Y total del tramo (unitario × cantidad). */}
+      <td className="px-2 py-0.5 text-right text-[10px] tabular-nums text-muted">
+        {tr.approvedUnit != null ? (
+          <>
+            {fmt(tr.approvedUnit)}
+            <span className="ml-1.5 font-medium text-fg" title="Total aprobado del tramo (unitario × cantidad)">
+              {fmt(tr.approvedUnit * qtyTotal)}
+            </span>
+          </>
+        ) : '—'}
       </td>
-      <td className="px-2 py-1 text-[10px] tabular-nums text-muted whitespace-nowrap">
+      {/* G.4 — referencia indexada en UNA línea; el sello completo, en tooltip. */}
+      <td
+        className="px-2 py-0.5 text-[10px] tabular-nums text-muted whitespace-nowrap"
+        title={refDetailText(tr) ?? undefined}
+      >
         {refMainText(tr, fmt)}
-        {refDetailText(tr) && (
-          <div className="text-[9px] text-faint">{refDetailText(tr)}</div>
-        )}
       </td>
-      <td className={`px-2 py-1 text-right text-[10px] tabular-nums ${tr.performance != null ? signedCls(tr.performance) : 'text-faint'}`}>
+      <td className={`px-2 py-0.5 text-right text-[10px] tabular-nums ${tr.performance != null ? signedCls(tr.performance) : 'text-faint'}`}>
         {tr.performance != null && tr.performance !== 0 ? signed(tr.performance) : '—'}
       </td>
-      <td className={`px-2 py-1 text-right text-[10px] tabular-nums ${tr.deviation != null ? signedCls(tr.deviation) : 'text-faint'}`}>
+      {/* G.6 — DESVÍO DE PAGO: columna propia, con borde a la izquierda. Es
+          plata efectivamente gastada de más o de menos al pagar, NO el
+          desempeño de compra: nunca deben leerse como una sola cosa. */}
+      <td className={`border-l border-line px-2 py-0.5 text-right text-[10px] tabular-nums ${tr.deviation != null ? signedCls(tr.deviation) : 'text-faint'}`}>
         {tr.deviation != null ? signed(tr.deviation) : '—'}
         {motivo && (
           <div className="max-w-40 truncate text-[9px] text-faint" title={motivo}>{motivo}</div>
@@ -317,8 +346,8 @@ function TramoRow({ tr, unitSymbol }: { tr: ResumenTramo; unitSymbol: string | n
           </div>
         )}
       </td>
-      <td className="px-2 py-1 text-right text-[10px] tabular-nums text-muted">{fmt(tr.caja)}</td>
-      <td className="px-2 py-1 text-right text-[10px] tabular-nums text-faint">
+      <td className="border-l border-line px-2 py-0.5 text-right text-[10px] tabular-nums text-muted">{fmt(tr.caja)}</td>
+      <td className="px-2 py-0.5 text-right text-[10px] tabular-nums text-faint">
         {tr.stockValue != null ? (
           <>
             {fmt(tr.stockValue)}

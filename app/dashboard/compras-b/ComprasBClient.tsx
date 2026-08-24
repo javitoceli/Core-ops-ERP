@@ -22,6 +22,7 @@ import type {
   PriceIndexValueRow, SegmentRow, SegmentCompositeShareRow,
 } from './types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
+import type { UsdChartPoint } from '@/components/ui/charts/UsdRateChart';
 import { effectiveNetArs } from '@/lib/compras-b-strategy';
 import { ensurePurchaseCase, getCaseData } from './actions';
 import { fmt, type CaseNavRequest, type CaseStageKey } from './caseShared';
@@ -61,6 +62,8 @@ type Props = {
   /** D.6 (mig 077) — URL de consulta del índice de la org (null = default). */
   indexConsultUrl: string | null;
   usdRateInfo: UsdRateInfo;
+  /** D — serie fechada del dólar oficial para el gráfico de evolución. */
+  usdSeries: UsdChartPoint[];
 };
 
 export default function ComprasBClient(props: Props) {
@@ -708,6 +711,7 @@ export default function ComprasBClient(props: Props) {
             focusMode={focusMode}
             onToggleFocus={() => setFocusMode((v) => !v)}
             usdRateInfo={usdRateInfo}
+            usdSeries={props.usdSeries}
             caseMutate={caseMutate}
             stage={stage}
             onStageChange={setStage}

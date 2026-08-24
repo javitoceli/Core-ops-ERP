@@ -360,9 +360,12 @@ leen como un flujo 1 → 6, no como filtros):
 | 5 | `Seguimiento de pedidos` | `TrackingStage` | Tablero de carriles Pago → Facturas → Envío → Listo + **reserva de la porción de stock** por tramo. |
 | 6 | `Resumen de compra` | `SummaryStage` | La **radiografía**: un renglón por tramo resuelto, agrupado bajo su ítem en orden cronológico, con totales al pie e impresión A4. |
 
-`FlowPanel` (pedir aprobación, aprobar como admin, anular, autorización urgente) vive
-SÓLO en el paso Órdenes de compra: la aprobación se dispara desde Estrategia
-(`PackageReviewPanel`) y las órdenes se ven en el rail y en su paso.
+`FlowPanel` **quedó fuera de uso**: su barra («Solicitud NN · Órdenes de compra», con
+"Solicitar aprobación de orden" y "Autorización urgente") no se renderiza en ningún paso.
+El envío a Gerencia vive en «3. Estrategia» (`PackageReviewPanel`) y la aprobación
+directa, en la propia orden en revisión del paso 4. El archivo se conserva porque ahí
+viven también la **anulación** de una orden aprobada y la **autorización urgente**, cuyo
+rediseño está diferido: hoy esas dos acciones **no tienen entrada en la UI**.
 
 **Solicitud (paso 1 — la bolsa).** REGLA MAESTRA: las cantidades se definen ÚNICAMENTE
 acá — ningún otro paso edita una cantidad. Los **compuestos llegan ARMADOS** y viven
@@ -372,10 +375,19 @@ misma tabla, distinguidos sólo por el MISMO ícono de compuesto de OT (`Stack2I
 tooltip con los componentes por unidad. La cantidad se asigna sobre el compuesto entero y
 `setCompositeAssignment` la reparte a los tramos de sus componentes registrando el reparto
 exacto en `purchase_case_segment_composite_shares` (mig 076); la fila del ítem simple
-gobierna la porción DIRECTA (por encima del piso repartido por compuestos) + toggle
-**"usar stock"**. Asignación en bloque con **botones de dos estados** ("Asignar todo" /
-"Quitar todo"): uno GLOBAL arriba de las categorías y uno por categoría, ambos con los
-compuestos incluidos (`setBagAssignment`). **Bajar una cantidad a cero NO destruye
+gobierna la porción DIRECTA + toggle **"usar stock"**. **Regla dura de separación
+suelto / compuesto:** la cantidad de una línea tiene dos procedencias que no se mezclan
+— `compositeQty` (Σ origins `component`) sólo se asigna asignando el compuesto, y
+`directTotal` (qty_total − compositeQty) es lo único que la fila puede mover. La fila
+muestra su porción directa como CANT. PEDIDA y una línea sin porción directa **no
+aparece**; los componentes existen recién en «2. Carga de precios» y sólo para los
+compuestos efectivamente asignados. La separación es fuente única (`lineBalance` en el
+cliente, `lineDirectCapacity` + `bagAssignLines` en el server), así que "asignar todo"
+ya no puede cargar el aporte de un compuesto como cantidad suelta. Asignación en bloque
+con **botones de dos estados**: GLOBAL "Asignar todas las categorías / Quitar todas las
+categorías" y, por categoría, "Asignar todo / Quitar todo" — ambos con los compuestos
+incluidos (`setBagAssignment`). **Quitar en bloque pide una confirmación breve** con el
+conteo ("Se van a quitar N ítems asignados") sólo cuando hay algo asignado. **Bajar una cantidad a cero NO destruye
 trabajo**: el tramo queda DURMIENTE (qty 0) reteniendo sus cotizaciones marcadas como
 heredadas — al re-asignar reaparecen con su antigüedad; "Quitar todo" opera igual y por eso
 no pide confirmación. Estado en **cuatro columnas**: CANT. PEDIDA (fija, de OT) ·
@@ -389,9 +401,13 @@ completos") los saca de la vista. El historial de tramos resueltos se despliega 
 con indentación. Una línea sin tramos es válida (bolsa sin asignar).
 
 **Carga de precios (paso 2 — SOLO PRECIOS).** La pantalla de quien está llamando por
-teléfono y anotando: designación (comprimida, trunca con tooltip), cantidad a comprar
-(read-only — se edita en Solicitud), precio cotizado + actualizado, referencia
-(marca/proveedor cotizados, nota y chat) y los tres slots de proveedor (descomprimidos).
+teléfono y anotando. **Densidad:** la designación tiene ancho acotado (trunca con
+tooltip) y cant. / precio cot. / referencia quedan pegadas a su izquierda; todo el ancho
+ganado va a las tres columnas de proveedor, donde el contenido se reparte en **dos
+columnas internas sin divisoria** (izquierda: proveedor · marca · unitario · USD;
+derecha: plazo · "vs base" · "vs act."), de modo que la fila baja notablemente. El
+**editor de proveedor es un panel desplegado** con marco propio sobre el fondo hundido
+de la tabla — no se funde con la fila y no lleva línea de acento vertical.
 **Sin columna de selección, sin estado, sin fijado** — eso vive en Estrategia. Los
 compuestos llegan EXPLOTADOS y FUSIONADOS por producto (cada componente en su categoría
 real, con el desglose de procedencia en tooltip). El unitario mostrado es el ACTUALIZADO;
@@ -435,13 +451,21 @@ mientras tanto se estaba armando otro, **se FUSIONAN** (`mergeQuotingSiblings`: 
 el tramo con más cotizaciones, absorbe las cantidades del otro — una línea nunca queda con
 dos tramos en cotización). Aprobado y pagado: sello e inmutabilidad como siempre.
 
-**Órdenes y pedidos (paso 4).** La orden en revisión como franja informativa y las
-aprobadas como bloques colapsables (total congelado, dólar del momento, filtro de lectura
-por categoría/proveedor). **Sin selección ítem por ítem**: los pedidos se generan
-automáticamente — "Generar pedidos por proveedor" (acción principal: N pedidos, uno por
-proveedor con pendiente) o "Pedido único" con todos juntos (`generatePurchaseOrders`);
-cada ítem va por su pendiente completo. Los pedidos se nombran por su contenido. El PDF de
-la orden es el documento de aprobación.
+**Órdenes y pedidos (paso 4).** La pantalla **administra cómo se agrupan los pedidos**, y
+nada más. Cada orden aprobada es un bloque **contraído por defecto** cuyo encabezado
+lleva número · estado · fecha · monto · dólar de referencia; al desplegarlo, el listado de
+ítems SÓLO LECTURA (designación, proveedor, P. unitario y total) agrupado por categoría o
+por proveedor con el conmutador. **Sin CANT. APROB. / RESTAN** (la repartición parcial ya
+no existe: cada ítem se pide por su pendiente completo) y sin barra inferior de
+contadores, fecha esperada ni notas. Dos acciones: "Generar pedidos por proveedor" (N
+pedidos, uno por proveedor) y "Pedido único" (`generatePurchaseOrders`); más la impresión
+de la orden. **Estado visible:** aprobada (acento), en revisión (celeste) y devuelta
+(ámbar) se distinguen de un vistazo; una orden **en revisión se puede aprobar desde acá**
+con **autorización directa**, que ofrece —sin exigir— registrar el medio del OK de
+Gerencia (mail / WhatsApp / llamada / otro) y una observación de respaldo
+(`authorization_channel` / `authorization_note`, mig 078). **El Nº de orden es
+permanente:** una orden anulada conserva su número, no se reutiliza y las siguientes
+continúan desde el último emitido — la secuencia queda con huecos y eso es correcto.
 
 **Seguimiento (paso 5).** Cada pedido recorre etapas 100 % derivadas (`derivePedidoStage`):
 **Pago** (confirmación "¿se respetó lo aprobado?" — camino rápido de un click, o registro
@@ -463,7 +487,12 @@ sola fila de cuatro tarjetas del mismo alto, en este orden: **1. Avance** (segú
 "X de N ítems completos" con desglose, o "Avance de carga de precios" — "X de N con precio
 cargado") · **2. Total** (según el paso, con "+ IVA": cotizado vigente + mejora acumulada
 en Solicitud; total del paquete en Carga de precios) · **3. Actualización por índice CAC**
-(§3.8) · **4. Dólar de referencia** (tarjeta compacta con toggle Auto/Manual). Debajo, el
+(§3.8) · **4. Dólar de referencia** (tarjeta compacta con toggle Auto/Manual; en modo AUTOMÁTICO
+incorpora el **gráfico de evolución del dólar** con selector de periodicidad diario /
+semanal / mensual — `components/ui/charts/UsdRateChart`, serie fechada de
+`lib/usd-rate.fetchUsdRateSeries`; en manual no hay gráfico, el valor es fijo). Los dos
+avances (Solicitud y Carga de precios) usan la **misma tarjeta con barra de progreso**.
+Debajo, el
 **Top 5 por impacto pendiente** a ancho completo (sólo Carga de precios), y recién después
 el área de trabajo — el objetivo es que el área de trabajo quede visible sin scroll.
 ESTRATEGIA: sus indicadores viven dentro del paso (4.e). ÓRDENES: cantidad de órdenes,
@@ -472,13 +501,24 @@ etapa y caja pagada. RESUMEN: sin tarjetas (sus totales van al pie).
 
 **Resumen (la radiografía).** La pestaña 5 es el informe de lo que pasó: **un renglón por
 tramo resuelto** (en orden aprobada o pagado), agrupado bajo su ítem en orden cronológico
-("este cable se compró tres veces"). Cada renglón: orden y fecha resuelta (+ pagado/sin
-pagar), cantidad con partida compra/stock, proveedor (o "a referencia indexada" en stock
-sin cotizar), unitario aprobado, referencia original × coeficiente sellado → indexada con
-serie/modo/mes base, mejora o sobrecosto del tramo, desvío de pago con su motivo, y caja /
-valor de stock separados. Totales al pie: cotizado original y vigente, caja gastada
+("este cable se compró tres veces"). Cada renglón, en UNA sola línea: **«Tramo N — Orden 0X»**, fecha resuelta y estado
+juntos ("23/08/26 — pagado 07/08/26" / "— sin pagar"), cantidad con partida
+compra/stock, proveedor (o "a referencia indexada" en stock sin cotizar), **unitario
+aprobado y total del tramo** (unitario × cantidad), la referencia indexada **compactada
+en una línea** («base marzo 26: $106.055 → act. junio 26: $110.334 (+4%)»; el sello
+completo con serie y coeficiente queda en tooltip, porque el índice ya está declarado en
+la cabecera de la solicitud), mejora o sobrecosto del tramo, desvío de pago con su motivo
+—separado por un borde propio: es plata gastada de más o de menos al pagar, NUNCA se
+suma al desempeño— y caja / valor de stock. Totales al pie: cotizado original y vigente, caja gastada
 (pedidos pagados, con la regla de devolución), desempeño acumulado, desvío acumulado
-separado, y devueltos con/sin devolución del dinero. Sin tarjetas ni gráficos; el signo
+separado, y devueltos con/sin devolución del dinero. **Convención de signo referida al RESULTADO** (regla de todo Compras B): un ahorro se
+escribe **«+$175.538» en verde** y un sobrecosto **«−$123.790» en rojo**. La derivación
+interna sigue midiendo COSTO (+ = sobrecosto, `resumen.ts`, que es lo que consume
+Gerencia); la inversión es de display y vive una sola vez en `caseShared`
+(`resultAmount` / `resultPct` / `resultCls`), consumida por el Resumen, los indicadores
+de Estrategia, la Δ % de la tabla, el paquete y la tarjeta de cabecera. **No** aplica a
+las comparaciones de PRECIO contra una referencia ("vs base −3,5%" en un slot), que son
+posición de precio y se leen literalmente. Sin tarjetas ni gráficos; el signo
 porta el significado (sobrevive impreso en B/N) y hay botón **Imprimir resumen** (A4 vía
 `openPrintWindow`). La derivación es 100 % pura en `resumen.ts` (`deriveCaseResumen`) — el
 mismo dato tipado queda disponible para Gerencia sin depender de la UI de Compras B.
@@ -502,8 +542,12 @@ barata cubriendo las mismas tablas.
 a la UI: el detalle técnico (SQL/PostgREST/Storage) va al log del server vía
 `lib/dbError.ts` y al banner llega un mensaje breve en lenguaje de usuario.
 
-**Pendiente:** smoke completo del usuario en los 3 temas sobre el pulido final de los
-pasos 1–3 (compuestos dentro de su categoría con el ícono de OT, botones de asignación en
+**Pendiente:** tres decisiones visuales abiertas (vinculación del editor de proveedor con
+su fila, separación entre «Comparación y elección» y la solicitud de orden, y jerarquía
+ítem/tramo del Resumen) — propuestas presentadas, a la espera de elección. Además, la
+**anulación de orden** y la **autorización urgente** quedaron sin entrada en la UI al
+salir la barra de `FlowPanel` (F.1): su rediseño está diferido a la tanda de anulación.
+Smoke del usuario en los 3 temas sobre el pulido de los pasos 1–6 (compuestos dentro de su categoría con el ícono de OT, botones de asignación en
 bloque con compuestos, columnas Comprado / En curso / Saldo, filtro de completos, tarjetas
 de cabecera en una fila, tarjeta CAC compacta con mes base cotizado vs aplicado y enlace
 de consulta editable, editor de proveedor como extensión de fila, primer casillero libre,
@@ -1035,15 +1079,15 @@ dura: si la descarga falla, la app sigue con el último valor cargado y lo dice.
 
 ---
 
-## 4. Migraciones aplicadas (001 → 077)
+## 4. Migraciones aplicadas (001 → 078)
 
-Las 77 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo cuatro
+Las 78 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo cuatro
 excepciones declaradas: **022** (reversa quirúrgica de la 021), **031** (drop de
 `catalog_families.code`, sin uso), **066** (drop de la capa de ejecución por bloques de la
 016, muerta y verificada en cero filas antes del drop) y **075** (borra tramos en
 cotización sin trabajo del demo, derivables — migración al modelo "la bolsa").
 
-**Tracking de local y remoto verificado en 001 → 077 continuo**, coincidente con los
+**Tracking de local y remoto verificado en 001 → 078 continuo**, coincidente con los
 archivos (2026-08-23).
 
 | Bloque | Qué introduce |
@@ -1076,6 +1120,7 @@ archivos (2026-08-23).
 | **075** | Reserva de stock en Seguimiento (`stock_reserved_at` / `stock_delivered_at` en el tramo) + migración del demo al modelo "la bolsa": se disuelven los tramos en cotización sin trabajo (sin cotizaciones, sin selección activa, sin paso por órdenes ni pedidos) — su cantidad vuelve al saldo derivado. |
 | **076** | Pulido mayor: tramos **durmientes** (check de cantidad total relajado a ≥ 0 — poner en cero preserva las cotizaciones como heredadas), `purchase_cases.applied_index_month` (mes aplicado elegible de la tarjeta CAC) y `purchase_case_segment_composite_shares` (reparto exacto por compuesto de la cantidad de cada tramo — la bolsa asigna compuestos armados). |
 | **077** | Pulido final pasos 1–3: `purchase_case_line_origins.composite_category_name` (categoría congelada donde el compuesto se computó en OT, con backfill desde `budget_items` — la bolsa lo agrupa en su categoría) y `org_index_settings` (URL de consulta del índice editable por organización). |
+| **078** | Autorización directa de una orden desde Compras B: `purchase_approvals.authorization_channel` (mail / whatsapp / llamada / otro) + `authorization_note` — respaldo OPCIONAL del OK de Gerencia; nunca bloquea la aprobación. |
 
 > **Excepciones autorizadas a "no tocar `_compute_recipe_impl`":** 035, 043, 044, 054, 058 y
 > 063 la reescriben con `CREATE OR REPLACE` y comportamiento compatible. 046, 048 y 049 sólo

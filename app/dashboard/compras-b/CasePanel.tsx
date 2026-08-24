@@ -14,9 +14,11 @@ import type {
   PriceIndexValueRow, SegmentRow, SegmentCompositeShareRow,
 } from './types';
 import type { UsdRateInfo } from '@/lib/usd-rate';
+import { UsdRateChart, type UsdChartPoint } from '@/components/ui/charts/UsdRateChart';
 import { parseDecimalAr } from '@/lib/parseDecimalAr';
 import {
   fmt, fmtRev, pctStr, effectiveNetArs, isOverCotizado, isUnderCotizado,
+  resultAmount, resultCls,
   CaseMutateContext, type RunAction, type CaseMutateApi, type LineLock,
   type CaseNavRequest, type CaseStageKey,
 } from './caseShared';
@@ -33,7 +35,6 @@ import {
 import {
   monthKey, resolveCoefficient, fmtMonthAr, DEFAULT_INDEX_CODE, DEFAULT_INDEX_MODE,
 } from '@/lib/priceIndex';
-import { FlowPanel } from './FlowPanel';
 import { StepNav, type StepDef } from './StepNav';
 import { RequestStage, buildComposites } from './RequestStage';
 import { PricingStage, type LineRow } from './PricingStage';
@@ -78,6 +79,8 @@ type Props = {
   focusMode: boolean;
   onToggleFocus: () => void;
   usdRateInfo: UsdRateInfo;
+  /** D — serie fechada del dólar oficial (gráfico de evolución en modo auto). */
+  usdSeries: UsdChartPoint[];
   caseMutate: CaseMutateApi;
   /** C1 — pestaña activa, controlada por el shell (el rail resalta el nodo). */
   stage: CaseStageKey;
@@ -94,7 +97,7 @@ export default function CasePanel(props: Props) {
     options, selections, approvals, approvalLines, approved, consultations,
     orders, orderItems, orderArrivals, orderInvoices, lineMessages, segments,
     segmentCompositeShares, priceIndexValues, indexConsultUrl,
-    focusMode, onToggleFocus, usdRateInfo, caseMutate,
+    focusMode, onToggleFocus, usdRateInfo, usdSeries, caseMutate,
     stage, onStageChange, navRequest, onBack,
   } = props;
 
@@ -126,11 +129,34 @@ export default function CasePanel(props: Props) {
     () => deriveSegmentContext(segments, approvals, approvalLines, orders, orderItems),
     [segments, approvals, approvalLines, orders, orderItems],
   );
+  // A.1 — aporte de COMPUESTOS por línea (origins `component`) y reparto por
+  // tramo: el balance separa la porción suelta de la que viene de compuestos.
+  const compositeQtyByLine = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const o of origins) {
+      if (o.origin_kind !== 'component') continue;
+      m.set(o.line_id, (m.get(o.line_id) ?? 0) + Number(o.qty));
+    }
+    return m;
+  }, [origins]);
+  const shareSumBySegment = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const s of segmentCompositeShares) {
+      m.set(s.segment_id, (m.get(s.segment_id) ?? 0) + Number(s.qty));
+    }
+    return m;
+  }, [segmentCompositeShares]);
   const balByLine = useMemo(() => {
     const m = new Map<string, LineBalance>();
-    for (const l of lines) m.set(l.id, lineBalance(l, segments, segCtx.state));
+    const shareSumOf = (segId: string) => shareSumBySegment.get(segId) ?? 0;
+    for (const l of lines) {
+      m.set(l.id, lineBalance(l, segments, segCtx.state, {
+        compositeQty: compositeQtyByLine.get(l.id) ?? 0,
+        shareSumOf,
+      }));
+    }
     return m;
-  }, [lines, segments, segCtx]);
+  }, [lines, segments, segCtx, compositeQtyByLine, shareSumBySegment]);
   /** Línea → id de su tramo EN COTIZACIÓN (el que reciben las acciones). */
   const openSegIdByLine = useMemo(() => {
     const m = new Map<string, string>();
@@ -563,7 +589,7 @@ export default function CasePanel(props: Props) {
 
   // B.1 — el tren de seis pasos: cada tarjeta con su pulso (conteo vivo).
   const steps = useMemo<StepDef[]>(() => {
-    const withFree = rows.filter((r) => (balByLine.get(r.id)?.free ?? 0) > 1e-9).length;
+    const withFree = rows.filter((r) => (balByLine.get(r.id)?.directFree ?? 0) > 1e-9).length;
     const inPackage = openSegIdByLine.size;
     const withSel = Array.from(selByLine.values()).filter((s) => s.selected_option_id).length;
     const nReview = approvals.filter((a) => a.status === 'review').length;
@@ -950,25 +976,10 @@ ${g.items.map((it) => `<tr>
       {/* Punto 9 — cada paso muestra SOLO lo que le sirve (tarjetas por paso,
           compactas: no empujan el área de trabajo fuera de pantalla). */}
 
-      {/* B.1 — la barra de órdenes/aprobación NO pertenece al paso 1 (las
-          órdenes viven en el rail y en su paso; la aprobación, en Estrategia). */}
-      {stage === 'orders' && (
-        <FlowPanel
-          purchaseCase={purchaseCase}
-          approvals={approvals}
-          approvalLines={approvalLines}
-          approvedActive={approvedActive}
-          orders={orders}
-          liveSendableSegmentIds={packageRows.map((p) => p.segmentId)}
-          strategySelection={Array.from(strategySel)
-            .map((id) => openSegIdByLine.get(id))
-            .filter((v): v is string => !!v)}
-          inheritedPendingSegmentIds={inheritedPendingSegments}
-          isPending={isPending}
-          onAction={runAction}
-          globalUsdRate={globalUsdRate}
-        />
-      )}
+      {/* F.1 — la barra «Solicitud NN · Órdenes de compra» (solicitar
+          aprobación / autorización urgente) YA NO existe en ningún paso: el
+          envío a Gerencia vive en «3. Estrategia» y la aprobación directa, en
+          la propia orden en revisión del paso 4. */}
 
       {/* C — cabecera COMPACTA: una sola fila de tarjetas del mismo alto
           (1. avance · 2. total · 3. índice CAC · 4. dólar), después el Top a
@@ -976,10 +987,11 @@ ${g.items.map((it) => `<tr>
       {stage === 'request' && (
         <div className="mb-3 grid grid-cols-2 items-stretch gap-3 xl:grid-cols-4">
           <ProgressCard
-            completos={avance.completos}
-            parciales={avance.parciales}
-            sinComprar={avance.sinComprar}
-            totalCount={rows.length}
+            label="Avance sobre el total"
+            done={avance.completos}
+            total={rows.length}
+            doneNoun="ítems completos"
+            detail={`${avance.completos} completo${avance.completos !== 1 ? 's' : ''} · ${avance.parciales} parcial${avance.parciales !== 1 ? 'es' : ''} · ${avance.sinComprar} sin comprar`}
           />
           <CotizadoCard
             vigente={totalMaterial}
@@ -999,6 +1011,7 @@ ${g.items.map((it) => `<tr>
           />
           <UsdRateCard
             info={usdRateInfo}
+            series={usdSeries}
             mode={usdMode}
             manualRate={manualRate}
             onChangeMode={setUsdMode}
@@ -1011,11 +1024,14 @@ ${g.items.map((it) => `<tr>
       {stage === 'pricing' && (
         <>
           <div className="mb-3 grid grid-cols-2 items-stretch gap-3 xl:grid-cols-4">
-            <Card
+            <ProgressCard
               label="Avance de carga de precios"
-              value={`${paquete.withPrice} de ${paquete.count}`}
-              sub="con precio cargado"
-              accent={paquete.count > 0 && paquete.withPrice >= paquete.count ? 'green' : undefined}
+              done={paquete.withPrice}
+              total={paquete.count}
+              doneNoun="con precio cargado"
+              detail={paquete.count > 0 && paquete.withPrice >= paquete.count
+                ? 'todo el paquete cotizado'
+                : `restan ${paquete.count - paquete.withPrice} sin cotizar`}
             />
             <Card
               label="Total del paquete"
@@ -1034,6 +1050,7 @@ ${g.items.map((it) => `<tr>
             />
             <UsdRateCard
               info={usdRateInfo}
+              series={usdSeries}
               mode={usdMode}
               manualRate={manualRate}
               onChangeMode={setUsdMode}
@@ -1188,6 +1205,7 @@ ${g.items.map((it) => `<tr>
           isPending={isPending}
           onAction={runAction}
           focusApprovalId={navRequest?.approvalId ?? null}
+          globalUsdRate={globalUsdRate}
           printHeader={{ projectName: project.name, projectClient: project.client, revisionLabel: fmtRev(revision.revision_number) }}
         />
       )}
@@ -1266,8 +1284,10 @@ function CotizadoCard({ vigente, original, baseMonth, mejora, sinPrecio }: {
         <span className="ml-1 text-[10px] font-normal text-faint">+ IVA</span>
       </p>
       {hasResult ? (
-        <p className={`mt-1 text-ui-label font-medium ${mejora > 0 ? 'text-accent-ink' : 'text-neg'}`}>
-          {mejora > 0 ? 'mejora' : 'sobrecosto'} del {pctStr(pct)} sobre lo cotizado — {fmt(Math.abs(mejora))} hasta ahora
+        /* G.5 — `mejora` viene con signo invertido (positivo = ahorro): para el
+           helper de resultado se pasa el delta de COSTO (−mejora). */
+        <p className={`mt-1 text-ui-label font-medium ${resultCls(-mejora)}`}>
+          {mejora > 0 ? 'mejora' : 'sobrecosto'} del {pctStr(pct)} sobre lo cotizado — {resultAmount(-mejora, fmt)} hasta ahora
         </p>
       ) : (
         <p className="mt-1 text-ui-label text-faint">sin compras resueltas todavía</p>
@@ -1282,8 +1302,10 @@ function CotizadoCard({ vigente, original, baseMonth, mejora, sinPrecio }: {
 
 // C — tarjeta compacta del dólar de referencia (misma fila y alto que las
 // otras tres tarjetas de cabecera; antes era una franja a ancho completo).
-function UsdRateCard({ info, mode, manualRate, onChangeMode, onChangeManualRate, isApproved }: {
+function UsdRateCard({ info, series, mode, manualRate, onChangeMode, onChangeManualRate, isApproved }: {
   info: UsdRateInfo;
+  /** D — serie fechada: el gráfico acompaña SOLO al modo automático. */
+  series: UsdChartPoint[];
   mode: 'auto' | 'manual';
   manualRate: string;
   onChangeMode: (m: 'auto' | 'manual') => void;
@@ -1342,7 +1364,7 @@ function UsdRateCard({ info, mode, manualRate, onChangeMode, onChangeManualRate,
           ${effective != null ? effective.toLocaleString('es-AR') : '—'}
         </p>
       )}
-      <p className="mt-auto text-ui-label leading-tight text-faint">
+      <p className="text-ui-label leading-tight text-faint">
         {isApproved
           ? 'Dólar actual — no modifica estrategia aprobada'
           : mode === 'auto'
@@ -1352,34 +1374,36 @@ function UsdRateCard({ info, mode, manualRate, onChangeMode, onChangeManualRate,
           <span className="ml-1 text-warn" title={info.error}>Sin actualización automática.</span>
         )}
       </p>
+      {/* D — la evolución del dólar acompaña SÓLO al modo automático (en
+          manual el valor es fijo y una curva no significa nada). */}
+      {mode === 'auto' && <div className="mt-auto"><UsdRateChart series={series} /></div>}
     </div>
   );
 }
 
-// Punto 9 (Solicitud) — avance sobre el total: «X de N ítems completos» con el
-// desglose «N completos · N parciales · N sin comprar». Un ítem cuenta como
-// COMPLETO sólo con saldo en cero (T8.2 — sin fracciones ni intermedios).
-function ProgressCard({ completos, parciales, sinComprar, totalCount }: {
-  completos: number; parciales: number; sinComprar: number; totalCount: number;
+// A.4 — tarjeta de AVANCE con barra: fuente única de los dos avances del área
+// (Solicitud «X de N ítems completos» y Carga de precios «X de N con precio
+// cargado»). La barra es el dato de un vistazo; el detalle, la letra chica.
+// Un ítem cuenta como COMPLETO sólo con saldo en cero (T8.2 — sin fracciones).
+function ProgressCard({ label, done, total, doneNoun, detail }: {
+  label: string; done: number; total: number; doneNoun: string; detail?: string;
 }) {
-  const pct = totalCount > 0 ? (completos / totalCount) * 100 : 0;
+  const pct = total > 0 ? (done / total) * 100 : 0;
   const clamped = Math.max(0, Math.min(100, pct));
   const barColor = pct >= 80 ? 'bg-pos' : pct >= 40 ? 'bg-info' : 'bg-warn';
   return (
     <div className="h-full rounded-lg border border-line bg-surface-2 px-4 py-3">
-      <p className="text-ui-label text-muted leading-none">Avance sobre el total</p>
+      <p className="text-ui-label text-muted leading-none">{label}</p>
       <p className="mt-1.5 text-lg font-semibold leading-none tabular-nums text-fg">
-        {completos}
+        {done}
         <span className="mx-1 text-ui-sm font-normal text-muted">de</span>
-        {totalCount}
-        <span className="ml-1.5 text-ui-sm font-normal text-faint">ítems completos</span>
+        {total}
+        <span className="ml-1.5 text-ui-sm font-normal text-faint">{doneNoun}</span>
       </p>
       <div className="mt-2 h-1.5 rounded-full bg-bar-track overflow-hidden">
         <div className={`h-full transition-all ${barColor}`} style={{ width: `${clamped}%` }} />
       </div>
-      <p className="mt-1.5 text-ui-label tabular-nums text-muted">
-        {completos} completo{completos !== 1 ? 's' : ''} · {parciales} parcial{parciales !== 1 ? 'es' : ''} · {sinComprar} sin comprar
-      </p>
+      {detail && <p className="mt-1.5 text-ui-label tabular-nums text-muted">{detail}</p>}
     </div>
   );
 }

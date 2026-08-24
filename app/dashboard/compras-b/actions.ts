@@ -341,6 +341,55 @@ async function mergeQuotingSiblings(
   return {};
 }
 
+
+/** A.1 — capacidad SUELTA de una línea: la porción directa (qty_total menos el
+ *  aporte de compuestos) y cuánto de ella ya está en tramos. La parte que
+ *  proviene de compuestos NO se asigna desde la fila: se asigna asignando el
+ *  compuesto (`bagAssignComposite`). Fuente única server-side del techo que la
+ *  UI también aplica vía `lineBalance` (segments.ts). */
+async function lineDirectCapacity(
+  supabase: SupabaseClient,
+  orgId: string,
+  caseId: string,
+  lineId: string,
+  qtyTotal: number,
+): Promise<{ directTotal: number; looseBySegment: Map<string, number> }> {
+  const [{ data: origins }, { data: segs }] = await Promise.all([
+    fetchAllRows<{ qty: number }>(() =>
+      supabase.from('purchase_case_line_origins')
+        .select('qty')
+        .eq('organization_id', orgId).eq('case_id', caseId)
+        .eq('line_id', lineId).eq('origin_kind', 'component')),
+    fetchAllRows<{ id: string; qty_stock: number; qty_buy: number }>(() =>
+      supabase.from('purchase_case_line_segments')
+        .select('id, qty_stock, qty_buy')
+        .eq('organization_id', orgId).eq('line_id', lineId)),
+  ]);
+  const compositeQty = (origins ?? []).reduce((a, o) => a + Number(o.qty), 0);
+  const segIds = (segs ?? []).map((x) => x.id);
+  const { data: shares } = segIds.length > 0
+    ? await fetchAllRows<{ segment_id: string; qty: number }>(() =>
+        supabase.from('purchase_case_segment_composite_shares')
+          .select('segment_id, qty')
+          .eq('organization_id', orgId).in('segment_id', segIds))
+    : { data: [] as { segment_id: string; qty: number }[] };
+  const shareSum = new Map<string, number>();
+  for (const sh of shares ?? []) {
+    shareSum.set(sh.segment_id, (shareSum.get(sh.segment_id) ?? 0) + Number(sh.qty));
+  }
+  const looseBySegment = new Map<string, number>();
+  for (const x of segs ?? []) {
+    looseBySegment.set(
+      x.id,
+      Math.max(0, Number(x.qty_stock) + Number(x.qty_buy) - (shareSum.get(x.id) ?? 0)),
+    );
+  }
+  return {
+    directTotal: Math.max(0, Number(qtyTotal) - compositeQty),
+    looseBySegment,
+  };
+}
+
 /** Abre un TRAMO nuevo sobre una línea con saldo sin asignar. La cantidad por
  *  defecto es todo lo que queda libre; nunca puede exceder ese remanente.
  *  C.1 (T4) — HERENCIA: si la línea ya tuvo tramos, el nuevo trae los
@@ -364,8 +413,10 @@ export async function openSegment(input: {
     .from('purchase_case_line_segments')
     .select('id, seq, qty_stock, qty_buy')
     .eq('line_id', input.lineId).eq('organization_id', orgId);
-  const assigned = (segs ?? []).reduce((s, x) => s + Number(x.qty_stock) + Number(x.qty_buy), 0);
-  const free = Number(line.qty_total) - assigned;
+  // A.1 — lo asignable desde la fila es la porción DIRECTA de la línea.
+  const cap = await lineDirectCapacity(supabase, orgId, input.caseId, input.lineId, Number(line.qty_total));
+  const directAssigned = (segs ?? []).reduce((s, x) => s + (cap.looseBySegment.get(x.id) ?? 0), 0);
+  const free = cap.directTotal - directAssigned;
   if (free <= 1e-9) return { error: 'El ítem no tiene cantidad libre para abrir otro tramo' };
 
   const qtyStock = Math.max(0, Number(input.qtyStock ?? 0));
@@ -505,15 +556,22 @@ export async function setSegmentQty(input: {
     return { success: true as const, kept: r.kept };
   }
 
-  const [{ data: line }, { data: siblings }] = await Promise.all([
-    supabase.from('purchase_case_lines').select('qty_total').eq('id', seg.line_id).maybeSingle(),
-    supabase.from('purchase_case_line_segments')
-      .select('id, qty_stock, qty_buy').eq('line_id', seg.line_id).eq('organization_id', orgId),
-  ]);
-  const others = (siblings ?? [])
-    .filter((s) => s.id !== seg.id)
-    .reduce((acc, s) => acc + Number(s.qty_stock) + Number(s.qty_buy), 0);
-  const cap = Number(line?.qty_total ?? 0) - others;
+  const { data: line } = await supabase
+    .from('purchase_case_lines').select('qty_total').eq('id', seg.line_id).maybeSingle();
+  // A.1 — el techo del tramo es: lo que aportan los compuestos a ESTE tramo
+  // (su piso, intocable desde la fila) + la porción directa que quede libre.
+  const capInfo = await lineDirectCapacity(
+    supabase, orgId, seg.case_id, seg.line_id, Number(line?.qty_total ?? 0),
+  );
+  let otherLoose = 0;
+  for (const [segId, loose] of capInfo.looseBySegment) {
+    if (segId !== seg.id) otherLoose += loose;
+  }
+  const myShareFloor = Math.max(
+    0,
+    Number(seg.qty_stock) + Number(seg.qty_buy) - (capInfo.looseBySegment.get(seg.id) ?? 0),
+  );
+  const cap = myShareFloor + Math.max(0, capInfo.directTotal - otherLoose);
   if (total > cap + 1e-9) return { error: 'La cantidad supera lo que queda del ítem' };
 
   const { error } = await supabase
@@ -570,19 +628,47 @@ async function bagAssignLines(
   }
   const lineIds = lines.map((l) => l.id);
 
-  const [{ data: segs }, locked] = await Promise.all([
+  const [{ data: segs }, locked, { data: compOrigins }] = await Promise.all([
     fetchAllRows<{ id: string; line_id: string; seq: number; qty_stock: number; qty_buy: number }>(() =>
       supabase
         .from('purchase_case_line_segments')
         .select('id, line_id, seq, qty_stock, qty_buy')
         .eq('organization_id', orgId).in('line_id', lineIds)),
     lockedSegmentIds(supabase, orgId, caseId),
+    // A.1 — aporte de COMPUESTOS por línea: NO es cantidad asignable como
+    // suelta (se asigna asignando el compuesto). Sin esto, "asignar todo"
+    // cargaba el aporte del compuesto como suelto y los componentes aparecían
+    // explotados en la planilla sin compuesto asignado.
+    fetchAllRows<{ line_id: string; qty: number }>(() =>
+      supabase.from('purchase_case_line_origins')
+        .select('line_id, qty')
+        .eq('organization_id', orgId).eq('case_id', caseId)
+        .eq('origin_kind', 'component')),
   ]);
+  const compositeQtyByLine = new Map<string, number>();
+  for (const o of compOrigins ?? []) {
+    compositeQtyByLine.set(o.line_id, (compositeQtyByLine.get(o.line_id) ?? 0) + Number(o.qty));
+  }
   const segsByLine = new Map<string, { id: string; line_id: string; seq: number; qty_stock: number; qty_buy: number }[]>();
   for (const s of segs ?? []) {
     if (!segsByLine.has(s.line_id)) segsByLine.set(s.line_id, []);
     segsByLine.get(s.line_id)!.push(s);
   }
+  // Reparto por compuesto de TODOS los tramos del alcance: la parte suelta de
+  // un tramo es su total menos lo que aportan los compuestos.
+  const allSegIds = (segs ?? []).map((s) => s.id);
+  const { data: allShares } = allSegIds.length > 0
+    ? await fetchAllRows<{ segment_id: string; qty: number }>(() =>
+        supabase.from('purchase_case_segment_composite_shares')
+          .select('segment_id, qty')
+          .eq('organization_id', orgId).in('segment_id', allSegIds))
+    : { data: [] as { segment_id: string; qty: number }[] };
+  const shareSumBySeg = new Map<string, number>();
+  for (const sh of allShares ?? []) {
+    shareSumBySeg.set(sh.segment_id, (shareSumBySeg.get(sh.segment_id) ?? 0) + Number(sh.qty));
+  }
+  const looseOf = (s: { id: string; qty_stock: number; qty_buy: number }) =>
+    Math.max(0, Number(s.qty_stock) + Number(s.qty_buy) - (shareSumBySeg.get(s.id) ?? 0));
 
   if (mode === 'none') {
     const openIds = (segs ?? []).filter((s) => !locked.has(s.id)).map((s) => s.id);
@@ -620,8 +706,12 @@ async function bagAssignLines(
   let affected = 0;
   for (const l of lines) {
     const own = segsByLine.get(l.id) ?? [];
-    const assigned = own.reduce((s, x) => s + Number(x.qty_stock) + Number(x.qty_buy), 0);
-    const free = Number(l.qty_total) - assigned;
+    // A.1 — el techo de la asignación SUELTA es la porción directa de la
+    // línea (qty_total − aporte de compuestos), y lo ya asignado se cuenta
+    // sólo por su parte suelta.
+    const directTotal = Math.max(0, Number(l.qty_total) - (compositeQtyByLine.get(l.id) ?? 0));
+    const directAssigned = own.reduce((s, x) => s + looseOf(x), 0);
+    const free = directTotal - directAssigned;
     if (free <= 1e-9) continue;
     const open = own.find((s) => !locked.has(s.id)) ?? null;
     if (open) {
@@ -1100,7 +1190,7 @@ export async function requestOrderApproval(
       organization_id: orgId, case_id: caseId,
       status: 'review', requested_by: user.id,
     })
-    .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, created_at')
+    .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, authorization_channel, authorization_note, created_at')
     .single();
   if (apErr) return dbError('No se pudo enviar la orden a aprobación', apErr);
 
@@ -1628,7 +1718,16 @@ export async function clearCaseSelections(
  *  subconjunto (cantidad = qty_total, multiplicadores incluidos), le asigna
  *  el Nº de orden ("al aprobarse se crea la Orden 01") y estampa el dólar del
  *  momento. NO toca las órdenes previas ni el resto de la solicitud. */
-export async function approveOrder(approvalId: string, globalUsdRate?: number | null) {
+const VALID_AUTH_CHANNELS = ['mail', 'whatsapp', 'llamada', 'otro'];
+
+export async function approveOrder(
+  approvalId: string,
+  globalUsdRate?: number | null,
+  /** F.3 (mig 078) — AUTORIZACIÓN DIRECTA desde «4. Órdenes de compra»: se
+   *  OFRECE registrar por qué medio llegó el OK de Gerencia y una nota de
+   *  respaldo. Nunca es obligatorio: sin datos, la aprobación procede igual. */
+  authorization?: { channel?: string | null; note?: string | null },
+) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
 
@@ -1791,6 +1890,10 @@ export async function approveOrder(approvalId: string, globalUsdRate?: number | 
       status: 'approved', order_number: orderNumber,
       approved_at: nowIso, approved_by: user.id,
       usd_rate_at_approval: effectiveGlobal,
+      // F.3 — respaldo de la autorización directa (opcional siempre).
+      authorization_channel: VALID_AUTH_CHANNELS.includes(authorization?.channel ?? '')
+        ? authorization?.channel : null,
+      authorization_note: authorization?.note?.trim() || null,
     })
     .eq('id', approvalId).eq('organization_id', orgId);
   if (apErr) return dbError('No se pudo aprobar la orden', apErr);
@@ -2640,7 +2743,7 @@ export async function getCaseData(
       .select('id, case_id, line_id, segment_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text, fixed_by, fixed_at')
       .eq('organization_id', orgId).eq('case_id', caseId)),
     supabase.from('purchase_approvals')
-      .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, created_at')
+      .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, authorization_channel, authorization_note, created_at')
       .eq('organization_id', orgId).eq('case_id', caseId)
       .order('created_at', { ascending: true }),
     fetchAllRows<ApprovalLineRow>(() => supabase.from('purchase_approval_lines')

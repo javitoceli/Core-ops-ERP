@@ -7,6 +7,15 @@ import { CaseMutateContext, fmt, type RunAction } from './caseShared';
 import { fmtApprovalNumber, fmtDateAr, approvedItemTotal } from './ordersShared';
 import { Button } from '@/components/ui/Button';
 
+// ⚠️ COMPONENTE FUERA DE USO (F.1) — no se renderiza en ninguna pantalla.
+// El pulido de pasos 4-6 sacó esta barra de «4. Órdenes de compra»: el envío a
+// aprobación vive en «3. Estrategia» (PackageReviewPanel) y la aprobación
+// directa, en la propia orden en revisión del paso 4 (OrdersListStage). Se
+// CONSERVA el archivo porque acá viven también la ANULACIÓN de una orden
+// aprobada y la AUTORIZACIÓN URGENTE, cuyo rediseño quedó explícitamente
+// diferido a otra tanda: al resolverse, esas dos acciones necesitan un lugar
+// propio y este código es el punto de partida (no reescribir de cero).
+//
 // ── FlowPanel: flujo de ÓRDENES DE COMPRA de la solicitud (B1) ─────────────
 // Reemplaza al flujo de aprobación de caso completo: cada pedido de aprobación
 // crea una orden 'review' con el subconjunto seleccionado; Gerencia la aprueba
@@ -122,6 +131,7 @@ export function FlowPanel(props: {
         id: tmpId, case_id: purchaseCase.id, order_number: null, status: 'review',
         requested_at: new Date().toISOString(), approved_at: null,
         usd_rate_at_approval: null, return_comment: null, annul_reason: null,
+        authorization_channel: null, authorization_note: null,
         created_at: new Date().toISOString(),
       }, subset);
     });

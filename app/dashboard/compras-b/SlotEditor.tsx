@@ -190,9 +190,9 @@ export function SlotEditor(props: {
     : netPriceArs({ unitPrice: liveUp, discountPct: liveDc, currency, usdRate: liveRateForm });
 
   return (
-    // E.1 — sin marco propio: el editor comparte el fondo de su fila (bg-raise
-    // del contenedor) y se lee como parte del ítem, no como panel aparte.
-    <div className="py-1 text-[11px]">
+    // B.1 — panel del editor con marco propio (revert): se lee como un bloque
+    // desplegado del ítem, no fundido con la fila.
+    <div className="rounded-card border border-line bg-surface-2 px-3 py-2 text-[11px]">
       <div className="flex items-center justify-between mb-1.5 flex-wrap gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-[10px] font-semibold text-info shrink-0">
@@ -445,7 +445,7 @@ export function SlotEditor(props: {
               <PctComparison label="vs base" value={liveNetArs} reference={line.ref_unit_price_ars} />
               {refUnitIndexed != null && line.ref_unit_price_ars != null
                 && Math.abs(refUnitIndexed - line.ref_unit_price_ars) > 0.005 && (
-                <PctComparison label="vs actualizado" value={liveNetArs} reference={refUnitIndexed} />
+                <PctComparison label="vs act." value={liveNetArs} reference={refUnitIndexed} />
               )}
             </>
           )}

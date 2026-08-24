@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import { createServerSupabaseClient, getCurrentUserOrg } from '@/lib/supabase/server';
 import ComprasBClient from '../ComprasBClient';
 import { COMPRAS_B_ENABLED_STATUSES } from '@/lib/constants';
-import { fetchOfficialUsdRate } from '@/lib/usd-rate';
+import { fetchOfficialUsdRate, fetchUsdRateSeries } from '@/lib/usd-rate';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
 import { COMPRAS_B_ATTACHMENTS_EMBED } from '@/lib/consultaAttachments';
 import { perfStart } from '@/lib/perf';
@@ -74,6 +74,9 @@ export default async function ComprasBPage({ params }: {
       .order('period_month', { ascending: true }),
     fetchOfficialUsdRate(),
   ]);
+  // D — serie fechada del dólar oficial: alimenta el gráfico de evolución de
+  // la tarjeta de dólar (modo automático). Falla blanda: [] ⇒ sin gráfico.
+  const usdSeries = await fetchUsdRateSeries();
   // D.6 (mig 077) — URL de consulta del índice de la org (null = default en código).
   const { data: indexSettings } = await supabase
     .from('org_index_settings')
@@ -134,7 +137,7 @@ export default async function ComprasBPage({ params }: {
       ? fetchAllRows<ApprovalRow>(() =>
           supabase
             .from('purchase_approvals')
-            .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, created_at')
+            .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, authorization_channel, authorization_note, created_at')
             .eq('organization_id', orgId)
             .in('case_id', caseIds)
             .order('created_at', { ascending: true }),
@@ -270,6 +273,7 @@ export default async function ComprasBPage({ params }: {
       priceIndexValues={priceIndexValues ?? []}
       indexConsultUrl={indexSettings?.consult_url ?? null}
       usdRateInfo={usdRateInfo}
+      usdSeries={usdSeries}
     />
   );
 }

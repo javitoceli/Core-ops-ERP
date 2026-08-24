@@ -4,7 +4,7 @@ import { useMemo, useState, useContext } from 'react';
 import { Send } from 'lucide-react';
 import type { CaseRow } from './types';
 import { requestOrderApproval } from './actions';
-import { fmt, pctStr, CaseMutateContext, type RunAction } from './caseShared';
+import { fmt, pctStr, resultAmount, resultCls, CaseMutateContext, type RunAction } from './caseShared';
 import { fmtQty } from './ordersShared';
 import {
   indexCodeMeta, coefficientComputed, coefficientStatusLabel, indexUpdateLegend,
@@ -99,6 +99,7 @@ export function PackageReviewPanel({ purchaseCase, rows, liveCoefInfo, globalUsd
         id: tmpId, case_id: purchaseCase.id, order_number: null, status: 'review',
         requested_at: new Date().toISOString(), approved_at: null,
         usd_rate_at_approval: null, return_comment: null, annul_reason: null,
+        authorization_channel: null, authorization_note: null,
         created_at: new Date().toISOString(),
       }, ids);
     });
@@ -217,8 +218,9 @@ export function PackageReviewPanel({ purchaseCase, rows, liveCoefInfo, globalUsd
                       </td>
                       <td className="px-2 py-1.5 text-right tabular-nums text-fg">{fmt(cajaRow)}</td>
                       <td className="px-2 py-1.5 text-right tabular-nums text-muted italic">{fmt(refRow)}</td>
-                      <td className={`px-2 py-1.5 text-right tabular-nums ${neutral ? 'text-faint' : diffRow < 0 ? 'text-accent-ink' : 'text-neg'}`}>
-                        {neutral ? '—' : `${diffRow < 0 ? '−' : '+'}${fmt(Math.abs(diffRow))}`}
+                      {/* G.5 — signo de RESULTADO: ahorro +, sobrecosto −. */}
+                      <td className={`px-2 py-1.5 text-right tabular-nums ${neutral ? 'text-faint' : resultCls(diffRow)}`}>
+                        {neutral ? '—' : resultAmount(diffRow, fmt)}
                       </td>
                       <td className="px-2 py-1.5 text-right">
                         <button
@@ -257,10 +259,10 @@ export function PackageReviewPanel({ purchaseCase, rows, liveCoefInfo, globalUsd
                 </span>
               </span>
             )}
-            <span className={`text-[11px] tabular-nums ${Math.abs(agg.diff) < 1 ? 'text-faint' : agg.diff < 0 ? 'text-accent-ink' : 'text-neg'}`}>
+            <span className={`text-[11px] tabular-nums ${Math.abs(agg.diff) < 1 ? 'text-faint' : resultCls(agg.diff)}`}>
               {Math.abs(agg.diff) < 1
                 ? 'igual a la referencia'
-                : `${agg.diff < 0 ? 'mejora' : 'sobrecosto'} de ${fmt(Math.abs(agg.diff))} (${pctStr(Math.abs(agg.diffPct))}) vs referencia`}
+                : `${agg.diff < 0 ? 'mejora' : 'sobrecosto'} de ${resultAmount(agg.diff, fmt)} (${pctStr(Math.abs(agg.diffPct))}) vs referencia`}
             </span>
           </div>
         </>

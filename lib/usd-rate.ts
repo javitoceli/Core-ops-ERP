@@ -106,6 +106,41 @@ export async function fetchOfficialUsdRate(): Promise<UsdRateInfo> {
 // Trae la serie completa, filtra los últimos `days` días, mapea `venta`, ordena
 // ASCENDENTE por fecha y devuelve los valores. Si falla o no hay datos → [].
 // El oficial venta es escalonado → la curva tendrá tramos planos (es correcto).
+export type UsdRatePoint = { date: string; value: number };
+
+/**
+ * Serie histórica FECHADA del dólar oficial venta (argentinadatos). A
+ * diferencia de `fetchUsdRateHistory` (números sueltos, sparkline de Compras
+ * A), conserva la fecha de cada punto: es lo que necesita el gráfico de
+ * evolución con selector de periodicidad (diario / semanal / mensual) de la
+ * tarjeta de dólar de Compras B. Ventana por defecto ~13 meses para que la
+ * vista mensual tenga con qué agregar. Si falla o no hay datos → [].
+ */
+export async function fetchUsdRateSeries(days = 400): Promise<UsdRatePoint[]> {
+  try {
+    const res = await fetch(ARGDATOS_OFICIAL, { next: { revalidate: 3600 } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const arr = (await res.json()) as ArgDatosPoint[];
+    if (!Array.isArray(arr) || arr.length === 0) return [];
+
+    const from = new Date();
+    from.setDate(from.getDate() - days);
+    const fromYmd = ymd(from);
+
+    const out: UsdRatePoint[] = [];
+    for (const p of arr) {
+      const f = typeof p?.fecha === 'string' ? p.fecha.slice(0, 10) : '';
+      if (f === '' || f < fromYmd) continue;
+      if (typeof p?.venta !== 'number' || !Number.isFinite(p.venta)) continue;
+      out.push({ date: f, value: p.venta });
+    }
+    out.sort((a, b) => a.date.localeCompare(b.date));
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchUsdRateHistory(days = 30): Promise<number[]> {
   try {
     const res = await fetch(ARGDATOS_OFICIAL, { next: { revalidate: 3600 } });

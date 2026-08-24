@@ -12,6 +12,7 @@ import type {
 // §7 fuente única de formato: el monto ARS de display es el mismo del export
 // (lib/comprasExport.printMoney) — una sola definición, dos nombres.
 export { printMoney as fmt } from '@/lib/comprasExport';
+import { printMoney as fmtMoney } from '@/lib/comprasExport';
 export function fmtRev(n: number): string { return `Rev. ${String(n).padStart(2, '0')}`; }
 export function pctStr(n: number): string {
   const r = Math.round(n * 10) / 10;
@@ -38,6 +39,32 @@ export function rateSourceLabel(opt: QuoteOptionRow, globalMode: 'auto' | 'manua
   if (opt.currency !== 'USD') return '';
   if (isOverrideFn(opt)) return 'especial';
   return globalMode === 'auto' ? 'global/auto' : 'global/manual';
+}
+
+// ── G.5 — SIGNO REFERIDO AL RESULTADO (fuente única de display) ────────────
+// La derivación interna (resumen.ts, MP §5) mide COSTO: positivo = sobrecosto.
+// En pantalla eso se leía al revés de lo intuitivo (un ahorro aparecía como
+// "−$175.538"). La convención de DISPLAY se invierte una sola vez acá:
+//     ahorro     → "+$175.538" en verde
+//     sobrecosto → "−$123.790" en rojo
+// El dato NO se toca (Gerencia y el resumen siguen consumiendo el signo de
+// costo): sólo se invierte al escribirlo. Aplica a mejora/sobrecosto,
+// desempeño y desvío de pago en todo Compras B. NO aplica a las comparaciones
+// de PRECIO contra una referencia ("vs base −3,5%" en un slot), que son
+// posición de precio y se leen literalmente.
+/** Monto de RESULTADO a partir de un delta de COSTO (+ = sobrecosto). */
+export function resultAmount(costDelta: number, money: (v: number) => string = fmtMoney): string {
+  if (costDelta === 0) return money(0);
+  return `${costDelta < 0 ? '+' : '−'}${money(Math.abs(costDelta))}`;
+}
+/** Porcentaje de RESULTADO a partir de un delta de COSTO en % (+ = sobrecosto). */
+export function resultPct(costDeltaPct: number): string {
+  if (Math.abs(costDeltaPct) < 0.05) return '0%';
+  return `${costDeltaPct < 0 ? '+' : '−'}${pctStr(Math.abs(costDeltaPct))}`;
+}
+/** Tono del RESULTADO: ahorro verde, sobrecosto rojo, neutro apagado. */
+export function resultCls(costDelta: number): string {
+  return costDelta < 0 ? 'text-pos' : costDelta > 0 ? 'text-neg' : 'text-faint';
 }
 
 // ── Criterio sobrecosto/ahorro (§7 fuente única, Tanda 1.1) ─────────────────

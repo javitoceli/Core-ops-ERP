@@ -32,20 +32,22 @@ export type LineRow = CaseLineRow & {
 // romper por construcción (patrón OT · PriceRequestPanel). Designación =
 // flexible (col sin width). OJO: <colgroup> sólo admite <col> como hijos —
 // sin espacios ni comentarios (hydration error de React).
-// E.4 — densidad: DESIGNACIÓN comprimida (flexible, trunca con tooltip) y
-// CANT./PRECIO COT./REFERENCIA más juntas; el ancho ganado descomprime las
-// tres columnas de proveedor (que apilan varios datos en vertical).
+// B.2 — DENSIDAD: la designación deja de ser la columna elástica (era un gran
+// vacío hasta CANT.) y pasa a ancho ACOTADO con truncado + tooltip; cant.,
+// precio cotizado y referencia quedan pegadas a su izquierda. Todo el ancho
+// ganado va a las tres columnas de proveedor, que son las que apilan datos:
+// con más ancho se distribuyen en DOS columnas internas y la fila baja.
 function colGroup() {
   return (
     <colgroup>
-      <col style={{ width: 36 }} />
+      <col style={{ width: 32 }} />
+      <col style={{ width: 250 }} />
+      <col style={{ width: 62 }} />
+      <col style={{ width: 88 }} />
+      <col style={{ width: 118 }} />
       <col />
-      <col style={{ width: 68 }} />
-      <col style={{ width: 92 }} />
-      <col style={{ width: 128 }} />
-      <col style={{ width: 188 }} />
-      <col style={{ width: 188 }} />
-      <col style={{ width: 188 }} />
+      <col />
+      <col />
     </colgroup>
   );
 }
@@ -193,7 +195,7 @@ function PlanillaGrid(props: {
         <span className="text-ui-sm text-muted tabular-nums">{fmt(groupTotal)} · {items.length} ítem{items.length !== 1 ? 's' : ''}</span>
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full table-fixed text-[11px] border-collapse min-w-[1180px]">
+        <table className="w-full table-fixed text-[11px] border-collapse min-w-[1320px]">
           {colGroup()}
           <thead>
             <tr className="bg-inset text-ui-label uppercase tracking-label text-muted">

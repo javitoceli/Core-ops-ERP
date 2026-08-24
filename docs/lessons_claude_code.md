@@ -257,3 +257,52 @@ miles**. El agrupado (`fmtQty`/`printQty`/`toLocaleString` con miles) queda
 para display de sólo lectura. Ante cualquier formateo nuevo de inputs
 numéricos, verificar el round-trip formato → parseo con la regla de tipeo
 vigente antes de cerrar.
+
+---
+
+## 2026-08-24 — "Asignar todo" no puede tocar la cantidad que aporta un compuesto
+
+**Contexto**: la bolsa (Compras B, paso 1) calculaba el saldo libre de una línea
+como `qty_total − Σ tramos`. Pero `qty_total` incluye lo que la línea recibe de
+los COMPUESTOS que la contienen. Resultado: "Asignar todo" creaba tramos por el
+total —aporte de compuestos incluido— con reparto (`shares`) en cero, y en
+«2. Carga de precios» aparecían componentes explotados de compuestos que nadie
+había asignado. El síntoma que vio el usuario fue una fila duplicada con un
+badge "+comp.", pero la causa era de MODELO, no de display.
+
+**Criterio (regla dura)**: la cantidad de una línea tiene **dos procedencias que
+no se mezclan**. `compositeQty` (Σ de los origins `component`) se asigna
+ÚNICAMENTE asignando su compuesto; `directTotal = qty_total − compositeQty` es
+lo único que la fila del ítem puede mover. La separación es fuente única y vive
+en los dos lados: `lineBalance` (cliente, `segments.ts`) y `lineDirectCapacity`
++ `bagAssignLines` (server, `actions.ts`). Una línea sin porción directa **no es
+una fila de la bolsa**: toda su cantidad vive dentro del compuesto.
+
+**Lección**: cuando una entidad agrega cantidades de dos orígenes con reglas de
+edición distintas, el "libre" no es una resta contra el total — hay que
+derivar una capacidad POR ORIGEN. Un badge explicativo ("+comp.") es señal de
+que el modelo está mezclando dos cosas: si hace falta explicar en la fila de
+dónde viene una cantidad, probablemente esa cantidad no debería estar ahí.
+
+---
+
+## 2026-08-24 — El signo de un resultado se lee al revés del signo de un costo
+
+**Contexto**: el Resumen mostraba un ahorro como `−$175.538` en verde y un
+sobrecosto como `+$123.790` en rojo, porque internamente la magnitud mide COSTO
+(positivo = gastaste de más). Es correcto como dato y se lee al revés de lo
+intuitivo: el usuario lee "resultado", y un ahorro es una ganancia.
+
+**Criterio aprobado**: la convención de DISPLAY se invierte —ahorro `+` verde,
+sobrecosto `−` rojo— y se resuelve **una sola vez** en la capa de display
+(`caseShared.resultAmount` / `resultPct` / `resultCls`). La derivación (que
+consume Gerencia) NO se toca: sigue midiendo costo. Alcance declarado: aplica a
+mejora/sobrecosto, desempeño y desvío de pago; **no** aplica a comparaciones de
+PRECIO contra una referencia ("vs base: −3,5%" en un slot), que son posición de
+precio y se leen literalmente.
+
+**Lección**: ante un pedido de "invertir el signo", invertir en el borde de
+display y nunca en el derivador — así el dato sigue significando una sola cosa
+para todos sus consumidores. Y declarar explícitamente dónde NO aplica: una
+regla de signo aplicada sin frontera convierte un indicador correcto en uno
+ambiguo.

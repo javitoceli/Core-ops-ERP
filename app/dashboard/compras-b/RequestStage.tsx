@@ -4,6 +4,7 @@ import { useContext, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Package, Eye, EyeOff } from 'lucide-react';
 import { Switch } from '@/components/ui/Switch';
 import { HoverTooltip } from '@/components/ui/HoverTooltip';
+import { useConfirmModal } from '@/components/ui/useConfirmModal';
 import { Stack2Icon } from '@/app/dashboard/oficina-tecnica/[projectId]/revisiones/[revisionId]/CompositeTooltip';
 import { parseDecimalAr, fmtDecimalInput } from '@/lib/parseDecimalAr';
 import type {
@@ -19,18 +20,24 @@ import type { LineRow } from './PricingStage';
 // El listado COMPLETO tal como llegó de Oficina Técnica. SIN precios, SIN
 // proveedores. REGLA MAESTRA (punto 1): las cantidades se definen ÚNICAMENTE
 // acá — en ningún otro paso se edita una cantidad.
-//   · B.3 — los COMPUESTOS llegan ARMADOS y viven DENTRO de la categoría en la
-//     que se computaron en OT (mig 077), mezclados con los ítems simples, con
-//     el MISMO ícono de compuesto que usa OT (Stack2) y su tooltip de
-//     componentes. La cantidad se asigna sobre el compuesto entero y se
-//     reparte a sus componentes (fusionados recién en «2. Carga de precios»).
+//   · A.1 — REGLA SIN EXCEPCIÓN: en SOLICITUD los compuestos NO SE EXPLOTAN
+//     NUNCA. Cada compuesto es UNA línea (ícono Stack2 de OT + tooltip de sus
+//     componentes), dentro de la categoría en la que se computó en OT (mig
+//     077). Sus componentes existen recién en «2. Carga de precios», y sólo
+//     para los compuestos EFECTIVAMENTE ASIGNADOS. Por eso la fila de un ítem
+//     muestra únicamente su porción DIRECTA (`directTotal` = qty_total menos
+//     el aporte de compuestos) y esa es la única cantidad que puede mover: el
+//     aporte del compuesto se asigna en la fila del compuesto y en ningún
+//     otro lado. Una línea sin porción directa no aparece acá.
 //   · B.4 — estado en CUATRO columnas: CANT. PEDIDA (fija, de OT) · COMPRADO
 //     (sólo lo PAGADO en Seguimiento) · EN CURSO (asignado sin pagar, con
 //     dónde está) · SALDO DISP. (pedida − comprado − en curso: lo asignado
 //     descuenta saldo desde que se asigna — protección de doble compra).
 //   · Punto 2 — bajar una cantidad a cero NO destruye los precios cargados:
 //     el tramo queda durmiente y sus cotizaciones reaparecen como HEREDADAS
-//     al re-asignar. «Quitar todo» opera igual, sin confirmación.
+//     al re-asignar. A.2 — «Quitar todo» pide una confirmación breve sólo
+//     cuando hay cantidades asignadas (el gesto es masivo); sin nada asignado
+//     ejecuta directo.
 
 function colGroup() {
   return (
@@ -180,6 +187,7 @@ export function RequestStage(props: {
     segsWithOptions, segsWithValidOptions, purchaseCase, isPending, onAction,
   } = props;
   const mut = useContext(CaseMutateContext);
+  const { confirm, confirmModal } = useConfirmModal();
 
   const lockedCase = purchaseCase.status === 'closed' || (purchaseCase.status as string) === 'superseded';
   // B.5 — filtro para ocultar los ítems completos (dos estados, sin modal).
@@ -203,15 +211,6 @@ export function RequestStage(props: {
   };
 
   // Cantidad que cada línea recibe de compuestos (todas las procedencias).
-  const compositeQtyByLine = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const o of origins) {
-      if (o.origin_kind !== 'component') continue;
-      m.set(o.line_id, (m.get(o.line_id) ?? 0) + Number(o.qty));
-    }
-    return m;
-  }, [origins]);
-
   // B.3 — grupos por categoría: los COMPUESTOS de la categoría + la porción
   // suelta (directa) de cada línea, en la MISMA tabla. Una línea alimentada
   // únicamente por compuestos no aparece como fila — vive dentro del compuesto.
@@ -223,13 +222,14 @@ export function RequestStage(props: {
       return map.get(label)!;
     };
     for (const r of rows) {
-      const directQty = Number(r.qty_total) - (compositeQtyByLine.get(r.id) ?? 0);
-      if (directQty <= EPS) continue;
+      // A.1 — sin porción directa, la línea NO es una fila de la bolsa: toda
+      // su cantidad vive dentro del compuesto que la aporta.
+      if ((balByLine.get(r.id)?.directTotal ?? 0) <= EPS) continue;
       ensure(r.categoryName).items.push(r);
     }
     for (const c of composites) ensure(c.category).composites.push(c);
     return order.map((label) => ({ label, ...map.get(label)! }));
-  }, [rows, compositeQtyByLine, composites]);
+  }, [rows, balByLine, composites]);
 
   // ── B.2 — botón GLOBAL de dos estados (con los compuestos incluidos) ─────
   const globalState = useMemo(() => {
@@ -238,7 +238,7 @@ export function RequestStage(props: {
     for (const r of rows) {
       const bal = balByLine.get(r.id);
       if (!bal) continue;
-      if (bal.free > EPS) anyFree = true;
+      if (bal.directFree > EPS) anyFree = true;
       if (bal.open && segmentQty(bal.open) > EPS) anyOpen = true;
     }
     return { anyFree, anyOpen };
@@ -260,11 +260,11 @@ export function RequestStage(props: {
     const patches: SegmentRow[] = [];
     for (const r of items) {
       const bal = balByLine.get(r.id);
-      if (!bal || bal.free <= EPS) continue;
+      if (!bal || bal.directFree <= EPS) continue;
       if (bal.open) {
-        patches.push({ ...bal.open, qty_buy: Number(bal.open.qty_buy) + bal.free });
+        patches.push({ ...bal.open, qty_buy: Number(bal.open.qty_buy) + bal.directFree });
       } else {
-        patches.push(tmpSegment(purchaseCase.id, r.id, bal));
+        patches.push({ ...tmpSegment(purchaseCase.id, r.id, bal), qty_buy: bal.directFree });
       }
     }
     if (patches.length > 0) mut.upsertSegments(patches);
@@ -296,11 +296,45 @@ export function RequestStage(props: {
     }
   }
 
-  function runGlobal(mode: 'all' | 'none') {
-    onAction(() => setBagAssignment(purchaseCase.id, mode), () => {
-      if (mode === 'all') optimisticAssignAll(rows, composites);
-      else optimisticClearAll(rows, composites);
-    });
+  /** Cuántos ítems (filas + compuestos) tienen cantidad asignada en el alcance
+   *  — el número que informa la confirmación de A.2. */
+  function assignedCount(items: LineRow[], comps: CompositeVM[]): number {
+    let n = 0;
+    for (const r of items) {
+      const bal = balByLine.get(r.id);
+      if (bal?.open && segmentQty(bal.open) - shareSumOfSegment(bal.open.id) > EPS) n++;
+    }
+    for (const c of comps) {
+      const b = compositeBalance(c, balByLine, segStates, segOrderNumber, segsWithValidOptions, myShareOf(c));
+      if (b.assigned > EPS) n++;
+    }
+    return n;
+  }
+
+  /** A.2 — quitar en bloque PREGUNTA cuando hay trabajo asignado (el gesto es
+   *  masivo y no se ve de un vistazo qué se libera); si no hay nada asignado,
+   *  ejecuta directo. Los precios cargados nunca se pierden (tramo durmiente). */
+  function runBulk(
+    mode: 'all' | 'none',
+    items: LineRow[],
+    comps: CompositeVM[],
+    category?: { name: string | null },
+  ) {
+    const run = () => onAction(
+      () => setBagAssignment(purchaseCase.id, mode, category),
+      () => { if (mode === 'all') optimisticAssignAll(items, comps); else optimisticClearAll(items, comps); },
+    );
+    if (mode === 'all') { run(); return; }
+    const n = assignedCount(items, comps);
+    if (n === 0) { run(); return; }
+    void (async () => {
+      const ok = await confirm({
+        title: category ? 'Quitar todo de la categoría' : 'Quitar todas las categorías',
+        message: `Se van a quitar ${n} ítem${n !== 1 ? 's' : ''} asignado${n !== 1 ? 's' : ''}. ¿Continuar?`,
+        confirmLabel: 'Quitar',
+      });
+      if (ok) run();
+    })();
   }
 
   if (rows.length === 0) {
@@ -315,13 +349,14 @@ export function RequestStage(props: {
 
   return (
     <div className="space-y-4">
+      {confirmModal}
       {/* B.2 / B.5 — barra global: asignación en bloque + filtro de completos */}
       <div className="flex flex-wrap items-center gap-2">
         {!lockedCase && (
           <button
             type="button"
             disabled={isPending || (!globalState.anyFree && !globalState.anyOpen)}
-            onClick={() => runGlobal(globalAssigns ? 'all' : 'none')}
+            onClick={() => runBulk(globalAssigns ? 'all' : 'none', rows, composites)}
             className={[
               'rounded-btn border px-3 py-1.5 text-[11px] font-medium transition-theme disabled:opacity-40',
               globalAssigns
@@ -329,10 +364,10 @@ export function RequestStage(props: {
                 : 'border-line-2 bg-surface-2 text-muted hover:text-neg hover:border-neg',
             ].join(' ')}
             title={globalAssigns
-              ? 'Asignar el saldo completo de TODOS los ítems (compuestos incluidos) al paquete en armado'
-              : 'Quitar la asignación de toda la solicitud — las cantidades vuelven al saldo; los precios cargados se conservan'}
+              ? 'Asignar el saldo completo de TODOS los ítems de TODAS las categorías (compuestos incluidos) al paquete en armado'
+              : 'Quitar la asignación de todas las categorías — las cantidades vuelven al saldo; los precios cargados se conservan'}
           >
-            {globalAssigns ? 'Asignar todo' : 'Quitar todo'}
+            {globalAssigns ? 'Asignar todas las categorías' : 'Quitar todas las categorías'}
           </button>
         )}
         <button
@@ -366,7 +401,6 @@ export function RequestStage(props: {
           segStates={segStates}
           segOrderNumber={segOrderNumber}
           segClosedOn={segClosedOn}
-          compositeQtyByLine={compositeQtyByLine}
           shareSumOfSegment={shareSumOfSegment}
           sharesBySegment={sharesBySegment}
           segsWithOptions={segsWithOptions}
@@ -378,10 +412,7 @@ export function RequestStage(props: {
           myShareOf={myShareOf}
           onAssignCategory={(mode, items, comps) => {
             const rawCategory = items[0]?.category_name ?? (g.label === '—' ? null : g.label);
-            onAction(() => setBagAssignment(purchaseCase.id, mode, { name: rawCategory }), () => {
-              if (mode === 'all') optimisticAssignAll(items, comps);
-              else optimisticClearAll(items, comps);
-            });
+            runBulk(mode, items, comps, { name: rawCategory });
           }}
           onAction={onAction}
         />
@@ -509,7 +540,6 @@ function CategoryBag(props: {
   segStates: Map<string, SegmentState>;
   segOrderNumber: Map<string, number | null>;
   segClosedOn: Map<string, string>;
-  compositeQtyByLine: Map<string, number>;
   shareSumOfSegment: (segId: string | undefined) => number;
   sharesBySegment: Map<string, SegmentCompositeShareRow[]>;
   segsWithOptions: Set<string>;
@@ -524,14 +554,14 @@ function CategoryBag(props: {
 }) {
   const {
     label, items, composites, balByLine, segStates, segOrderNumber, segClosedOn,
-    compositeQtyByLine, shareSumOfSegment, sharesBySegment, segsWithOptions,
+    shareSumOfSegment, sharesBySegment, segsWithOptions,
     segsWithValidOptions, purchaseCase, isPending, lockedCase, hideDone,
     myShareOf, onAssignCategory, onAction,
   } = props;
 
   const compBals = composites.map((c) =>
     compositeBalance(c, balByLine, segStates, segOrderNumber, segsWithValidOptions, myShareOf(c)));
-  const anyFree = items.some((r) => (balByLine.get(r.id)?.free ?? 0) > EPS)
+  const anyFree = items.some((r) => (balByLine.get(r.id)?.directFree ?? 0) > EPS)
     || compBals.some((b) => b.maxAssign - b.assigned > EPS);
   const anyOpen = items.some((r) => {
     const bal = balByLine.get(r.id);
@@ -613,7 +643,6 @@ function CategoryBag(props: {
                   segStates={segStates}
                   segOrderNumber={segOrderNumber}
                   segClosedOn={segClosedOn}
-                  compositeQty={compositeQtyByLine.get(line.id) ?? 0}
                   shareSumOfSegment={shareSumOfSegment}
                   sharesBySegment={sharesBySegment}
                   segsWithOptions={segsWithOptions}
@@ -753,7 +782,7 @@ function tmpSegment(caseId: string, lineId: string, bal: LineBalance): SegmentRo
     id: `tmp-seg-${lineId}-${(bal.segments.at(-1)?.seq ?? 0) + 1}`,
     case_id: caseId, line_id: lineId,
     seq: (bal.segments.at(-1)?.seq ?? 0) + 1,
-    qty_stock: 0, qty_buy: bal.free,
+    qty_stock: 0, qty_buy: bal.directFree,
     index_code: null, index_mode: null, index_coefficient: null,
     index_base_month: null, index_applied_month: null,
     index_base_value: null, index_applied_value: null,
@@ -772,8 +801,6 @@ function BagRow(props: {
   segStates: Map<string, SegmentState>;
   segOrderNumber: Map<string, number | null>;
   segClosedOn: Map<string, string>;
-  /** Cantidad de la línea aportada por compuestos (se asigna en su fila). */
-  compositeQty: number;
   shareSumOfSegment: (segId: string | undefined) => number;
   sharesBySegment: Map<string, SegmentCompositeShareRow[]>;
   segsWithOptions: Set<string>;
@@ -785,7 +812,7 @@ function BagRow(props: {
   onAction: RunAction;
 }) {
   const {
-    index, line, bal, segStates, segOrderNumber, segClosedOn, compositeQty,
+    index, line, bal, segStates, segOrderNumber, segClosedOn,
     shareSumOfSegment, segsWithOptions, segsWithValidOptions,
     purchaseCase, isPending, lockedCase, hideDone, onAction,
   } = props;
@@ -815,7 +842,9 @@ function BagRow(props: {
   const enCursoTotal = enCurso.reduce((s, p) => s + p.qty, 0);
 
   const unit = line.unit_symbol;
-  const directQty = Math.max(0, Number(line.qty_total) - compositeQty);
+  // A.1 — la CANT. PEDIDA de la fila es la porción DIRECTA del ítem (fuente
+  // única: `lineBalance`); lo que aportan los compuestos se pide en su fila.
+  const directQty = bal.directTotal;
   const saldo = Math.max(0, directQty - bought - enCursoTotal);
   const complete = directQty > EPS && saldo <= EPS && enCursoTotal <= EPS;
   if (hideDone && complete) return null;
@@ -846,14 +875,6 @@ function BagRow(props: {
             <span className="min-w-0 truncate font-medium text-fg" title={line.designation}>
               {line.designation}
             </span>
-            {compositeQty > EPS && (
-              <span
-                title={`Además recibe ${fmtQty(compositeQty)}${unit ? ` ${unit}` : ''} desde compuestos armados — esa parte se asigna en la fila del compuesto`}
-                className="shrink-0 cursor-help text-[8px] rounded px-1 py-0.5 bg-raise text-muted border border-transparent"
-              >
-                + comp.
-              </span>
-            )}
           </div>
         </td>
         <td className="px-2 py-1.5 text-right tabular-nums text-fg whitespace-nowrap">
@@ -960,7 +981,9 @@ function AssignCell(props: {
   const stock = open ? Number(open.qty_stock) : 0;
   const total = open ? segmentQty(open) : 0;
   const direct = Math.max(0, total - shareFloor);
-  const max = direct + bal.free;
+  // A.1 — el techo de la celda es la porción DIRECTA libre (el aporte de
+  // compuestos no se toca desde acá).
+  const max = direct + bal.directFree;
   const usingStock = stockOn ?? stock > EPS;
 
   function applySegmentTotal(nextTotal: number, nextStock: number) {

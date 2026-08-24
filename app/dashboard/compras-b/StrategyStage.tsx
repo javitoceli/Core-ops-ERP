@@ -19,6 +19,7 @@ import AnchoredPopover from '@/components/ui/AnchoredPopover';
 import { HoverTooltip } from '@/components/ui/HoverTooltip';
 import {
   fmt, pctStr, usdTag, netUsdUnit, effectiveNetArs, isOverCotizado, isUnderCotizado,
+  resultAmount, resultPct, resultCls,
   REASON_LABEL, CaseMutateContext, type RunAction, type LineLock,
 } from './caseShared';
 import type { LineRow } from './PricingStage';
@@ -471,7 +472,8 @@ export function StrategyStage(props: {
           <Stat label="Total elegido" value={fmt(isApproved ? stats.selectedTotal : liveStats.chosen)} />
           <Stat
             label={(isApproved ? stats.diff : liveStats.diff) < 0 ? 'Mejora' : 'Sobrecosto'}
-            value={`${(isApproved ? stats.diff : liveStats.diff) < 0 ? '−' : '+'}${fmt(Math.abs(isApproved ? stats.diff : liveStats.diff))}`}
+            /* G.5 — el signo refiere al RESULTADO: ahorro +, sobrecosto −. */
+            value={resultAmount(isApproved ? stats.diff : liveStats.diff, fmt)}
             sub={pctStr(Math.abs(isApproved ? stats.diffPct : liveStats.diffPct)) + ' vs cotizado'}
             color={(isApproved ? stats.diff : liveStats.diff) < 0 ? 'green' : (isApproved ? stats.diff : liveStats.diff) > 0 ? 'red' : 'gray'}
           />
@@ -511,11 +513,6 @@ export function StrategyStage(props: {
           >
             Limpiar estrategia
           </button>
-          <span className="ml-auto text-[10px] text-faint">
-            {scopeActive
-              ? `Los botones y los indicadores operan sobre los ${strategySel.size} ítems tildados.`
-              : 'Sin tildes, los botones operan sobre toda la tabla. No pisan filas fijadas.'}
-          </span>
         </div>
         {showClear && (
           <Modal onClose={() => setShowClear(false)} ariaLabel="Limpiar estrategia">
@@ -588,7 +585,7 @@ export function StrategyStage(props: {
           <span className="text-[10px] text-muted">
             {isApproved
               ? `${approved.length} ítem${approved.length === 1 ? '' : 's'} aprobado${approved.length === 1 ? '' : 's'}`
-              : 'Aparece todo ítem con al menos un precio cargado. Click en una opción la elige (sin fijar).'}
+              : 'Aparece todo ítem con al menos un precio cargado.'}
           </span>
         </div>
         {isApproved ? (
@@ -768,10 +765,11 @@ export function StrategyStage(props: {
                             <span className="text-[10px] italic text-faint">sin elegir</span>
                           )}
                         </td>
-                        <td className={`px-1.5 py-1 text-right tabular-nums ${r.diff < 0 ? 'text-accent-ink' : r.diff > 0 ? 'text-neg' : 'text-faint'} ${shadowCls} ${live ? '' : 'pointer-events-none'}`}>
+                        {/* G.5 — Δ % con signo de RESULTADO (ahorro +, sobrecosto −). */}
+                        <td className={`px-1.5 py-1 text-right tabular-nums ${resultCls(r.diff)} ${shadowCls} ${live ? '' : 'pointer-events-none'}`}>
                           {r.selOpt && r.totalQuoted > 0 ? (
-                            <HoverTooltip label={`${r.diff < 0 ? 'Mejora' : r.diff > 0 ? 'Sobrecosto' : 'Igual'}: ${r.diff > 0 ? '+' : r.diff < 0 ? '−' : ''}${fmt(Math.abs(r.diff))} vs referencia actualizada`}>
-                              <span className="cursor-help">{r.diff !== 0 ? `${r.diff > 0 ? '+' : '−'}${pctStr(Math.abs(r.diffPct))}` : '—'}</span>
+                            <HoverTooltip label={`${r.diff < 0 ? 'Mejora' : r.diff > 0 ? 'Sobrecosto' : 'Igual'}: ${resultAmount(r.diff, fmt)} vs referencia actualizada`}>
+                              <span className="cursor-help">{r.diff !== 0 ? resultPct(r.diffPct) : '—'}</span>
                             </HoverTooltip>
                           ) : '—'}
                         </td>

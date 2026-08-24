@@ -198,7 +198,11 @@ export function PriceIndexPanel({ purchaseCase, values, quotedBaseMonth, consult
       </div>
 
       {/* D.1/D.2 — los dos extremos con el MISMO patrón, alineados en grilla */}
-      <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1">
+      {/* C — el input `month` trae su propio ícono de calendario a la derecha:
+          si la columna es elástica el ícono queda descolgado. Se le da ancho
+          JUSTO (compacto, pegado a la izquierda) y el sobrante va al campo de
+          valor, que además necesita lugar para su flecha sin tapar dígitos. */}
+      <div className="grid grid-cols-[auto_auto_1fr] items-center gap-x-2 gap-y-1">
         <span className="text-[10px] text-muted">Mes base</span>
         <input
           type="month"
@@ -209,7 +213,7 @@ export function PriceIndexPanel({ purchaseCase, values, quotedBaseMonth, consult
             setSettings({ baseIndexMonth: v ? `${v}-01` : null });
           }}
           title="Mes base APLICADO (por defecto, el de la cotización; cambiarlo es un gesto explícito)"
-          className="w-full min-w-0 rounded-input border border-line-2 bg-inset px-1.5 py-0.5 text-[11px] tabular-nums text-fg transition-theme focus:outline-none focus:border-accent disabled:opacity-60"
+          className="w-[104px] rounded-input border border-line-2 bg-inset px-1 py-0.5 text-[11px] tabular-nums text-fg transition-theme focus:outline-none focus:border-accent disabled:opacity-60 [&::-webkit-calendar-picker-indicator]:ml-0 [&::-webkit-calendar-picker-indicator]:opacity-60"
         />
         <ValueCell
           month={baseMonth}
@@ -236,7 +240,7 @@ export function PriceIndexPanel({ purchaseCase, values, quotedBaseMonth, consult
             setSettings({ appliedIndexMonth: v ? `${v}-01` : null });
           }}
           title="Mes al que se actualiza la referencia (escalón mensual)"
-          className="w-full min-w-0 rounded-input border border-line-2 bg-inset px-1.5 py-0.5 text-[11px] tabular-nums text-fg transition-theme focus:outline-none focus:border-accent disabled:opacity-60"
+          className="w-[104px] rounded-input border border-line-2 bg-inset px-1 py-0.5 text-[11px] tabular-nums text-fg transition-theme focus:outline-none focus:border-accent disabled:opacity-60 [&::-webkit-calendar-picker-indicator]:ml-0 [&::-webkit-calendar-picker-indicator]:opacity-60"
         />
         <ValueCell
           month={appliedMonth}
@@ -321,7 +325,7 @@ function ValueCell({ month, manual, effective, disabled, onCommit, onClear, aria
   const [draft, setDraft] = useState<string | null>(null);
   const shown = manual ?? effective;
   return (
-    <span className="relative inline-flex items-center">
+    <span className="relative inline-flex w-full items-center">
       <input
         type="text"
         inputMode="decimal"
@@ -337,7 +341,7 @@ function ValueCell({ month, manual, effective, disabled, onCommit, onClear, aria
           if (draft != null && e.target.value.trim() !== '') onCommit(e.target.value);
           setDraft(null);
         }}
-        className={`w-20 rounded-input border border-line-2 bg-inset px-1.5 py-0.5 text-right text-[11px] tabular-nums text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent disabled:opacity-60 ${manual != null && onClear ? 'pr-5' : ''}`}
+        className={`w-full min-w-[92px] rounded-input border border-line-2 bg-inset py-0.5 pl-2 text-right text-[11px] tabular-nums text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent disabled:opacity-60 ${manual != null && onClear ? 'pr-6' : 'pr-2'}`}
       />
       {manual != null && onClear && !disabled && (
         <button

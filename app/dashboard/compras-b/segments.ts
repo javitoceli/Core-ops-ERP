@@ -114,37 +114,73 @@ export type LineBalance = {
   saldo: number;
   /** Cantidad que todavía no entró en ningún tramo (disponible para abrir uno). */
   free: number;
+  /** A.1 — porción de `qty_total` que proviene de COMPUESTOS: sólo se asigna
+   *  asignando el compuesto, nunca como cantidad suelta. */
+  compositeQty: number;
+  /** A.1 — porción DIRECTA (suelta) de la línea: qty_total − compositeQty. Es
+   *  el techo de lo que la celda de asignación de la bolsa puede mover. */
+  directTotal: number;
+  /** Σ de la parte SUELTA ya asignada en tramos (total del tramo − sus shares). */
+  directAssigned: number;
+  /** Capacidad suelta libre: directTotal − directAssigned (nunca negativa). */
+  directFree: number;
   /** El tramo en cotización de la línea, si hay (a lo sumo uno). */
   open: SegmentRow | null;
   segments: SegmentRow[];
 };
 
-/** Saldo y tramos de una línea. Todo derivado; nada de esto se persiste. */
+/**
+ * Saldo y tramos de una línea. Todo derivado; nada de esto se persiste.
+ *
+ * A.1 — SEPARACIÓN SUELTO / COMPUESTO (regla dura de la bolsa): la cantidad de
+ * una línea tiene dos procedencias que NO se mezclan. La parte que viene de
+ * compuestos (`compositeQty`, Σ de los origins `component`) se asigna
+ * ÚNICAMENTE asignando el compuesto armado; la parte DIRECTA (`directTotal`)
+ * es la única que la celda de la fila puede mover. Sin esta separación,
+ * "asignar todo" cargaba el aporte de los compuestos como cantidad suelta y
+ * los componentes aparecían explotados en la planilla sin que ningún compuesto
+ * se hubiera asignado.
+ */
 export function lineBalance(
   line: Pick<CaseLineRow, 'id' | 'qty_total'>,
   segments: SegmentRow[],
   state: Map<string, SegmentState>,
+  opts?: {
+    /** Σ de los origins `component` de la línea (aporte de compuestos). */
+    compositeQty?: number;
+    /** Σ del reparto por compuesto de un tramo (mig 076). */
+    shareSumOf?: (segmentId: string) => number;
+  },
 ): LineBalance {
   const own = segments
     .filter((s) => s.line_id === line.id)
     .sort((a, b) => a.seq - b.seq);
+  const shareSumOf = opts?.shareSumOf ?? (() => 0);
   let assigned = 0;
   let committed = 0;
+  let directAssigned = 0;
   let open: SegmentRow | null = null;
   for (const s of own) {
     const q = segmentQty(s);
     assigned += q;
+    directAssigned += Math.max(0, q - shareSumOf(s.id));
     const st = state.get(s.id) ?? 'quoting';
     if (st === 'quoting') { if (!open) open = s; }
     else committed += q;
   }
   const qtyTotal = Number(line.qty_total ?? 0);
+  const compositeQty = Math.min(qtyTotal, Math.max(0, opts?.compositeQty ?? 0));
+  const directTotal = Math.max(0, qtyTotal - compositeQty);
   return {
     qtyTotal,
     assigned,
     committed,
     saldo: Math.max(0, qtyTotal - committed),
     free: Math.max(0, qtyTotal - assigned),
+    compositeQty,
+    directTotal,
+    directAssigned,
+    directFree: Math.max(0, directTotal - directAssigned),
     open,
     segments: own,
   };

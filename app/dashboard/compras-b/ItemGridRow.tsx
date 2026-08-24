@@ -252,10 +252,10 @@ function SegmentRowView(props: CommonProps & {
 
   return (
     <>
-      {/* E.1 — con el editor abierto, la fila y el panel comparten fondo
-          (bg-raise): el editor se lee como EXTENSIÓN de su fila. */}
-      <tr className={`group border-t border-line ${isEditing ? 'bg-raise' : 'hover:bg-row-hover'}`}>
-        <td className={`px-2 py-1.5 text-right text-[10px] tabular-nums text-faint sticky left-0 z-10 ${isEditing ? 'bg-raise' : 'bg-surface-2'}`}>
+      {/* B.1 — el editor NO se funde con la fila: vuelve a ser un panel
+          desplegado (revert del pulido anterior). La fila conserva su fondo. */}
+      <tr className="group border-t border-line hover:bg-row-hover">
+        <td className="px-2 py-1.5 text-right text-[10px] tabular-nums text-faint sticky left-0 z-10 bg-surface-2">
           {String(index + 1).padStart(2, '0')}
         </td>
         <td className="px-2 py-1.5">
@@ -299,71 +299,82 @@ function SegmentRowView(props: CommonProps & {
               }}
             >
               {opt ? (
-                <div className="space-y-0.5">
-                  <div className={`min-w-0 truncate font-medium ${opt.inherited_pending ? 'text-muted' : 'text-fg'}`}>
-                    {opt.supplier_name_snapshot ?? '—'}
-                  </div>
-                  <div className="min-h-[14px] text-[9px] text-muted truncate">
-                    {opt.alt_brand ? (
-                      line.brand_locked ? (
-                        <span
-                          className="inline-flex max-w-full items-center gap-0.5 rounded-chip border border-warn bg-warn-soft px-1 text-warn"
-                          title={`Reemplaza la marca exigida (${line.brand})`}
-                        >
-                          <ArrowLeftRight className="h-2.5 w-2.5 shrink-0" strokeWidth={2} aria-hidden />
-                          <span className="truncate">Marca: {opt.alt_brand}</span>
-                        </span>
-                      ) : (
-                        <span className="truncate">{opt.alt_brand}</span>
-                      )
-                    ) : (
-                      opt.brand || '—'
-                    )}
-                  </div>
-                  {/* C.5 — el precio heredado sin validar se distingue a simple
-                      vista (atenuado + itálica), sin color fuerte ni íconos. */}
-                  <div className={`text-[10px] tabular-nums ${opt.inherited_pending ? 'text-muted italic' : 'text-fg font-medium'}`}>
-                    {fmt(eff)}
-                    {isMin && <span className="ml-1 text-accent-ink">★</span>}
-                    {opt.currency === 'USD' && (
-                      <span className="ml-1 text-[9px] font-normal tabular-nums text-faint">
-                        {usdTag(netUsdUnit(opt))}
-                      </span>
-                    )}
-                  </div>
-                  {/* 3.a — DOS comparaciones en porcentaje (montos en tooltip):
-                      vs cotizado base y vs actualizado. */}
-                  {!opt.inherited_pending && eff > 0 && line.ref_unit_price_ars != null && (
-                    <SlotComparisons
-                      eff={eff}
-                      base={line.ref_unit_price_ars}
-                      indexed={refUnitIndexed}
-                    />
-                  )}
-                  {opt.inherited_pending ? (
-                    // C.3 — antigüedad EN LA FILA + validación de un click.
-                    // E.3 — la fecha EXACTA de carga va en el tooltip.
-                    <div className="flex items-center justify-between gap-1 text-[9px]">
-                      <HoverTooltip label={`Cargado el ${fmtDateAr(opt.price_date)}`}>
-                        <span className="cursor-help truncate text-faint italic">{inheritedAgeLabel(opt.price_date)}</span>
-                      </HoverTooltip>
-                      {/* Una fila tmp (herencia optimista en vuelo) todavía no
-                          existe en el server: se confirma al llegar su id real. */}
-                      <button
-                        type="button"
-                        disabled={isPending || lockedCase || opt.id.startsWith('tmp-')}
-                        onClick={(e) => { e.stopPropagation(); confirmInherited(opt); }}
-                        className="shrink-0 text-accent-ink underline underline-offset-2 hover:brightness-110 disabled:opacity-50"
-                        title="Validar este precio heredado como cotización de este tramo (no cambia el precio ni su fecha). Para actualizarlo, abrí el slot y escribí el precio nuevo."
-                      >
-                        Confirmar
-                      </button>
+                /* B.2 — DOS COLUMNAS INTERNAS, sin línea divisoria: a la
+                   izquierda la identidad y la plata (proveedor · marca ·
+                   unitario · USD); a la derecha el plazo y las dos
+                   comparaciones. El contenido deja de apilarse en vertical y
+                   la fila baja notablemente. */
+                <div className="flex items-start gap-2">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className={`min-w-0 truncate font-medium ${opt.inherited_pending ? 'text-muted' : 'text-fg'}`}>
+                      {opt.supplier_name_snapshot ?? '—'}
                     </div>
-                  ) : (
-                    <div className="min-h-[13px] text-[9px] text-faint">
+                    <div className="text-[9px] text-muted truncate">
+                      {opt.alt_brand ? (
+                        line.brand_locked ? (
+                          <span
+                            className="inline-flex max-w-full items-center gap-0.5 rounded-chip border border-warn bg-warn-soft px-1 text-warn"
+                            title={`Reemplaza la marca exigida (${line.brand})`}
+                          >
+                            <ArrowLeftRight className="h-2.5 w-2.5 shrink-0" strokeWidth={2} aria-hidden />
+                            <span className="truncate">Marca: {opt.alt_brand}</span>
+                          </span>
+                        ) : (
+                          <span className="truncate">{opt.alt_brand}</span>
+                        )
+                      ) : (
+                        opt.brand || '—'
+                      )}
+                    </div>
+                    {/* C.5 — el precio heredado sin validar se distingue a
+                        simple vista (atenuado + itálica), sin color fuerte. */}
+                    <div className={`text-[10px] tabular-nums ${opt.inherited_pending ? 'text-muted italic' : 'text-fg font-medium'}`}>
+                      {fmt(eff)}
+                      {isMin && <span className="ml-1 text-accent-ink">★</span>}
+                    </div>
+                    {opt.currency === 'USD' && (
+                      <div className="text-[9px] tabular-nums text-faint">
+                        {usdTag(netUsdUnit(opt))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="w-[86px] shrink-0 space-y-0.5 text-right">
+                    <div className="text-[9px] tabular-nums text-faint">
                       {opt.lead_time_days != null ? `${opt.lead_time_days}d` : '—'}
                     </div>
-                  )}
+                    {/* 3.a — DOS comparaciones en porcentaje (montos en
+                        tooltip): vs base y vs actualizado. */}
+                    {!opt.inherited_pending && eff > 0 && line.ref_unit_price_ars != null && (
+                      <SlotComparisons
+                        eff={eff}
+                        base={line.ref_unit_price_ars}
+                        indexed={refUnitIndexed}
+                      />
+                    )}
+                    {opt.inherited_pending && (
+                      // C.3 — antigüedad EN LA FILA + validación de un click.
+                      // E.3 — la fecha EXACTA de carga va en el tooltip.
+                      <>
+                        <HoverTooltip label={`Cargado el ${fmtDateAr(opt.price_date)}`}>
+                          <span className="block cursor-help truncate text-[9px] italic text-faint">
+                            {inheritedAgeLabel(opt.price_date)}
+                          </span>
+                        </HoverTooltip>
+                        {/* Una fila tmp (herencia optimista en vuelo) todavía
+                            no existe en el server: se confirma al llegar su id. */}
+                        <button
+                          type="button"
+                          disabled={isPending || lockedCase || opt.id.startsWith('tmp-')}
+                          onClick={(e) => { e.stopPropagation(); confirmInherited(opt); }}
+                          className="text-[9px] text-accent-ink underline underline-offset-2 hover:brightness-110 disabled:opacity-50"
+                          title="Validar este precio heredado como cotización de este tramo (no cambia el precio ni su fecha). Para actualizarlo, abrí el slot y escribí el precio nuevo."
+                        >
+                          Confirmar
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <span className="text-[10px] text-faint italic">+ cargar</span>
@@ -375,10 +386,10 @@ function SegmentRowView(props: CommonProps & {
 
       {isEditing && editing != null && (
         <tr>
-          {/* E.1 — el editor es una EXTENSIÓN de la fila: mismo fondo que la
-              fila en edición (bg-raise), sin línea de acento suelta ni corte
-              de fondo. El slot en edición queda marcado en la propia fila. */}
-          <td colSpan={8} className="bg-raise px-4 pb-3 pt-1 border-t-0">
+          {/* B.1 — panel desplegado del editor, sobre el fondo hundido de la
+              tabla. SIN la línea de acento vertical anterior (pedido
+              explícito): la vinculación con la fila es la indentación. */}
+          <td colSpan={8} className="bg-inset px-4 pb-3 pt-2 border-t-0">
             <div className="ml-6">
               <SlotEditor
                 key={`${segment.id}-slot-${editing}`}
@@ -443,15 +454,16 @@ function SegmentRowView(props: CommonProps & {
 }
 
 // 3.a — las dos comparaciones del slot (widget compartido PctComparison, §7).
-// E.4 — etiquetas cortas: «vs base» / «vs actualizado».
+// B.2 — etiquetas cortas («vs base» / «vs act.») y alineadas a la derecha:
+// viven en la columna interna derecha de la celda de proveedor.
 function SlotComparisons({ eff, base, indexed }: {
   eff: number; base: number; indexed: number | null;
 }) {
   return (
-    <div className="flex flex-col gap-0 text-[8.5px] leading-tight">
+    <div className="flex flex-col items-end gap-0 text-[8.5px] leading-tight">
       <PctComparison label="vs base" value={eff} reference={base} />
       {indexed != null && Math.abs(indexed - base) > 0.005 && (
-        <PctComparison label="vs actualizado" value={eff} reference={indexed} />
+        <PctComparison label="vs act." value={eff} reference={indexed} />
       )}
     </div>
   );

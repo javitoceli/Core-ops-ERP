@@ -70,6 +70,10 @@ export type ApprovalRow = {
   usd_rate_at_approval: number | null;
   return_comment: string | null;
   annul_reason: string | null;
+  /** F.3 (mig 078) — respaldo de una AUTORIZACIÓN DIRECTA hecha desde Compras B:
+   *  medio por el que llegó el OK de Gerencia y nota libre. Opcional siempre. */
+  authorization_channel: string | null;
+  authorization_note: string | null;
   created_at: string;
 };
 
