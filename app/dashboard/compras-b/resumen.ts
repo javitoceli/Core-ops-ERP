@@ -23,8 +23,37 @@ import {
 import { countsInRealCost, orderRealTotal, orderDeviationTotal } from './ordersShared';
 import type {
   CaseLineRow, SegmentRow, ApprovalRow, ApprovalLineRow, ApprovedItemRow,
-  OrderRow, OrderItemRow, RepriceReasonCode,
+  OrderRow, OrderItemRow, RepriceReasonCode, SegmentCompositeShareRow,
 } from './types';
+
+/** Desglose de PROCEDENCIA de la cantidad de un tramo (mig 076): qué parte se
+ *  pidió directamente en la fila del ítem y qué parte la aportó cada
+ *  compuesto. El Resumen registra lo EFECTIVAMENTE comprado (el total del
+ *  tramo); esto sólo explica de dónde salió. null = sin aporte de compuestos. */
+export type TramoProcedencia = {
+  direct: number;
+  composites: { designation: string; qty: number }[];
+};
+
+export function tramoProcedencia(
+  qtyTotal: number,
+  shares: Pick<SegmentCompositeShareRow, 'composite_designation' | 'qty'>[],
+): TramoProcedencia | null {
+  const comps = shares
+    .map((s) => ({ designation: s.composite_designation ?? 'compuesto', qty: Number(s.qty) }))
+    .filter((c) => c.qty > 1e-9);
+  if (comps.length === 0) return null;
+  const shareSum = comps.reduce((s, c) => s + c.qty, 0);
+  return { direct: Math.max(0, qtyTotal - shareSum), composites: comps };
+}
+
+/** Texto del desglose: «5 directas + 1 de Llave Combinación». */
+export function fmtProcedencia(p: TramoProcedencia, qty: (v: number) => string): string {
+  const parts: string[] = [];
+  if (p.direct > 1e-9) parts.push(`${qty(p.direct)} directa${p.direct !== 1 ? 's' : ''}`);
+  for (const c of p.composites) parts.push(`${qty(c.qty)} de ${c.designation}`);
+  return parts.join(' + ');
+}
 
 export type ResumenTramo = {
   segmentId: string;
@@ -37,6 +66,9 @@ export type ResumenTramo = {
   paidOn: string | null;
   qtyStock: number;
   qtyBuy: number;
+  /** Procedencia de la cantidad (directa + aportes de compuestos); null si el
+   *  tramo es enteramente directo. */
+  procedencia: TramoProcedencia | null;
   /** Proveedor elegido; null = enteramente stock valorizado a referencia. */
   supplierName: string | null;
   /** Neto unitario aprobado (null si no hubo proveedor — tramo de stock). */
@@ -134,6 +166,9 @@ export function deriveCaseResumen(input: {
   approved: ApprovedItemRow[];
   orders: OrderRow[];
   orderItems: OrderItemRow[];
+  /** Reparto por compuesto de cada tramo (mig 076) — sólo para el desglose de
+   *  procedencia; no cambia ningún monto. */
+  shares?: SegmentCompositeShareRow[];
   /** Coeficiente vigente de la solicitud (para saldo aún sin sellar). */
   liveCoefficient: number;
 }): CaseResumen {
@@ -141,6 +176,11 @@ export function deriveCaseResumen(input: {
     lines, segments, approvals, approvalLines, approved, orders, orderItems,
     liveCoefficient,
   } = input;
+  const sharesBySegment = new Map<string, SegmentCompositeShareRow[]>();
+  for (const s of input.shares ?? []) {
+    if (!sharesBySegment.has(s.segment_id)) sharesBySegment.set(s.segment_id, []);
+    sharesBySegment.get(s.segment_id)!.push(s);
+  }
 
   const segCtx = deriveSegmentContext(segments, approvals, approvalLines, orders, orderItems);
   const approvalById = new Map(approvals.map((a) => [a.id, a]));
@@ -225,6 +265,7 @@ export function deriveCaseResumen(input: {
       paidOn,
       qtyStock,
       qtyBuy,
+      procedencia: tramoProcedencia(qtyStock + qtyBuy, sharesBySegment.get(seg.id) ?? []),
       supplierName: snap?.supplier_name_snapshot ?? null,
       approvedUnit,
       refUnitOriginal,

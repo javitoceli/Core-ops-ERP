@@ -13,7 +13,10 @@ import type {
 import { openSegment, setSegmentQty, setBagAssignment, setCompositeAssignment } from './actions';
 import { CaseMutateContext, type RunAction, type CaseMutateApi } from './caseShared';
 import { fmtQty, fmtDateAr } from './ordersShared';
-import { segmentQty, segmentChip, segmentEffectiveSplit, type SegmentState, type LineBalance } from './segments';
+import {
+  segmentQty, segmentChip, segmentEffectiveSplit, compositeShareReaders,
+  type SegmentState, type LineBalance,
+} from './segments';
 import type { LineRow } from './PricingStage';
 
 // ── PASO 1: SOLICITUD — LA BOLSA ────────────────────────────────────────────
@@ -30,9 +33,16 @@ import type { LineRow } from './PricingStage';
 //     aporte del compuesto se asigna en la fila del compuesto y en ningún
 //     otro lado. Una línea sin porción directa no aparece acá.
 //   · B.4 — estado en CUATRO columnas: CANT. PEDIDA (fija, de OT) · COMPRADO
-//     (sólo lo PAGADO en Seguimiento) · EN CURSO (asignado sin pagar, con
-//     dónde está) · SALDO DISP. (pedida − comprado − en curso: lo asignado
-//     descuenta saldo desde que se asigna — protección de doble compra).
+//     (sólo lo PAGADO en Seguimiento) · EN CURSO (asignado sin pagar; la celda
+//     muestra SÓLO la cantidad y dónde está va en tooltip) · SALDO DISP.
+//     (pedida − comprado − en curso: lo asignado descuenta saldo desde que se
+//     asigna — protección de doble compra).
+//   · CONTEO POR PROCEDENCIA: en Solicitud cada cantidad se contabiliza en la
+//     fila donde fue pedida. Los tramos de un ítem (columnas Y historial)
+//     muestran ÚNICAMENTE su porción directa (suma que cierra contra la
+//     cantidad pedida de la fila); lo aportado por un compuesto se cuenta en
+//     la fila del compuesto. Carga de precios (fusión por producto) y Resumen
+//     (lo efectivamente comprado) siguen mostrando el total del tramo.
 //   · Punto 2 — bajar una cantidad a cero NO destruye los precios cargados:
 //     el tramo queda durmiente y sus cotizaciones reaparecen como HEREDADAS
 //     al re-asignar. A.2 — «Quitar todo» pide una confirmación breve sólo
@@ -46,7 +56,7 @@ function colGroup() {
       <col />
       <col style={{ width: 96 }} />
       <col style={{ width: 96 }} />
-      <col style={{ width: 168 }} />
+      <col style={{ width: 96 }} />
       <col style={{ width: 96 }} />
       <col style={{ width: 230 }} />
     </colgroup>
@@ -120,9 +130,9 @@ function openSegmentPlace(segId: string, segsWithValidOptions: Set<string>): str
   return segsWithValidOptions.has(segId) ? 'estrategia' : 'carga de precios';
 }
 
-// EXCEPCIÓN DECLARADA a MP §5: esto es la LEYENDA DE UBICACIÓN inline de la
-// celda EN CURSO (B.4 — "50 — orden 03", minúscula, corrida de texto), no el
-// chip de estado del tramo. El chip canónico sigue siendo `segmentChip`
+// EXCEPCIÓN DECLARADA a MP §5: esto es la LEYENDA DE UBICACIÓN del tooltip de
+// la celda EN CURSO (B.4 — "50 uni — orden 03", minúscula, corrida de texto),
+// no el chip de estado del tramo. El chip canónico sigue siendo `segmentChip`
 // (segments.ts) y se usa intacto en el historial desplegado de esta misma
 // tabla; acá sólo se textualiza el paso en el que está la cantidad.
 function orderLabel(orderNumber: number | null): string {
@@ -141,29 +151,32 @@ function mergeParts(parts: EnCursoPart[]): EnCursoPart[] {
   return order.map((label) => ({ label, qty: m.get(label)! }));
 }
 
-/** Celda EN CURSO: cantidad + dónde está, en la misma celda, destacada con la
- *  señal de "en proceso" (celeste --info) y respiración lenta (breathe-novelty,
- *  sólo box-shadow — nunca parpadeo). */
+/** Celda EN CURSO — MINIMALISTA: muestra ÚNICAMENTE la cantidad total ("15 uni"),
+ *  destacada con la señal de "en proceso" (punto celeste --info con respiración
+ *  lenta, sólo box-shadow — nunca parpadeo). DÓNDE está va en tooltip:
+ *  "15 uni — orden 04"; repartida en varias etapas, las lista
+ *  ("25 uni — carga de precios · 25 uni — orden 03"). Para un compuesto, el
+ *  mismo tooltip agrega el componente más atrasado (`tip`, B.2). */
 function EnCursoCell({ parts, unit, tip }: { parts: EnCursoPart[]; unit: string | null; tip?: string }) {
   if (parts.length === 0) return <span className="text-faint">—</span>;
-  const body = (
-    <span className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap ${tip ? 'cursor-help' : ''}`}>
-      <span
-        aria-hidden
-        className="h-1.5 w-1.5 shrink-0 rounded-full bg-info motion-safe:animate-breathe-novelty"
-      />
-      <span className="min-w-0 truncate text-[10px] tabular-nums text-info">
-        {parts.map((p, i) => (
-          <span key={p.label}>
-            {i > 0 && <span className="text-faint"> · </span>}
-            {fmtQty(p.qty)}{unit ? ` ${unit}` : ''} — {p.label}
-          </span>
-        ))}
+  const total = parts.reduce((s, p) => s + p.qty, 0);
+  const u = unit ? ` ${unit}` : '';
+  const where = parts.map((p) => `${fmtQty(p.qty)}${u} — ${p.label}`).join(' · ');
+  const label = tip ? `${where}\n${tip}` : where;
+  return (
+    <HoverTooltip label={label} className="max-w-full justify-end">
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap cursor-help">
+        <span
+          aria-hidden
+          className="h-1.5 w-1.5 shrink-0 rounded-full bg-info motion-safe:animate-breathe-novelty"
+        />
+        <span className="tabular-nums text-info">
+          {fmtQty(total)}
+          {unit && <span className="ml-1 text-[10px]">{unit}</span>}
+        </span>
       </span>
-    </span>
+    </HoverTooltip>
   );
-  // B.2 — tooltip con el componente más atrasado del compuesto.
-  return tip ? <HoverTooltip label={tip}>{body}</HoverTooltip> : body;
 }
 
 export function RequestStage(props: {
@@ -208,25 +221,20 @@ export function RequestStage(props: {
     return m;
   }, [shares]);
 
-  /** Σ del reparto por compuesto de un tramo (piso de la cantidad suelta). */
-  const shareSumOfSegment = (segId: string | undefined): number => {
-    if (!segId) return 0;
-    return (sharesBySegment.get(segId) ?? []).reduce((s, x) => s + Number(x.qty), 0);
-  };
   const segById = useMemo(() => {
     const m = new Map<string, SegmentRow>();
     for (const bal of balByLine.values()) for (const sg of bal.segments) m.set(sg.id, sg);
     return m;
   }, [balByLine]);
-  /** B.3 — partición efectiva del tramo (descuenta cancelado/devuelto). */
-  const effSplitOf = (sg: SegmentRow) =>
-    segmentEffectiveSplit(sg, shareSumOfSegment(sg.id), segCancelled.get(sg.id) ?? 0);
-  /** Factor 0..1 para leer shares cuando lo cancelado superó la parte suelta. */
-  const shareScaleOf = (segId: string | undefined): number => {
-    if (!segId) return 1;
-    const sg = segById.get(segId);
-    return sg ? effSplitOf(sg).shareScale : 1;
-  };
+  // Lectores del reparto (fuente única con la tarjeta de avance de CasePanel):
+  // Σ del reparto (piso de la cantidad suelta), reparto de un compuesto y el
+  // factor B.3 cuando lo cancelado superó la parte suelta.
+  const readers = useMemo(
+    () => compositeShareReaders(sharesBySegment, segById, (segId) => segCancelled.get(segId) ?? 0),
+    [sharesBySegment, segById, segCancelled],
+  );
+  const shareSumOfSegment = readers.shareSumOf;
+  const shareScaleOf = readers.shareScaleOf;
 
   // Cantidad que cada línea recibe de compuestos (todas las procedencias).
   // B.3 — grupos por categoría: los COMPUESTOS de la categoría + la porción
@@ -262,10 +270,7 @@ export function RequestStage(props: {
     return { anyFree, anyOpen };
   }, [rows, balByLine]);
 
-  const myShareOf = (c: CompositeVM) => (segId: string | undefined): number => {
-    if (!segId) return 0;
-    return Number((sharesBySegment.get(segId) ?? []).find((s) => s.composite_key === c.key)?.qty ?? 0);
-  };
+  const myShareOf = (c: CompositeVM) => readers.myShareOf(c.key);
 
   function optimisticAssignAll(items: LineRow[], comps: CompositeVM[]) {
     for (const c of comps) {
@@ -442,8 +447,10 @@ export function RequestStage(props: {
 }
 
 // ── Balance derivado de un COMPUESTO (B.4) ──────────────────────────────────
+// Exportado: la tarjeta de AVANCE de la cabecera (CasePanel) cuenta los
+// compuestos con esta MISMA derivación (fuente única, MP §7).
 
-function compositeBalance(
+export function compositeBalance(
   c: CompositeVM,
   balByLine: Map<string, LineBalance>,
   segStates: Map<string, SegmentState>,
@@ -465,6 +472,7 @@ function compositeBalance(
   let unitsOpen = Infinity;      // en el tramo en cotización
   let unitsBought = Infinity;    // pagado (B.2: gobierna el mínimo)
   let unitsInFlight = Infinity;  // asignado + comprometido (todo lo no-saldo)
+  let unitsCommitted = Infinity; // comprometido (revisión + aprobado + cerrado)
   let addable = Infinity;
   let any = false;
   // B.2 — el componente MÁS ATRASADO en el flujo define la etiqueta.
@@ -502,6 +510,7 @@ function compositeBalance(
     unitsOpen = Math.min(unitsOpen, openShare / comp.perUnit);
     unitsBought = Math.min(unitsBought, paid / comp.perUnit);
     unitsInFlight = Math.min(unitsInFlight, (openShare + committed) / comp.perUnit);
+    unitsCommitted = Math.min(unitsCommitted, committed / comp.perUnit);
     addable = Math.min(addable, bal.free / comp.perUnit);
     if (compRank < worstRank) { worstRank = compRank; worstLabel = compLabel; worstCount = 1; }
     else if (compRank === worstRank && Number.isFinite(compRank)) worstCount++;
@@ -509,10 +518,14 @@ function compositeBalance(
   if (!any || !Number.isFinite(unitsOpen)) unitsOpen = 0;
   if (!any || !Number.isFinite(unitsBought)) unitsBought = 0;
   if (!any || !Number.isFinite(unitsInFlight)) unitsInFlight = 0;
+  if (!any || !Number.isFinite(unitsCommitted)) unitsCommitted = 0;
   if (!Number.isFinite(addable)) addable = 0;
 
   const assigned = unitsOpen;
   const bought = unitsBought;
+  /** Unidades comprometidas (misma vara que `LineBalance.committed`): las que
+   *  ya descuentan del "X de N ítems completos" de la cabecera. */
+  const committedUnits = unitsCommitted;
   const enCursoTotal = Math.max(0, unitsInFlight - bought);
   const saldo = Math.max(0, c.qty - bought - enCursoTotal);
   const maxAssign = Math.min(c.qty - (unitsInFlight - unitsOpen), assigned + addable);
@@ -524,7 +537,7 @@ function compositeBalance(
   const enCursoTip = enCursoTotal > EPS && worstLabel
     ? `${worstCount} componente${worstCount !== 1 ? 's' : ''} en ${worstLabel}`
     : undefined;
-  return { assigned, bought, maxAssign, enCurso, enCursoTip, enCursoTotal, saldo, complete };
+  return { assigned, bought, committedUnits, maxAssign, enCurso, enCursoTip, enCursoTotal, saldo, complete };
 }
 
 // Reflejo optimista de asignar un compuesto (espejo del reparto del server por
@@ -651,7 +664,7 @@ function CategoryBag(props: {
         )}
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full table-fixed text-[11px] border-collapse min-w-[940px]">
+        <table className="w-full table-fixed text-[11px] border-collapse min-w-[880px]">
           {colGroup()}
           <thead>
             <tr className="bg-inset text-ui-label uppercase tracking-label text-muted">
@@ -659,7 +672,7 @@ function CategoryBag(props: {
               <th className="text-left px-2 py-1.5 font-semibold">Designación</th>
               <th className="text-right px-2 py-1.5 font-semibold" title="Cantidad pedida por Oficina Técnica (fija)">Cant. pedida</th>
               <th className="text-right px-2 py-1.5 font-semibold" title="Cantidad efectivamente PAGADA (se registra en Seguimiento de pedidos)">Comprado</th>
-              <th className="text-right px-2 py-1.5 font-semibold" title="Cantidad asignada que todavía no se pagó, con dónde está">En curso</th>
+              <th className="text-right px-2 py-1.5 font-semibold" title="Cantidad asignada que todavía no se pagó. Dónde está: al pasar el cursor">En curso</th>
               <th className="text-right px-2 py-1.5 font-semibold" title="Pedida − comprado − en curso. Lo asignado descuenta saldo desde que se asigna">Saldo disp.</th>
               <th className="text-left px-2 py-1.5 font-semibold border-l border-line bg-accent-soft text-accent-ink">Asignar ahora</th>
             </tr>
@@ -875,7 +888,11 @@ function BagRow(props: {
   } = props;
   const [historyOpen, setHistoryOpen] = useState(false);
 
-  const resolved = bal.segments.filter((s) => (segStates.get(s.id) ?? 'quoting') !== 'quoting');
+  // Conteo por procedencia: un tramo resuelto alimentado 100 % por compuestos
+  // no es un tramo de ESTA fila (misma vara que las columnas de abajo).
+  const resolved = bal.segments.filter((s) =>
+    (segStates.get(s.id) ?? 'quoting') !== 'quoting'
+    && segmentQty(s) - shareSumOfSegment(s.id) > EPS);
 
   // B.4 — estado de la porción SUELTA de la línea (lo repartido por compuestos
   // se muestra en la fila del compuesto). B.3 — la parte suelta EFECTIVA
@@ -983,6 +1000,13 @@ function BagRow(props: {
         const chip = segmentChip(st, segOrderNumber.get(s.id) ?? null);
         const closedOn = segClosedOn.get(s.id);
         const chipTitle = closedOn ? `Pagado el ${fmtDateAr(closedOn)}` : undefined;
+        // Conteo por procedencia: el tramo muestra SÓLO su porción DIRECTA
+        // (total − reparto de compuestos); el stock se atribuye a la parte
+        // directa hasta agotarla. Lo cancelado/devuelto se anota aparte (ya
+        // volvió al saldo por `segmentEffectiveSplit`).
+        const directQtyOfSeg = Math.max(0, segmentQty(s) - shareSumOfSegment(s.id));
+        const stockOfSeg = Math.min(Number(s.qty_stock), directQtyOfSeg);
+        const cancelledOfSeg = Math.min(segCancelled.get(s.id) ?? 0, directQtyOfSeg);
         return (
           <tr key={s.id} className="bg-inset">
             <td className="py-1" aria-hidden />
@@ -993,9 +1017,14 @@ function BagRow(props: {
               </span>
             </td>
             <td className="px-2 py-1 text-right text-[10px] tabular-nums text-muted whitespace-nowrap">
-              {fmtQty(segmentQty(s))}{unit ? ` ${unit}` : ''}
-              {Number(s.qty_stock) > EPS && (
-                <span className="ml-1 text-[9px] text-faint">({fmtQty(Number(s.qty_stock))} stock)</span>
+              {fmtQty(directQtyOfSeg)}{unit ? ` ${unit}` : ''}
+              {stockOfSeg > EPS && (
+                <span className="ml-1 text-[9px] text-faint">({fmtQty(stockOfSeg)} stock)</span>
+              )}
+              {cancelledOfSeg > EPS && (
+                <span className="ml-1 text-[9px] text-warn" title="Cantidad cancelada o devuelta en Seguimiento: volvió al saldo disponible">
+                  ({fmtQty(cancelledOfSeg)} cancelado/devuelto)
+                </span>
               )}
             </td>
             <td colSpan={3} className="px-2 py-1" />

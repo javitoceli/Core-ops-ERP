@@ -15,6 +15,7 @@
 import { indexedRefArs } from '@/lib/priceIndex';
 import type {
   SegmentRow, ApprovalRow, ApprovalLineRow, OrderRow, OrderItemRow, CaseLineRow,
+  SegmentCompositeShareRow,
 } from './types';
 
 export type SegmentState = 'quoting' | 'review' | 'approved' | 'closed';
@@ -138,6 +139,37 @@ export function segmentEffectiveSplit(
   };
 }
 
+/** Lectores del REPARTO POR COMPUESTO de un tramo (mig 076) — fuente única
+ *  para la bolsa (RequestStage) y la tarjeta de avance (CasePanel):
+ *    shareSumOf   → Σ del reparto del tramo (piso de la cantidad suelta)
+ *    myShareOf    → reparto de UN compuesto (por `composite_key`) en el tramo
+ *    shareScaleOf → factor 0..1 a aplicar a los shares cuando lo cancelado
+ *                   superó la parte suelta (B.3, `segmentEffectiveSplit`) */
+export function compositeShareReaders(
+  sharesBySegment: Map<string, SegmentCompositeShareRow[]>,
+  segById: Map<string, SegmentRow>,
+  cancelledOf: (segId: string) => number,
+): {
+  shareSumOf: (segId: string | undefined) => number;
+  myShareOf: (compositeKey: string) => (segId: string | undefined) => number;
+  shareScaleOf: (segId: string | undefined) => number;
+} {
+  const shareSumOf = (segId: string | undefined): number => {
+    if (!segId) return 0;
+    return (sharesBySegment.get(segId) ?? []).reduce((s, x) => s + Number(x.qty), 0);
+  };
+  const myShareOf = (compositeKey: string) => (segId: string | undefined): number => {
+    if (!segId) return 0;
+    return Number((sharesBySegment.get(segId) ?? []).find((s) => s.composite_key === compositeKey)?.qty ?? 0);
+  };
+  const shareScaleOf = (segId: string | undefined): number => {
+    const sg = segId ? segById.get(segId) : undefined;
+    if (!sg) return 1;
+    return segmentEffectiveSplit(sg, shareSumOf(sg.id), cancelledOf(sg.id)).shareScale;
+  };
+  return { shareSumOf, myShareOf, shareScaleOf };
+}
+
 export type LineBalance = {
   qtyTotal: number;
   /** Σ de TODOS los tramos de la línea. */
@@ -156,6 +188,10 @@ export type LineBalance = {
   directTotal: number;
   /** Σ de la parte SUELTA ya asignada en tramos (total del tramo − sus shares). */
   directAssigned: number;
+  /** Σ de la parte SUELTA en tramos COMPROMETIDOS (revisión + aprobados +
+   *  cerrados). Es el "comprometido" de la fila del ítem en Solicitud: lo
+   *  aportado por compuestos se contabiliza en la fila del compuesto. */
+  directCommitted: number;
   /** Capacidad suelta libre: directTotal − directAssigned (nunca negativa). */
   directFree: number;
   /** El tramo en cotización de la línea, si hay (a lo sumo uno). */
@@ -196,6 +232,7 @@ export function lineBalance(
   let assigned = 0;
   let committed = 0;
   let directAssigned = 0;
+  let directCommitted = 0;
   let open: SegmentRow | null = null;
   for (const s of own) {
     // B.3 — lo cancelado/devuelto NO ocupa la línea: vuelve al saldo.
@@ -204,7 +241,7 @@ export function lineBalance(
     directAssigned += eff.loose;
     const st = state.get(s.id) ?? 'quoting';
     if (st === 'quoting') { if (!open) open = s; }
-    else committed += eff.total;
+    else { committed += eff.total; directCommitted += eff.loose; }
   }
   const qtyTotal = Number(line.qty_total ?? 0);
   const compositeQty = Math.min(qtyTotal, Math.max(0, opts?.compositeQty ?? 0));
@@ -218,6 +255,7 @@ export function lineBalance(
     compositeQty,
     directTotal,
     directAssigned,
+    directCommitted,
     directFree: Math.max(0, directTotal - directAssigned),
     open,
     segments: own,

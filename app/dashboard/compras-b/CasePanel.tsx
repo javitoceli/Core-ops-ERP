@@ -30,14 +30,14 @@ import {
 import { cotizadoOriginalTotal, deriveCaseResumen } from './resumen';
 import {
   deriveSegmentContext, lineBalance, lineIndexedTotal, segmentQty, segmentCoefficient,
-  stockUnitValueArs,
+  compositeShareReaders, stockUnitValueArs,
   type LineBalance,
 } from './segments';
 import {
   monthKey, resolveCoefficient, fmtMonthAr, DEFAULT_INDEX_CODE, DEFAULT_INDEX_MODE,
 } from '@/lib/priceIndex';
 import { StepNav, type StepDef } from './StepNav';
-import { RequestStage, buildComposites } from './RequestStage';
+import { RequestStage, buildComposites, compositeBalance } from './RequestStage';
 import { PricingStage, type LineRow } from './PricingStage';
 import { StrategyStage } from './StrategyStage';
 import { type PackageRow } from './PackageReviewPanel';
@@ -605,18 +605,35 @@ export default function CasePanel(props: Props) {
     }).totals,
     [lines, segments, approvals, approvalLines, approvedActive, orders, orderItems, liveCoef],
   );
+  // CONTEO POR PROCEDENCIA (misma vara que la tabla de Solicitud): los ítems
+  // son las FILAS de la bolsa — la porción DIRECTA de cada línea (una línea
+  // alimentada sólo por compuestos no es una fila) + cada COMPUESTO, medido
+  // con `compositeBalance` (mínimo entre componentes). Lo aportado por un
+  // compuesto se cuenta en el compuesto, nunca en el ítem que comparte producto.
   const avance = useMemo(() => {
-    let completos = 0, parciales = 0, sinComprar = 0;
-    for (const r of rows) {
-      const bal = balByLine.get(r.id);
-      const committed = bal?.committed ?? 0;
-      const saldo = bal?.saldo ?? Number(r.qty_total);
-      if (saldo <= 1e-9) completos++;
+    let completos = 0, parciales = 0, sinComprar = 0, total = 0;
+    const tally = (pedida: number, committed: number) => {
+      total++;
+      if (pedida - committed <= 1e-9) completos++;
       else if (committed > 1e-9) parciales++;
       else sinComprar++;
+    };
+    for (const r of rows) {
+      const bal = balByLine.get(r.id);
+      if (!bal || bal.directTotal <= 1e-9) continue;
+      tally(bal.directTotal, bal.directCommitted);
     }
-    return { completos, parciales, sinComprar };
-  }, [rows, balByLine]);
+    const readers = compositeShareReaders(
+      sharesBySegment,
+      new Map(segments.map((s) => [s.id, s])),
+      (segId) => segCtx.cancelledQty.get(segId) ?? 0,
+    );
+    for (const c of buildComposites(rows, origins)) {
+      const b = compositeBalance(c, balByLine, segCtx.state, segCtx.orderNumber, segsWithValidOptions, readers.myShareOf(c.key), readers.shareScaleOf);
+      tally(c.qty, b.committedUnits);
+    }
+    return { completos, parciales, sinComprar, total };
+  }, [rows, balByLine, origins, segments, sharesBySegment, segCtx, segsWithValidOptions]);
   // CARGA DE PRECIOS: avance y total del paquete en armado.
   const paquete = useMemo(() => {
     let count = 0; let withPrice = 0; let total = 0;
@@ -1070,7 +1087,7 @@ ${g.items.map((it) => `<tr>
           <ProgressCard
             label="Avance sobre el total"
             done={avance.completos}
-            total={rows.length}
+            total={avance.total}
             doneNoun="ítems completos"
             detail={`${avance.completos} completo${avance.completos !== 1 ? 's' : ''} · ${avance.parciales} parcial${avance.parciales !== 1 ? 'es' : ''} · ${avance.sinComprar} sin comprar`}
           />
@@ -1321,6 +1338,7 @@ ${g.items.map((it) => `<tr>
           approved={approvedActive}
           orders={orders}
           orderItems={orderItems}
+          shares={segmentCompositeShares}
           liveCoef={liveCoef}
           printHeader={{ projectName: project.name, projectClient: project.client, revisionLabel: fmtRev(revision.revision_number) }}
         />

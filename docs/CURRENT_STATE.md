@@ -1,4 +1,4 @@
-# CURRENT_STATE — Core Ops ERP · foto al 2026-08-25
+# CURRENT_STATE — Core Ops ERP · foto al 2026-08-26
 
 ---
 
@@ -391,14 +391,23 @@ conteo ("Se van a quitar N ítems asignados") sólo cuando hay algo asignado. **
 trabajo**: el tramo queda DURMIENTE (qty 0) reteniendo sus cotizaciones marcadas como
 heredadas — al re-asignar reaparecen con su antigüedad; "Quitar todo" opera igual y por eso
 no pide confirmación. Estado en **cuatro columnas**: CANT. PEDIDA (fija, de OT) ·
-COMPRADO (sólo lo PAGADO en Seguimiento) · EN CURSO (asignado sin pagar, con dónde está en
-la misma celda: "— carga de precios / — estrategia / — en revisión / — orden 03", señal
-celeste con respiración lenta) · SALDO DISP. (pedida − comprado − en curso: lo asignado
-descuenta saldo desde que se asigna — protección contra la doble compra). **Regla de
-cierre del compuesto:** sus unidades se miden con el MÍNIMO entre componentes — cuenta
-como COMPRADO sólo cuando TODOS sus componentes están comprados y pagados; mientras haya
-uno sin resolver sigue EN CURSO, y el tooltip de esa celda indica el componente más
-atrasado en el flujo ("1 componente en carga de precios"). **Cancelados/devueltos vuelven
+COMPRADO (sólo lo PAGADO en Seguimiento) · EN CURSO (asignado sin pagar) · SALDO DISP.
+(pedida − comprado − en curso: lo asignado descuenta saldo desde que se asigna —
+protección contra la doble compra). **La celda EN CURSO es minimalista:** muestra
+ÚNICAMENTE la cantidad total (punto celeste con respiración lenta + número en `text-info`);
+dónde está va en tooltip ("15 uni — orden 04"; repartida en etapas las lista: "25 uni —
+carga de precios · 25 uni — orden 03"). **Conteo por procedencia:** cada cantidad se
+contabiliza en la fila donde fue pedida — los tramos de un ítem (columnas Comprado / En
+curso / Saldo Y el historial desplegado) muestran únicamente su porción DIRECTA, cuya suma
+cierra contra la cantidad pedida de la fila; lo aportado por un compuesto se cuenta en la
+fila del compuesto. La tarjeta "Avance sobre el total" usa la misma vara (filas de bolsa
+por `directCommitted` + compuestos por `compositeBalance.committedUnits`). Carga de precios
+(fusión por producto) y Resumen (lo efectivamente comprado) siguen mostrando el total del
+tramo. **Regla de cierre del compuesto:** sus unidades se miden con el MÍNIMO entre
+componentes — cuenta como COMPRADO sólo cuando TODOS sus componentes están comprados y
+pagados; mientras haya uno sin resolver sigue EN CURSO, y el mismo tooltip de esa celda
+agrega el componente más atrasado en el flujo ("1 componente en carga de precios").
+**Cancelados/devueltos vuelven
 al saldo:** la cantidad marcada como cancelada o devuelta en Seguimiento deja de contar
 como comprada y vuelve al SALDO DISP. (con o sin devolución del dinero — eso afecta al
 costo, no al saldo), tanto en display (`segmentEffectiveSplit`, lo cancelado come primero
@@ -537,7 +546,10 @@ etapa y caja pagada. RESUMEN: sin tarjetas (sus totales van al pie).
 tramo resuelto** (en orden aprobada o pagado), agrupado bajo su ítem en orden cronológico
 ("este cable se compró tres veces"). Cada renglón, en UNA sola línea: **«Tramo N — Orden 0X»**, fecha resuelta y estado
 juntos ("23/08/26 — pagado 07/08/26" / "— sin pagar"), cantidad con partida
-compra/stock, proveedor (o "a referencia indexada" en stock sin cotizar), **unitario
+compra/stock (la EFECTIVAMENTE comprada, compuestos incluidos; si parte vino de un
+compuesto, el desglose de procedencia va en tooltip: "5 directas + 1 de Llave
+Combinación", y en la impresión como nota chica), proveedor (o "a referencia indexada"
+en stock sin cotizar), **unitario
 aprobado y total del tramo** (unitario × cantidad), la referencia indexada **compactada
 en una línea** («base marzo 26: $106.055 → act. junio 26: $110.334 (+4%)»; el sello
 completo con serie y coeficiente queda en tooltip, porque el índice ya está declarado en

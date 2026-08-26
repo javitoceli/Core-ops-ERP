@@ -2,14 +2,16 @@
 
 import { useMemo } from 'react';
 import { Printer } from 'lucide-react';
+import { HoverTooltip } from '@/components/ui/HoverTooltip';
 import type {
   CaseLineRow, SegmentRow, ApprovalRow, ApprovalLineRow, ApprovedItemRow,
-  OrderRow, OrderItemRow,
+  OrderRow, OrderItemRow, SegmentCompositeShareRow,
 } from './types';
 import { fmt, resultAmount, resultCls } from './caseShared';
 import { fmtDateAr, fmtQty, fmtApprovalNumber, REPRICE_REASON_LABEL } from './ordersShared';
 import {
-  deriveCaseResumen, type ResumenTramo, type ResumenItem, type ResumenTotals,
+  deriveCaseResumen, fmtProcedencia,
+  type ResumenTramo, type ResumenItem, type ResumenTotals,
 } from './resumen';
 import { fmtCoefAr, indexCodeMeta, indexUpdateLegend } from '@/lib/priceIndex';
 import { openPrintWindow, escapeHtml, printMoney, printQty, printDate } from '@/lib/comprasExport';
@@ -44,20 +46,23 @@ export function SummaryStage(props: {
   approved: ApprovedItemRow[];   // ítems congelados de órdenes vigentes
   orders: OrderRow[];
   orderItems: OrderItemRow[];
+  /** Reparto por compuesto de cada tramo (mig 076): desglose de procedencia
+   *  en tooltip. El Resumen registra lo EFECTIVAMENTE comprado (total). */
+  shares: SegmentCompositeShareRow[];
   liveCoef: number;
   printHeader: PrintHeader;
 }) {
   const {
     lines, segments, approvals, approvalLines, approved, orders, orderItems,
-    liveCoef, printHeader,
+    shares, liveCoef, printHeader,
   } = props;
 
   const resumen = useMemo(
     () => deriveCaseResumen({
       lines, segments, approvals, approvalLines, approved, orders, orderItems,
-      liveCoefficient: liveCoef,
+      shares, liveCoefficient: liveCoef,
     }),
-    [lines, segments, approvals, approvalLines, approved, orders, orderItems, liveCoef],
+    [lines, segments, approvals, approvalLines, approved, orders, orderItems, shares, liveCoef],
   );
 
   if (resumen.groups.length === 0) {
@@ -105,7 +110,7 @@ ${it.tramos.map((tr) => `
 <tr>
 <td class="muted">Tramo ${tr.seq} — ${escapeHtml(fmtApprovalNumber(tr.orderNumber))}</td>
 <td>${tr.resolvedOn ? printDate(tr.resolvedOn) : '—'}${tr.paidOn ? ` — pagado ${printDate(tr.paidOn)}` : ' — sin pagar'}</td>
-<td class="num">${printQty(tr.qtyStock + tr.qtyBuy)}${tr.qtyStock > 1e-9 ? ` (${printQty(tr.qtyBuy)} compra · ${printQty(tr.qtyStock)} stock)` : ''}</td>
+<td class="num">${printQty(tr.qtyStock + tr.qtyBuy)}${tr.qtyStock > 1e-9 ? ` (${printQty(tr.qtyBuy)} compra · ${printQty(tr.qtyStock)} stock)` : ''}${tr.procedencia ? `<br><span class="muted">${escapeHtml(fmtProcedencia(tr.procedencia, printQty))}</span>` : ''}</td>
 <td>${tr.supplierName ? escapeHtml(tr.supplierName) : '<span class="muted">a referencia indexada</span>'}${tr.realSupplierName ? ` <span class="muted">(real: ${escapeHtml(tr.realSupplierName)})</span>` : ''}</td>
 <td class="num">${tr.approvedUnit != null ? printMoney(tr.approvedUnit) : '—'}</td>
 <td class="num">${tr.approvedUnit != null ? printMoney(tr.approvedUnit * (tr.qtyStock + tr.qtyBuy)) : '—'}</td>
@@ -296,7 +301,18 @@ function TramoRow({ tr, unitSymbol }: { tr: ResumenTramo; unitSymbol: string | n
         </span>
       </td>
       <td className="px-2 py-0.5 text-right text-[10px] tabular-nums text-muted whitespace-nowrap">
-        {fmtQty(qtyTotal)}{unitSymbol ? ` ${unitSymbol}` : ''}
+        {/* Conteo por procedencia: acá va lo EFECTIVAMENTE comprado (total del
+            tramo, compuestos incluidos); el desglose "5 directas + 1 de Llave
+            Combinación" vive en tooltip. */}
+        {tr.procedencia ? (
+          <HoverTooltip label={`Procedencia: ${fmtProcedencia(tr.procedencia, fmtQty)}`}>
+            <span className="cursor-help underline decoration-dotted decoration-line-2 underline-offset-2">
+              {fmtQty(qtyTotal)}{unitSymbol ? ` ${unitSymbol}` : ''}
+            </span>
+          </HoverTooltip>
+        ) : (
+          <>{fmtQty(qtyTotal)}{unitSymbol ? ` ${unitSymbol}` : ''}</>
+        )}
         {tr.qtyStock > 1e-9 && (
           <span className="ml-1 text-[9px] text-faint" title={`${fmtQty(tr.qtyBuy)} de compra · ${fmtQty(tr.qtyStock)} de stock`}>
             ({fmtQty(tr.qtyStock)} stock)

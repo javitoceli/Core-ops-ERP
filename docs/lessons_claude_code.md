@@ -348,3 +348,47 @@ cache (`cache: 'no-store'`) con timeout corto y fallback en cascada; el cache
 horario queda para lo tolerante a atraso (la serie histórica de un gráfico).
 Antes de culpar a la fuente externa, verificarla directo (curl) — acá la
 fuente estaba bien y el bug era nuestro cache.
+
+---
+
+## 2026-08-26 — Conteo por procedencia: una cantidad se cuenta en la fila donde fue pedida
+
+**Contexto**: la separación suelto/compuesto (mig 076) ya gobernaba las columnas
+de la fila del ítem en Solicitud, pero el HISTORIAL de tramos desplegado seguía
+mostrando `segmentQty` (total del tramo, reparto de compuestos incluido): "Caja
+Embutir" pedida 50 tenía un Tramo 2 de 6 uni cuando sólo 5 eran suyas (la sexta
+venía de "Llave Combinación"). Los tramos sumaban más que la cantidad pedida y
+aparecían unidades sin origen visible. La tarjeta "Avance sobre el total"
+también contaba la línea entera (`committed`/`saldo` mezclados).
+
+**Regla**: en SOLICITUD cada cantidad se contabiliza en la fila donde fue
+pedida — columnas, historial de tramos y avance usan SÓLO la porción directa
+(`directTotal` / `directCommitted`); lo aportado por un compuesto vive en la fila
+del compuesto (`compositeBalance`, mínimo entre componentes). La suma de los
+tramos de una fila cierra por construcción contra su cantidad pedida. Carga de
+precios (fusión frente al proveedor) y Resumen (lo efectivamente comprado) sí
+muestran el total — con el desglose de procedencia en tooltip.
+
+**Lección**: una separación de procedencia hay que llevarla a TODAS las
+lecturas de la misma vista, no sólo a las que motivaron el bug. Cuando una
+regla se aplica "a la fila", revisar cada sub-vista subordinada (historial,
+tarjeta de avance, contadores) que lee el mismo dato con otro helper.
+
+---
+
+## 2026-08-26 — Pedido no ejecutado: la celda "En curso" debía quedar minimalista
+
+**Contexto**: en una tanda anterior se pidió que la celda EN CURSO mostrara
+sólo la cantidad y la ubicación en tooltip; se dejó la ubicación inline
+("● 15 uni — orden 04"), lo que ensanchaba la fila. El usuario tuvo que
+repetir el pedido.
+
+**Regla**: celda = ÚNICAMENTE el número (con la señal de acento sutil);
+ubicación y desglose por etapa en el tooltip ("25 uni — carga de precios ·
+25 uni — orden 03"); el tooltip de compuestos (componente más atrasado) va en
+el MISMO tooltip, nunca en la celda.
+
+**Lección**: cuando un pedido de UI dice "sólo X en la celda", no "mejorar"
+agregando contexto inline. Y al cerrar, verificar cada punto del pedido contra
+el render final, no contra la intención: un punto omitido es un pedido a
+repetir.
