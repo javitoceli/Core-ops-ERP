@@ -111,7 +111,7 @@ export function PackageReviewPanel({ purchaseCase, rows, liveCoefInfo, globalUsd
     : agg.inheritedCount > 0
       ? `Hay precios heredados sin validar en ${agg.inheritedCount} tramo${agg.inheritedCount !== 1 ? 's' : ''} — confirmalos, reescribilos o eliminá esas líneas`
       : included.length === 0
-        ? 'El paquete está vacío'
+        ? 'No hay ítems incluidos'
         : null;
 
   // Punto 5 — el usuario lee MESES, no coeficientes (el número va en tooltip).
@@ -138,7 +138,7 @@ export function PackageReviewPanel({ purchaseCase, rows, liveCoefInfo, globalUsd
         </span>
         <span
           className="text-[10px] text-white/60"
-          title={`Referencia contra la que se compara el paquete (vigente de la solicitud)${coefTip ? ` · coeficiente ${coefTip}` : ''}`}
+          title={`Referencia contra la que se comparan los ítems incluidos (vigente de la solicitud)${coefTip ? ` · coeficiente ${coefTip}` : ''}`}
         >
           Comparado contra referencia actualizada — {coefLegend}
         </span>
@@ -158,7 +158,7 @@ export function PackageReviewPanel({ purchaseCase, rows, liveCoefInfo, globalUsd
       {lastReturnedComment && (
         <div className="border-b border-line bg-warn-soft px-4 py-1.5 text-[10px] text-warn">
           <strong>Orden devuelta por Gerencia:</strong> {lastReturnedComment}
-          <span className="ml-1.5">— los tramos volvieron al paquete: corregí y volvé a enviar.</span>
+          <span className="ml-1.5">— los tramos volvieron a la mesa de trabajo: corregí y volvé a enviar.</span>
         </div>
       )}
 
@@ -244,7 +244,7 @@ export function PackageReviewPanel({ purchaseCase, rows, liveCoefInfo, globalUsd
           {/* Totales: caja y stock APARTE, nunca sumados (T5) + resultado agregado */}
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-t border-line bg-inset px-4 py-2">
             <span className="text-[12px] text-fg">
-              Monto a caja del paquete: <strong className="tabular-nums">{fmt(agg.caja)}</strong>
+              Monto a caja de los ítems incluidos: <strong className="tabular-nums">{fmt(agg.caja)}</strong>
             </span>
             {agg.hasStock && (
               <span

@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState, useContext } from 'react';
-import { Lock, Pin, TrendingDown, Timer, Scale } from 'lucide-react';
+import { Lock, Pin, TrendingDown, Timer, Scale, ArrowDown } from 'lucide-react';
 import type {
   CaseRow, QuoteOptionRow, SelectionRow, ApprovedItemRow, ConsultationRow,
   ApprovalRow,
@@ -456,7 +456,7 @@ export function StrategyStage(props: {
         <div className="flex items-baseline justify-between gap-2 flex-wrap">
           <h3 className="text-[12px] font-semibold text-fg">
             {scopeActive
-              ? `Indicadores del paquete — ${strategySel.size} de ${visibleReview.length} ítems en el paquete`
+              ? `Indicadores — ${strategySel.size} de ${visibleReview.length} ítems incluidos`
               : `Indicadores — todos los ítems participan (${visibleReview.length})`}
           </h3>
           <div className="flex items-center gap-1.5">
@@ -574,7 +574,7 @@ export function StrategyStage(props: {
                       : 'border-cta-border bg-accent-soft text-accent-ink hover:brightness-110',
                   ].join(' ')}
                   title={allIncluded
-                    ? 'Quitar todas las inclusiones: el paquete vuelve a componerse con todo lo que tiene proveedor'
+                    ? 'Quitar todas las inclusiones: vuelve a incluirse todo lo que tiene proveedor'
                     : 'Incluir todos los ítems de todas las categorías (los sin proveedor reciben el de menor precio)'}
                 >
                   {allIncluded ? 'Quitar todo' : 'Incluir todo'}
@@ -600,7 +600,7 @@ export function StrategyStage(props: {
               <thead className="bg-inset text-[9px] uppercase tracking-wider text-muted">
                 <tr>
                   {/* F.3 — INCLUIR pegada al contenido (centrada, sin aire extra) */}
-                  <th className="w-9 px-1 py-1.5 font-semibold text-center" title="Incluir en el paquete a enviar (sin tildes, va todo)">Incluir</th>
+                  <th className="w-9 px-1 py-1.5 font-semibold text-center" title="Incluir en el envío a Gerencia (sin tildes, va todo)">Incluir</th>
                   <th className="w-8 px-1 py-1.5 font-semibold text-right">#</th>
                   <th className="text-left px-2 py-1.5 font-semibold">Designación</th>
                   <th className="text-right px-1.5 py-1.5 font-semibold w-16">Cant.</th>
@@ -669,8 +669,8 @@ export function StrategyStage(props: {
                             disabled={lockedFromCase}
                             onChange={(e) => toggleLine(r.id, e.target.checked)}
                             className="h-3.5 w-3.5 cursor-pointer"
-                            aria-label={`Incluir ${r.designation} en el paquete`}
-                            title="Tildar: el paquete, los indicadores y los botones automáticos pasan a operar sólo sobre lo tildado. Si el ítem no tenía proveedor, recibe el de menor precio."
+                            aria-label={`Incluir ${r.designation} en el envío`}
+                            title="Tildar: el envío, los indicadores y los botones automáticos pasan a operar sólo sobre lo tildado. Si el ítem no tenía proveedor, recibe el de menor precio."
                           />
                         </td>
                         <td className={`px-1 py-1 text-right text-[10px] tabular-nums text-faint ${shadowCls}`}>
@@ -854,9 +854,19 @@ export function StrategyStage(props: {
         </AnchoredPopover>
       )}
 
-      {/* B.4 — el ARMADO DEL ENVÍO cierra el paso: revisión del paquete y
-          envío a Gerencia (al enviar, los tramos salen de los pasos 2 y 3 y
-          quedan en «4. Órdenes de compra», en revisión). */}
+      {/* E.2 (maqueta C) — FLECHA DE TRASPASO: de lo que se elige arriba sale
+          lo que se envía abajo. Separa la mesa de trabajo del resultado. */}
+      {!lockedFromCase && (
+        <div className="flex flex-col items-center gap-1 pb-1 pt-2 text-faint" aria-hidden>
+          <ArrowDown className="h-4 w-4" strokeWidth={2} />
+          <span className="text-[9px] uppercase tracking-label">
+            {packageRows.length} ítem{packageRows.length !== 1 ? 's' : ''} incluido{packageRows.length !== 1 ? 's' : ''}
+          </span>
+        </div>
+      )}
+
+      {/* B.4 — el ARMADO DEL ENVÍO cierra el paso (al enviar, los tramos salen
+          de los pasos 2 y 3 y quedan en «4. Órdenes de compra», en revisión). */}
       {!lockedFromCase && (
         <PackageReviewPanel
           purchaseCase={purchaseCase}

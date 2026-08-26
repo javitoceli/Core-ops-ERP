@@ -156,6 +156,8 @@ export type CaseMutateApi = {
   /** T2 — la orden se arma con TRAMOS (mig 069). */
   addApproval: (a: ApprovalRow, segmentIds: string[]) => void;
   patchApproval: (id: string, patch: Partial<ApprovalRow>) => void;
+  /** G.3 — eliminar el registro de una orden devuelta (con sus líneas). */
+  removeApproval: (id: string) => void;
   /** Tramos (T2, mig 069) — reflejo optimista del alta/edición del tramo. */
   upsertSegments: (rows: SegmentRow[]) => void;
   removeSegment: (id: string) => void;
@@ -175,7 +177,7 @@ const noopMutate: CaseMutateApi = {
   addArrival: () => {}, removeArrival: () => {}, patchOrderItem: () => {},
   addInvoices: () => {}, removeInvoice: () => {},
   addLineMessage: () => {}, patchLine: () => {},
-  addApproval: () => {}, patchApproval: () => {},
+  addApproval: () => {}, patchApproval: () => {}, removeApproval: () => {},
   upsertSegments: () => {}, removeSegment: () => {},
   upsertShares: () => {}, removeShares: () => {},
   upsertIndexValues: () => {}, removeIndexValue: () => {},

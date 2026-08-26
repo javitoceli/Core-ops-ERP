@@ -312,6 +312,9 @@ export type OrderRow = {
   real_total_ars: number | null;  // legacy (D5): lo reemplaza el reprecio por ítem
   /** Evento de pago (B6): el estado "pagado" no es derivable de llegadas. */
   paid_at: string | null;
+  /** F.3 (mig 079) — el usuario eligió avanzar a Envío sin factura (con
+   *  confirmación). La factura sigue siendo lo esperado, no un bloqueo. */
+  invoice_skipped_at: string | null;
   /** Proveedor REAL opcional (D3): editable después de crear, nunca bloquea;
    *  si difiere del aprobado se señaliza (misma alerta actual). */
   real_supplier_id: string | null;

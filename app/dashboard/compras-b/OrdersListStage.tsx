@@ -3,18 +3,20 @@
 import { useMemo, useState, useContext, useEffect } from 'react';
 import {
   ChevronDown, ChevronRight, Printer, Hourglass, CheckCircle2, Undo2, ShieldCheck,
+  RotateCcw, Trash2,
 } from 'lucide-react';
 import { openPrintWindow, escapeHtml, printMoney, printQty, printDate } from '@/lib/comprasExport';
 import type {
   CaseRow, ApprovalRow, ApprovedItemRow, OrderRow, OrderItemRow,
 } from './types';
-import { generatePurchaseOrders, approveOrder } from './actions';
+import { generatePurchaseOrders, approveOrder, annulOrder, deleteReturnedApproval } from './actions';
 import { fmt, CaseMutateContext, type RunAction } from './caseShared';
 import {
   orderedQtyByApproved, pendingToOrder, fmtApprovalNumber, approvedItemTotal,
   fmtDateAr, fmtQty,
 } from './ordersShared';
 import { Button } from '@/components/ui/Button';
+import { useConfirmModal } from '@/components/ui/useConfirmModal';
 import AnchoredPopover from '@/components/ui/AnchoredPopover';
 
 // ── PASO 4: ÓRDENES DE COMPRA — SIMPLIFICADO (F) ────────────────────────────
@@ -64,6 +66,10 @@ export function OrdersListStage(props: {
   approvedActive: ApprovedItemRow[];
   orders: OrderRow[];
   orderItems: OrderItemRow[];
+  /** G.1 — contenido de la orden EN ESPERA de aprobación (lo enviado). */
+  reviewItems: { designation: string; unit: string | null; qty: number; supplier: string | null; unitPrice: number | null; total: number }[];
+  /** G.3 — retomar una orden devuelta: tildes + selección + ir a Estrategia. */
+  onRetomar: (approvalId: string) => void;
   isPending: boolean;
   onAction: RunAction;
   /** B8 — orden a abrir/enfocar cuando se navega desde el rail en cascada. */
@@ -72,9 +78,11 @@ export function OrdersListStage(props: {
   printHeader: { projectName: string; projectClient: string | null; revisionLabel: string };
 }) {
   const {
-    purchaseCase, approvals, approvedActive, orders, orderItems,
-    isPending, onAction, focusApprovalId, globalUsdRate, printHeader,
+    purchaseCase, approvals, approvedActive, orders, orderItems, reviewItems,
+    onRetomar, isPending, onAction, focusApprovalId, globalUsdRate, printHeader,
   } = props;
+  const mut = useContext(CaseMutateContext);
+  const { confirm, confirmModal } = useConfirmModal();
 
   const readOnly = purchaseCase.status === 'closed' || (purchaseCase.status as string) === 'superseded';
   const ordered = useMemo(() => orderedQtyByApproved(orderItems), [orderItems]);
@@ -89,13 +97,28 @@ export function OrdersListStage(props: {
     () => approvals.find((a) => a.status === 'review') ?? null,
     [approvals],
   );
-  // F.3 — la última devuelta después de la última resolución: se muestra hasta
-  // que se envíe una orden nueva (mismo criterio que en Estrategia).
-  const lastReturned = useMemo(() => {
-    if (reviewApproval) return null;
-    const returned = approvals.filter((a) => a.status === 'returned');
-    return returned.length > 0 ? returned[returned.length - 1] : null;
-  }, [approvals, reviewApproval]);
+  // G.3 — TODAS las devueltas quedan visibles como registro de qué fue
+  // rechazado, hasta que se eliminen manualmente.
+  const returnedApprovals = useMemo(
+    () => approvals
+      .filter((a) => a.status === 'returned')
+      .sort((a, b) => b.requested_at.localeCompare(a.requested_at)),
+    [approvals],
+  );
+
+  // G.3 — eliminar el registro de una devuelta cuando ya no se necesita.
+  function handleDeleteReturned(a: ApprovalRow) {
+    void (async () => {
+      const ok = await confirm({
+        title: 'Eliminar orden devuelta',
+        message: 'Se elimina el registro del rechazo (el comentario de Gerencia incluido). Los tramos ya volvieron a la mesa de trabajo al devolverse — esto no los toca.',
+        confirmLabel: 'Eliminar registro',
+        danger: true,
+      });
+      if (!ok) return;
+      onAction(() => deleteReturnedApproval(a.id), () => mut.removeApproval(a.id));
+    })();
+  }
 
   const itemsByApproval = useMemo(() => {
     const m = new Map<string, ApprovedItemRow[]>();
@@ -109,24 +132,59 @@ export function OrdersListStage(props: {
 
   return (
     <div className="space-y-3">
+      {confirmModal}
       {reviewApproval && (
-        <ReviewStrip
+        <ReviewBlock
           approval={reviewApproval}
+          items={reviewItems}
           isPending={isPending}
           readOnly={readOnly}
           globalUsdRate={globalUsdRate}
           onAction={onAction}
         />
       )}
-      {lastReturned && (
-        <div className={`flex items-start gap-2 rounded-lg border px-4 py-2 text-[11px] ${ORDER_STATUS_CHIP.returned.cls}`}>
-          <Undo2 className="mt-px h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden />
-          <span>
-            <strong>Orden devuelta por Gerencia:</strong> {lastReturned.return_comment ?? 'sin comentario'}
-            <span className="ml-1.5">— sus tramos volvieron al paquete de «3. Estrategia».</span>
-          </span>
+
+      {/* G.3 — órdenes DEVUELTAS: el registro de qué fue rechazado, con el
+          comentario de Gerencia, «Retomar» y eliminación manual. */}
+      {returnedApprovals.map((a) => (
+        <div key={a.id} className="rounded-lg border border-warn bg-surface-2 overflow-hidden">
+          <div className="flex flex-wrap items-center gap-2 px-4 py-2">
+            <span className={`inline-flex shrink-0 items-center gap-1 rounded-chip border px-1.5 py-px text-[9px] font-medium ${ORDER_STATUS_CHIP.returned.cls}`}>
+              <Undo2 className="h-2.5 w-2.5" strokeWidth={2.5} aria-hidden />
+              {ORDER_STATUS_CHIP.returned.label}
+            </span>
+            <span className="text-[10px] text-muted tabular-nums">
+              enviada el {fmtDateAr(a.requested_at)}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-[11px] text-fg" title={a.return_comment ?? undefined}>
+              {a.return_comment ?? 'sin comentario'}
+            </span>
+            {!readOnly && (
+              <>
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => onRetomar(a.id)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-btn border border-line-2 bg-surface-2 px-2.5 py-1 text-[10px] font-medium text-fg transition-theme hover:bg-raise"
+                  title="Volver a la mesa de trabajo con estos ítems incluidos y sus proveedores reseleccionados. Lo que se envíe después es una orden NUEVA."
+                >
+                  <RotateCcw className="h-3 w-3 text-muted" strokeWidth={2} aria-hidden />
+                  Retomar esta orden
+                </button>
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => handleDeleteReturned(a)}
+                  className="shrink-0 text-faint transition-theme hover:text-neg"
+                  title="Eliminar el registro de esta orden devuelta"
+                >
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+                </button>
+              </>
+            )}
+          </div>
         </div>
-      )}
+      ))}
 
       {approvedOrders.length === 0 ? (
         <div className="rounded-lg border border-dashed border-line bg-surface-2 px-6 py-10 text-center">
@@ -158,19 +216,27 @@ export function OrdersListStage(props: {
   );
 }
 
-// ── F.3 — orden EN REVISIÓN: estado visible + autorización directa ──────────
+// ── G.1 — orden EN ESPERA DE APROBACIÓN: bloque propio, arriba de las
+// aprobadas, con tratamiento distinto (celeste) y SIN número (el número se
+// asigna recién al aprobarse). F.3 — desde acá se aprueba con AUTORIZACIÓN
+// DIRECTA, que OFRECE registrar el respaldo (mail / WhatsApp / llamada) sin
+// exigirlo nunca.
 
-function ReviewStrip({ approval, isPending, readOnly, globalUsdRate, onAction }: {
+function ReviewBlock({ approval, items, isPending, readOnly, globalUsdRate, onAction }: {
   approval: ApprovalRow;
+  items: { designation: string; unit: string | null; qty: number; supplier: string | null; unitPrice: number | null; total: number }[];
   isPending: boolean;
   readOnly: boolean;
   globalUsdRate: number | null;
   onAction: RunAction;
 }) {
   const mut = useContext(CaseMutateContext);
+  const [open, setOpen] = useState(false);
   const [pop, setPop] = useState<HTMLElement | null>(null);
   const [channel, setChannel] = useState<string>('');
   const [note, setNote] = useState('');
+
+  const total = items.reduce((s, it) => s + it.total, 0);
 
   function authorize() {
     setPop(null);
@@ -191,23 +257,64 @@ function ReviewStrip({ approval, isPending, readOnly, globalUsdRate, onAction }:
   }
 
   return (
-    <div className={`flex flex-wrap items-center gap-2 rounded-lg border px-4 py-2 text-[11px] ${ORDER_STATUS_CHIP.review.cls}`}>
-      <Hourglass className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden />
-      <span className="min-w-0 flex-1">
-        <strong>Orden en revisión de Gerencia</strong> — solicitada el {fmtDateAr(approval.requested_at)}.
-        Al aprobarse recibe su número y sus líneas quedan congeladas.
-      </span>
-      {!readOnly && (
+    <div className="rounded-lg border border-info bg-surface-2 overflow-hidden">
+      <div className="flex flex-wrap items-center gap-2 bg-info-soft px-4 py-2.5">
         <button
           type="button"
-          disabled={isPending}
-          onClick={(e) => setPop(e.currentTarget)}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-btn border border-cta-border bg-cta-bg px-2.5 py-1 text-[11px] font-medium text-white transition-theme hover:brightness-110 disabled:opacity-50"
-          title="Registrar que Gerencia ya autorizó esta orden (por mail, WhatsApp o llamada) y aprobarla acá mismo"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left transition-theme hover:opacity-80"
         >
-          <ShieldCheck className="h-3.5 w-3.5 text-accent" strokeWidth={2} aria-hidden />
-          Autorización directa
+          {open
+            ? <ChevronDown className="h-4 w-4 shrink-0 text-info" strokeWidth={2} aria-hidden />
+            : <ChevronRight className="h-4 w-4 shrink-0 text-info" strokeWidth={2} aria-hidden />}
+          <span className={`inline-flex shrink-0 items-center gap-1 rounded-chip border px-1.5 py-px text-[9px] font-medium ${ORDER_STATUS_CHIP.review.cls}`}>
+            <Hourglass className="h-2.5 w-2.5" strokeWidth={2.5} aria-hidden />
+            En espera de aprobación
+          </span>
+          <span className="text-[10px] text-muted tabular-nums">
+            enviada el {fmtDateAr(approval.requested_at)}
+          </span>
+          <span className="text-[11px] font-medium text-fg tabular-nums">{fmt(total)}</span>
+          <span className="text-[10px] text-faint tabular-nums">
+            {items.length} ítem{items.length !== 1 ? 's' : ''} · el número se asigna al aprobarse
+          </span>
         </button>
+        {!readOnly && (
+          <button
+            type="button"
+            disabled={isPending}
+            onClick={(e) => setPop(e.currentTarget)}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-btn border border-cta-border bg-cta-bg px-2.5 py-1 text-[11px] font-medium text-white transition-theme hover:brightness-110 disabled:opacity-50"
+            title="Registrar que Gerencia ya autorizó esta orden (por mail, WhatsApp o llamada) y aprobarla acá mismo"
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-accent" strokeWidth={2} aria-hidden />
+            Autorización directa
+          </button>
+        )}
+      </div>
+
+      {open && (
+        <ul className="divide-y divide-line border-t border-line">
+          {items.map((it, i) => (
+            <li key={i} className="flex items-center gap-2 px-4 py-1 hover:bg-row-hover">
+              <span className="w-6 shrink-0 text-right text-[10px] tabular-nums text-faint">
+                {String(i + 1).padStart(2, '0')}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-[11px] text-fg" title={it.designation}>
+                {it.designation}
+                <span className="ml-1.5 text-[10px] text-faint">{it.supplier ?? 'a referencia indexada'}</span>
+              </span>
+              <span className="w-24 shrink-0 text-right text-[10px] text-muted tabular-nums">
+                {fmtQty(it.qty)}{it.unit ? ` ${it.unit}` : ''}
+              </span>
+              <span className="w-24 shrink-0 text-right text-[10px] text-fg tabular-nums">
+                {it.unitPrice != null ? fmt(it.unitPrice) : '—'}
+              </span>
+              <span className="w-24 shrink-0 text-right text-[10px] text-fg tabular-nums">{fmt(it.total)}</span>
+            </li>
+          ))}
+        </ul>
       )}
 
       {pop && (
@@ -215,7 +322,7 @@ function ReviewStrip({ approval, isPending, readOnly, globalUsdRate, onAction }:
           <div className="space-y-2 p-2.5">
             <p className="text-[10px] font-semibold text-fg">Autorizar la orden</p>
             <p className="text-[9px] leading-tight text-faint">
-              Se aprueba con el dólar del momento y se le asigna su número. La
+              Se aprueba con el dólar del momento y recibe su número. La
               observación de respaldo es opcional.
             </p>
             <div>
@@ -299,6 +406,21 @@ function OrderBlock(props: {
   const [view, setView] = useState<ViewKey>('categoria');
 
   const label = fmtApprovalNumber(approval.order_number);
+  // G.2 — anular: el único camino hoy para corregir una orden aprobada.
+  // Discreta en el encabezado; sólo sin pedidos (el server también lo exige).
+  const hasPedidos = orders.some((o) => o.approval_id === approval.id);
+  const [annulPop, setAnnulPop] = useState<HTMLElement | null>(null);
+  const [annulReason, setAnnulReason] = useState('');
+
+  function handleAnnul() {
+    const reason = annulReason.trim();
+    if (!reason) return;
+    setAnnulPop(null);
+    setAnnulReason('');
+    onAction(() => annulOrder(approval.id, reason), () => {
+      mut.patchApproval(approval.id, { status: 'annulled', annul_reason: reason });
+    });
+  }
 
   // Filtro de lectura: por categoría (default) o por proveedor aprobado.
   const groups = useMemo(() => {
@@ -341,6 +463,7 @@ function OrderBlock(props: {
         notes: null,
         real_total_ars: null,
         paid_at: null,
+        invoice_skipped_at: null,
         real_supplier_id: null,
         real_supplier_name: null,
         created_at: new Date().toISOString(),
@@ -367,7 +490,10 @@ function OrderBlock(props: {
 
   function handleGenerate(mode: 'por_proveedor' | 'unico') {
     if (pendingRows.length === 0) return;
-    const nextNumber = orders.reduce((m, o) => Math.max(m, o.order_number), 0) + 1;
+    // F.1 (mig 079) — la numeración de pedidos se reinicia en cada orden.
+    const nextNumber = orders
+      .filter((o) => o.approval_id === approval.id)
+      .reduce((m, o) => Math.max(m, o.order_number), 0) + 1;
     onAction(() => generatePurchaseOrders({
       caseId: purchaseCase.id,
       approvalId: approval.id,
@@ -468,7 +594,50 @@ ${rows.map(({ a }) => `<tr>
         >
           <Printer className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
         </button>
+        {!readOnly && !hasPedidos && (
+          <button
+            type="button"
+            disabled={isPending}
+            onClick={(e) => { setAnnulReason(''); setAnnulPop(e.currentTarget); }}
+            className="shrink-0 text-[10px] text-faint underline underline-offset-2 transition-theme hover:text-neg"
+            title="Anular la orden (motivo obligatorio): sus tramos vuelven a la mesa de trabajo. Sólo sin pedidos generados."
+          >
+            anular
+          </button>
+        )}
       </div>
+
+      {annulPop && (
+        <AnchoredPopover anchorEl={annulPop} open onClose={() => setAnnulPop(null)} minWidth={300} desiredHeight={170}>
+          <div className="space-y-1.5 p-2.5">
+            <p className="text-[10px] font-semibold text-fg">Anular {label}</p>
+            <p className="text-[9px] leading-tight text-faint">
+              Sus tramos vuelven a la mesa de trabajo. El número {label.replace('Orden ', '')} no se
+              reutiliza (F.4). El motivo es obligatorio.
+            </p>
+            <textarea
+              value={annulReason}
+              onChange={(e) => setAnnulReason(e.target.value)}
+              rows={2}
+              placeholder="Motivo de la anulación (obligatorio)"
+              className="w-full rounded-input border border-line-2 bg-inset px-1.5 py-1 text-[11px] text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button type="button" onClick={() => setAnnulPop(null)} className="text-[10px] text-muted hover:text-fg">
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={!annulReason.trim()}
+                onClick={handleAnnul}
+                className="rounded-btn bg-neg px-2 py-0.5 text-[10px] font-medium text-white hover:brightness-110 disabled:opacity-50"
+              >
+                Anular orden
+              </button>
+            </div>
+          </div>
+        </AnchoredPopover>
+      )}
 
       {open && (
         <>

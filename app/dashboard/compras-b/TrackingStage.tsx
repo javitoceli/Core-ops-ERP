@@ -3,7 +3,7 @@
 import { Fragment, useMemo, useState, useRef, useContext, type CSSProperties } from 'react';
 import {
   Truck, Paperclip, Trash2, Undo2, AlertTriangle, FileText, Printer, X,
-  BadgeDollarSign, Check, CheckCircle2, Ban, Clock, Package,
+  BadgeDollarSign, Check, CheckCircle2, Ban, Clock, Package, ClipboardList,
 } from 'lucide-react';
 import { openPrintWindow, escapeHtml, printMoney, printQty, printDate } from '@/lib/comprasExport';
 import { parseDecimalAr } from '@/lib/parseDecimalAr';
@@ -16,12 +16,13 @@ import {
   addOrderArrival, deleteOrderArrival, uploadOrderInvoice, deleteOrderInvoice,
   getOrderInvoiceUrl, setOrderPaid, saveOrderReprices,
   setOrderItemDelivery, setOrderItemsDelivery, setOrderItemResolution, setSegmentStockReserve,
+  setOrderInvoiceSkipped,
 } from './actions';
 import { fmt, CaseMutateContext, type RunAction } from './caseShared';
 import {
   arrivedQtyByOrderItem, deriveOrderState, orderApprovedTotal, orderRealTotal,
   orderItemResolved, derivePedidoStage, orderItemDueDate, daysUntil,
-  fmtOrderNumber, fmtApprovalNumber, orderDisplayName, fmtDateAr, fmtQty,
+  fmtOrderNumber, fmtApprovalNumber, fmtPedidoFull, orderDisplayName, fmtDateAr, fmtQty,
   ORDER_STATE_STYLE, PEDIDO_STAGE_ORDER, PEDIDO_STAGE_LABEL, type PedidoStage,
   REPRICE_REASON_LABEL,
 } from './ordersShared';
@@ -139,7 +140,7 @@ export function TrackingStage(props: {
         byApproval.get(o.approval_id)!.push(o);
       } else legacy.push(o);
     }
-    const out: { key: string; label: string; sub: string | null; orders: OrderRow[] }[] = [];
+    const out: { key: string; label: string; sub: string | null; approvalNumber: number | null; orders: OrderRow[] }[] = [];
     for (const ap of approvals
       .filter((a) => a.status === 'approved')
       .sort((a, b) => (a.order_number ?? 0) - (b.order_number ?? 0))) {
@@ -149,11 +150,12 @@ export function TrackingStage(props: {
         key: ap.id,
         label: fmtApprovalNumber(ap.order_number),
         sub: ap.approved_at ? `aprobada ${fmtDateAr(ap.approved_at)}` : null,
+        approvalNumber: ap.order_number,
         orders: list,
       });
     }
     if (legacy.length > 0) {
-      out.push({ key: 'legacy', label: 'Sin orden asociada', sub: 'pedidos previos a la reestructura', orders: legacy });
+      out.push({ key: 'legacy', label: 'Sin orden asociada', sub: 'pedidos previos a la reestructura', approvalNumber: null, orders: legacy });
     }
     return out;
   }, [orders, approvals]);
@@ -263,6 +265,7 @@ export function TrackingStage(props: {
                 <PedidoLane
                   key={o.id}
                   order={o}
+                  approvalNumber={g.approvalNumber}
                   items={itemsByOrder.get(o.id) ?? []}
                   approvedById={approvedById}
                   arrivedByItem={arrivedByItem}
@@ -357,6 +360,8 @@ type ConfirmFn = (opts: { title?: string; message: string; confirmLabel?: string
 
 function PedidoLane(props: {
   order: OrderRow;
+  /** F.1 — Nº de la ORDEN del grupo (identificador completo del pedido). */
+  approvalNumber: number | null;
   items: OrderItemRow[];
   approvedById: Map<string, ApprovedItemRow>;
   arrivedByItem: Map<string, number>;
@@ -373,7 +378,7 @@ function PedidoLane(props: {
   focused: boolean;
 }) {
   const {
-    order, items, approvedById, arrivedByItem, arrivalsByItem, invoices,
+    order, approvalNumber, items, approvedById, arrivedByItem, arrivalsByItem, invoices,
     suppliers, segmentById, isPending, readOnly, onAction, confirm, printHeader, focused,
   } = props;
   const mut = useContext(CaseMutateContext);
@@ -399,6 +404,10 @@ function PedidoLane(props: {
   }, [items, segmentById, approvedById]);
 
   const stage = derivePedidoStage(order, items, arrivedByItem, invoices.length);
+  // F.1 — identificador completo fuera del contexto del grupo.
+  const fullId = fmtPedidoFull(approvalNumber, order);
+  // F.2 — contenido del pedido desplegado EN LÍNEA (sin modal).
+  const [showContent, setShowContent] = useState(false);
   const currentIndex = PEDIDO_STAGE_ORDER.indexOf(stage);
   const state = ORDER_STATE_STYLE[deriveOrderState(order, items, arrivedByItem)];
   const displayName = orderDisplayName(order, items, approvedById);
@@ -420,7 +429,7 @@ function PedidoLane(props: {
   // PDF del PEDIDO (Tanda 4/C5): documento imprimible para el proveedor o
   // archivo. La columna "Llegado" sólo aparece si hubo llegadas.
   function handlePrintOrder() {
-    const title = `${fmtOrderNumber(order)} — ${displayName}`;
+    const title = `${fullId} — ${displayName}`;
     const hasArrivals = items.some((it) => (arrivedByItem.get(it.id) ?? 0) > 0);
     const printReal = hasReprice ? realTotal : order.real_total_ars;
     const diff = printReal != null ? printReal - approvedTotal : null;
@@ -462,7 +471,7 @@ ${printReal != null ? `<p class="meta">Total real pagado: ${printMoney(printReal
   function handleDelete() {
     void (async () => {
       const ok = await confirm({
-        title: `Eliminar ${fmtOrderNumber(order)}`,
+        title: `Eliminar ${fullId}`,
         message: 'Se elimina el pedido completo: sus ítems vuelven al pendiente de la orden y se quitan llegadas y facturas adjuntas.',
         confirmLabel: 'Eliminar pedido',
         danger: true,
@@ -473,6 +482,7 @@ ${printReal != null ? `<p class="meta">Total real pagado: ${printMoney(printReal
   }
 
   return (
+    <>
     <div className={`${GRID} border-t border-line ${focused ? 'bg-row-hover' : ''}`}>
       {/* Etiqueta del carril — abre el panel de la etapa actual */}
       <div className="flex flex-col gap-1 px-3.5 py-3 text-left">
@@ -509,6 +519,16 @@ ${printReal != null ? `<p class="meta">Total real pagado: ${printMoney(printReal
           )}
         </button>
         <div className="mt-0.5 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowContent((v) => !v)}
+            aria-expanded={showContent}
+            className={`inline-flex items-center gap-1 text-[10px] transition-theme ${showContent ? 'text-accent-ink' : 'text-faint hover:text-fg'}`}
+            title={showContent ? 'Ocultar el contenido del pedido' : 'Ver el contenido del pedido (ítems, cantidades y precios)'}
+          >
+            <ClipboardList className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+            contenido
+          </button>
           <button
             type="button"
             onClick={handlePrintOrder}
@@ -594,10 +614,54 @@ ${printReal != null ? `<p class="meta">Total real pagado: ${printMoney(printReal
           readOnly={readOnly}
           onAction={onAction}
           displayName={displayName}
+          fullId={fullId}
           onClose={() => setOpenPanel(null)}
         />
       )}
     </div>
+
+    {/* F.2 — CONTENIDO del pedido, desplegado en línea (sin modal): la vista
+        que antes sólo existía al imprimir. Sólo lectura. */}
+    {showContent && (
+      <div className="border-t border-line bg-inset px-4 py-2">
+        <div className="flex items-center gap-2 pb-1 text-[9px] uppercase tracking-label text-faint">
+          <span className="min-w-0 flex-1">{fullId} — contenido</span>
+          <span className="w-20 text-right">Cant.</span>
+          <span className="w-24 text-right">P. unitario</span>
+          <span className="w-24 text-right">Total</span>
+        </div>
+        <ul className="divide-y divide-line/60">
+          {items.map((it) => {
+            const a = approvedById.get(it.approved_item_id);
+            const unit = it.real_unit_price_ars ?? a?.net_price_ars_approved ?? 0;
+            return (
+              <li key={it.id} className={`flex items-center gap-2 py-1 text-[10px] ${it.cancelled_at ? 'opacity-50' : ''}`}>
+                <span className="min-w-0 flex-1 truncate text-fg" title={a?.designation_snapshot ?? ''}>
+                  {a?.designation_snapshot ?? '—'}
+                  {a?.brand_snapshot && <span className="ml-1.5 text-[9px] text-muted">{a.brand_snapshot}</span>}
+                  <span className="ml-1.5 text-[9px] text-faint">
+                    {it.real_supplier_name ?? a?.supplier_name_snapshot ?? '—'}
+                  </span>
+                  {it.cancelled_at && (
+                    <span className="ml-1.5 text-[9px] text-warn">{it.cancel_kind ?? 'cancelado'}</span>
+                  )}
+                </span>
+                <span className="w-20 shrink-0 text-right tabular-nums text-muted">
+                  {fmtQty(Number(it.qty_ordered))}{a?.unit_symbol_snapshot ? ` ${a.unit_symbol_snapshot}` : ''}
+                </span>
+                <span className="w-24 shrink-0 text-right tabular-nums text-fg">{fmt(unit)}</span>
+                <span className="w-24 shrink-0 text-right tabular-nums text-fg">{fmt(unit * Number(it.qty_ordered))}</span>
+              </li>
+            );
+          })}
+        </ul>
+        <div className="flex items-center justify-end gap-2 border-t border-line pt-1 text-[10px]">
+          <span className="text-muted">Total del pedido</span>
+          <span className="w-24 text-right font-medium tabular-nums text-fg">{fmt(realTotal)}</span>
+        </div>
+      </div>
+    )}
+    </>
   );
 }
 
@@ -796,15 +860,17 @@ function PedidoPanelDrawer(props: {
   readOnly: boolean;
   onAction: RunAction;
   displayName: string;
+  /** F.1 — «Orden 0X · Pedido 0Y». */
+  fullId: string;
   onClose: () => void;
 }) {
-  const { stage, order, displayName, onClose } = props;
+  const { stage, displayName, fullId, onClose } = props;
   return (
     <div
       className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-sm motion-safe:animate-fade-in"
       role="dialog"
       aria-modal="true"
-      aria-label={`${PEDIDO_STAGE_LABEL[stage]} — ${fmtOrderNumber(order)}`}
+      aria-label={`${PEDIDO_STAGE_LABEL[stage]} — ${fullId}`}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
       <div className="flex h-full w-[560px] max-w-[95vw] flex-col bg-surface shadow-modal transition-theme">
@@ -812,7 +878,7 @@ function PedidoPanelDrawer(props: {
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h2 className="truncate text-ui-heading font-semibold tracking-ui-tight text-fg">
-                {fmtOrderNumber(order)} · {PEDIDO_STAGE_LABEL[stage]}
+                {fullId} · {PEDIDO_STAGE_LABEL[stage]}
               </h2>
             </div>
             <p className="mt-0.5 truncate text-ui-base text-muted">{displayName}</p>
@@ -1219,6 +1285,17 @@ function FacturasPanel(props: {
             );
           })}
         </ul>
+      )}
+
+      {/* F.3 — la factura es lo esperado, NO un bloqueo: se puede continuar a
+          Envío con una confirmación explícita (dos pasos, sin modal). */}
+      {!readOnly && invoices.length === 0 && !order.invoice_skipped_at && (
+        <SkipInvoiceControl order={order} isPending={isPending} onAction={onAction} />
+      )}
+      {order.invoice_skipped_at && invoices.length === 0 && (
+        <p className="rounded-md border border-line bg-inset px-3 py-1.5 text-[10px] text-muted">
+          Avanzado sin factura el {fmtDateAr(order.invoice_skipped_at)} — podés cargarla igual cuando llegue.
+        </p>
       )}
 
       {!readOnly && (
@@ -1707,5 +1784,51 @@ function ListoPanel(props: {
         })}
       </ul>
     </div>
+  );
+}
+
+
+// ── F.3 — «Continuar sin factura»: confirmación en dos pasos, sin modal ─────
+function SkipInvoiceControl({ order, isPending, onAction }: {
+  order: OrderRow;
+  isPending: boolean;
+  onAction: RunAction;
+}) {
+  const mut = useContext(CaseMutateContext);
+  const [confirming, setConfirming] = useState(false);
+
+  function skip() {
+    setConfirming(false);
+    onAction(
+      () => setOrderInvoiceSkipped(order.id),
+      () => mut.patchOrder(order.id, { invoice_skipped_at: new Date().toISOString() }),
+    );
+  }
+
+  return confirming ? (
+    <div className="flex flex-wrap items-center gap-2 rounded-md border border-warn bg-warn-soft px-3 py-1.5 text-[10px] text-warn">
+      <span>No cargaste factura ni comprobante. ¿Continuar?</span>
+      <button
+        type="button"
+        disabled={isPending}
+        onClick={skip}
+        className="rounded-btn bg-warn px-2 py-0.5 font-medium text-white transition-theme hover:brightness-110 disabled:opacity-50"
+      >
+        Sí, continuar
+      </button>
+      <button type="button" onClick={() => setConfirming(false)} className="text-muted hover:text-fg">
+        Cancelar
+      </button>
+    </div>
+  ) : (
+    <button
+      type="button"
+      disabled={isPending}
+      onClick={() => setConfirming(true)}
+      className="text-[10px] text-faint underline underline-offset-2 transition-theme hover:text-fg"
+      title="El pedido avanza a Envío sin comprobante; la factura sigue siendo lo esperado"
+    >
+      Continuar sin factura
+    </button>
   );
 }

@@ -410,6 +410,10 @@ export default function ComprasBClient(props: Props) {
       ]);
     },
     patchApproval: (id, patch) => setApprovals((prev) => prev.map((a) => (a.id === id ? { ...a, ...patch } : a))),
+    removeApproval: (id) => {
+      setApprovals((prev) => prev.filter((a) => a.id !== id));
+      setApprovalLines((prev) => prev.filter((l) => l.approval_id !== id));
+    },
     // Tramos (T2): alta/edición optimista de la unidad de compra.
     upsertSegments: (rows) => setSegments((prev) => {
       const ids = new Set(rows.map((r) => r.id));

@@ -55,6 +55,11 @@ export type SegmentContext = {
   /** Fecha de pago del pedido que cerró el tramo. */
   closedOn: Map<string, string>;
   approvalId: Map<string, string>;
+  /** B.3 — cantidad CANCELADA/DEVUELTA por tramo (Σ qty_ordered de los ítems
+   *  de pedido con cancelled_at). El material NO está — con o sin devolución
+   *  del dinero (eso afecta al costo, no al saldo): esa cantidad VUELVE al
+   *  saldo disponible de la Solicitud. */
+  cancelledQty: Map<string, number>;
 };
 
 /**
@@ -75,6 +80,7 @@ export function deriveSegmentContext(
   const orderNumber = new Map<string, number | null>();
   const closedOn = new Map<string, string>();
   const approvalId = new Map<string, string>();
+  const cancelledQty = new Map<string, number>();
 
   for (const s of segments) state.set(s.id, 'quoting');
 
@@ -99,9 +105,37 @@ export function deriveSegmentContext(
       state.set(it.segment_id, 'closed');
       closedOn.set(it.segment_id, o.paid_at);
     }
+    if (it.cancelled_at) {
+      cancelledQty.set(
+        it.segment_id,
+        (cancelledQty.get(it.segment_id) ?? 0) + Number(it.qty_ordered),
+      );
+    }
   }
 
-  return { state, orderNumber, closedOn, approvalId };
+  return { state, orderNumber, closedOn, approvalId, cancelledQty };
+}
+
+/** B.3 — partición EFECTIVA de un tramo descontando lo cancelado/devuelto.
+ *  Lo cancelado se atribuye PRIMERO a la parte suelta y después al reparto de
+ *  compuestos (pragmático — el ítem de pedido no distingue procedencia):
+ *    total      = cantidad del tramo − cancelado (lo que realmente ocupa)
+ *    loose      = parte suelta efectiva (total − shares efectivos)
+ *    shareScale = factor 0..1 a aplicar sobre cada share del tramo cuando lo
+ *                 cancelado superó la parte suelta. */
+export function segmentEffectiveSplit(
+  seg: Pick<SegmentRow, 'qty_stock' | 'qty_buy'>,
+  shareSum: number,
+  cancelled: number,
+): { total: number; loose: number; shareScale: number } {
+  const q = segmentQty(seg);
+  const total = Math.max(0, q - Math.max(0, cancelled));
+  const sharesEff = Math.min(Math.max(0, shareSum), total);
+  return {
+    total,
+    loose: Math.max(0, total - sharesEff),
+    shareScale: shareSum > 1e-9 ? sharesEff / shareSum : 1,
+  };
 }
 
 export type LineBalance = {
@@ -150,23 +184,27 @@ export function lineBalance(
     compositeQty?: number;
     /** Σ del reparto por compuesto de un tramo (mig 076). */
     shareSumOf?: (segmentId: string) => number;
+    /** B.3 — cantidad cancelada/devuelta del tramo (vuelve al saldo). */
+    cancelledOf?: (segmentId: string) => number;
   },
 ): LineBalance {
   const own = segments
     .filter((s) => s.line_id === line.id)
     .sort((a, b) => a.seq - b.seq);
   const shareSumOf = opts?.shareSumOf ?? (() => 0);
+  const cancelledOf = opts?.cancelledOf ?? (() => 0);
   let assigned = 0;
   let committed = 0;
   let directAssigned = 0;
   let open: SegmentRow | null = null;
   for (const s of own) {
-    const q = segmentQty(s);
-    assigned += q;
-    directAssigned += Math.max(0, q - shareSumOf(s.id));
+    // B.3 — lo cancelado/devuelto NO ocupa la línea: vuelve al saldo.
+    const eff = segmentEffectiveSplit(s, shareSumOf(s.id), cancelledOf(s.id));
+    assigned += eff.total;
+    directAssigned += eff.loose;
     const st = state.get(s.id) ?? 'quoting';
     if (st === 'quoting') { if (!open) open = s; }
-    else committed += q;
+    else committed += eff.total;
   }
   const qtyTotal = Number(line.qty_total ?? 0);
   const compositeQty = Math.min(qtyTotal, Math.max(0, opts?.compositeQty ?? 0));

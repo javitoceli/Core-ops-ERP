@@ -306,3 +306,45 @@ display y nunca en el derivador — así el dato sigue significando una sola cos
 para todos sus consumidores. Y declarar explícitamente dónde NO aplica: una
 regla de signo aplicada sin frontera convierte un indicador correcto en uno
 ambiguo.
+
+
+---
+
+## 2026-08-25 — Cantidades de un compuesto: SIEMPRE el mínimo entre componentes
+
+**Contexto**: segunda corrección al mismo cálculo. `compositeBalance` medía el
+estado del compuesto con el MÁXIMO entre componentes ("robustez numérica") y
+acumulaba partes de "en curso" por segmento a través de TODOS los componentes.
+Resultado: "Llave Combinación" pedida 4 mostraba comprado 1 + en curso 1 +
+saldo 1 (no cierra) y aparecía comprada y en curso a la vez, porque un
+componente pagado y otro sin resolver se contaban por separado.
+
+**Regla (aprobada como producto)**: una unidad de compuesto EXISTE sólo si
+TODOS sus componentes la aportan — toda métrica del compuesto se agrega con
+`min(métrica_componente / perUnit)`: comprado = min(pagado), en vuelo =
+min(asignado+comprometido), en curso = en vuelo − comprado, saldo = pedida −
+comprado − en curso. Cierra por construcción. La etiqueta de "en curso" es la
+del componente MÁS ATRASADO en el flujo (tooltip: "N componente(s) en X").
+
+**Lección**: al agregar estados de N componentes en un padre, el máximo mide
+"el que más avanzó" (optimista y errado para cierre) y la suma cuenta doble.
+Para semántica de "completitud del conjunto", la agregación correcta es el
+mínimo. Ante un derivado de colección con números que no cierran contra el
+total, revisar primero el operador de agregación.
+
+---
+
+## 2026-08-25 — fetch cacheado de un dato de dinero: el stale silencioso es un bug de plata
+
+**Contexto**: la cotización del dólar oficial (que convierte TODOS los ítems
+USD) se pedía con `next: { revalidate: 3600 }`. La semántica
+stale-while-revalidate de Next sirve el valor viejo y revalida en background;
+si esa revalidación falla en silencio (server local corriendo días, red caída
+en ese momento), el valor queda CLAVADO indefinidamente. Se detectó mostrando
+"21 de agosto" un 25 de agosto con la fuente al día (verificado con curl).
+
+**Regla**: un dato que mueve dinero y cambia por fuera de la app se pide SIN
+cache (`cache: 'no-store'`) con timeout corto y fallback en cascada; el cache
+horario queda para lo tolerante a atraso (la serie histórica de un gráfico).
+Antes de culpar a la fuente externa, verificarla directo (curl) — acá la
+fuente estaba bien y el bug era nuestro cache.

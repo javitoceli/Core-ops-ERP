@@ -32,22 +32,23 @@ export type LineRow = CaseLineRow & {
 // romper por construcción (patrón OT · PriceRequestPanel). Designación =
 // flexible (col sin width). OJO: <colgroup> sólo admite <col> como hijos —
 // sin espacios ni comentarios (hydration error de React).
-// B.2 — DENSIDAD: la designación deja de ser la columna elástica (era un gran
-// vacío hasta CANT.) y pasa a ancho ACOTADO con truncado + tooltip; cant.,
-// precio cotizado y referencia quedan pegadas a su izquierda. Todo el ancho
-// ganado va a las tres columnas de proveedor, que son las que apilan datos:
-// con más ancho se distribuyen en DOS columnas internas y la fila baja.
+// D (re-balance) — punto medio entre la versión vertical original y la
+// compresión anterior: DESIGNACIÓN vuelve a ser la columna elástica (se lee
+// una porción sustancial antes de truncar, tooltip para el resto), PRECIO
+// COT. y REFERENCIA con ancho para que la marca se vea completa, y los TRES
+// proveedores a ancho FIJO (200px — `PROV_COL_PX` en ItemGridRow, que además
+// posiciona la muesca del editor contando desde la derecha).
 function colGroup() {
   return (
     <colgroup>
       <col style={{ width: 32 }} />
-      <col style={{ width: 250 }} />
+      <col />
       <col style={{ width: 62 }} />
-      <col style={{ width: 88 }} />
-      <col style={{ width: 118 }} />
-      <col />
-      <col />
-      <col />
+      <col style={{ width: 96 }} />
+      <col style={{ width: 150 }} />
+      <col style={{ width: 200 }} />
+      <col style={{ width: 200 }} />
+      <col style={{ width: 200 }} />
     </colgroup>
   );
 }
@@ -116,7 +117,7 @@ export function PricingStage(props: {
     <div className="space-y-4">
       {grouped.length === 0 ? (
         <p className="rounded-md border border-dashed border-line bg-surface-2 py-8 text-center text-[11px] text-faint italic">
-          El paquete en armado está vacío — asigná cantidades en «1. Solicitud» para empezar a cotizar.
+          No hay ítems incluidos todavía — asigná cantidades en «1. Solicitud» para empezar a cotizar.
         </p>
       ) : grouped.map((g) => (
         <PlanillaGrid
@@ -206,7 +207,7 @@ function PlanillaGrid(props: {
               <th className="text-right px-1.5 py-1.5 font-semibold border-l border-line">Precio cot.</th>
               <th className="text-left px-1.5 py-1.5 font-semibold">Referencia</th>
               {[1, 2, 3].map((s) => (
-                <th key={s} className="text-left px-2 py-1.5 font-semibold border-l border-line bg-info-soft text-info">
+                <th key={s} className="text-left px-2 py-1.5 font-semibold border-l border-line-2 bg-info-soft text-info">
                   Prov. {s}
                 </th>
               ))}

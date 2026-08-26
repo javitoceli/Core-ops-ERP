@@ -1,4 +1,4 @@
-# CURRENT_STATE — Core Ops ERP · foto al 2026-08-23
+# CURRENT_STATE — Core Ops ERP · foto al 2026-08-25
 
 ---
 
@@ -394,7 +394,15 @@ no pide confirmación. Estado en **cuatro columnas**: CANT. PEDIDA (fija, de OT)
 COMPRADO (sólo lo PAGADO en Seguimiento) · EN CURSO (asignado sin pagar, con dónde está en
 la misma celda: "— carga de precios / — estrategia / — en revisión / — orden 03", señal
 celeste con respiración lenta) · SALDO DISP. (pedida − comprado − en curso: lo asignado
-descuenta saldo desde que se asigna — protección contra la doble compra). Un ítem con
+descuenta saldo desde que se asigna — protección contra la doble compra). **Regla de
+cierre del compuesto:** sus unidades se miden con el MÍNIMO entre componentes — cuenta
+como COMPRADO sólo cuando TODOS sus componentes están comprados y pagados; mientras haya
+uno sin resolver sigue EN CURSO, y el tooltip de esa celda indica el componente más
+atrasado en el flujo ("1 componente en carga de precios"). **Cancelados/devueltos vuelven
+al saldo:** la cantidad marcada como cancelada o devuelta en Seguimiento deja de contar
+como comprada y vuelve al SALDO DISP. (con o sin devolución del dinero — eso afecta al
+costo, no al saldo), tanto en display (`segmentEffectiveSplit`, lo cancelado come primero
+la parte suelta) como en la capacidad server-side de asignación. Un ítem con
 saldo cero y nada en curso se muestra **atenuado**, y un filtro de dos estados ("Ocultar
 completos") los saca de la vista. El historial de tramos resueltos se despliega como
 **bloque de contraste** (`bg-inset`, contenido dentro del ítem, sin líneas divisorias),
@@ -406,8 +414,15 @@ tooltip) y cant. / precio cot. / referencia quedan pegadas a su izquierda; todo 
 ganado va a las tres columnas de proveedor, donde el contenido se reparte en **dos
 columnas internas sin divisoria** (izquierda: proveedor · marca · unitario · USD;
 derecha: plazo · "vs base" · "vs act."), de modo que la fila baja notablemente. El
-**editor de proveedor es un panel desplegado** con marco propio sobre el fondo hundido
-de la tabla — no se funde con la fila y no lleva línea de acento vertical.
+**editor de proveedor es un panel desplegado** con marco propio sobre el fondo hundido de
+la tabla, con **muesca apuntadora** (maqueta E.1-A): un rombo en el borde superior
+alineado con la columna del proveedor en edición, y muesca + borde superior con acento
+info sutil (color-mix sobre token) que identifica de un vistazo a qué proveedor se le
+está cargando precio. **Columnas re-balanceadas** (punto medio): designación elástica
+(porción sustancial legible + tooltip), precio cot./referencia con ancho para la marca
+completa, y proveedores a ancho FIJO (200px) donde las dos columnas internas se leen como
+un bloque del MISMO proveedor (pegadas entre sí, margen contra el borde derecho, borde
+más firme entre proveedores).
 **Sin columna de selección, sin estado, sin fijado** — eso vive en Estrategia. Los
 compuestos llegan EXPLOTADOS y FUSIONADOS por producto (cada componente en su categoría
 real, con el desglose de procedencia en tooltip). El unitario mostrado es el ACTUALIZADO;
@@ -439,9 +454,11 @@ con al menos un tilde, EXCLUSIVAMENTE los tildados (los demás quedan en modo so
 entran aunque tengan proveedor). Encabezados de OPCIÓN 1/2/3 con el tratamiento azul de
 las columnas de proveedor; ELEGIDO conserva el verde; el chip de la opción elegida con
 sobrecosto se muestra en la **variante roja** del mismo diseño. Al cierre del paso vive la
-**«Solicitud de orden a Gerencia»** (`PackageReviewPanel`, mecánica T6 intacta), ahora con
-jerarquía de CONCLUSIÓN (barra CTA `bg-cta-bg` con ícono de envío) para diferenciarse de
-la mesa de trabajo: quitar/reincorporar un tramo del envío y **Enviar a aprobación**; el
+**«Solicitud de orden a Gerencia»** (`PackageReviewPanel`, mecánica T6 intacta), con
+jerarquía de CONCLUSIÓN (barra CTA `bg-cta-bg` con ícono de envío) y separada de la mesa
+de trabajo por una **flecha de traspaso** (maqueta E.2-C: flecha hacia abajo + "N ítems
+incluidos"). La palabra **«paquete» se eliminó de toda la UI** (se dice "ítems incluidos"
+o equivalente según contexto): quitar/reincorporar un tramo del envío y **Enviar a aprobación**; el
 comentario de la última orden devuelta aparece junto al paquete.
 
 **Ciclo del paquete.** Hay UN paquete en armado por solicitud (= todos los tramos en
@@ -459,19 +476,34 @@ por proveedor con el conmutador. **Sin CANT. APROB. / RESTAN** (la repartición 
 no existe: cada ítem se pide por su pendiente completo) y sin barra inferior de
 contadores, fecha esperada ni notas. Dos acciones: "Generar pedidos por proveedor" (N
 pedidos, uno por proveedor) y "Pedido único" (`generatePurchaseOrders`); más la impresión
-de la orden. **Estado visible:** aprobada (acento), en revisión (celeste) y devuelta
-(ámbar) se distinguen de un vistazo; una orden **en revisión se puede aprobar desde acá**
-con **autorización directa**, que ofrece —sin exigir— registrar el medio del OK de
-Gerencia (mail / WhatsApp / llamada / otro) y una observación de respaldo
-(`authorization_channel` / `authorization_note`, mig 078). **El Nº de orden es
+de la orden. **Estado visible:** una orden enviada y aún sin aprobar aparece ARRIBA de las
+aprobadas como bloque celeste **«En espera de aprobación»**, SIN número (se asigna al
+aprobarse), con fecha de envío, monto, contenido desplegable y la **autorización
+directa** — que ofrece, sin exigir, registrar el medio del OK de Gerencia (mail /
+WhatsApp / llamada / otro) y una observación de respaldo (`authorization_channel` /
+`authorization_note`, mig 078). **Anular** vive discreta en el encabezado de cada orden
+aprobada (motivo obligatorio; sólo sin pedidos — hoy es la única corrección posible de
+una orden aprobada). **Órdenes devueltas:** quedan visibles como registro (chip ámbar +
+comentario de Gerencia) hasta eliminarse manualmente; sus tramos ya volvieron a la mesa
+de trabajo al devolverse (cantidades, proveedores y precios intactos, fusionados con lo
+en curso), y **«Retomar esta orden»** re-marca esos ítems como incluidos, repone la
+selección de proveedor donde la fusión la haya perdido y navega a Estrategia — lo que se
+envíe después es una orden NUEVA, sin vínculo con la devuelta. **El Nº de orden es
 permanente:** una orden anulada conserva su número, no se reutiliza y las siguientes
 continúan desde el último emitido — la secuencia queda con huecos y eso es correcto.
 
-**Seguimiento (paso 5).** Cada pedido recorre etapas 100 % derivadas (`derivePedidoStage`):
+**Seguimiento (paso 5).** La numeración de pedidos **se reinicia en cada orden**
+(mig 079): Orden 01 → Pedido 01, 02…; el identificador completo es **«Orden 0X · Pedido
+0Y»** (`fmtPedidoFull`, en títulos de drawer, confirmaciones e impresión; dentro del
+grupo de su orden alcanza "Pedido 0Y"). Cada pedido tiene la acción **«contenido»** que
+despliega EN LÍNEA (sin modal) sus ítems: designación, marca, proveedor, cantidad, precio
+unitario y total. Cada pedido recorre etapas 100 % derivadas (`derivePedidoStage`):
 **Pago** (confirmación "¿se respetó lo aprobado?" — camino rápido de un click, o registro
 de **desvío** por ítem con una sola línea de ayuda: "Si el precio o el proveedor difieren
 del aprobado, cargalos acá. El motivo es opcional."), **Facturas** (adjuntos asociables a
-un ítem o al pedido; con uno ya avanza — sin la palabra "completitud"), **Envío** (el plazo
+un ítem o al pedido; con uno ya avanza, y la factura **no es un bloqueo**: «Continuar sin
+factura» pasa a Envío con confirmación explícita — `invoice_skipped_at`, mig 079 — y
+cargarla después sigue siendo lo esperado), **Envío** (el plazo
 se lleva a nivel de PROVEEDOR con sus ítems agrupados debajo — el proveedor entrega en
 bloque; el plazo por ítem queda disponible para excepciones; cuenta regresiva, llegadas
 parciales reversibles, resolución cancelado/devuelto con la única pregunta ¿hubo devolución
@@ -487,7 +519,9 @@ sola fila de cuatro tarjetas del mismo alto, en este orden: **1. Avance** (segú
 "X de N ítems completos" con desglose, o "Avance de carga de precios" — "X de N con precio
 cargado") · **2. Total** (según el paso, con "+ IVA": cotizado vigente + mejora acumulada
 en Solicitud; total del paquete en Carga de precios) · **3. Actualización por índice CAC**
-(§3.8) · **4. Dólar de referencia** (tarjeta compacta con toggle Auto/Manual; en modo AUTOMÁTICO
+(§3.8; cada fila en UNA línea horizontal — mes con ancho para "septiembre de 2026" +
+valor con lugar para "123.456,78" — y el porcentaje grande A CONTINUACIÓN en la misma
+línea, dimensionado hasta "+150%", con el estado debajo) · **4. Dólar de referencia** (tarjeta compacta con toggle Auto/Manual; en modo AUTOMÁTICO
 incorpora el **gráfico de evolución del dólar** con selector de periodicidad diario /
 semanal / mensual — `components/ui/charts/UsdRateChart`, serie fechada de
 `lib/usd-rate.fetchUsdRateSeries`; en manual no hay gráfico, el valor es fijo). Los dos
@@ -542,12 +576,13 @@ barata cubriendo las mismas tablas.
 a la UI: el detalle técnico (SQL/PostgREST/Storage) va al log del server vía
 `lib/dbError.ts` y al banner llega un mensaje breve en lenguaje de usuario.
 
-**Pendiente:** tres decisiones visuales abiertas (vinculación del editor de proveedor con
-su fila, separación entre «Comparación y elección» y la solicitud de orden, y jerarquía
-ítem/tramo del Resumen) — propuestas presentadas, a la espera de elección. Además, la
-**anulación de orden** y la **autorización urgente** quedaron sin entrada en la UI al
-salir la barra de `FlowPanel` (F.1): su rediseño está diferido a la tanda de anulación.
-Smoke del usuario en los 3 temas sobre el pulido de los pasos 1–6 (compuestos dentro de su categoría con el ícono de OT, botones de asignación en
+**Pendiente:** la **autorización urgente** sigue sin entrada en la UI (quedó en
+`FlowPanel`, fuera de uso; rediseño diferido). La **memoria de cotización por producto**
+está analizada y sin implementar (`docs/analisis_memoria_cotizacion.md`). Smoke del
+usuario en los 3 temas sobre esta tanda (regla de mínimo en compuestos, cancelados que
+vuelven al saldo, muesca del editor, órdenes en espera/devueltas con retomar, numeración
+de pedidos por orden, contenido del pedido en línea, continuar sin factura, tarjeta CAC
+en línea y dólar sin cache) (compuestos dentro de su categoría con el ícono de OT, botones de asignación en
 bloque con compuestos, columnas Comprado / En curso / Saldo, filtro de completos, tarjetas
 de cabecera en una fila, tarjeta CAC compacta con mes base cotizado vs aplicado y enlace
 de consulta editable, editor de proveedor como extensión de fila, primer casillero libre,
@@ -714,6 +749,14 @@ por ítem. La semana en curso se computa viva; las pasadas quedan congeladas ah�
 es best-effort y defensiva.
 
 ### 3.4 USD contra el dólar vivo
+
+**El valor ACTUAL del oficial se pide SIN CACHE** (`fetchOfficialUsdRate`: `cache:
+'no-store'` + timeout corto; el fallback de argentinadatos, también sin cache). Bug
+2026-08-25: con `next: { revalidate: 3600 }` el fetch-cache de Next servía
+stale-while-revalidate y, con revalidaciones en background fallando en silencio en un
+server local de larga corrida, la cotización quedó clavada días en un valor viejo — los
+ítems USD convertían contra un dólar vencido sin señal. La serie histórica del gráfico
+sí se cachea 1h (para una curva, la hora de atraso es irrelevante).
 
 **Sólo se persiste el monto en USD.** El peso se deriva siempre de la **tasa oficial vigente**,
 que vive en `org_usd_rate` (cache DB de dolarapi/argentinadatos, refrescada aproximadamente
@@ -1079,16 +1122,16 @@ dura: si la descarga falla, la app sigue con el último valor cargado y lo dice.
 
 ---
 
-## 4. Migraciones aplicadas (001 → 078)
+## 4. Migraciones aplicadas (001 → 079)
 
-Las 78 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo cuatro
+Las 79 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo cuatro
 excepciones declaradas: **022** (reversa quirúrgica de la 021), **031** (drop de
 `catalog_families.code`, sin uso), **066** (drop de la capa de ejecución por bloques de la
 016, muerta y verificada en cero filas antes del drop) y **075** (borra tramos en
 cotización sin trabajo del demo, derivables — migración al modelo "la bolsa").
 
-**Tracking de local y remoto verificado en 001 → 078 continuo**, coincidente con los
-archivos (2026-08-23).
+**Tracking de local y remoto verificado en 001 → 079 continuo**, coincidente con los
+archivos (2026-08-25).
 
 | Bloque | Qué introduce |
 |---|---|
@@ -1121,6 +1164,7 @@ archivos (2026-08-23).
 | **076** | Pulido mayor: tramos **durmientes** (check de cantidad total relajado a ≥ 0 — poner en cero preserva las cotizaciones como heredadas), `purchase_cases.applied_index_month` (mes aplicado elegible de la tarjeta CAC) y `purchase_case_segment_composite_shares` (reparto exacto por compuesto de la cantidad de cada tramo — la bolsa asigna compuestos armados). |
 | **077** | Pulido final pasos 1–3: `purchase_case_line_origins.composite_category_name` (categoría congelada donde el compuesto se computó en OT, con backfill desde `budget_items` — la bolsa lo agrupa en su categoría) y `org_index_settings` (URL de consulta del índice editable por organización). |
 | **078** | Autorización directa de una orden desde Compras B: `purchase_approvals.authorization_channel` (mail / whatsapp / llamada / otro) + `authorization_note` — respaldo OPCIONAL del OK de Gerencia; nunca bloquea la aprobación. |
+| **079** | Numeración de pedidos POR ORDEN (unique `(approval_id, order_number)` reemplaza al por-caso, con renumeración backfill de los pedidos existentes dentro de cada orden) + `purchase_orders.invoice_skipped_at` (avanzar a Envío sin factura, con confirmación — la factura deja de ser bloqueo). |
 
 > **Excepciones autorizadas a "no tocar `_compute_recipe_impl`":** 035, 043, 044, 054, 058 y
 > 063 la reescriben con `CREATE OR REPLACE` y comportamiento compatible. 046, 048 y 049 sólo

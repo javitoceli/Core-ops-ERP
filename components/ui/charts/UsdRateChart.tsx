@@ -121,7 +121,7 @@ export function UsdRateChart({ series }: { series: UsdChartPoint[] }) {
   const up = delta >= 0;
 
   return (
-    <div className="mt-1.5">
+    <div className="mt-1">
       <div className="flex items-center justify-between gap-2">
         <span className={`text-[9px] font-semibold tabular-nums ${up ? 'text-neg' : 'text-pos'}`}>
           {up ? '▲ +' : '▼ '}
@@ -153,7 +153,7 @@ export function UsdRateChart({ series }: { series: UsdChartPoint[] }) {
       <div
         role="img"
         aria-label={`Evolución del dólar oficial (${GRAN_LABEL[granularity].toLowerCase()}): mínimo ${fmtArs(mn)}, máximo ${fmtArs(mx)}`}
-        className="relative mt-1.5 h-[42px]"
+        className="relative mt-1 h-[32px]"
       >
         <svg
           viewBox="0 0 100 100"
@@ -184,7 +184,7 @@ export function UsdRateChart({ series }: { series: UsdChartPoint[] }) {
         ))}
       </div>
 
-      <div className="mt-1 flex justify-between text-[9px] tabular-nums text-faint">
+      <div className="mt-0.5 flex justify-between text-[9px] tabular-nums text-faint">
         <span>{fmtDate(data[0].date, granularity)}</span>
         <span>{fmtDate(data[data.length - 1].date, granularity)}</span>
       </div>

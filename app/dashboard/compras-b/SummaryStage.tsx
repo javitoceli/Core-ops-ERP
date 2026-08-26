@@ -269,14 +269,22 @@ function ItemBlock({ it, index }: { it: ResumenItem; index: number }) {
 
 function TramoRow({ tr, unitSymbol }: { tr: ResumenTramo; unitSymbol: string | null }) {
   const qtyTotal = tr.qtyStock + tr.qtyBuy;
-  const motivo = [
+  // G.1 — TODO el detalle secundario del tramo va en tooltip: la fila es UNA.
+  const devTip = [
     tr.deviationReason ? REPRICE_REASON_LABEL[tr.deviationReason] : null,
     tr.deviationReasonText,
-  ].filter(Boolean).join(' — ');
+    tr.cancelled
+      ? `${tr.cancelled.kind}${tr.cancelled.refunded != null
+          ? (tr.cancelled.refunded ? ' · dinero devuelto (no suma al costo real)' : ' · sin devolución (la plata se gastó)')
+          : ''}`
+      : null,
+  ].filter(Boolean).join(' — ') || undefined;
   return (
-    <tr className="bg-inset/60">
-      {/* G.2 — identificación del tramo: «Tramo N — Orden 0X». */}
-      <td className="py-0.5 pl-8 pr-3 text-[10px] text-muted whitespace-nowrap">
+    <tr className="bg-inset">
+      {/* G.1 (maqueta A) — bloque de contraste continuo + GUÍA VERTICAL que
+          vincula los tramos a su ítem. G.2 — «Tramo N — Orden 0X». */}
+      <td className="relative py-0.5 pl-8 pr-3 text-[10px] text-muted whitespace-nowrap">
+        <span aria-hidden className="absolute bottom-0 left-[13px] top-0 w-px bg-line-2" />
         Tramo {tr.seq}
         <span className="text-faint"> — {fmtApprovalNumber(tr.orderNumber)}</span>
       </td>
@@ -325,35 +333,19 @@ function TramoRow({ tr, unitSymbol }: { tr: ResumenTramo; unitSymbol: string | n
       {/* G.6 — DESVÍO DE PAGO: columna propia, con borde a la izquierda. Es
           plata efectivamente gastada de más o de menos al pagar, NO el
           desempeño de compra: nunca deben leerse como una sola cosa. */}
-      <td className={`border-l border-line px-2 py-0.5 text-right text-[10px] tabular-nums ${tr.deviation != null ? signedCls(tr.deviation) : 'text-faint'}`}>
+      <td
+        className={`border-l border-line px-2 py-0.5 text-right text-[10px] tabular-nums ${tr.deviation != null ? signedCls(tr.deviation) : 'text-faint'} ${devTip ? 'cursor-help' : ''}`}
+        title={devTip}
+      >
         {tr.deviation != null ? signed(tr.deviation) : '—'}
-        {motivo && (
-          <div className="max-w-40 truncate text-[9px] text-faint" title={motivo}>{motivo}</div>
-        )}
-        {tr.cancelled && (
-          <div
-            className="text-[9px] text-faint"
-            title={tr.cancelled.refunded === true
-              ? 'Hubo devolución del dinero: no suma al costo real'
-              : tr.cancelled.refunded === false
-                ? 'Sin devolución del dinero: sigue sumando al costo real'
-                : undefined}
-          >
-            {tr.cancelled.kind}
-            {tr.cancelled.refunded != null
-              ? (tr.cancelled.refunded ? ' · dinero devuelto' : ' · sin devolución')
-              : ''}
-          </div>
-        )}
+        {devTip && <span className="ml-0.5 text-[9px] text-faint">*</span>}
       </td>
       <td className="border-l border-line px-2 py-0.5 text-right text-[10px] tabular-nums text-muted">{fmt(tr.caja)}</td>
-      <td className="px-2 py-0.5 text-right text-[10px] tabular-nums text-faint">
-        {tr.stockValue != null ? (
-          <>
-            {fmt(tr.stockValue)}
-            {tr.stockByReference && <div className="text-[9px]">a ref.</div>}
-          </>
-        ) : '—'}
+      <td
+        className={`px-2 py-0.5 text-right text-[10px] tabular-nums text-faint ${tr.stockByReference ? 'cursor-help' : ''}`}
+        title={tr.stockByReference ? 'Stock valorizado a la referencia indexada (sin proveedor)' : undefined}
+      >
+        {tr.stockValue != null ? fmt(tr.stockValue) : '—'}
       </td>
     </tr>
   );

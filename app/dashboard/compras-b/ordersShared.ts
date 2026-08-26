@@ -89,13 +89,15 @@ export const PEDIDO_STAGE_LABEL: Record<PedidoStage, string> = {
 };
 
 export function derivePedidoStage(
-  order: Pick<OrderRow, 'paid_at'>,
+  order: Pick<OrderRow, 'paid_at' | 'invoice_skipped_at'>,
   items: OrderItemRow[],
   arrivedByItem: Map<string, number>,
   invoiceCount: number,
 ): PedidoStage {
   if (!order.paid_at) return 'pago';
-  if (invoiceCount === 0) return 'facturas';
+  // F.3 — la factura es lo esperado pero NO un bloqueo: con el sello de
+  // «continuar sin factura» (confirmado en la UI) la etapa se considera pasada.
+  if (invoiceCount === 0 && !order.invoice_skipped_at) return 'facturas';
   const allResolved = items.length > 0 && items.every((it) => orderItemResolved(it, arrivedByItem));
   return allResolved ? 'listo' : 'envio';
 }
@@ -231,10 +233,18 @@ export function orderApprovedTotal(
   return t;
 }
 
-/** Nº de PEDIDO para display: Pedido 01, Pedido 02… (reestructura B9: el
- *  globo es el pedido; "Orden de compra" quedó para la aprobación parcial). */
-export function fmtOrderNumber(o: OrderRow): string {
+/** Nº de PEDIDO para display: Pedido 01, Pedido 02… (F.1: la numeración se
+ *  reinicia POR ORDEN — mig 079). En contexto de su orden alcanza solo;
+ *  fuera de ese contexto usar `fmtPedidoFull`. */
+export function fmtOrderNumber(o: Pick<OrderRow, 'order_number'>): string {
   return `Pedido ${String(o.order_number).padStart(2, '0')}`;
+}
+
+/** F.1 — identificador COMPLETO del pedido: «Orden 0X · Pedido 0Y». Se usa
+ *  donde el pedido aparece sin el encabezado de su orden a la vista (títulos
+ *  de drawer, confirmaciones, impresión). */
+export function fmtPedidoFull(approvalNumber: number | null, o: Pick<OrderRow, 'order_number'>): string {
+  return `${fmtApprovalNumber(approvalNumber)} · ${fmtOrderNumber(o)}`;
 }
 
 /** Nº de ORDEN de compra para display: "Orden 01" (null mientras está en

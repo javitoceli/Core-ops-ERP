@@ -38,11 +38,20 @@ type ArgDatosPoint = {
 };
 
 // dolarapi: valor actual del oficial → tomamos `venta`.
+//
+// SIN CACHE (bug 2026-08-25): con `next: { revalidate: 3600 }` el fetch-cache
+// de Next sirve stale-while-revalidate — si la revalidación en background
+// falla en silencio (server local de larga corrida, red caída en ese momento),
+// la cotización queda CLAVADA días en un valor viejo y todos los ítems USD
+// convierten contra un dólar vencido sin que se note. El valor ACTUAL se pide
+// siempre en vivo con timeout corto; si falla, cae al último punto de la
+// serie histórica (que sí se cachea 1h — para un gráfico la hora de atraso es
+// irrelevante) y, si todo falla, available:false con aviso en la tarjeta.
 async function fetchFromDolarapi(): Promise<UsdRateInfo | null> {
   try {
     const res = await fetch(DOLARAPI_OFICIAL, {
-      // Cache 1h: el dólar oficial cambia a lo sumo una vez al día.
-      next: { revalidate: 3600 },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(4000),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const d = (await res.json()) as {
@@ -62,9 +71,10 @@ async function fetchFromDolarapi(): Promise<UsdRateInfo | null> {
 }
 
 // Fallback: último punto de la serie histórica de argentinadatos (`venta`).
+// También sin cache: es el respaldo del VALOR ACTUAL (mismo riesgo de stale).
 async function fetchFromArgDatos(): Promise<UsdRateInfo> {
   try {
-    const res = await fetch(ARGDATOS_OFICIAL, { next: { revalidate: 3600 } });
+    const res = await fetch(ARGDATOS_OFICIAL, { cache: 'no-store', signal: AbortSignal.timeout(6000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const arr = (await res.json()) as ArgDatosPoint[];
     if (!Array.isArray(arr) || arr.length === 0) throw new Error('Serie vacía');

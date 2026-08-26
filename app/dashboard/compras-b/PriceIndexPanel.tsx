@@ -197,85 +197,82 @@ export function PriceIndexPanel({ purchaseCase, values, quotedBaseMonth, consult
         )}
       </div>
 
-      {/* D.1/D.2 — los dos extremos con el MISMO patrón, alineados en grilla */}
-      {/* C — el input `month` trae su propio ícono de calendario a la derecha:
-          si la columna es elástica el ícono queda descolgado. Se le da ancho
-          JUSTO (compacto, pegado a la izquierda) y el sobrante va al campo de
-          valor, que además necesita lugar para su flecha sin tapar dígitos. */}
-      <div className="grid grid-cols-[auto_auto_1fr] items-center gap-x-2 gap-y-1">
-        <span className="text-[10px] text-muted">Mes base</span>
-        <input
-          type="month"
-          value={baseMonth ? baseMonth.slice(0, 7) : ''}
-          disabled={isApproved}
-          onChange={(e) => {
-            const v = e.target.value;
-            setSettings({ baseIndexMonth: v ? `${v}-01` : null });
-          }}
-          title="Mes base APLICADO (por defecto, el de la cotización; cambiarlo es un gesto explícito)"
-          className="w-[104px] rounded-input border border-line-2 bg-inset px-1 py-0.5 text-[11px] tabular-nums text-fg transition-theme focus:outline-none focus:border-accent disabled:opacity-60 [&::-webkit-calendar-picker-indicator]:ml-0 [&::-webkit-calendar-picker-indicator]:opacity-60"
-        />
-        <ValueCell
-          month={baseMonth}
-          manual={manualValueAt(baseMonth)}
-          effective={effectiveValueAt(baseMonth)}
-          disabled={isApproved || !baseMonth}
-          onCommit={(raw) => baseMonth && saveValue(baseMonth, raw, manualValueAt(baseMonth))}
-          onClear={baseMonth && !isApproved ? () => removeValue(baseMonth) : undefined}
-          ariaLabel="Valor del índice del mes base"
-        />
-        {/* D.3 — cuando el base aplicado difiere del cotizado, ambos visibles */}
-        {baseDiffers && (
-          <p className="col-span-3 -mt-0.5 text-[9px] leading-tight text-faint">
-            cotizado: {fmtMonthAr(quoted)} <span className="opacity-70">(de la cotización, fijo)</span>
-          </p>
-        )}
-        <span className="text-[10px] text-muted">Mes aplicado</span>
-        <input
-          type="month"
-          value={appliedMonth.slice(0, 7)}
-          disabled={isApproved}
-          onChange={(e) => {
-            const v = e.target.value;
-            setSettings({ appliedIndexMonth: v ? `${v}-01` : null });
-          }}
-          title="Mes al que se actualiza la referencia (escalón mensual)"
-          className="w-[104px] rounded-input border border-line-2 bg-inset px-1 py-0.5 text-[11px] tabular-nums text-fg transition-theme focus:outline-none focus:border-accent disabled:opacity-60 [&::-webkit-calendar-picker-indicator]:ml-0 [&::-webkit-calendar-picker-indicator]:opacity-60"
-        />
-        <ValueCell
-          month={appliedMonth}
-          manual={manualValueAt(appliedMonth)}
-          effective={effectiveValueAt(appliedMonth)}
-          disabled={isApproved}
-          onCommit={(raw) => saveValue(appliedMonth, raw, manualValueAt(appliedMonth))}
-          onClear={!isApproved ? () => removeValue(appliedMonth) : undefined}
-          ariaLabel="Valor del índice del mes aplicado"
-        />
-      </div>
+      {/* C — UNA sola línea horizontal por fila: mes (ancho para «septiembre
+          de 2026» sin truncar) + valor (seis dígitos con separadores, sin que
+          el «×» tape el último) y el PORCENTAJE grande A CONTINUACIÓN, en la
+          misma línea que los valores que lo producen (hasta «+150%»). */}
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <div className="grid min-w-0 flex-1 grid-cols-[auto_150px_minmax(96px,1fr)] items-center gap-x-2 gap-y-1">
+          <span className="text-[10px] text-muted">Mes base</span>
+          <input
+            type="month"
+            value={baseMonth ? baseMonth.slice(0, 7) : ''}
+            disabled={isApproved}
+            onChange={(e) => {
+              const v = e.target.value;
+              setSettings({ baseIndexMonth: v ? `${v}-01` : null });
+            }}
+            title="Mes base APLICADO (por defecto, el de la cotización; cambiarlo es un gesto explícito)"
+            className="w-full rounded-input border border-line-2 bg-inset px-1.5 py-0.5 text-[11px] tabular-nums text-fg transition-theme focus:outline-none focus:border-accent disabled:opacity-60"
+          />
+          <ValueCell
+            month={baseMonth}
+            manual={manualValueAt(baseMonth)}
+            effective={effectiveValueAt(baseMonth)}
+            disabled={isApproved || !baseMonth}
+            onCommit={(raw) => baseMonth && saveValue(baseMonth, raw, manualValueAt(baseMonth))}
+            onClear={baseMonth && !isApproved ? () => removeValue(baseMonth) : undefined}
+            ariaLabel="Valor del índice del mes base"
+          />
+          {/* D.3 — cuando el base aplicado difiere del cotizado, ambos visibles */}
+          {baseDiffers && (
+            <p className="col-span-3 -mt-0.5 text-[9px] leading-tight text-faint">
+              cotizado: {fmtMonthAr(quoted)} <span className="opacity-70">(de la cotización, fijo)</span>
+            </p>
+          )}
+          <span className="text-[10px] text-muted">Mes aplicado</span>
+          <input
+            type="month"
+            value={appliedMonth.slice(0, 7)}
+            disabled={isApproved}
+            onChange={(e) => {
+              const v = e.target.value;
+              setSettings({ appliedIndexMonth: v ? `${v}-01` : null });
+            }}
+            title="Mes al que se actualiza la referencia (escalón mensual)"
+            className="w-full rounded-input border border-line-2 bg-inset px-1.5 py-0.5 text-[11px] tabular-nums text-fg transition-theme focus:outline-none focus:border-accent disabled:opacity-60"
+          />
+          <ValueCell
+            month={appliedMonth}
+            manual={manualValueAt(appliedMonth)}
+            effective={effectiveValueAt(appliedMonth)}
+            disabled={isApproved}
+            onCommit={(raw) => saveValue(appliedMonth, raw, manualValueAt(appliedMonth))}
+            onClear={!isApproved ? () => removeValue(appliedMonth) : undefined}
+            ariaLabel="Valor del índice del mes aplicado"
+          />
+        </div>
 
-      {/* Resultado: porcentaje grande + estado en el MISMO foco visual (D.5) */}
-      <div className="mt-auto flex items-baseline gap-1.5 min-w-0">
-        <p
-          className={`text-lg font-bold leading-none tabular-nums tracking-ui-tight ${!computed ? 'text-faint' : degraded ? 'text-muted' : pct > 0.05 ? 'text-warn' : pct < -0.05 ? 'text-pos' : 'text-fg'}`}
-          title={computed
-            ? `Referencia actualizada = congelada × (${coef.appliedPoint ? fmtIndexValue(coef.appliedPoint.value) : '—'} ÷ ${coef.basePoint ? fmtIndexValue(coef.basePoint.value) : '—'})`
-            : coefficientStatusLabel(coef)}
-        >
-          {computed ? signedPct(pct) : '—'}
-        </p>
-        {statusSuffix && (
-          <p className="min-w-0 truncate text-[10px] leading-none text-warn" title={statusSuffix}>
-            — {statusSuffix}
-          </p>
-        )}
-        {mixed && (
+        {/* El porcentaje acompaña a los valores; el estado (atraso / falta de
+            dato / mezcla de orígenes) queda en el mismo foco, debajo y chico. */}
+        <div className="shrink-0 self-center text-right">
           <p
-            className="min-w-0 truncate text-[9px] leading-none text-warn"
-            title="El mes base y el mes aplicado se resolvieron de orígenes distintos (auto/manual). Revisá que sea intencional."
+            className={`text-2xl font-bold leading-none tabular-nums tracking-ui-tight ${!computed ? 'text-faint' : degraded ? 'text-muted' : pct > 0.05 ? 'text-warn' : pct < -0.05 ? 'text-pos' : 'text-fg'}`}
+            title={[
+              computed
+                ? `Referencia actualizada = congelada × (${coef.appliedPoint ? fmtIndexValue(coef.appliedPoint.value) : '—'} ÷ ${coef.basePoint ? fmtIndexValue(coef.basePoint.value) : '—'})`
+                : coefficientStatusLabel(coef),
+              mixed ? `Orígenes mezclados: ${mixed} — revisá que sea intencional.` : null,
+            ].filter(Boolean).join(' · ')}
           >
-            · {mixed}
+            {computed ? signedPct(pct) : '—'}
           </p>
-        )}
+          {(statusSuffix || mixed) && (
+            <p className="mt-0.5 max-w-[120px] truncate text-[9px] leading-tight text-warn" title={statusSuffix ?? mixed ?? undefined}>
+              {statusSuffix ?? mixed}
+            </p>
+          )}
+        </div>
       </div>
       {urlError && <p className="text-[9px] leading-tight text-neg">{urlError}</p>}
 

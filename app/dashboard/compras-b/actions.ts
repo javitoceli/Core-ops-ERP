@@ -377,12 +377,30 @@ async function lineDirectCapacity(
   for (const sh of shares ?? []) {
     shareSum.set(sh.segment_id, (shareSum.get(sh.segment_id) ?? 0) + Number(sh.qty));
   }
+  // B.3 — lo CANCELADO/DEVUELTO de un tramo no ocupa la línea: vuelve al
+  // saldo (el material no está; con o sin devolución del dinero).
+  const { data: cancelledRows } = segIds.length > 0
+    ? await fetchAllRows<{ segment_id: string | null; qty_ordered: number }>(() =>
+        supabase.from('purchase_order_items')
+          .select('segment_id, qty_ordered')
+          .eq('organization_id', orgId).in('segment_id', segIds)
+          .not('cancelled_at', 'is', null))
+    : { data: [] as { segment_id: string | null; qty_ordered: number }[] };
+  const cancelledBySeg = new Map<string, number>();
+  for (const c of cancelledRows ?? []) {
+    if (!c.segment_id) continue;
+    cancelledBySeg.set(c.segment_id, (cancelledBySeg.get(c.segment_id) ?? 0) + Number(c.qty_ordered));
+  }
   const looseBySegment = new Map<string, number>();
   for (const x of segs ?? []) {
-    looseBySegment.set(
-      x.id,
-      Math.max(0, Number(x.qty_stock) + Number(x.qty_buy) - (shareSum.get(x.id) ?? 0)),
+    const occupied = Math.max(
+      0,
+      Number(x.qty_stock) + Number(x.qty_buy) - (cancelledBySeg.get(x.id) ?? 0),
     );
+    // Atribución espejo de segmentEffectiveSplit: lo cancelado come primero
+    // la parte suelta (el share efectivo se acota a lo ocupado).
+    const shareEff = Math.min(shareSum.get(x.id) ?? 0, occupied);
+    looseBySegment.set(x.id, Math.max(0, occupied - shareEff));
   }
   return {
     directTotal: Math.max(0, Number(qtyTotal) - compositeQty),
@@ -667,8 +685,24 @@ async function bagAssignLines(
   for (const sh of allShares ?? []) {
     shareSumBySeg.set(sh.segment_id, (shareSumBySeg.get(sh.segment_id) ?? 0) + Number(sh.qty));
   }
-  const looseOf = (s: { id: string; qty_stock: number; qty_buy: number }) =>
-    Math.max(0, Number(s.qty_stock) + Number(s.qty_buy) - (shareSumBySeg.get(s.id) ?? 0));
+  // B.3 — lo cancelado/devuelto vuelve al saldo también en la asignación masiva.
+  const { data: cancelledRows } = allSegIds.length > 0
+    ? await fetchAllRows<{ segment_id: string | null; qty_ordered: number }>(() =>
+        supabase.from('purchase_order_items')
+          .select('segment_id, qty_ordered')
+          .eq('organization_id', orgId).in('segment_id', allSegIds)
+          .not('cancelled_at', 'is', null))
+    : { data: [] as { segment_id: string | null; qty_ordered: number }[] };
+  const cancelledBySeg = new Map<string, number>();
+  for (const c of cancelledRows ?? []) {
+    if (!c.segment_id) continue;
+    cancelledBySeg.set(c.segment_id, (cancelledBySeg.get(c.segment_id) ?? 0) + Number(c.qty_ordered));
+  }
+  const looseOf = (s: { id: string; qty_stock: number; qty_buy: number }) => {
+    const occupied = Math.max(
+      0, Number(s.qty_stock) + Number(s.qty_buy) - (cancelledBySeg.get(s.id) ?? 0));
+    return Math.max(0, occupied - Math.min(shareSumBySeg.get(s.id) ?? 0, occupied));
+  };
 
   if (mode === 'none') {
     const openIds = (segs ?? []).filter((s) => !locked.has(s.id)).map((s) => s.id);
@@ -1908,6 +1942,26 @@ export async function approveOrder(
   return { success: true, count: rows.length, orderNumber };
 }
 
+/** G.3 — elimina una orden DEVUELTA cuando su registro ya no se necesita.
+ *  Sólo status 'returned' (sus tramos ya volvieron a cotización al devolverse;
+ *  esto borra únicamente el registro del rechazo — approval_lines cae por
+ *  cascade). Las anuladas NO se eliminan: son historial con snapshot. */
+export async function deleteReturnedApproval(approvalId: string) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+  const { data: ap } = await supabase
+    .from('purchase_approvals')
+    .select('id, status')
+    .eq('id', approvalId).eq('organization_id', orgId).maybeSingle();
+  if (!ap) return { error: 'Orden no encontrada' };
+  if (ap.status !== 'returned') return { error: 'Sólo se puede eliminar una orden devuelta' };
+  const { error } = await supabase
+    .from('purchase_approvals')
+    .delete().eq('id', approvalId).eq('organization_id', orgId);
+  if (error) return dbError('No se pudo eliminar la orden devuelta', error);
+  return { success: true as const };
+}
+
 /** B1 — Gerencia devuelve una ORDEN en revisión con comentario obligatorio:
  *  status 'returned' (libera sus líneas para seguir trabajando) + traza en las
  *  notas de la solicitud. La solicitud no cambia de estado. */
@@ -2173,10 +2227,13 @@ export async function generatePurchaseOrders(input: {
     groups.set('*', pendientes);
   }
 
+  // F.1 (mig 079) — la numeración de pedidos se reinicia EN CADA ORDEN:
+  // Orden 01 → Pedido 01, 02…; Orden 02 → Pedido 01… El identificador
+  // completo de display es «Orden 0X · Pedido 0Y».
   const { data: last } = await supabase
     .from('purchase_orders')
     .select('order_number')
-    .eq('case_id', input.caseId).eq('organization_id', orgId)
+    .eq('approval_id', input.approvalId).eq('organization_id', orgId)
     .order('order_number', { ascending: false })
     .limit(1).maybeSingle();
   let nextNumber = (last?.order_number ?? 0) + 1;
@@ -2223,6 +2280,20 @@ export async function generatePurchaseOrders(input: {
       .eq('id', input.caseId).eq('organization_id', orgId);
   }
   return { success: true as const, created };
+}
+
+/** F.3 (mig 079) — CONTINUAR SIN FACTURA: registra que el usuario eligió
+ *  avanzar a Envío sin comprobante (la UI confirma antes). La factura sigue
+ *  siendo lo esperado — cargarla después no borra el sello (ya no gobierna). */
+export async function setOrderInvoiceSkipped(orderId: string) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+  const { error } = await supabase
+    .from('purchase_orders')
+    .update({ invoice_skipped_at: new Date().toISOString() })
+    .eq('id', orderId).eq('organization_id', orgId);
+  if (error) return dbError('No se pudo registrar el avance sin factura', error);
+  return { success: true as const };
 }
 
 /** Edita los campos opcionales del pedido (fecha esperada, notas, total real
@@ -2781,7 +2852,7 @@ export async function getCaseData(
   // por caso son acumulativas (órdenes/llegadas no se borran al completarse).
   const { data: orders } = await fetchAllRows<OrderRow>(() =>
     supabase.from('purchase_orders')
-      .select('id, case_id, order_number, approval_id, supplier_id, supplier_name, expected_date, notes, real_total_ars, paid_at, real_supplier_id, real_supplier_name, created_at')
+      .select('id, case_id, order_number, approval_id, supplier_id, supplier_name, expected_date, notes, real_total_ars, paid_at, invoice_skipped_at, real_supplier_id, real_supplier_name, created_at')
       .eq('organization_id', orgId).eq('case_id', caseId)
       .order('order_number', { ascending: true }));
   const orderIds = (orders ?? []).map((o) => o.id);

@@ -13,7 +13,7 @@ import type {
 import { openSegment, setSegmentQty, setBagAssignment, setCompositeAssignment } from './actions';
 import { CaseMutateContext, type RunAction, type CaseMutateApi } from './caseShared';
 import { fmtQty, fmtDateAr } from './ordersShared';
-import { segmentQty, segmentChip, type SegmentState, type LineBalance } from './segments';
+import { segmentQty, segmentChip, segmentEffectiveSplit, type SegmentState, type LineBalance } from './segments';
 import type { LineRow } from './PricingStage';
 
 // ── PASO 1: SOLICITUD — LA BOLSA ────────────────────────────────────────────
@@ -144,10 +144,10 @@ function mergeParts(parts: EnCursoPart[]): EnCursoPart[] {
 /** Celda EN CURSO: cantidad + dónde está, en la misma celda, destacada con la
  *  señal de "en proceso" (celeste --info) y respiración lenta (breathe-novelty,
  *  sólo box-shadow — nunca parpadeo). */
-function EnCursoCell({ parts, unit }: { parts: EnCursoPart[]; unit: string | null }) {
+function EnCursoCell({ parts, unit, tip }: { parts: EnCursoPart[]; unit: string | null; tip?: string }) {
   if (parts.length === 0) return <span className="text-faint">—</span>;
-  return (
-    <span className="inline-flex max-w-full items-center gap-1.5 whitespace-nowrap">
+  const body = (
+    <span className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap ${tip ? 'cursor-help' : ''}`}>
       <span
         aria-hidden
         className="h-1.5 w-1.5 shrink-0 rounded-full bg-info motion-safe:animate-breathe-novelty"
@@ -162,6 +162,8 @@ function EnCursoCell({ parts, unit }: { parts: EnCursoPart[]; unit: string | nul
       </span>
     </span>
   );
+  // B.2 — tooltip con el componente más atrasado del compuesto.
+  return tip ? <HoverTooltip label={tip}>{body}</HoverTooltip> : body;
 }
 
 export function RequestStage(props: {
@@ -178,13 +180,15 @@ export function RequestStage(props: {
   /** Tramos con al menos una cotización VÁLIDA (no heredada sin validar):
    *  distingue «en curso — estrategia» de «— carga de precios» (B.4). */
   segsWithValidOptions: Set<string>;
+  /** B.3 — cantidad cancelada/devuelta por tramo: vuelve al saldo. */
+  segCancelled: Map<string, number>;
   purchaseCase: CaseRow;
   isPending: boolean;
   onAction: RunAction;
 }) {
   const {
     rows, origins, shares, balByLine, segStates, segOrderNumber, segClosedOn,
-    segsWithOptions, segsWithValidOptions, purchaseCase, isPending, onAction,
+    segsWithOptions, segsWithValidOptions, segCancelled, purchaseCase, isPending, onAction,
   } = props;
   const mut = useContext(CaseMutateContext);
   const { confirm, confirmModal } = useConfirmModal();
@@ -208,6 +212,20 @@ export function RequestStage(props: {
   const shareSumOfSegment = (segId: string | undefined): number => {
     if (!segId) return 0;
     return (sharesBySegment.get(segId) ?? []).reduce((s, x) => s + Number(x.qty), 0);
+  };
+  const segById = useMemo(() => {
+    const m = new Map<string, SegmentRow>();
+    for (const bal of balByLine.values()) for (const sg of bal.segments) m.set(sg.id, sg);
+    return m;
+  }, [balByLine]);
+  /** B.3 — partición efectiva del tramo (descuenta cancelado/devuelto). */
+  const effSplitOf = (sg: SegmentRow) =>
+    segmentEffectiveSplit(sg, shareSumOfSegment(sg.id), segCancelled.get(sg.id) ?? 0);
+  /** Factor 0..1 para leer shares cuando lo cancelado superó la parte suelta. */
+  const shareScaleOf = (segId: string | undefined): number => {
+    if (!segId) return 1;
+    const sg = segById.get(segId);
+    return sg ? effSplitOf(sg).shareScale : 1;
   };
 
   // Cantidad que cada línea recibe de compuestos (todas las procedencias).
@@ -251,7 +269,7 @@ export function RequestStage(props: {
 
   function optimisticAssignAll(items: LineRow[], comps: CompositeVM[]) {
     for (const c of comps) {
-      const bal = compositeBalance(c, balByLine, segStates, segOrderNumber, segsWithValidOptions, myShareOf(c));
+      const bal = compositeBalance(c, balByLine, segStates, segOrderNumber, segsWithValidOptions, myShareOf(c), shareScaleOf);
       optimisticCompositeAssign({
         mut, purchaseCase, c, balByLine, segsWithOptions,
         myShare: myShareOf(c), next: Math.max(bal.assigned, bal.maxAssign),
@@ -305,7 +323,7 @@ export function RequestStage(props: {
       if (bal?.open && segmentQty(bal.open) - shareSumOfSegment(bal.open.id) > EPS) n++;
     }
     for (const c of comps) {
-      const b = compositeBalance(c, balByLine, segStates, segOrderNumber, segsWithValidOptions, myShareOf(c));
+      const b = compositeBalance(c, balByLine, segStates, segOrderNumber, segsWithValidOptions, myShareOf(c), shareScaleOf);
       if (b.assigned > EPS) n++;
     }
     return n;
@@ -364,7 +382,7 @@ export function RequestStage(props: {
                 : 'border-line-2 bg-surface-2 text-muted hover:text-neg hover:border-neg',
             ].join(' ')}
             title={globalAssigns
-              ? 'Asignar el saldo completo de TODOS los ítems de TODAS las categorías (compuestos incluidos) al paquete en armado'
+              ? 'Asignar el saldo completo de TODOS los ítems de TODAS las categorías (compuestos incluidos)'
               : 'Quitar la asignación de todas las categorías — las cantidades vuelven al saldo; los precios cargados se conservan'}
           >
             {globalAssigns ? 'Asignar todas las categorías' : 'Quitar todas las categorías'}
@@ -405,11 +423,13 @@ export function RequestStage(props: {
           sharesBySegment={sharesBySegment}
           segsWithOptions={segsWithOptions}
           segsWithValidOptions={segsWithValidOptions}
+          segCancelled={segCancelled}
           purchaseCase={purchaseCase}
           isPending={isPending}
           lockedCase={lockedCase}
           hideDone={hideDone}
           myShareOf={myShareOf}
+          shareScaleOf={shareScaleOf}
           onAssignCategory={(mode, items, comps) => {
             const rawCategory = items[0]?.category_name ?? (g.label === '—' ? null : g.label);
             runBulk(mode, items, comps, { name: rawCategory });
@@ -430,52 +450,81 @@ function compositeBalance(
   segOrderNumber: Map<string, number | null>,
   segsWithValidOptions: Set<string>,
   myShare: (segId: string | undefined) => number,
+  shareScaleOf: (segId: string | undefined) => number,
 ) {
-  // Asignación ACTUAL en el paquete: share del tramo en cotización / cantidad
-  // por unidad — consistente por construcción; máximo por robustez numérica.
-  let assigned = 0;
-  let bought = 0;          // pagado (tramos cerrados)
-  let committedAll = 0;    // todo lo no-cotizando (revisión + orden + pagado)
+  // B.1/B.2 — REGLA DE CIERRE: las unidades del compuesto se miden con el
+  // MÍNIMO entre componentes (una unidad de compuesto existe sólo si TODOS
+  // sus componentes la aportan). Antes se usaba el máximo y un compuesto con
+  // un solo componente pagado aparecía a la vez «comprado» y «en curso», con
+  // números que no cerraban contra la cantidad pedida.
+  //   comprado  = min( pagado_c / perUnit_c )   → TODOS comprados y pagados
+  //   en vuelo  = min( total_c / perUnit_c )    → asignado + comprometido
+  //   en curso  = en vuelo − comprado
+  //   saldo     = pedida − comprado − en curso
+  const eff = (segId: string | undefined) => myShare(segId) * shareScaleOf(segId);
+  let unitsOpen = Infinity;      // en el tramo en cotización
+  let unitsBought = Infinity;    // pagado (B.2: gobierna el mínimo)
+  let unitsInFlight = Infinity;  // asignado + comprometido (todo lo no-saldo)
   let addable = Infinity;
-  const parts: EnCursoPart[] = [];
-  const seenParts = new Set<string>();
+  let any = false;
+  // B.2 — el componente MÁS ATRASADO en el flujo define la etiqueta.
+  let worstRank = Infinity;
+  let worstLabel = '';
+  let worstCount = 0;
   for (const comp of c.components) {
     if (comp.perUnit <= EPS) continue;
     const bal = balByLine.get(comp.line.id);
     if (!bal) continue;
-    const openShare = myShare(bal.open?.id);
-    assigned = Math.max(assigned, openShare / comp.perUnit);
-    if (bal.open && openShare > EPS && !seenParts.has('open')) {
-      seenParts.add('open');
-      parts.push({ qty: openShare / comp.perUnit, label: openSegmentPlace(bal.open.id, segsWithValidOptions) });
+    any = true;
+    const openShare = bal.open ? eff(bal.open.id) : 0;
+    let paid = 0;
+    let committed = 0;
+    let compRank = Infinity;
+    let compLabel = '';
+    if (openShare > EPS && bal.open) {
+      const lbl = openSegmentPlace(bal.open.id, segsWithValidOptions);
+      const rank = lbl === 'carga de precios' ? 0 : 1;
+      if (rank < compRank) { compRank = rank; compLabel = lbl; }
     }
-    let boughtShare = 0;
-    let committedShare = 0;
-    for (const s of bal.segments) {
-      const st = segStates.get(s.id) ?? 'quoting';
+    for (const sg of bal.segments) {
+      const st = segStates.get(sg.id) ?? 'quoting';
       if (st === 'quoting') continue;
-      const sh = myShare(s.id);
-      committedShare += sh;
-      if (st === 'closed') boughtShare += sh;
-      else if (sh > EPS && !seenParts.has(s.id)) {
-        seenParts.add(s.id);
-        parts.push({
-          qty: sh / comp.perUnit,
-          label: st === 'approved' ? orderLabel(segOrderNumber.get(s.id) ?? null) : 'en revisión',
-        });
+      const sh = eff(sg.id);
+      if (sh <= EPS) continue;
+      committed += sh;
+      if (st === 'closed') { paid += sh; continue; }
+      const rank = st === 'review' ? 2 : 3;
+      if (rank < compRank) {
+        compRank = rank;
+        compLabel = st === 'review' ? 'en revisión' : orderLabel(segOrderNumber.get(sg.id) ?? null);
       }
     }
-    bought = Math.max(bought, boughtShare / comp.perUnit);
-    committedAll = Math.max(committedAll, committedShare / comp.perUnit);
+    unitsOpen = Math.min(unitsOpen, openShare / comp.perUnit);
+    unitsBought = Math.min(unitsBought, paid / comp.perUnit);
+    unitsInFlight = Math.min(unitsInFlight, (openShare + committed) / comp.perUnit);
     addable = Math.min(addable, bal.free / comp.perUnit);
+    if (compRank < worstRank) { worstRank = compRank; worstLabel = compLabel; worstCount = 1; }
+    else if (compRank === worstRank && Number.isFinite(compRank)) worstCount++;
   }
+  if (!any || !Number.isFinite(unitsOpen)) unitsOpen = 0;
+  if (!any || !Number.isFinite(unitsBought)) unitsBought = 0;
+  if (!any || !Number.isFinite(unitsInFlight)) unitsInFlight = 0;
   if (!Number.isFinite(addable)) addable = 0;
-  const maxAssign = Math.min(c.qty - committedAll, assigned + addable);
-  const enCurso = mergeParts(parts);
-  const enCursoTotal = enCurso.reduce((s, p) => s + p.qty, 0);
+
+  const assigned = unitsOpen;
+  const bought = unitsBought;
+  const enCursoTotal = Math.max(0, unitsInFlight - bought);
   const saldo = Math.max(0, c.qty - bought - enCursoTotal);
+  const maxAssign = Math.min(c.qty - (unitsInFlight - unitsOpen), assigned + addable);
   const complete = c.qty > EPS && saldo <= EPS && enCursoTotal <= EPS;
-  return { assigned, bought, committedAll, maxAssign, enCurso, enCursoTotal, saldo, complete };
+  const enCurso: EnCursoPart[] = enCursoTotal > EPS
+    ? [{ qty: enCursoTotal, label: worstLabel || 'en curso' }]
+    : [];
+  // B.2 — tooltip: el/los componentes más atrasados en el flujo.
+  const enCursoTip = enCursoTotal > EPS && worstLabel
+    ? `${worstCount} componente${worstCount !== 1 ? 's' : ''} en ${worstLabel}`
+    : undefined;
+  return { assigned, bought, maxAssign, enCurso, enCursoTip, enCursoTotal, saldo, complete };
 }
 
 // Reflejo optimista de asignar un compuesto (espejo del reparto del server por
@@ -544,23 +593,26 @@ function CategoryBag(props: {
   sharesBySegment: Map<string, SegmentCompositeShareRow[]>;
   segsWithOptions: Set<string>;
   segsWithValidOptions: Set<string>;
+  /** B.3 — cancelado/devuelto por tramo. */
+  segCancelled: Map<string, number>;
   purchaseCase: CaseRow;
   isPending: boolean;
   lockedCase: boolean;
   hideDone: boolean;
   myShareOf: (c: CompositeVM) => (segId: string | undefined) => number;
+  shareScaleOf: (segId: string | undefined) => number;
   onAssignCategory: (mode: 'all' | 'none', items: LineRow[], comps: CompositeVM[]) => void;
   onAction: RunAction;
 }) {
   const {
     label, items, composites, balByLine, segStates, segOrderNumber, segClosedOn,
     shareSumOfSegment, sharesBySegment, segsWithOptions,
-    segsWithValidOptions, purchaseCase, isPending, lockedCase, hideDone,
-    myShareOf, onAssignCategory, onAction,
+    segsWithValidOptions, segCancelled, purchaseCase, isPending, lockedCase, hideDone,
+    myShareOf, shareScaleOf, onAssignCategory, onAction,
   } = props;
 
   const compBals = composites.map((c) =>
-    compositeBalance(c, balByLine, segStates, segOrderNumber, segsWithValidOptions, myShareOf(c)));
+    compositeBalance(c, balByLine, segStates, segOrderNumber, segsWithValidOptions, myShareOf(c), shareScaleOf));
   const anyFree = items.some((r) => (balByLine.get(r.id)?.directFree ?? 0) > EPS)
     || compBals.some((b) => b.maxAssign - b.assigned > EPS);
   const anyOpen = items.some((r) => {
@@ -591,7 +643,7 @@ function CategoryBag(props: {
                 : 'border-line-2 bg-surface-2 text-muted hover:text-neg hover:border-neg',
             ].join(' ')}
             title={assigns
-              ? 'Asignar el saldo completo de cada ítem de la categoría (compuestos incluidos) al paquete en armado'
+              ? 'Asignar el saldo completo de cada ítem de la categoría (compuestos incluidos)'
               : 'Quitar la asignación de la categoría — las cantidades vuelven al saldo; los precios cargados se conservan'}
           >
             {assigns ? 'Asignar todo' : 'Quitar todo'}
@@ -623,6 +675,7 @@ function CategoryBag(props: {
                 segOrderNumber={segOrderNumber}
                 segsWithValidOptions={segsWithValidOptions}
                 myShare={myShareOf(c)}
+                shareScaleOf={shareScaleOf}
                 segsWithOptions={segsWithOptions}
                 purchaseCase={purchaseCase}
                 isPending={isPending}
@@ -647,6 +700,7 @@ function CategoryBag(props: {
                   sharesBySegment={sharesBySegment}
                   segsWithOptions={segsWithOptions}
                   segsWithValidOptions={segsWithValidOptions}
+                  segCancelled={segCancelled}
                   purchaseCase={purchaseCase}
                   isPending={isPending}
                   lockedCase={lockedCase}
@@ -672,6 +726,7 @@ function CompositeRow(props: {
   segOrderNumber: Map<string, number | null>;
   segsWithValidOptions: Set<string>;
   myShare: (segId: string | undefined) => number;
+  shareScaleOf: (segId: string | undefined) => number;
   segsWithOptions: Set<string>;
   purchaseCase: CaseRow;
   isPending: boolean;
@@ -681,12 +736,12 @@ function CompositeRow(props: {
 }) {
   const {
     index, composite: c, balByLine, segStates, segOrderNumber, segsWithValidOptions,
-    myShare, segsWithOptions, purchaseCase, isPending, lockedCase, hideDone, onAction,
+    myShare, shareScaleOf, segsWithOptions, purchaseCase, isPending, lockedCase, hideDone, onAction,
   } = props;
   const mut = useContext(CaseMutateContext);
   const [draft, setDraft] = useState<string | null>(null);
 
-  const bal = compositeBalance(c, balByLine, segStates, segOrderNumber, segsWithValidOptions, myShare);
+  const bal = compositeBalance(c, balByLine, segStates, segOrderNumber, segsWithValidOptions, myShare, shareScaleOf);
   if (hideDone && bal.complete) return null;
 
   function commit(raw: string) {
@@ -737,7 +792,7 @@ function CompositeRow(props: {
           : <span className="text-faint">—</span>}
       </td>
       <td className="px-2 py-1.5 text-right">
-        <EnCursoCell parts={bal.enCurso} unit="u" />
+        <EnCursoCell parts={bal.enCurso} unit="u" tip={bal.enCursoTip} />
       </td>
       <td className="px-2 py-1.5 text-right tabular-nums whitespace-nowrap">
         {bal.saldo > EPS ? (
@@ -805,6 +860,8 @@ function BagRow(props: {
   sharesBySegment: Map<string, SegmentCompositeShareRow[]>;
   segsWithOptions: Set<string>;
   segsWithValidOptions: Set<string>;
+  /** B.3 — cancelado/devuelto por tramo (no cuenta como comprado). */
+  segCancelled: Map<string, number>;
   purchaseCase: CaseRow;
   isPending: boolean;
   lockedCase: boolean;
@@ -813,7 +870,7 @@ function BagRow(props: {
 }) {
   const {
     index, line, bal, segStates, segOrderNumber, segClosedOn,
-    shareSumOfSegment, segsWithOptions, segsWithValidOptions,
+    shareSumOfSegment, segsWithOptions, segsWithValidOptions, segCancelled,
     purchaseCase, isPending, lockedCase, hideDone, onAction,
   } = props;
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -821,8 +878,10 @@ function BagRow(props: {
   const resolved = bal.segments.filter((s) => (segStates.get(s.id) ?? 'quoting') !== 'quoting');
 
   // B.4 — estado de la porción SUELTA de la línea (lo repartido por compuestos
-  // se muestra en la fila del compuesto): por tramo, suelto = total − shares.
-  const sueltoOf = (s: SegmentRow) => Math.max(0, segmentQty(s) - shareSumOfSegment(s.id));
+  // se muestra en la fila del compuesto). B.3 — la parte suelta EFECTIVA
+  // descuenta lo cancelado/devuelto: ese material no está y vuelve al saldo.
+  const sueltoOf = (s: SegmentRow) =>
+    segmentEffectiveSplit(s, shareSumOfSegment(s.id), segCancelled.get(s.id) ?? 0).loose;
   let bought = 0;
   const parts: EnCursoPart[] = [];
   for (const s of resolved) {
@@ -1068,7 +1127,7 @@ function AssignCell(props: {
           placeholder="0"
           onChange={(e) => setDraft(e.target.value)}
           onBlur={(e) => { if (draft != null) commitTotal(e.target.value); else setDraft(null); }}
-          title={`Cantidad a comprar ahora (máximo ${fmtQty(max)}). 0 quita el ítem del paquete sin perder los precios cargados.`}
+          title={`Cantidad a comprar ahora (máximo ${fmtQty(max)}). 0 quita el ítem sin perder los precios cargados.`}
           className="w-20 rounded-input border border-line-2 bg-inset px-1.5 py-0.5 text-right text-[11px] tabular-nums text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent"
         />
         {line.unit_symbol && <span className="text-[10px] text-muted">{line.unit_symbol}</span>}
@@ -1104,7 +1163,7 @@ function AssignCell(props: {
       {open && total > EPS && (
         <div className="text-right text-[9px] text-faint tabular-nums">
           {Number(open.qty_buy) > EPS
-            ? `${fmtQty(Number(open.qty_buy))} a comprar${stock > EPS ? ` · ${fmtQty(stock)} stock` : ''}${shareFloor > EPS ? ` · ${fmtQty(shareFloor)} de compuestos` : ''} — en el paquete`
+            ? `${fmtQty(Number(open.qty_buy))} a comprar${stock > EPS ? ` · ${fmtQty(stock)} stock` : ''}${shareFloor > EPS ? ` · ${fmtQty(shareFloor)} de compuestos` : ''} — incluido`
             : 'todo stock — búsqueda de referencia'}
         </div>
       )}

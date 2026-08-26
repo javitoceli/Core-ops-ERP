@@ -22,6 +22,7 @@ import {
   CaseMutateContext, type RunAction, type CaseMutateApi, type LineLock,
   type CaseNavRequest, type CaseStageKey,
 } from './caseShared';
+import { setItemSelection } from './actions';
 import {
   approvedItemTotal, orderedQtyByApproved,
   pendingToOrder, arrivedQtyByOrderItem, derivePedidoStage, orderRealTotal,
@@ -149,10 +150,13 @@ export default function CasePanel(props: Props) {
   const balByLine = useMemo(() => {
     const m = new Map<string, LineBalance>();
     const shareSumOf = (segId: string) => shareSumBySegment.get(segId) ?? 0;
+    // B.3 — lo cancelado/devuelto en Seguimiento vuelve al saldo disponible.
+    const cancelledOf = (segId: string) => segCtx.cancelledQty.get(segId) ?? 0;
     for (const l of lines) {
       m.set(l.id, lineBalance(l, segments, segCtx.state, {
         compositeQty: compositeQtyByLine.get(l.id) ?? 0,
         shareSumOf,
+        cancelledOf,
       }));
     }
     return m;
@@ -404,6 +408,83 @@ export default function CasePanel(props: Props) {
     return out;
   }, [rows, balByLine, selBySegment, optsBySegment, globalUsdRate, liveCoef, inheritedPendingSegments, strategySel]);
 
+  // G.1 — ÍTEMS de la orden EN ESPERA DE APROBACIÓN (paso 4): el contenido
+  // que se mandó, derivado en vivo de sus tramos congelados (selección lockeada).
+  const reviewApprovalTop = useMemo(
+    () => approvals.find((a) => a.status === 'review') ?? null,
+    [approvals],
+  );
+  const reviewItems = useMemo(() => {
+    if (!reviewApprovalTop) return [];
+    const lineById = new Map(lines.map((l) => [l.id, l]));
+    const segById = new Map(segments.map((sg) => [sg.id, sg]));
+    const out: { designation: string; unit: string | null; qty: number; supplier: string | null; unitPrice: number | null; total: number }[] = [];
+    for (const al of approvalLines) {
+      if (al.approval_id !== reviewApprovalTop.id || !al.segment_id) continue;
+      const seg = segById.get(al.segment_id);
+      if (!seg) continue;
+      const ln = lineById.get(al.line_id);
+      const sel = selBySegment.get(seg.id);
+      const opt = sel?.selected_option_id
+        ? (optsBySegment.get(seg.id) ?? []).find((o) => o.id === sel.selected_option_id) ?? null
+        : null;
+      const eff = opt ? effectiveNetArs(opt, globalUsdRate) : null;
+      out.push({
+        designation: ln?.designation ?? '—',
+        unit: ln?.unit_symbol ?? null,
+        qty: segmentQty(seg),
+        supplier: opt?.supplier_name_snapshot ?? null,
+        unitPrice: eff,
+        total: eff != null ? Number(seg.qty_buy) * eff : 0,
+      });
+    }
+    return out.sort((a, b) => b.total - a.total);
+  }, [reviewApprovalTop, approvalLines, segments, lines, selBySegment, optsBySegment, globalUsdRate]);
+
+  // G.3 — RETOMAR una orden devuelta: re-marca sus ítems como incluidos, repone
+  // la selección de proveedor donde se haya perdido (fusión de tramos) y lleva
+  // la vista a Estrategia. Lo que se envíe después es una orden NUEVA — sin
+  // vínculo con la devuelta ni estados especiales de envío.
+  function handleRetomar(approvalId: string) {
+    const als = approvalLines.filter((l) => l.approval_id === approvalId);
+    const lineIds: string[] = [];
+    const calls: { segId: string; optId: string; lineId: string; selId?: string }[] = [];
+    for (const al of als) {
+      const openId = openSegIdByLine.get(al.line_id);
+      if (!openId) continue;   // la línea ya está dentro de otra orden
+      lineIds.push(al.line_id);
+      const curSel = selBySegment.get(openId);
+      if (curSel?.selected_option_id) continue;   // la elección sobrevivió intacta
+      // Proveedor que tenía en la orden devuelta → misma opción del tramo vivo.
+      const oldSel = selections.find((x) => x.segment_id === al.segment_id && x.selected_option_id);
+      const oldOpt = oldSel ? options.find((o) => o.id === oldSel.selected_option_id) : undefined;
+      const supplier = oldOpt?.supplier_name_snapshot ?? null;
+      if (!supplier) continue;
+      const match = (optsBySegment.get(openId) ?? [])
+        .find((o) => !o.inherited_pending && o.supplier_name_snapshot === supplier);
+      if (match) calls.push({ segId: openId, optId: match.id, lineId: al.line_id, selId: curSel?.id });
+    }
+    setStrategySel(new Set(lineIds));
+    onStageChange('strategy');
+    if (calls.length > 0) {
+      runAction(async () => {
+        for (const c of calls) {
+          const r = await setItemSelection({
+            caseId: purchaseCase.id, segmentId: c.segId, optionId: c.optId,
+            fixedManually: false, reason: null, reasonText: null,
+          });
+          if (r && 'error' in r && r.error) return r;
+        }
+        return { success: true as const };
+      }, () => caseMutate.upsertSelections(calls.map((c) => ({
+        id: c.selId ?? `tmp-${c.lineId}`,
+        case_id: purchaseCase.id, line_id: c.lineId, segment_id: c.segId,
+        budget_item_id: null, selected_option_id: c.optId,
+        fixed_manually: false, reason: null, reason_text: null,
+      }))));
+    }
+  }
+
   // Stats agregados vivos — SOLO líneas fuera de órdenes (B2: el resumen de
   // estrategia opera sobre lo aún no ordenado; el avance se mide contra el
   // material vivo).
@@ -603,7 +684,7 @@ export default function CasePanel(props: Props) {
       },
       {
         key: 'pricing', label: 'Carga de precios',
-        sub: inPackage > 0 ? `${inPackage} en paquete` : 'paquete vacío',
+        sub: inPackage > 0 ? `${inPackage} incluidos` : 'sin ítems incluidos',
       },
       {
         key: 'strategy', label: 'Estrategia',
@@ -941,7 +1022,7 @@ ${g.items.map((it) => `<tr>
             title={stage === 'request'
               ? 'Exportar la solicitud (categorías, designación, cantidad y unidad) como PDF'
               : stage === 'pricing'
-                ? 'Exportar el paquete en armado (con referencia, sin proveedores) como PDF — apto A4 vertical'
+                ? 'Exportar los ítems incluidos (con referencia, sin proveedores) como PDF — apto A4 vertical'
                 : 'Exportar la planilla como PDF (diálogo de impresión → Guardar como PDF)'}
           >
             <FileDown className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
@@ -954,7 +1035,7 @@ ${g.items.map((it) => `<tr>
             title={stage === 'request'
               ? 'Exportar la solicitud (categorías, designación, cantidad y unidad) como Excel'
               : stage === 'pricing'
-                ? 'Exportar el paquete en armado (con referencia, sin proveedores) como Excel'
+                ? 'Exportar los ítems incluidos (con referencia, sin proveedores) como Excel'
                 : 'Exportar la planilla como Excel (CSV con separador ; y acentos)'}
           >
             <FileSpreadsheet className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
@@ -1030,11 +1111,11 @@ ${g.items.map((it) => `<tr>
               total={paquete.count}
               doneNoun="con precio cargado"
               detail={paquete.count > 0 && paquete.withPrice >= paquete.count
-                ? 'todo el paquete cotizado'
+                ? 'todo lo incluido cotizado'
                 : `restan ${paquete.count - paquete.withPrice} sin cotizar`}
             />
             <Card
-              label="Total del paquete"
+              label="Total de ítems incluidos"
               value={fmt(paquete.total)}
               valueSuffix="+ IVA"
               sub="a precio de referencia actualizado"
@@ -1143,6 +1224,7 @@ ${g.items.map((it) => `<tr>
           segClosedOn={segCtx.closedOn}
           segsWithOptions={segsWithOptions}
           segsWithValidOptions={segsWithValidOptions}
+          segCancelled={segCtx.cancelledQty}
           purchaseCase={purchaseCase}
           isPending={isPending}
           onAction={runAction}
@@ -1202,6 +1284,8 @@ ${g.items.map((it) => `<tr>
           approvedActive={approvedActive}
           orders={orders}
           orderItems={orderItems}
+          reviewItems={reviewItems}
+          onRetomar={handleRetomar}
           isPending={isPending}
           onAction={runAction}
           focusApprovalId={navRequest?.approvalId ?? null}

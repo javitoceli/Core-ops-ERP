@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Lock } from 'lucide-react';
 import { Switch } from '@/components/ui/Switch';
 import { PctComparison } from './PctComparison';
@@ -32,6 +32,8 @@ const slotDrafts = new Map<string, SlotDraft>();
 
 export function SlotEditor(props: {
   slot: number;
+  /** E.1 — acento del marco (borde superior en el tono del slot en edición). */
+  frameStyle?: CSSProperties;
   option: QuoteOptionRow | undefined;
   line: CaseLineRow;
   suppliers: SupplierLite[];
@@ -52,7 +54,7 @@ export function SlotEditor(props: {
   globalUsdRate: number | null;
   globalUsdMode: 'auto' | 'manual';
 }) {
-  const { slot, option, line, suppliers, caseId, isPending, lockedCase, minNet, refUnitIndexed, onSave, onDelete, onClose, globalUsdRate, globalUsdMode } = props;
+  const { slot, frameStyle, option, line, suppliers, caseId, isPending, lockedCase, minNet, refUnitIndexed, onSave, onDelete, onClose, globalUsdRate, globalUsdMode } = props;
 
   // Á3.5 — marca patrón Compras A: sin candado hay UN solo campo, prellenado
   // con la marca cotizada (cambiarla es normal, sin señal). Con candado el
@@ -191,8 +193,9 @@ export function SlotEditor(props: {
 
   return (
     // B.1 — panel del editor con marco propio (revert): se lee como un bloque
-    // desplegado del ítem, no fundido con la fila.
-    <div className="rounded-card border border-line bg-surface-2 px-3 py-2 text-[11px]">
+    // desplegado del ítem, no fundido con la fila. E.1 — el borde superior
+    // lleva el acento sutil que lo vincula con el slot en edición.
+    <div className="rounded-card border border-line bg-surface-2 px-3 py-2 text-[11px]" style={frameStyle}>
       <div className="flex items-center justify-between mb-1.5 flex-wrap gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-[10px] font-semibold text-info shrink-0">

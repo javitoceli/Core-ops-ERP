@@ -28,6 +28,14 @@ import { SlotEditor } from './SlotEditor';
 import { PctComparison } from './PctComparison';
 import { ConsultaThread, type ThreadMessage, type ThreadAttachment } from '@/components/ui/ConsultaThread';
 
+// D — ancho FIJO de cada columna de proveedor (espejo del colGroup de
+// PricingStage): permite posicionar la muesca del editor desde la DERECHA.
+const PROV_COL_PX = 200;
+// E.1 — acento SUTIL que vincula el panel del editor con el proveedor en
+// edición (mismo tono info del recuadro del slot; color-mix = patrón aprobado
+// para alpha sobre token, lección 2026-08-05).
+const EDITOR_ACCENT = 'color-mix(in srgb, var(--info) 55%, var(--line-2))';
+
 // ── LineRows — un ÍTEM del PAQUETE EN ARMADO (pulido punto 3) ───────────────
 // La planilla de precios es SOLO PRECIOS: la pantalla de quien está llamando
 // por teléfono y anotando. Queda: designación, cantidad (read-only — se edita
@@ -282,7 +290,11 @@ function SegmentRowView(props: CommonProps & {
             <td
               key={slot}
               className={[
-                'px-2 py-1.5 border-l border-line cursor-pointer hover:bg-row-hover',
+                // D — las dos columnas internas son UN bloque de ESTE
+                // proveedor: pegadas entre sí y con margen contra el borde
+                // derecho (pr-3.5), para que el plazo y los % no parezcan del
+                // proveedor siguiente; borde entre proveedores más firme.
+                'pl-2 pr-3.5 py-1.5 border-l border-line-2 cursor-pointer hover:bg-row-hover',
                 isEditingThis ? 'ring-2 ring-info ring-inset bg-info-soft' : '',
               ].join(' ')}
               onClick={() => {
@@ -304,7 +316,7 @@ function SegmentRowView(props: CommonProps & {
                    unitario · USD); a la derecha el plazo y las dos
                    comparaciones. El contenido deja de apilarse en vertical y
                    la fila baja notablemente. */
-                <div className="flex items-start gap-2">
+                <div className="flex items-start gap-1.5">
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className={`min-w-0 truncate font-medium ${opt.inherited_pending ? 'text-muted' : 'text-fg'}`}>
                       {opt.supplier_name_snapshot ?? '—'}
@@ -339,7 +351,7 @@ function SegmentRowView(props: CommonProps & {
                     )}
                   </div>
 
-                  <div className="w-[86px] shrink-0 space-y-0.5 text-right">
+                  <div className="w-[72px] shrink-0 space-y-0.5 text-right">
                     <div className="text-[9px] tabular-nums text-faint">
                       {opt.lead_time_days != null ? `${opt.lead_time_days}d` : '—'}
                     </div>
@@ -386,13 +398,26 @@ function SegmentRowView(props: CommonProps & {
 
       {isEditing && editing != null && (
         <tr>
-          {/* B.1 — panel desplegado del editor, sobre el fondo hundido de la
-              tabla. SIN la línea de acento vertical anterior (pedido
-              explícito): la vinculación con la fila es la indentación. */}
-          <td colSpan={8} className="bg-inset px-4 pb-3 pt-2 border-t-0">
+          {/* E.1 (maqueta A) — panel desplegado con MUESCA APUNTADORA: un
+              rombo en el borde superior, alineado con la columna del
+              proveedor en edición (posicionado desde la derecha — las tres
+              columnas de proveedor son fijas, PROV_COL_PX). La muesca y el
+              borde superior llevan el acento info sutil para identificar de
+              un vistazo a qué proveedor se le está cargando precio. */}
+          <td colSpan={8} className="relative bg-inset px-4 pb-3 pt-2 border-t-0">
+            <span
+              aria-hidden
+              className="pointer-events-none absolute top-[3px] z-[1] h-[11px] w-[11px] rotate-45 rounded-[1px] bg-surface-2"
+              style={{
+                right: `${(3 - editing + 0.5) * PROV_COL_PX - 6}px`,
+                borderTop: `1px solid ${EDITOR_ACCENT}`,
+                borderLeft: `1px solid ${EDITOR_ACCENT}`,
+              }}
+            />
             <div className="ml-6">
               <SlotEditor
                 key={`${segment.id}-slot-${editing}`}
+                frameStyle={{ borderTopColor: EDITOR_ACCENT }}
                 slot={editing}
                 option={options.find((o) => o.slot === editing)}
                 line={line}
