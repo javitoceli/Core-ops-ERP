@@ -191,14 +191,16 @@ export default function ComprasBClient(props: Props) {
     return result;
   }, [linesByCase, options, selections, segments, globalRate]);
 
-  // Casos con una ORDEN en revisión de Gerencia (B1: la pelota está ahí).
-  const casesWithPendingReview = useMemo(() => {
-    const s = new Set<string>();
-    for (const a of approvals) if (a.status === 'review') s.add(a.case_id);
-    return s;
-  }, [approvals]);
-
-  // ── Clasificación por fuente (panel de obras) ─────────────────────────────
+  // ── Clasificación por PROCEDENCIA (panel de obras) ────────────────────────
+  // Las secciones Compras A / Oficina Técnica / Gerencia dicen QUIÉN ORIGINÓ la
+  // solicitud de compra, no en qué estado está ni qué área la está mirando: una
+  // obra entra por su origen y NO se mueve nunca de sección (mandar una orden a
+  // aprobación de Gerencia no la cambia de lugar — el estado vive en el chip de
+  // la tarjeta y en el paso 4). Hoy el ÚNICO origen habilitado es Oficina
+  // Técnica: la revisión aceptada por el cliente es lo que abre la solicitud en
+  // Compras B, así que todas las obras van ahí y las otras dos quedan vacías
+  // hasta que existan esos orígenes (una compra de stock nacida en Compras A,
+  // una compra directa ordenada por Gerencia).
   const obras = useMemo(() => {
     const toEntry = (r: RevisionRow): ObraEntry | null => {
       const p = projMap.get(r.project_id);
@@ -207,7 +209,6 @@ export default function ComprasBClient(props: Props) {
       return { revision: r, project: p, purchaseCase: pc, stats: pc ? statsByCase.get(pc.id) ?? null : null };
     };
     const activasOT: ObraEntry[] = [];
-    const activasGerencia: ObraEntry[] = [];
     const archivo: ObraEntry[] = [];
     for (const r of revisions) {
       const e = toEntry(r);
@@ -215,17 +216,17 @@ export default function ComprasBClient(props: Props) {
       const p = e.project;
       if (p.status === 'finalizado' || p.status === 'cancelado') { archivo.push(e); continue; }
       if (p.status !== 'activo') continue;
-      // Fuente única "Oficina Técnica" (sin dividir privada/pública). Cuando hay
-      // una ORDEN en revisión, la obra se muestra bajo "Gerencia" (la pelota
-      // está ahí), no duplicada en OT (B1: la revisión es por orden, no por caso).
-      if (e.purchaseCase && casesWithPendingReview.has(e.purchaseCase.id)) activasGerencia.push(e);
-      else activasOT.push(e);
+      activasOT.push(e);
     }
     return {
-      activas: { comprasA: [] as ObraEntry[], oficinaTecnica: activasOT, gerencia: activasGerencia },
+      activas: {
+        comprasA: [] as ObraEntry[],
+        oficinaTecnica: activasOT,
+        gerencia: [] as ObraEntry[],
+      },
       archivo,
     };
-  }, [revisions, projMap, caseByRevision, statsByCase, casesWithPendingReview]);
+  }, [revisions, projMap, caseByRevision, statsByCase]);
 
   // ── B8 — cascada del rail: solicitud → órdenes → pedidos por obra ────────
   const cascadeByRev = useMemo(() => {

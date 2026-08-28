@@ -22,6 +22,7 @@ import { fmt, CaseMutateContext, type RunAction } from './caseShared';
 import {
   arrivedQtyByOrderItem, deriveOrderState, orderApprovedTotal, orderRealTotal,
   orderItemResolved, derivePedidoStage, orderStockPending, orderItemDueDate, daysUntil,
+  countsInRealCost,
   fmtOrderNumber, fmtApprovalNumber, fmtPedidoFull, orderDisplayName, fmtDateAr, fmtQty,
   ORDER_STATE_STYLE, PEDIDO_STAGE_ORDER, PEDIDO_STAGE_LABEL, type PedidoStage,
   REPRICE_REASON_LABEL,
@@ -438,6 +439,29 @@ function PedidoLane(props: {
 
   // Mig 080 — la reserva de stock sin tildar retiene el pedido en Envío.
   const stockPending = orderStockPending(items, segmentById);
+  // F.2 (maqueta C) — el CONTENIDO del pedido se lee AGRUPADO POR PROVEEDOR,
+  // que es como llega el material (el proveedor entrega en bloque), con su
+  // subtotal. Cada fila queda con designación · marca · cantidad · unitario ·
+  // total, y el proveedor deja de repetirse en cada renglón.
+  const contentGroups = useMemo(() => {
+    const order2: string[] = [];
+    const map = new Map<string, { it: OrderItemRow; a: ApprovedItemRow | undefined; unit: number }[]>();
+    for (const it of items) {
+      const a = approvedById.get(it.approved_item_id);
+      const key = it.real_supplier_name ?? a?.supplier_name_snapshot ?? '— sin proveedor';
+      if (!map.has(key)) { order2.push(key); map.set(key, []); }
+      map.get(key)!.push({ it, a, unit: it.real_unit_price_ars ?? a?.net_price_ars_approved ?? 0 });
+    }
+    return order2.map((label) => {
+      const rows = map.get(label)!;
+      // El subtotal usa la MISMA regla que el total del pedido (§7): un
+      // cancelado con devolución del dinero no suma.
+      const subtotal = rows.reduce(
+        (s, r) => s + (countsInRealCost(r.it) ? Number(r.it.qty_ordered) * r.unit : 0), 0);
+      return { label, rows, subtotal };
+    });
+  }, [items, approvedById]);
+
   const stage = derivePedidoStage(order, items, arrivedByItem, invoices.length, stockPending);
   // F.1 — identificador completo fuera del contexto del grupo.
   const fullId = fmtPedidoFull(approvalNumber, order);
@@ -630,42 +654,78 @@ ${printReal != null ? `<p class="meta">Total real pagado: ${printMoney(printReal
     {/* F.2 — CONTENIDO del pedido, desplegado en línea (sin modal): la vista
         que antes sólo existía al imprimir. Sólo lectura. */}
     {showContent && (
+      // La tabla queda ACOTADA a la izquierda (max-w) en vez de estirarse al
+      // ancho del carril: los números se leen cerca de la designación y el
+      // espacio sobrante queda libre a la derecha.
       <div className="border-t border-line bg-inset px-4 py-2">
-        <div className="flex items-center gap-2 pb-1 text-[9px] uppercase tracking-label text-faint">
-          <span className="min-w-0 flex-1">{fullId} — contenido</span>
-          <span className="w-20 text-right">Cant.</span>
-          <span className="w-24 text-right">P. unitario</span>
-          <span className="w-24 text-right">Total</span>
-        </div>
-        <ul className="divide-y divide-line/60">
-          {items.map((it) => {
-            const a = approvedById.get(it.approved_item_id);
-            const unit = it.real_unit_price_ars ?? a?.net_price_ars_approved ?? 0;
-            return (
-              <li key={it.id} className={`flex items-center gap-2 py-1 text-[10px] ${it.cancelled_at ? 'opacity-50' : ''}`}>
-                <span className="min-w-0 flex-1 truncate text-fg" title={a?.designation_snapshot ?? ''}>
-                  {a?.designation_snapshot ?? '—'}
-                  {a?.brand_snapshot && <span className="ml-1.5 text-[9px] text-muted">{a.brand_snapshot}</span>}
-                  <span className="ml-1.5 text-[9px] text-faint">
-                    {it.real_supplier_name ?? a?.supplier_name_snapshot ?? '—'}
-                  </span>
-                  {it.cancelled_at && (
-                    <span className="ml-1.5 text-[9px] text-warn">{it.cancel_kind ?? 'cancelado'}</span>
-                  )}
-                </span>
-                <span className="w-20 shrink-0 text-right tabular-nums text-muted">
-                  {fmtQty(Number(it.qty_ordered))}{a?.unit_symbol_snapshot ? ` ${a.unit_symbol_snapshot}` : ''}
-                </span>
-                <span className="w-24 shrink-0 text-right tabular-nums text-fg">{fmt(unit)}</span>
-                <span className="w-24 shrink-0 text-right tabular-nums text-fg">{fmt(unit * Number(it.qty_ordered))}</span>
-              </li>
-            );
-          })}
-        </ul>
-        <div className="flex items-center justify-end gap-2 border-t border-line pt-1 text-[10px]">
-          <span className="text-muted">Total del pedido</span>
-          <span className="w-24 text-right font-medium tabular-nums text-fg">{fmt(realTotal)}</span>
-        </div>
+        <p className="pb-1 text-[9px] uppercase tracking-label text-faint">{fullId} — contenido</p>
+        <table className="w-full max-w-[720px] table-fixed border-collapse text-[10px] tabular-nums">
+          <colgroup>
+            <col className="w-7" />
+            <col />
+            <col className="w-24" />
+            <col className="w-16" />
+            <col className="w-24" />
+            <col className="w-24" />
+          </colgroup>
+          <thead>
+            <tr className="text-[9px] uppercase tracking-label text-faint">
+              <th />
+              <th className="px-1.5 pb-1 text-left font-semibold">Designación</th>
+              <th className="px-1.5 pb-1 text-left font-semibold">Marca</th>
+              <th className="px-1.5 pb-1 text-right font-semibold">Cant.</th>
+              <th className="px-1.5 pb-1 text-right font-semibold">P. unit.</th>
+              <th className="px-1.5 pb-1 text-right font-semibold">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {contentGroups.map((g) => (
+              <Fragment key={g.label}>
+                <tr className="bg-surface-2">
+                  <td colSpan={5} className="border-t border-line-2 px-1.5 py-1">
+                    <span className="text-[10px] font-semibold uppercase tracking-label text-muted">{g.label}</span>
+                    <span className="ml-2 text-[10px] font-normal normal-case tracking-normal text-faint">
+                      {g.rows.length} ítem{g.rows.length !== 1 ? 's' : ''}
+                    </span>
+                  </td>
+                  <td className="border-t border-line-2 px-1.5 py-1 text-right text-muted">{fmt(g.subtotal)}</td>
+                </tr>
+                {g.rows.map(({ it, a, unit }, i) => (
+                  <tr key={it.id} className={`hover:bg-row-hover ${it.cancelled_at ? 'opacity-50' : ''}`}>
+                    <td className="border-t border-line py-1 pr-1 text-right text-faint">
+                      {String(i + 1).padStart(2, '0')}
+                    </td>
+                    <td className="truncate border-t border-line px-1.5 py-1 text-fg" title={a?.designation_snapshot ?? ''}>
+                      {a?.designation_snapshot ?? '—'}
+                      {it.cancelled_at && (
+                        <span className="ml-1.5 text-[9px] text-warn">{it.cancel_kind ?? 'cancelado'}</span>
+                      )}
+                    </td>
+                    <td className="truncate border-t border-line px-1.5 py-1 text-muted" title={a?.brand_snapshot ?? ''}>
+                      {a?.brand_snapshot ?? '—'}
+                    </td>
+                    <td className="border-t border-line px-1.5 py-1 text-right text-muted">
+                      {fmtQty(Number(it.qty_ordered))}
+                      {a?.unit_symbol_snapshot && <span className="ml-1 text-[9px]">{a.unit_symbol_snapshot}</span>}
+                    </td>
+                    <td className="border-t border-line px-1.5 py-1 text-right text-fg">{fmt(unit)}</td>
+                    <td className="border-t border-line px-1.5 py-1 text-right text-fg">
+                      {fmt(unit * Number(it.qty_ordered))}
+                    </td>
+                  </tr>
+                ))}
+              </Fragment>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colSpan={5} className="border-t border-line-2 px-1.5 pt-1 text-right text-muted">
+                Total del pedido
+              </td>
+              <td className="border-t border-line-2 px-1.5 pt-1 text-right font-medium text-fg">{fmt(realTotal)}</td>
+            </tr>
+          </tfoot>
+        </table>
       </div>
     )}
     </>

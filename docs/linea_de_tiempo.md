@@ -1,11 +1,16 @@
 # Línea de tiempo — Core Ops ERP
 
-**Último punto: 2026-08-27.** Histórico por hitos (el detalle fino vive en el
+**Último punto: 2026-08-28.** Histórico por hitos (el detalle fino vive en el
 `git log`; el estado presente, en `docs/CURRENT_STATE.md`). Un renglón por
 hito, fecha del commit que lo cerró.
 
 ## 2026-08 — Compras B: reestructura por tramos y pulido
 
+- **2026-08-28** Cierre de la tanda de pulido: obras agrupadas por
+  **procedencia** (no por estado), Resumen limitado a lo pagado + stock
+  reservado, contenido del pedido agrupado por proveedor con subtotal
+  (maqueta C), tooltip de EN CURSO que nombra la espera de aprobación y
+  Gerencia con la lista de todas las órdenes en espera.
 - **2026-08-27** Pulido final de Compras B: envío a aprobación robusto (error
   inline, tramos enviados fuera de la mesa), **N órdenes en espera** por
   solicitud (mig 080 levanta el índice de "una sola en revisión"), reserva de

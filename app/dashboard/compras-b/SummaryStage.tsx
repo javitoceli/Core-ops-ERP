@@ -16,12 +16,14 @@ import {
 import { fmtCoefAr, indexCodeMeta, indexUpdateLegend } from '@/lib/priceIndex';
 import { openPrintWindow, escapeHtml, printMoney, printQty, printDate } from '@/lib/comprasExport';
 
-// ── PESTAÑA 5: RESUMEN DE COMPRA — LA RADIOGRAFÍA (T8) ──────────────────────
-// Informe completo de lo que pasó en la solicitud: un renglón por TRAMO
-// RESUELTO, agrupado bajo su ítem en orden cronológico ("este cable se compró
-// tres veces"), con la referencia sellada contra la que se comparó, el
-// desempeño del tramo, el desvío de pago (línea propia, T7) y caja / valor de
-// stock separados. Totales al pie. Pensado para leerse de arriba abajo y para
+// ── PESTAÑA 6: RESUMEN DE COMPRA — LA RADIOGRAFÍA (T8) ──────────────────────
+// Registro de la plata que YA SALIÓ: un renglón por tramo con su compra
+// PAGADA, más la porción de stock ya RESERVADA (ver `resumen.ts` — regla de
+// universo). Lo aprobado sin pagar no está acá: se confirma el pago en el
+// pedido (paso 5) y entra solo. Agrupado bajo su ítem en orden cronológico
+// ("este cable se compró tres veces"), con la referencia sellada contra la que
+// se comparó, el desempeño del tramo, el desvío de pago (línea propia, T7) y
+// caja / valor de stock separados. Totales al pie sobre ese mismo universo. Pensado para leerse de arriba abajo y para
 // IMPRIMIRSE en A4 (jerarquía tipográfica que sobrevive al blanco y negro: el
 // signo porta el significado, el color sólo acompaña). Sin tarjetas ni
 // gráficos: es un registro cronológico y verificable, no un tablero.
@@ -49,20 +51,18 @@ export function SummaryStage(props: {
   /** Reparto por compuesto de cada tramo (mig 076): desglose de procedencia
    *  en tooltip. El Resumen registra lo EFECTIVAMENTE comprado (total). */
   shares: SegmentCompositeShareRow[];
-  liveCoef: number;
   printHeader: PrintHeader;
 }) {
   const {
     lines, segments, approvals, approvalLines, approved, orders, orderItems,
-    shares, liveCoef, printHeader,
+    shares, printHeader,
   } = props;
 
   const resumen = useMemo(
     () => deriveCaseResumen({
-      lines, segments, approvals, approvalLines, approved, orders, orderItems,
-      shares, liveCoefficient: liveCoef,
+      lines, segments, approvals, approvalLines, approved, orders, orderItems, shares,
     }),
-    [lines, segments, approvals, approvalLines, approved, orders, orderItems, shares, liveCoef],
+    [lines, segments, approvals, approvalLines, approved, orders, orderItems, shares],
   );
 
   if (resumen.groups.length === 0) {
@@ -70,10 +70,11 @@ export function SummaryStage(props: {
       <div className="rounded-lg border border-dashed border-line bg-surface-2 px-6 py-12 text-center">
         <p className="text-ui-body font-medium text-fg">Resumen de compra</p>
         <p className="mt-1.5 text-ui-base text-faint max-w-md mx-auto">
-          Acá queda la radiografía de la solicitud: un renglón por cada tramo
-          resuelto, con su proveedor, la referencia indexada contra la que se
-          comparó, el desempeño de compra y el desvío de pago. Se puebla al
-          aprobarse las primeras órdenes.
+          Acá queda el registro de la plata que ya salió: un renglón por cada
+          compra pagada (y por cada reserva de stock), con su proveedor, la
+          referencia indexada contra la que se comparó, el desempeño de compra y
+          el desvío de pago. Se puebla al confirmar el pago de los primeros
+          pedidos en «5. Seguimiento».
         </p>
       </div>
     );
@@ -96,7 +97,7 @@ export function SummaryStage(props: {
   table.resumen .sub { display: block; white-space: normal; font-size: 9.5px; line-height: 1.25; }
 </style>
 <h1>${escapeHtml(title)}</h1>
-<p class="meta">${printHeader.projectClient ? escapeHtml(printHeader.projectClient) + ' · ' : ''}Emitido: ${printDate(new Date().toISOString())} · Montos netos</p>
+<p class="meta">${printHeader.projectClient ? escapeHtml(printHeader.projectClient) + ' · ' : ''}Emitido: ${printDate(new Date().toISOString())} · Montos netos · Sólo compras pagadas y stock reservado</p>
 <table class="resumen">
 <colgroup>
 <col style="width:20%"><col style="width:9%"><col style="width:6.5%"><col style="width:10%">
@@ -126,7 +127,7 @@ ${g.items.map((it) => `
 ${it.tramos.map((tr) => `
 <tr>
 <td class="muted">Tramo ${tr.seq} — ${escapeHtml(fmtApprovalNumber(tr.orderNumber))}</td>
-<td>${tr.resolvedOn ? printDate(tr.resolvedOn) : '—'}${tr.paidOn ? ` — pagado ${printDate(tr.paidOn)}` : ' — sin pagar'}</td>
+<td>${tr.resolvedOn ? printDate(tr.resolvedOn) : '—'}${escapeHtml(tramoWhen(tr))}</td>
 <td class="num qty">${printQty(tr.qtyStock + tr.qtyBuy)}${it.unitSymbol ? ` ${escapeHtml(it.unitSymbol)}` : ''}${tr.qtyStock > 1e-9 ? `<span class="sub muted">${printQty(tr.qtyBuy)} compra · ${printQty(tr.qtyStock)} stock</span>` : ''}${tr.procedencia ? `<span class="sub muted">${escapeHtml(fmtProcedencia(tr.procedencia, printQty))}</span>` : ''}</td>
 <td>${tr.supplierName ? escapeHtml(tr.supplierName) : '<span class="muted">a referencia indexada</span>'}${tr.realSupplierName ? ` <span class="muted">(real: ${escapeHtml(tr.realSupplierName)})</span>` : ''}</td>
 <td class="num">${tr.approvedUnit != null ? printMoney(tr.approvedUnit) : '—'}</td>
@@ -141,8 +142,8 @@ ${it.tramos.map((tr) => `
 </table>
 <table style="margin-top:12px">
 <tbody>
-<tr><td>Total cotizado original${t.cotizadoOriginal > 0 ? ' (referencia congelada)' : ''}</td><td class="num">${printMoney(t.cotizadoOriginal)}</td></tr>
-<tr><td>Total cotizado vigente (indexado)</td><td class="num">${printMoney(t.cotizadoVigente)}</td></tr>
+<tr><td>Cotizado original de lo registrado (referencia congelada)</td><td class="num">${printMoney(t.cotizadoOriginal)}</td></tr>
+<tr><td>Cotizado indexado de lo registrado (coeficiente sellado de cada tramo)</td><td class="num">${printMoney(t.cotizadoVigente)}</td></tr>
 <tr><td>Total a caja gastado (${t.pedidosPagados} pedido${t.pedidosPagados !== 1 ? 's' : ''} pagado${t.pedidosPagados !== 1 ? 's' : ''})</td><td class="num">${printMoney(t.cajaGastada)}</td></tr>
 <tr><td>Desempeño de compra acumulado (aprobado vs referencia sellada)</td><td class="num">${signed(t.desempeno)}</td></tr>
 <tr><td>Desvío de pago acumulado (separado del desempeño)</td><td class="num">${signed(t.desvio)}</td></tr>
@@ -156,10 +157,11 @@ ${it.tramos.map((tr) => `
   return (
     <div className="space-y-4">
       <div className="flex items-baseline justify-between gap-3">
-        <p className="text-[10px] text-faint">
-          Un renglón por tramo resuelto, en orden cronológico bajo su ítem. Solo
-          lectura — las correcciones se hacen en el pedido (paso 5, Seguimiento) y este
-          registro se re-deriva solo. Montos netos.
+        <p className="max-w-[70ch] text-[10px] text-faint">
+          Sólo lo que ya se pagó, más el stock ya reservado: un renglón por
+          tramo, en orden cronológico bajo su ítem. Si falta una compra, se
+          confirma su pago en el pedido (paso 5, Seguimiento) y aparece acá.
+          Sólo lectura — este registro se re-deriva solo. Montos netos.
         </p>
         <button
           type="button"
@@ -241,6 +243,15 @@ function refCellText(tr: ResumenTramo): string {
   return escapeHtml(refMainText(tr, printMoney));
 }
 
+/** Cuándo entró el renglón al registro: la fecha de pago de la compra o, en un
+ *  renglón que entró sólo por su stock, la de la reserva. Fuente única de
+ *  pantalla e impresión. */
+function tramoWhen(tr: ResumenTramo): string {
+  if (tr.paidOn) return ` — pagado ${fmtDateAr(tr.paidOn)}`;
+  if (tr.stockReservedOn) return ` — stock reservado ${fmtDateAr(tr.stockReservedOn)}`;
+  return '';
+}
+
 // Detalle del desvío (motivo / resolución) — sólo impresión; en pantalla va
 // en líneas propias del renglón.
 function devDetailText(tr: ResumenTramo): string {
@@ -310,12 +321,10 @@ function TramoRow({ tr, unitSymbol }: { tr: ResumenTramo; unitSymbol: string | n
         Tramo {tr.seq}
         <span className="text-faint"> — {fmtApprovalNumber(tr.orderNumber)}</span>
       </td>
-      {/* G.2 — fecha Y estado en UNA sola línea (antes iban en dos renglones). */}
+      {/* G.2 — fecha de la orden Y cuándo entró al registro, en UNA línea. */}
       <td className="px-2 py-0.5 text-[10px] tabular-nums text-muted whitespace-nowrap">
         {tr.resolvedOn ? fmtDateAr(tr.resolvedOn) : '—'}
-        <span className={tr.paidOn ? 'text-faint' : 'text-warn'}>
-          {tr.paidOn ? ` — pagado ${fmtDateAr(tr.paidOn)}` : ' — sin pagar'}
-        </span>
+        <span className="text-faint">{tramoWhen(tr)}</span>
       </td>
       <td className="px-2 py-0.5 text-right text-[10px] tabular-nums text-muted whitespace-nowrap">
         {/* Conteo por procedencia: acá va lo EFECTIVAMENTE comprado (total del
@@ -398,8 +407,8 @@ function TotalsFooter({ t }: { t: ResumenTotals }) {
   );
   return (
     <div className="max-w-xl rounded-lg border border-line bg-surface-2 divide-y divide-line/60">
-      {row('Total cotizado original', fmt(t.cotizadoOriginal), 'text-fg', 'referencia congelada')}
-      {row('Total cotizado vigente', fmt(t.cotizadoVigente), 'text-fg', 'indexado')}
+      {row('Cotizado original de lo registrado', fmt(t.cotizadoOriginal), 'text-fg', 'referencia congelada')}
+      {row('Cotizado indexado de lo registrado', fmt(t.cotizadoVigente), 'text-fg', 'con el coeficiente sellado de cada tramo')}
       {row(
         'Total a caja gastado',
         fmt(t.cajaGastada),

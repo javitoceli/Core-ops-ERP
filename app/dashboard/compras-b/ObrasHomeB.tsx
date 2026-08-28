@@ -2,10 +2,12 @@
 
 // ── ObrasHomeB — PANTALLA INICIAL de Compras B (Tanda C1) ───────────────────
 // Equivalente a la pantalla "Proyectos" de Oficina Técnica: lista las obras
-// con solicitudes, agrupadas por fuente (Compras A / Oficina Técnica /
-// Gerencia), con nombre, cliente, badge de estado y totales mínimos. Click en
-// una obra → entra a su espacio de trabajo (rail de estructura + solicitud).
-// Reemplaza al panel de columna fija que no escalaba con muchas obras activas.
+// con solicitudes, agrupadas por PROCEDENCIA (Compras A / Oficina Técnica /
+// Gerencia = qué área originó la solicitud), con nombre, cliente, chip de
+// estado y totales mínimos. La sección NO cambia con el estado: una obra
+// pertenece para siempre a la sección de quien la envió; el avance se lee en
+// el chip de la derecha. Click en una obra → entra a su espacio de trabajo
+// (rail de estructura + solicitud).
 
 import { useState } from 'react';
 import { Search, TriangleAlert, RefreshCw } from 'lucide-react';
@@ -42,9 +44,9 @@ export function ObrasHomeB({
     !query || matchesQuery(`${e.project.name} ${e.project.client ?? ''}`, query);
 
   const sources: { key: string; label: string; entries: ObraEntry[]; emptyHint: string }[] = [
-    { key: 'compras_a', label: 'Compras A', entries: activas.comprasA.filter(match), emptyHint: 'Sin flujos desde Compras A todavía.' },
+    { key: 'compras_a', label: 'Compras A', entries: activas.comprasA.filter(match), emptyHint: 'Sin compras originadas en Compras A todavía.' },
     { key: 'oficina_tecnica', label: 'Oficina Técnica', entries: activas.oficinaTecnica.filter(match), emptyHint: 'Sin obras aceptadas por el cliente.' },
-    { key: 'gerencia', label: 'Gerencia', entries: activas.gerencia.filter(match), emptyHint: 'Sin órdenes en revisión.' },
+    { key: 'gerencia', label: 'Gerencia', entries: activas.gerencia.filter(match), emptyHint: 'Sin compras originadas en Gerencia todavía.' },
   ];
   const archivoFiltered = archivo.filter(match);
 

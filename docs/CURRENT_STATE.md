@@ -1,4 +1,4 @@
-# CURRENT_STATE — Core Ops ERP · foto al 2026-08-27
+# CURRENT_STATE — Core Ops ERP · foto al 2026-08-28
 
 ---
 
@@ -342,8 +342,14 @@ shallow).
 de compra de obra sobre una planilla congelada. El vocabulario de UI y el mapeo a las tablas
 está en §3.6.
 
-**Navegación (patrón OT):** pantalla inicial de obras (`ObrasHomeB`) agrupadas por fuente
-—Compras A, Oficina Técnica y Gerencia— más Archivo y buscador; al abrir una obra se entra
+**Navegación (patrón OT):** pantalla inicial de obras (`ObrasHomeB`) agrupadas por
+**PROCEDENCIA** —Compras A, Oficina Técnica y Gerencia: qué área originó la solicitud de
+compra— más Archivo y buscador. La sección **no depende del estado ni cambia nunca**:
+mandar una orden a aprobación de Gerencia no mueve la obra de lugar (el avance se lee en el
+chip de la tarjeta y en el paso 4). Hoy el ÚNICO origen habilitado es **Oficina Técnica**
+—la revisión aceptada por el cliente es lo que abre la solicitud—, así que todas las obras
+viven ahí y las otras dos secciones quedan vacías hasta que existan esos orígenes. Al abrir
+una obra se entra
 al **espacio de trabajo** con un rail lateral tipo "Estructura" (`SolicitudRail`): la
 **Solicitud** como nodo de primer nivel, sus **Órdenes** como hijas y los **Pedidos** de una
 orden al clickearla. El nodo activo lleva barra de neón y el rail colapsa a tira fina.
@@ -360,7 +366,7 @@ leen como un flujo 1 → 6, no como filtros):
 | 3 | `Estrategia` | `StrategyStage` | Tres mecanismos independientes (elegir proveedor · fijar · tilde de inclusión con modo sombra) + **armado del envío** (`PackageReviewPanel`): revisión del paquete y "Enviar a aprobación" (nunca bloqueado por otra orden en espera). |
 | 4 | `Órdenes de compra` | `OrdersListStage` | Las órdenes en espera de aprobación (N, apiladas arriba) y las aprobadas como bloques colapsables, con generación de pedidos multi-proveedor. |
 | 5 | `Seguimiento de pedidos` | `TrackingStage` | Tablero de carriles Pago → Facturas → Envío → Listo; la **reserva de la porción de stock** es la segunda condición de Envío. |
-| 6 | `Resumen de compra` | `SummaryStage` | La **radiografía**: un renglón por tramo resuelto, agrupado bajo su ítem en orden cronológico, con totales al pie e impresión A4. |
+| 6 | `Resumen de compra` | `SummaryStage` | El **registro de la plata que ya salió**: un renglón por compra pagada (y por stock reservado), agrupado bajo su ítem en orden cronológico, con totales al pie e impresión A4. |
 
 `FlowPanel` **quedó fuera de uso**: su barra («Solicitud NN · Órdenes de compra», con
 "Solicitar aprobación de orden" y "Autorización urgente") no se renderiza en ningún paso.
@@ -397,8 +403,9 @@ COMPRADO (sólo lo PAGADO en Seguimiento) · EN CURSO (asignado sin pagar) · SA
 (pedida − comprado − en curso: lo asignado descuenta saldo desde que se asigna —
 protección contra la doble compra). **La celda EN CURSO es minimalista:** muestra
 ÚNICAMENTE la cantidad total (punto celeste con respiración lenta + número en `text-info`);
-dónde está va en tooltip ("15 uni — orden 04"; repartida en etapas las lista: "25 uni —
-carga de precios · 25 uni — orden 03"). **Conteo por procedencia:** cada cantidad se
+dónde está va en tooltip ("15 uni — orden 04"; lo enviado y todavía sin resolver dice
+"esperando aprobación en órdenes", porque el número se asigna recién al aprobarse; repartida
+en etapas las lista: "25 uni — carga de precios · 25 uni — esperando aprobación en órdenes"). **Conteo por procedencia:** cada cantidad se
 contabiliza en la fila donde fue pedida — los tramos de un ítem (columnas Comprado / En
 curso / Saldo Y el historial desplegado) muestran únicamente su porción DIRECTA, cuya suma
 cierra contra la cantidad pedida de la fila; lo aportado por un compuesto se cuenta en la
@@ -518,8 +525,12 @@ continúan desde el último emitido — la secuencia queda con huecos y eso es c
 (mig 079): Orden 01 → Pedido 01, 02…; el identificador completo es **«Orden 0X · Pedido
 0Y»** (`fmtPedidoFull`, en títulos de drawer, confirmaciones e impresión; dentro del
 grupo de su orden alcanza "Pedido 0Y"). Cada pedido tiene la acción **«contenido»** que
-despliega EN LÍNEA (sin modal) sus ítems: designación, marca, proveedor, cantidad, precio
-unitario y total. Cada pedido recorre etapas 100 % derivadas (`derivePedidoStage`):
+despliega EN LÍNEA (sin modal) una tabla **agrupada por proveedor con su subtotal**
+(así llega el material: el proveedor entrega en bloque), con designación · marca ·
+cantidad · unidad · precio unitario · total por fila y el total del pedido al pie. La
+tabla está **acotada a la izquierda** (no se estira al ancho del carril: los números se
+leen cerca de la designación) y los subtotales usan la misma regla que el total —un
+cancelado con devolución del dinero no suma. Cada pedido recorre etapas 100 % derivadas (`derivePedidoStage`):
 **Pago** (confirmación "¿se respetó lo aprobado?" — camino rápido de un click, o registro
 de **desvío** por ítem con una sola línea de ayuda: "Si el precio o el proveedor difieren
 del aprobado, cargalos acá. El motivo es opcional."), **Facturas** (adjuntos asociables a
@@ -561,10 +572,16 @@ ESTRATEGIA: sus indicadores viven dentro del paso (4.e). ÓRDENES: cantidad de �
 proveedores involucrados y total aprobado/restante + `FlowPanel`. SEGUIMIENTO: pedidos por
 etapa y caja pagada. RESUMEN: sin tarjetas (sus totales van al pie).
 
-**Resumen (la radiografía).** La pestaña 5 es el informe de lo que pasó: **un renglón por
-tramo resuelto** (en orden aprobada o pagado), agrupado bajo su ítem en orden cronológico
-("este cable se compró tres veces"). Cada renglón, en UNA sola línea: **«Tramo N — Orden 0X»**, fecha resuelta y estado
-juntos ("23/08/26 — pagado 07/08/26" / "— sin pagar"), cantidad con partida
+**Resumen (paso 6) — el registro de la plata que ya salió.** **REGLA DE UNIVERSO: sólo
+entra lo PAGADO, más la porción de stock ya RESERVADA en Seguimiento.** Un tramo aprobado
+sin pagar NO aparece (no hay "— sin pagar"): se confirma el pago en su pedido y entra solo;
+la porción de stock entra al tildarse como reservada, con su plata en STOCK (VALOR) y caja
+cero (un tramo 100 % stock sin proveedor se valoriza a su referencia indexada sellada —
+muestra monto, no guión). **Un renglón por tramo**, agrupado bajo su ítem en orden
+cronológico ("este cable se compró tres veces"). Cada renglón, en UNA sola línea:
+**«Tramo N — Orden 0X»**, fecha de la orden y cuándo entró al registro
+("23/08/26 — pagado 07/08/26"; en un renglón de stock, "— stock reservado 05/08/26"),
+cantidad con partida
 compra/stock (la EFECTIVAMENTE comprada, compuestos incluidos; si parte vino de un
 compuesto, el desglose de procedencia va en tooltip: "5 directas + 1 de Llave
 Combinación", y en la impresión como nota chica), proveedor (o "a referencia indexada"
@@ -574,7 +591,9 @@ en una línea** («base marzo 26: $106.055 → act. junio 26: $110.334 (+4%)»; 
 completo con serie y coeficiente queda en tooltip, porque el índice ya está declarado en
 la cabecera de la solicitud), mejora o sobrecosto del tramo, desvío de pago con su motivo
 —separado por un borde propio: es plata gastada de más o de menos al pagar, NUNCA se
-suma al desempeño— y caja / valor de stock. Totales al pie: cotizado original y vigente, caja gastada
+suma al desempeño— y caja / valor de stock. **Los totales al pie miden el MISMO universo**
+que los renglones: cotizado original e indexado **de lo registrado** (no de la solicitud
+entera — ese vive en la tarjeta de cabecera con su propia derivación), caja gastada
 (pedidos pagados, con la regla de devolución), desempeño acumulado, desvío acumulado
 separado, y devueltos con/sin devolución del dinero. **Convención de signo referida al RESULTADO** (regla de todo Compras B): un ahorro se
 escribe **«+$175.538» en verde** y un sobrecosto **«−$123.790» en rojo**. La derivación
@@ -615,16 +634,12 @@ a la UI: el detalle técnico (SQL/PostgREST/Storage) va al log del server vía
 
 **Pendiente:** la **autorización urgente** sigue sin entrada en la UI (quedó en
 `FlowPanel`, fuera de uso; rediseño diferido). La **memoria de cotización por producto**
-está analizada y sin implementar (`docs/analisis_memoria_cotizacion.md`). El desplegable
-**«contenido» del pedido** en Seguimiento sigue a ancho completo (designación a la
-izquierda, números al extremo derecho, sin marca ni proveedor en columna): hay tres
-maquetas en `docs/bocetos/contenido-pedido-variantes.html` a la espera de elección.
-Con varias órdenes en espera, el dashboard de Gerencia resuelve **de a una** (toma la
-más antigua en revisión). Smoke del usuario en los 3 temas sobre las últimas tandas
-(N órdenes en espera, error inline del envío, reserva de stock en Envío con observación,
-marcador de menor plazo, impresión del Resumen, tarjeta CAC; regla de mínimo en
-compuestos, cancelados que vuelven al saldo, muesca del editor, retomar devueltas,
-numeración de pedidos por orden, continuar sin factura, dólar sin cache).
+está analizada y sin implementar (`docs/analisis_memoria_cotizacion.md`). Smoke del usuario
+en los 3 temas sobre las últimas tandas (obras agrupadas por procedencia, N órdenes en
+espera, error inline del envío, reserva de stock en Envío con observación, Resumen sólo con
+lo pagado + stock reservado, contenido del pedido por proveedor, marcador de menor plazo,
+impresión del Resumen, tarjeta CAC; regla de mínimo en compuestos, cancelados que vuelven
+al saldo, retomar devueltas, numeración de pedidos por orden, continuar sin factura).
 
 ### 2.5 Gerencia — parcial
 
@@ -642,8 +657,11 @@ Dos dashboards:
   no usa server actions y los ajustes se persisten en `localStorage`.
 - **`ComprasBApprovalDashboard`** — aprobación de **órdenes de compra**: se scopea al
   subconjunto de líneas de la orden en revisión, compara las cuatro estrategias, y aprueba
-  (snapshot + número de orden + dólar del momento) o devuelve con comentario. Sin orden
-  pendiente muestra el resumen congelado de las órdenes vigentes.
+  (snapshot + número de orden + dólar del momento) o devuelve con comentario. Con **varias
+  órdenes en espera** (mig 080) las lista todas arriba —fecha de envío · tramos · monto a
+  caja de la propuesta que llegó— y se elige cuál abrir; la resolución sigue siendo de a
+  una, pero ninguna queda invisible. Sin orden pendiente muestra el resumen congelado de
+  las órdenes vigentes.
 
 **Realtime:** canal `gerencia-purchase-approvals` sobre `purchase_approvals` con debounce de
 500 ms; a diferencia del resto, dispara `router.refresh()` global y **no tiene fallback
@@ -1233,9 +1251,7 @@ archivos (2026-08-27).
 ### 5.2 Módulos por construir
 
 4. **Gerencia — tren de estados de la revisión.** Es el hueco principal del sistema: siete
-   transiciones existen como server action sin pantalla (§3.1). Además, con varias órdenes
-   en espera por solicitud (mig 080) el dashboard de aprobación toma sólo la más antigua en
-   revisión: falta un selector de orden pendiente.
+   transiciones existen como server action sin pantalla (§3.1).
 5. **Gerencia — re-skin.** Es la única área con colores crudos (52 supresiones del baseline);
    al re-skinearla se migran a token y se podan del baseline.
 6. **Panel de configuración de OT** para editar T1/T2 y el coeficiente de proyección de
@@ -1269,6 +1285,10 @@ archivos (2026-08-27).
     reset completo a tramos antes de volver a usarlo como arranque.
 13c. **Reserva de stock "entregada".** Es un sello informativo sin efecto; su semántica
     real (entrega a obra) se define cuando exista Pañol.
+13d. **Procedencia de la solicitud sin dato propio.** La agrupación de `ObrasHomeB` es por
+    procedencia, pero hoy no hay columna que la registre: se deriva como Oficina Técnica
+    porque es el único origen habilitado. Cuando exista una compra nacida en Compras A o en
+    Gerencia habrá que persistir el origen en `purchase_cases` y leerlo desde ahí.
 
 ### 5.4 Deuda de performance y escala
 

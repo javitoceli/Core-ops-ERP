@@ -598,13 +598,14 @@ export default function CasePanel(props: Props) {
   // SOLICITUD: avance con desglose + cotizado vigente fusionado con la mejora
   // acumulada (desempeño de los tramos ya resueltos, del mismo derivador que
   // el Resumen — §7 una sola vara).
-  const resumenTotals = useMemo(
+  const resumen = useMemo(
     () => deriveCaseResumen({
       lines, segments, approvals, approvalLines, approved: approvedActive,
-      orders, orderItems, liveCoefficient: liveCoef,
-    }).totals,
-    [lines, segments, approvals, approvalLines, approvedActive, orders, orderItems, liveCoef],
+      orders, orderItems,
+    }),
+    [lines, segments, approvals, approvalLines, approvedActive, orders, orderItems],
   );
+  const resumenTotals = resumen.totals;
   // CONTEO POR PROCEDENCIA (misma vara que la tabla de Solicitud): los ítems
   // son las FILAS de la bolsa — la porción DIRECTA de cada línea (una línea
   // alimentada sólo por compuestos no es una fila) + cada COMPUESTO, medido
@@ -694,8 +695,10 @@ export default function CasePanel(props: Props) {
     const withSel = Array.from(selByLine.values()).filter((s) => s.selected_option_id).length;
     const nReview = approvals.filter((a) => a.status === 'review').length;
     const nApproved = approvals.filter((a) => a.status === 'approved').length;
-    let resolved = 0;
-    for (const s of segments) if ((segCtx.state.get(s.id) ?? 'quoting') !== 'quoting') resolved++;
+    // El paso 6 cuenta lo REGISTRADO (pagado + stock reservado), que es
+    // exactamente lo que el Resumen muestra — no los tramos resueltos.
+    const registered = resumen.groups.reduce(
+      (s, g) => s + g.items.reduce((n, it) => n + it.tramos.length, 0), 0);
     return [
       {
         key: 'request', label: 'Solicitud',
@@ -722,10 +725,12 @@ export default function CasePanel(props: Props) {
       },
       {
         key: 'summary', label: 'Resumen de compra',
-        sub: resolved > 0 ? `${resolved} tramo${resolved !== 1 ? 's' : ''} resuelto${resolved !== 1 ? 's' : ''}` : 'sin movimientos',
+        sub: registered > 0
+          ? `${registered} tramo${registered !== 1 ? 's' : ''} registrado${registered !== 1 ? 's' : ''}`
+          : 'sin compras pagadas',
       },
     ];
-  }, [rows, balByLine, openSegIdByLine, selByLine, approvals, orders, segments, segCtx]);
+  }, [rows, balByLine, openSegIdByLine, selByLine, approvals, orders, resumen]);
 
   const runAction: RunAction = (fn, optimistic) => {
     setError(null);
@@ -1341,7 +1346,6 @@ ${g.items.map((it) => `<tr>
           orders={orders}
           orderItems={orderItems}
           shares={segmentCompositeShares}
-          liveCoef={liveCoef}
           printHeader={{ projectName: project.name, projectClient: project.client, revisionLabel: fmtRev(revision.revision_number) }}
         />
       )}

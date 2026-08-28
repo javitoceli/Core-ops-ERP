@@ -9,6 +9,9 @@
 // aprobado. Reusa helpers de lib/compras-b-strategy y las server actions de
 // Compras B (approveOrder, returnOrder, applyAutoRule/applyEquilibrioRule con
 // scope, createConsultation).
+// Mig 080 — Compras B puede tener VARIAS órdenes esperando a la vez: se listan
+// todas (fecha de envío · tramos · monto a caja) y se elige cuál mirar; se
+// resuelve de a una, pero ninguna queda invisible.
 
 import { useMemo, useState } from 'react';
 import {
@@ -25,6 +28,7 @@ import type {
 } from '@/app/dashboard/compras-b/types';
 import { indexedRefArs } from '@/lib/priceIndex';
 import { stockUnitValueArs } from '@/app/dashboard/compras-b/segments';
+import { fmtDateAr } from '@/app/dashboard/compras-b/ordersShared';
 import type { UsdRateInfo } from '@/lib/usd-rate';
 import type { ProjectRow, RevisionRow } from './types';
 
@@ -89,10 +93,19 @@ export default function ComprasBApprovalDashboard(props: Props) {
 
   // B1 — la unidad de revisión es la ORDEN: con una en revisión, el dashboard
   // se scopea a su subconjunto de líneas; sin pendiente, vista de resumen de
-  // lo ya aprobado (órdenes vigentes).
-  const pendingApproval = useMemo(
-    () => approvals.find((a) => a.status === 'review') ?? null,
+  // lo ya aprobado (órdenes vigentes). Mig 080 — pueden ser varias: se listan
+  // en orden de envío (la más antigua primero, que es la que corresponde
+  // resolver) y `selectedReviewId` elige cuál está abierta.
+  const reviewApprovals = useMemo(
+    () => approvals
+      .filter((a) => a.status === 'review')
+      .sort((a, b) => a.requested_at.localeCompare(b.requested_at)),
     [approvals],
+  );
+  const [selectedReviewId, setSelectedReviewId] = useState<string | null>(null);
+  const pendingApproval = useMemo(
+    () => reviewApprovals.find((a) => a.id === selectedReviewId) ?? reviewApprovals[0] ?? null,
+    [reviewApprovals, selectedReviewId],
   );
   // La orden en revisión se compone de TRAMOS (mig 069): el subconjunto que
   // Gerencia mira son esos tramos, no las líneas enteras.
@@ -124,6 +137,33 @@ export default function ComprasBApprovalDashboard(props: Props) {
 
   // Dólar global vivo (en Gerencia es de referencia; al aprobar se snapshotea).
   const globalUsdRate: number | null = usdRateInfo.rate;
+
+  // Resumen de CADA orden en espera para poder elegirla sin abrirla: tramos y
+  // monto a caja con la selección de Compras (la propuesta que llegó).
+  const reviewSummaries = useMemo(() => {
+    if (reviewApprovals.length === 0) return [];
+    const segById = new Map(segments.map((s) => [s.id, s]));
+    const optById = new Map(options.map((o) => [o.id, o]));
+    const selBySegment = new Map<string, SelectionRow>();
+    for (const s of selections) if (s.segment_id) selBySegment.set(s.segment_id, s);
+    const segIdsByApproval = new Map<string, string[]>();
+    for (const l of approvalLines) {
+      if (!l.segment_id) continue;
+      if (!segIdsByApproval.has(l.approval_id)) segIdsByApproval.set(l.approval_id, []);
+      segIdsByApproval.get(l.approval_id)!.push(l.segment_id);
+    }
+    return reviewApprovals.map((a) => {
+      const ids = segIdsByApproval.get(a.id) ?? [];
+      let caja = 0;
+      for (const id of ids) {
+        const sg = segById.get(id);
+        const sel = selBySegment.get(id);
+        const opt = sel?.selected_option_id ? optById.get(sel.selected_option_id) : null;
+        if (sg && opt) caja += Number(sg.qty_buy) * effectiveNetArs(opt, globalUsdRate);
+      }
+      return { approval: a, segmentCount: ids.length, caja };
+    });
+  }, [reviewApprovals, approvalLines, segments, options, selections, globalUsdRate]);
 
   // ── Cotizado por LÍNEA de la planilla congelada (mig 059) ────────────────
   // Multiplicadores ya aplicados y referencia congelada en purchase_case_lines;
@@ -384,7 +424,9 @@ export default function ComprasBApprovalDashboard(props: Props) {
         <div className="flex items-center gap-2">
           {pendingApproval && (
             <span className="text-[10px] rounded px-2 py-0.5 border bg-info-soft text-info border-info font-medium">
-              Orden en revisión · {reviewSegments.length} tramo{reviewSegments.length !== 1 ? 's' : ''}
+              {reviewApprovals.length > 1
+                ? `${reviewApprovals.length} órdenes en espera`
+                : `Orden en revisión · ${reviewSegments.length} tramo${reviewSegments.length !== 1 ? 's' : ''}`}
             </span>
           )}
           <StatusBadge status={purchaseCase.status} />
@@ -404,6 +446,49 @@ export default function ComprasBApprovalDashboard(props: Props) {
       {isApproved && (
         <div className="rounded-md border border-accent bg-accent-soft px-4 py-2 text-[12px] text-accent-ink">
           <strong>Órdenes aprobadas</strong> — snapshot inmutable ({approvals.filter((a) => a.status === 'approved').length} orden{approvals.filter((a) => a.status === 'approved').length !== 1 ? 'es' : ''}). Los valores de abajo vienen del snapshot, no del cálculo vivo. Sin solicitudes pendientes de aprobación.
+        </div>
+      )}
+
+      {/* Mig 080 — TODAS las órdenes en espera: ninguna queda invisible. Se
+          resuelve de a una; ésta lista sólo elige cuál está abierta. */}
+      {reviewApprovals.length > 1 && (
+        <div className="rounded-lg border border-info bg-surface-2 px-4 py-3">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted mb-2">
+            Órdenes en espera de aprobación ({reviewApprovals.length})
+          </h3>
+          <div className="flex flex-wrap gap-2">
+            {reviewSummaries.map(({ approval: a, segmentCount, caja }) => {
+              const open = a.id === pendingApproval?.id;
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  onClick={() => setSelectedReviewId(a.id)}
+                  aria-pressed={open}
+                  className={[
+                    'rounded-md border px-3 py-1.5 text-left transition-theme',
+                    open
+                      ? 'border-info bg-info-soft text-info'
+                      : 'border-line bg-surface-2 text-fg hover:border-line-2 hover:bg-row-hover',
+                  ].join(' ')}
+                  title={open
+                    ? 'Es la que estás revisando abajo'
+                    : 'Abrir esta orden: los indicadores y la decisión de abajo pasan a ser suyos'}
+                >
+                  <span className="block text-[11px] font-medium tabular-nums">
+                    Enviada {fmtDateAr(a.requested_at)}
+                    {open && <span className="ml-1.5 text-[9px] uppercase tracking-wider">· en pantalla</span>}
+                  </span>
+                  <span className="block text-[10px] tabular-nums text-muted">
+                    {segmentCount} tramo{segmentCount !== 1 ? 's' : ''} · {fmt(caja)} a caja
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-[10px] text-faint">
+            El número de orden se asigna al aprobar; hasta entonces se distinguen por fecha y monto.
+          </p>
         </div>
       )}
 

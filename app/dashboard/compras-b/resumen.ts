@@ -1,7 +1,11 @@
 // ── resumen — derivación PURA de la radiografía de la solicitud (T8) ────────
-// Un renglón por TRAMO RESUELTO (en orden aprobada o pagado), agrupado bajo su
-// ítem en orden cronológico, más los totales al pie. 100 % derivado de las
-// colecciones del caso — sin tablas nuevas, sin estado persistido (MP §8).
+// EL RESUMEN REGISTRA LA PLATA QUE YA SALIÓ (regla de universo): un renglón por
+// tramo del que YA SE PAGÓ la compra, más la porción de STOCK ya RESERVADA en
+// Seguimiento. Un tramo aprobado pero sin pagar NO aparece — se confirma el
+// pago en el pedido (paso 5) y recién ahí entra acá. Los renglones se agrupan
+// bajo su ítem en orden cronológico y los totales al pie miden ese MISMO
+// universo. 100 % derivado de las colecciones del caso — sin tablas nuevas,
+// sin estado persistido (MP §8).
 //
 // Este módulo es también el DATO TIPADO para Gerencia (T8 §5): cuando Gerencia
 // se diseñe, consume `deriveCaseResumen` (o sus piezas) sin depender de la UI
@@ -17,9 +21,7 @@
 //     devolución (o legacy null) sigue sumando.
 
 import { indexedRefArs } from '@/lib/priceIndex';
-import {
-  deriveSegmentContext, lineBalance, lineIndexedTotal, stockUnitValueArs,
-} from './segments';
+import { deriveSegmentContext, stockUnitValueArs } from './segments';
 import { countsInRealCost, orderRealTotal, orderDeviationTotal } from './ordersShared';
 import type {
   CaseLineRow, SegmentRow, ApprovalRow, ApprovalLineRow, ApprovedItemRow,
@@ -62,9 +64,14 @@ export type ResumenTramo = {
   orderNumber: number | null;
   /** Fecha en que se resolvió = aprobación de su orden. */
   resolvedOn: string | null;
-  /** Fecha de pago del pedido (null = aprobado, aún sin pagar). */
+  /** Fecha de pago del pedido. Null sólo en un renglón que entró por su STOCK
+   *  reservado (sin compra pagada). */
   paidOn: string | null;
+  /** Fecha en que se reservó el stock (null = el tramo no aporta stock). */
+  stockReservedOn: string | null;
+  /** Cantidad de stock RESERVADA (0 si la reserva sigue pendiente). */
   qtyStock: number;
+  /** Cantidad comprada y PAGADA (0 si el renglón entró sólo por su stock). */
   qtyBuy: number;
   /** Procedencia de la cantidad (directa + aportes de compuestos); null si el
    *  tramo es enteramente directo. */
@@ -123,10 +130,12 @@ export type ResumenGroup = {
 };
 
 export type ResumenTotals = {
-  /** Σ qty_total × referencia congelada original (líneas con precio). */
+  /** Σ cantidad registrada × referencia congelada ORIGINAL, sobre el universo
+   *  del Resumen (lo pagado + el stock reservado) — no sobre la solicitud
+   *  entera: es el cotizado de exactamente lo que se muestra. */
   cotizadoOriginal: number;
-  /** Referencia vigente: cada tramo con SU coeficiente + saldo al vigente
-   *  (misma derivación que la cabecera — lineIndexedTotal). */
+  /** Lo mismo contra la referencia INDEXADA con el coeficiente sellado de cada
+   *  tramo (los cerrados no se re-indexan). */
   cotizadoVigente: number;
   /** Caja efectivamente gastada: pedidos PAGADOS, con la regla de devolución. */
   cajaGastada: number;
@@ -169,12 +178,9 @@ export function deriveCaseResumen(input: {
   /** Reparto por compuesto de cada tramo (mig 076) — sólo para el desglose de
    *  procedencia; no cambia ningún monto. */
   shares?: SegmentCompositeShareRow[];
-  /** Coeficiente vigente de la solicitud (para saldo aún sin sellar). */
-  liveCoefficient: number;
 }): CaseResumen {
   const {
     lines, segments, approvals, approvalLines, approved, orders, orderItems,
-    liveCoefficient,
   } = input;
   const sharesBySegment = new Map<string, SegmentCompositeShareRow[]>();
   for (const s of input.shares ?? []) {
@@ -208,8 +214,6 @@ export function deriveCaseResumen(input: {
 
     const approval = approvalById.get(segCtx.approvalId.get(seg.id) ?? '');
     const snap = approvedBySegment.get(seg.id) ?? null;
-    const qtyStock = Number(seg.qty_stock ?? 0);
-    const qtyBuy = Number(seg.qty_buy ?? 0);
     const coefficient = seg.index_coefficient != null && Number(seg.index_coefficient) > 0
       ? Number(seg.index_coefficient) : null;
     const refUnitOriginal = line.ref_unit_price_ars;
@@ -239,6 +243,17 @@ export function deriveCaseResumen(input: {
       if (it.reprice_reason) deviationReason = it.reprice_reason;
       if (it.reprice_reason_text) deviationReasonText = it.reprice_reason_text;
     }
+
+    // ── UNIVERSO DEL RESUMEN: plata que YA salió ─────────────────────────────
+    // La compra entra cuando su pedido está PAGADO; el stock, cuando está
+    // RESERVADO en Seguimiento (ahí deja de ser una intención y pasa a ser
+    // material comprometido con la obra). Un tramo sin ninguna de las dos cosas
+    // no es parte del registro: vive en Órdenes / Seguimiento hasta que lo sea.
+    const qtyBuy = paidOn != null ? Number(seg.qty_buy ?? 0) : 0;
+    const stockReservedOn = seg.stock_reserved_at;
+    const qtyStock = stockReservedOn != null ? Number(seg.qty_stock ?? 0) : 0;
+    if (qtyBuy <= 1e-9 && qtyStock <= 1e-9) continue;
+
     const hasDeviation = paidSegItems.some(
       (it) => countsInRealCost(it) && it.real_unit_price_ars != null);
     const deviation = hasDeviation ? orderDeviationTotal(paidSegItems, approvedById) : null;
@@ -263,6 +278,7 @@ export function deriveCaseResumen(input: {
       orderNumber: segCtx.orderNumber.get(seg.id) ?? approval?.order_number ?? null,
       resolvedOn: approval?.approved_at ?? snap?.approved_at ?? null,
       paidOn,
+      stockReservedOn,
       qtyStock,
       qtyBuy,
       procedencia: tramoProcedencia(qtyStock + qtyBuy, sharesBySegment.get(seg.id) ?? []),
@@ -322,14 +338,20 @@ export function deriveCaseResumen(input: {
     deviation: list.reduce((s, i) => s + i.deviation, 0),
   })).sort((a, b) => b.caja - a.caja);
 
-  // ── Totales al pie ────────────────────────────────────────────────────────
-  const segStates = segCtx.state;
-  const cotizadoOriginal = cotizadoOriginalTotal(lines);
+  // ── Totales al pie — el MISMO universo que los renglones ──────────────────
+  // El cotizado de referencia se mide sobre lo registrado (cantidad pagada +
+  // stock reservado), no sobre la solicitud entera: así la comparación contra
+  // la caja gastada es entre las dos caras de la misma compra. El cotizado
+  // vigente de la SOLICITUD (que sí mira todo, saldo incluido) vive en la
+  // tarjeta de cabecera con su propia derivación.
+  let cotizadoOriginal = 0;
   let cotizadoVigente = 0;
-  for (const l of lines) {
-    if (l.ref_unit_price_ars == null) continue;
-    const bal = lineBalance(l, segments, segStates);
-    cotizadoVigente += lineIndexedTotal(l.ref_unit_price_ars, bal, liveCoefficient);
+  for (const tramos of tramosByLine.values()) {
+    for (const t of tramos) {
+      const qty = t.qtyStock + t.qtyBuy;
+      cotizadoOriginal += qty * (t.refUnitOriginal ?? 0);
+      cotizadoVigente += qty * (t.refUnitIndexed ?? t.refUnitOriginal ?? 0);
+    }
   }
 
   const paidOrderIds = new Set(orders.filter((o) => o.paid_at).map((o) => o.id));

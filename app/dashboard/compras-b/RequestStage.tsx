@@ -135,8 +135,11 @@ function openSegmentPlace(segId: string, segsWithValidOptions: Set<string>): str
 // no el chip de estado del tramo. El chip canónico sigue siendo `segmentChip`
 // (segments.ts) y se usa intacto en el historial desplegado de esta misma
 // tabla; acá sólo se textualiza el paso en el que está la cantidad.
+/** Cantidad enviada a aprobación y todavía sin resolver: el número de orden se
+ *  asigna recién al aprobarse, así que la ubicación es el paso donde está. */
+const AWAITING_APPROVAL = 'esperando aprobación en órdenes';
 function orderLabel(orderNumber: number | null): string {
-  return orderNumber != null ? `orden ${String(orderNumber).padStart(2, '0')}` : 'en revisión';
+  return orderNumber != null ? `orden ${String(orderNumber).padStart(2, '0')}` : AWAITING_APPROVAL;
 }
 
 /** Compacta partes de igual etiqueta (varios tramos en la misma orden, etc.). */
@@ -504,7 +507,7 @@ export function compositeBalance(
       const rank = st === 'review' ? 2 : 3;
       if (rank < compRank) {
         compRank = rank;
-        compLabel = st === 'review' ? 'en revisión' : orderLabel(segOrderNumber.get(sg.id) ?? null);
+        compLabel = st === 'review' ? AWAITING_APPROVAL : orderLabel(segOrderNumber.get(sg.id) ?? null);
       }
     }
     unitsOpen = Math.min(unitsOpen, openShare / comp.perUnit);
@@ -907,7 +910,7 @@ function BagRow(props: {
     if (q <= EPS) continue;
     if (st === 'closed') bought += q;
     else if (st === 'approved') parts.push({ qty: q, label: orderLabel(segOrderNumber.get(s.id) ?? null) });
-    else parts.push({ qty: q, label: 'en revisión' });
+    else parts.push({ qty: q, label: AWAITING_APPROVAL });
   }
   const open = bal.open;
   if (open) {
