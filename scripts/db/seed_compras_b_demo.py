@@ -26,7 +26,19 @@ Idempotente: correrlo de nuevo re-arma el mismo estado. Sólo toca el caso
 demo; nunca datos reales. Tras correrlo, `npm run db:seed:export` persiste
 el estado en el seed local (db:reset lo conserva).
 
+NOTA: el reset completo de arriba es anterior al modelo de TRAMOS (mig 069):
+arma órdenes/pedidos por línea, sin `segment_id`. Sigue sirviendo como
+arranque, pero para AGREGAR una orden DEVUELTA con comentario de Gerencia al
+estado ACTUAL (sin resetear nada) existe el modo `--solo-devuelta`, que sí
+usa el modelo de tramos: abre un tramo en cotización sobre 2 líneas con saldo
+libre, les carga 3 proveedores y una selección, y crea la orden `returned`
+con esos tramos (chip ámbar + «Retomar esta orden» operables en el paso 4).
+Idempotente: la devuelta demo previa (identificada por el prefijo
+'[DEMO Compras B]' en su comentario) y los tramos que ella creó se borran y se
+recrean.
+
 Uso:  python scripts/db/seed_compras_b_demo.py
+      python scripts/db/seed_compras_b_demo.py --solo-devuelta
 """
 import os
 import pathlib
@@ -56,6 +68,129 @@ def round2(x: float) -> float:
     return round(x + 1e-9, 2)
 
 
+DEMO_RETURN_COMMENT = (
+    f"{DEMO_PROJECT_PREFIX} Revisar el plazo del proveedor elegido: 12 días no "
+    "llega para el montaje. Cotizar una alternativa con entrega inmediata "
+    "aunque sea algo más cara y volver a enviar."
+)
+
+
+def seed_returned_order(cur, case_id, org_id) -> str:
+    """Modo --solo-devuelta (modelo de TRAMOS, mig 069+). Deja UNA orden
+    DEVUELTA por Gerencia con comentario, cuyos tramos siguen en cotización
+    (una orden devuelta no lockea): visibles en Carga de precios / Estrategia
+    y retomables desde el paso 4. Idempotente sobre el estado actual."""
+    # Limpieza de la devuelta demo previa + tramos que sólo ella creó.
+    cur.execute(
+        "select id from purchase_approvals where case_id = %s and status = 'returned' and return_comment like %s",
+        (case_id, DEMO_PROJECT_PREFIX + "%"),
+    )
+    for (ap_id,) in cur.fetchall():
+        cur.execute("select segment_id from purchase_approval_lines where approval_id = %s", (ap_id,))
+        seg_ids = [r[0] for r in cur.fetchall() if r[0]]
+        cur.execute("delete from purchase_approvals where id = %s", (ap_id,))
+        for sid in seg_ids:
+            cur.execute("select count(*) from purchase_approval_lines where segment_id = %s", (sid,))
+            if cur.fetchone()[0] == 0:
+                # Cotizaciones y selección caen por FK cascade (mig 069).
+                cur.execute("delete from purchase_case_line_segments where id = %s", (sid,))
+
+    # Dos líneas con saldo libre y SIN tramo en cotización, por impacto.
+    cur.execute(
+        """
+        select l.id, l.designation, l.brand, l.ref_unit_price_ars, l.qty_total,
+               coalesce((select sum(s.qty_stock + s.qty_buy) from purchase_case_line_segments s where s.line_id = l.id), 0) as assigned,
+               coalesce((select max(s.seq) from purchase_case_line_segments s where s.line_id = l.id), 0) as max_seq
+        from purchase_case_lines l
+        where l.case_id = %s and l.ref_unit_price_ars is not null and l.is_component = false
+          and not exists (
+            select 1 from purchase_case_line_segments s
+            where s.line_id = l.id and s.qty_stock + s.qty_buy > 0
+              and not exists (
+                select 1 from purchase_approval_lines al join purchase_approvals a on a.id = al.approval_id
+                where al.segment_id = s.id and a.status in ('review', 'approved')))
+        order by (l.qty_total - coalesce((select sum(s.qty_stock + s.qty_buy) from purchase_case_line_segments s where s.line_id = l.id), 0)) * l.ref_unit_price_ars desc
+        """,
+        (case_id,),
+    )
+    candidates = [r for r in cur.fetchall() if float(r[4]) - float(r[5]) > 0][:2]
+    if not candidates:
+        return "sin líneas con saldo libre para armar la orden devuelta"
+
+    cur.execute(
+        "select id, name from suppliers where organization_id = %s and active = true order by name",
+        (org_id,),
+    )
+    sups = cur.fetchall()
+    if len(sups) < 3:
+        sys.exit("Se necesitan al menos 3 proveedores activos para la demo.")
+
+    cur.execute(
+        """
+        insert into purchase_approvals
+          (organization_id, case_id, status, requested_at, return_comment)
+        values (%s, %s, 'returned', now() - interval '2 days', %s)
+        returning id
+        """,
+        (org_id, case_id, DEMO_RETURN_COMMENT),
+    )
+    approval_id = cur.fetchone()[0]
+
+    names = []
+    for i, (line_id, designation, brand, ref, qty_total, assigned, max_seq) in enumerate(candidates):
+        ref = float(ref)
+        free = float(qty_total) - float(assigned)
+        cur.execute(
+            """
+            insert into purchase_case_line_segments
+              (organization_id, case_id, line_id, seq, qty_stock, qty_buy)
+            values (%s, %s, %s, %s, 0, %s)
+            returning id
+            """,
+            (org_id, case_id, line_id, int(max_seq) + 1, free),
+        )
+        seg_id = cur.fetchone()[0]
+        # 3 proveedores: el elegido es el más barato pero LENTO (12 días) —
+        # motivo de la devolución; el 2 tiene stock inmediato, el 3 intermedio.
+        opts = []
+        for slot, (sup, mult, lead, avail) in enumerate(
+            [(sups[i % len(sups)], 0.96, 12, None),
+             (sups[(i + 1) % len(sups)], 1.05, 0, "stock"),
+             (sups[(i + 2) % len(sups)], 1.01, 4, None)], start=1):
+            unit = round2(ref * mult)
+            cur.execute(
+                """
+                insert into purchase_quote_options
+                  (organization_id, case_id, line_id, segment_id, slot, supplier_id,
+                   supplier_name_snapshot, brand, currency, unit_price, discount_pct,
+                   net_price_ars, lead_time_days, availability, notes, price_date)
+                values (%s,%s,%s,%s,%s,%s,%s,%s,'ARS',%s,0,%s,%s,%s,%s,current_date)
+                returning id
+                """,
+                (org_id, case_id, line_id, seg_id, slot, sup[0], sup[1], brand,
+                 unit, unit, lead, avail, f"{DEMO_PROJECT_PREFIX} orden devuelta"),
+            )
+            opts.append(cur.fetchone()[0])
+        cur.execute(
+            """
+            insert into purchase_item_selections
+              (organization_id, case_id, line_id, segment_id, selected_option_id, fixed_manually)
+            values (%s, %s, %s, %s, %s, false)
+            """,
+            (org_id, case_id, line_id, seg_id, opts[0]),
+        )
+        cur.execute(
+            "insert into purchase_approval_lines (organization_id, case_id, approval_id, line_id, segment_id) values (%s,%s,%s,%s,%s)",
+            (org_id, case_id, approval_id, line_id, seg_id),
+        )
+        names.append(designation)
+    cur.execute(
+        "update purchase_cases set notes = concat_ws(E'\\n', notes, %s) where id = %s",
+        (f"[demo] Orden devuelta por Gerencia: {DEMO_RETURN_COMMENT}", case_id),
+    )
+    return f"orden devuelta {str(approval_id)[:8]} con {len(names)} tramos en cotización: " + " · ".join(names)
+
+
 def main() -> None:
     load_env(ROOT / ".env.local")
     db_url = os.environ.get("DATABASE_URL")
@@ -80,6 +215,13 @@ def main() -> None:
     if not row:
         sys.exit(f"No hay caso de compra para un proyecto '{DEMO_PROJECT_PREFIX}…' — abrí la obra demo en Compras B primero.")
     case_id, org_id = row
+
+    if "--solo-devuelta" in sys.argv[1:]:
+        msg = seed_returned_order(cur, case_id, org_id)
+        conn.commit()
+        conn.close()
+        print(f"OK — {msg}.")
+        return
 
     # Dólar oficial vigente (para la opción USD 'auto'). Fallback razonable.
     cur.execute("select rate from org_usd_rate where organization_id = %s", (org_id,))

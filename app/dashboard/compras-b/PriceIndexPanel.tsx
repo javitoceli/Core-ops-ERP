@@ -197,12 +197,14 @@ export function PriceIndexPanel({ purchaseCase, values, quotedBaseMonth, consult
         )}
       </div>
 
-      {/* C — UNA sola línea horizontal por fila: mes (ancho para «septiembre
-          de 2026» sin truncar) + valor (seis dígitos con separadores, sin que
-          el «×» tape el último) y el PORCENTAJE grande A CONTINUACIÓN, en la
-          misma línea que los valores que lo producen (hasta «+150%»). */}
-      <div className="flex min-w-0 flex-1 items-center gap-3">
-        <div className="grid min-w-0 flex-1 grid-cols-[auto_150px_minmax(96px,1fr)] items-center gap-x-2 gap-y-1">
+      {/* C — UNA sola línea horizontal por fila: mes + valor, y el PORCENTAJE
+          grande en su PROPIA ZONA a la derecha (columna fija del grid exterior,
+          separada por un filete): nunca se cruza con los campos ni con la
+          leyenda "cotizado: …", y conserva lugar hasta «+150%» con el estado
+          debajo. Las columnas de mes y valor son elásticas (minmax(0,…)) para
+          que el ancho de la tarjeta gobierne y no el intrínseco de los inputs. */}
+      <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+        <div className="grid min-w-0 grid-cols-[auto_minmax(0,1.35fr)_minmax(0,1fr)] items-center gap-x-2 gap-y-1">
           <span className="text-[10px] text-muted">Mes base</span>
           <input
             type="month"
@@ -213,7 +215,7 @@ export function PriceIndexPanel({ purchaseCase, values, quotedBaseMonth, consult
               setSettings({ baseIndexMonth: v ? `${v}-01` : null });
             }}
             title="Mes base APLICADO (por defecto, el de la cotización; cambiarlo es un gesto explícito)"
-            className="w-full rounded-input border border-line-2 bg-inset px-1.5 py-0.5 text-[11px] tabular-nums text-fg transition-theme focus:outline-none focus:border-accent disabled:opacity-60"
+            className="w-full min-w-0 rounded-input border border-line-2 bg-inset px-1.5 py-0.5 text-[11px] tabular-nums text-fg transition-theme focus:outline-none focus:border-accent disabled:opacity-60"
           />
           <ValueCell
             month={baseMonth}
@@ -240,7 +242,7 @@ export function PriceIndexPanel({ purchaseCase, values, quotedBaseMonth, consult
               setSettings({ appliedIndexMonth: v ? `${v}-01` : null });
             }}
             title="Mes al que se actualiza la referencia (escalón mensual)"
-            className="w-full rounded-input border border-line-2 bg-inset px-1.5 py-0.5 text-[11px] tabular-nums text-fg transition-theme focus:outline-none focus:border-accent disabled:opacity-60"
+            className="w-full min-w-0 rounded-input border border-line-2 bg-inset px-1.5 py-0.5 text-[11px] tabular-nums text-fg transition-theme focus:outline-none focus:border-accent disabled:opacity-60"
           />
           <ValueCell
             month={appliedMonth}
@@ -255,7 +257,7 @@ export function PriceIndexPanel({ purchaseCase, values, quotedBaseMonth, consult
 
         {/* El porcentaje acompaña a los valores; el estado (atraso / falta de
             dato / mezcla de orígenes) queda en el mismo foco, debajo y chico. */}
-        <div className="shrink-0 self-center text-right">
+        <div className="w-[96px] shrink-0 self-center border-l border-line pl-3 text-right">
           <p
             className={`text-2xl font-bold leading-none tabular-nums tracking-ui-tight ${!computed ? 'text-faint' : degraded ? 'text-muted' : pct > 0.05 ? 'text-warn' : pct < -0.05 ? 'text-pos' : 'text-fg'}`}
             title={[
@@ -268,7 +270,7 @@ export function PriceIndexPanel({ purchaseCase, values, quotedBaseMonth, consult
             {computed ? signedPct(pct) : '—'}
           </p>
           {(statusSuffix || mixed) && (
-            <p className="mt-0.5 max-w-[120px] truncate text-[9px] leading-tight text-warn" title={statusSuffix ?? mixed ?? undefined}>
+            <p className="mt-0.5 max-w-full truncate text-[9px] leading-tight text-warn" title={statusSuffix ?? mixed ?? undefined}>
               {statusSuffix ?? mixed}
             </p>
           )}
@@ -338,7 +340,7 @@ function ValueCell({ month, manual, effective, disabled, onCommit, onClear, aria
           if (draft != null && e.target.value.trim() !== '') onCommit(e.target.value);
           setDraft(null);
         }}
-        className={`w-full min-w-[92px] rounded-input border border-line-2 bg-inset py-0.5 pl-2 text-right text-[11px] tabular-nums text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent disabled:opacity-60 ${manual != null && onClear ? 'pr-6' : 'pr-2'}`}
+        className={`w-full min-w-0 rounded-input border border-line-2 bg-inset py-0.5 pl-2 text-right text-[11px] tabular-nums text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent disabled:opacity-60 ${manual != null && onClear ? 'pr-6' : 'pr-2'}`}
       />
       {manual != null && onClear && !disabled && (
         <button

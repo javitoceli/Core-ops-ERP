@@ -27,7 +27,7 @@ import { effectiveNetArs } from '@/lib/compras-b-strategy';
 import { ensurePurchaseCase, getCaseData } from './actions';
 import { fmt, type CaseNavRequest, type CaseStageKey } from './caseShared';
 import {
-  arrivedQtyByOrderItem, deriveOrderState, fmtOrderNumber, fmtApprovalNumber,
+  arrivedQtyByOrderItem, deriveOrderState, orderStockPending, fmtOrderNumber, fmtApprovalNumber,
   orderDisplayName, approvedItemTotal, fmtDateAr, ORDER_STATE_STYLE,
 } from './ordersShared';
 import CasePanel, { type CaseMutateApi } from './CasePanel';
@@ -246,6 +246,8 @@ export default function ComprasBClient(props: Props) {
       itemsByOrder.get(it.order_id)!.push(it);
     }
     const arrivedByItem = arrivedQtyByOrderItem(orderArrivals);
+    // Mig 080 — la reserva de stock pendiente frena el "Completado" del pedido.
+    const segById = new Map(segments.map((s) => [s.id, s]));
 
     const m = new Map<string, CascadeVM>();
     for (const c of cases) {
@@ -261,7 +263,7 @@ export default function ComprasBClient(props: Props) {
           .sort((a, b) => a.order_number - b.order_number)
           .map((o) => {
             const its = itemsByOrder.get(o.id) ?? [];
-            const st = ORDER_STATE_STYLE[deriveOrderState(o, its, arrivedByItem)];
+            const st = ORDER_STATE_STYLE[deriveOrderState(o, its, arrivedByItem, orderStockPending(its, segById))];
             return {
               orderId: o.id,
               label: `${fmtOrderNumber(o)} · ${orderDisplayName(o, its, approvedById)}`,
@@ -283,7 +285,7 @@ export default function ComprasBClient(props: Props) {
       });
     }
     return m;
-  }, [cases, approvals, approved, orders, orderItems, orderArrivals]);
+  }, [cases, approvals, approved, orders, orderItems, orderArrivals, segments]);
 
   // B8 — click en un nodo del rail navega la interfaz a ese contexto.
   const [navRequest, setNavRequest] = useState<CaseNavRequest | null>(null);

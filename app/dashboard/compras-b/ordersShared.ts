@@ -3,7 +3,9 @@
 // (nunca se persisten — sin doble verdad). Consumidos por OrdersStage y por
 // el export de la Tanda 4.
 
-import type { ApprovedItemRow, OrderRow, OrderItemRow, OrderArrivalRow, RepriceReasonCode } from './types';
+import type {
+  ApprovedItemRow, OrderRow, OrderItemRow, OrderArrivalRow, RepriceReasonCode, SegmentRow,
+} from './types';
 
 /** Cantidad ya ordenada por approved_item (suma entre todas las órdenes). */
 export function orderedQtyByApproved(orderItems: OrderItemRow[]): Map<string, number> {
@@ -53,13 +55,29 @@ export function orderItemResolved(
   return (arrivedByItem.get(it.id) ?? 0) >= Number(it.qty_ordered) - 1e-9;
 }
 
-/** Estado derivado del pedido: todo resuelto (llegado o cancelado/devuelto) →
- *  completado; algo llegado → llegó (parcial); pagado sin llegadas → pagado;
- *  si no → creado. */
+/** Mig 080 — ¿la porción de STOCK de los tramos del pedido sigue sin
+ *  reservar? Un pedido con stock declarado no cierra hasta que su reserva
+ *  esté tildada como RESERVADA (la entrega es informativa, no bloquea). */
+export function orderStockPending(
+  items: Pick<OrderItemRow, 'segment_id'>[],
+  segmentById: Map<string, Pick<SegmentRow, 'qty_stock' | 'stock_reserved_at'>>,
+): boolean {
+  for (const it of items) {
+    if (!it.segment_id) continue;
+    const seg = segmentById.get(it.segment_id);
+    if (seg && Number(seg.qty_stock) > 1e-9 && !seg.stock_reserved_at) return true;
+  }
+  return false;
+}
+
+/** Estado derivado del pedido: todo resuelto (llegado o cancelado/devuelto) y
+ *  stock reservado → completado; algo llegado (o todo llegado con la reserva
+ *  pendiente) → llegó (parcial); pagado sin llegadas → pagado; si no → creado. */
 export function deriveOrderState(
   order: Pick<OrderRow, 'paid_at'>,
   items: OrderItemRow[],
   arrivedByItem: Map<string, number>,
+  stockPending = false,
 ): OrderDerivedState {
   let any = false;
   let all = items.length > 0;
@@ -68,8 +86,8 @@ export function deriveOrderState(
     if (got > 0) any = true;
     if (!orderItemResolved(it, arrivedByItem)) all = false;
   }
-  if (all) return 'completado';
-  if (any) return 'llego';
+  if (all && !stockPending) return 'completado';
+  if (any || all) return 'llego';
   return order.paid_at ? 'pagado' : 'creado';
 }
 
@@ -80,8 +98,10 @@ export function deriveOrderState(
 //   · Facturas: pagado pero sin ningún adjunto (con ≥1 puede avanzar; no
 //     bloquea por completitud).
 //   · Envío: pagado + adjunto, con ítems sin resolver (ni llegados ni
-//     cancelados/devueltos).
-//   · Listo: todos los ítems resueltos.
+//     cancelados/devueltos) O con la reserva de stock del tramo sin tildar
+//     (mig 080: la llegada del pedido y la reserva de stock son dos
+//     condiciones de la misma etapa).
+//   · Listo: todos los ítems resueltos y el stock reservado.
 export type PedidoStage = 'pago' | 'facturas' | 'envio' | 'listo';
 export const PEDIDO_STAGE_ORDER: PedidoStage[] = ['pago', 'facturas', 'envio', 'listo'];
 export const PEDIDO_STAGE_LABEL: Record<PedidoStage, string> = {
@@ -93,13 +113,14 @@ export function derivePedidoStage(
   items: OrderItemRow[],
   arrivedByItem: Map<string, number>,
   invoiceCount: number,
+  stockPending = false,
 ): PedidoStage {
   if (!order.paid_at) return 'pago';
   // F.3 — la factura es lo esperado pero NO un bloqueo: con el sello de
   // «continuar sin factura» (confirmado en la UI) la etapa se considera pasada.
   if (invoiceCount === 0 && !order.invoice_skipped_at) return 'facturas';
   const allResolved = items.length > 0 && items.every((it) => orderItemResolved(it, arrivedByItem));
-  return allResolved ? 'listo' : 'envio';
+  return allResolved && !stockPending ? 'listo' : 'envio';
 }
 
 /** C6 — fecha de vencimiento de entrega de un ítem: base = pago del pedido

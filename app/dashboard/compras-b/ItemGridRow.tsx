@@ -240,6 +240,13 @@ function SegmentRowView(props: CommonProps & {
     const eff = effectiveNetArs(o, globalUsdRate);
     return eff > 0 && (m === 0 || eff < m) ? eff : m;
   }, 0);
+  // Menor plazo de entrega entre slots — misma pista, en token `info`: de un
+  // vistazo se lee si el más barato es también el más rápido. Sólo cuando hay
+  // al menos dos opciones con plazo (con una sola no hay comparación).
+  const leadOpts = options.filter((o) => o.lead_time_days != null);
+  const minLead = leadOpts.length >= 2
+    ? leadOpts.reduce((m, o) => Math.min(m, o.lead_time_days as number), Infinity)
+    : null;
 
   const segQty = segmentQty(segment);
   const coef = segmentCoefficient(segment, liveCoef);
@@ -285,6 +292,7 @@ function SegmentRowView(props: CommonProps & {
           const opt = options.find((o) => o.slot === slot);
           const eff = opt ? effectiveNetArs(opt, globalUsdRate) : 0;
           const isMin = opt && minNet > 0 && eff === minNet;
+          const isFastest = opt && minLead != null && opt.lead_time_days === minLead;
           const isEditingThis = editing === slot;
           return (
             <td
@@ -354,6 +362,9 @@ function SegmentRowView(props: CommonProps & {
                   <div className="w-[72px] shrink-0 space-y-0.5 text-right">
                     <div className="text-[9px] tabular-nums text-faint">
                       {opt.lead_time_days != null ? `${opt.lead_time_days}d` : '—'}
+                      {isFastest && (
+                        <span className="ml-1 text-[10px] text-info" title="Menor plazo de entrega entre las opciones cargadas">★</span>
+                      )}
                     </div>
                     {/* 3.a — DOS comparaciones en porcentaje (montos en
                         tooltip): vs base y vs actualizado. */}

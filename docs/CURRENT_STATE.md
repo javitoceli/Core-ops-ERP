@@ -1,4 +1,4 @@
-# CURRENT_STATE — Core Ops ERP · foto al 2026-08-26
+# CURRENT_STATE — Core Ops ERP · foto al 2026-08-27
 
 ---
 
@@ -78,12 +78,15 @@ contra el hosted. El hosted recibe el esquema y pruebas puntuales de latencia/fe
 
 - Perfiles: `npm run env:local` / `npm run env:hosted` / `npm run env:status`
   (`.env.local` / `.env.test.local`; el perfil hosted se preserva en `.env.hosted.local`).
-- Reconstrucción del local: `npm run db:reset` (reaplica las 76 migraciones + `supabase/seed.sql`)
+- Reconstrucción del local: `npm run db:reset` (reaplica las 80 migraciones + `supabase/seed.sql`)
   y luego `npm run db:bootstrap-admin`, que garantiza el login admin vía Auth Admin API en
   lugar de depender del hash del seed.
 - El seed local se regenera desde datos reales con `npm run db:seed:export`.
 - Demo de Compras B: `python scripts/db/seed_compras_b_demo.py`, idempotente y acotado al
-  caso marcado `[DEMO Compras B]`.
+  caso marcado `[DEMO Compras B]`. El reset completo es anterior al modelo de tramos (arma
+  órdenes por línea, sin `segment_id`); el modo `--solo-devuelta` agrega al estado actual
+  —sin resetear— una orden DEVUELTA por Gerencia con comentario, con dos tramos en
+  cotización cotizados y elegidos, retomable desde el paso 4.
 - Detalle operativo en `docs/LOCAL_SUPABASE.md`.
 
 **Límite de PostgREST**: cap server-side de 1000 filas que ignora `.range()` mayor. Las
@@ -102,9 +105,8 @@ numérico `0NN` del archivo, `name` = sufijo sin `0NN_` ni `.sql`). El script Py
 escribe el tracking: hay que insertarlo explícitamente. Al terminar, el entorno vuelve a
 LOCAL. Procedimiento completo en `CLAUDE.md` §11.1.
 
-**Estado verificado (2026-08-23):** tracking de **local Y remoto en 001 → 076 continuo,
-sin huecos**, coincidente con los archivos de `supabase/migrations/` (se reconcilió el
-tracking local de 070–072, que habían quedado aplicadas por script sin fila de registro).
+**Estado verificado (2026-08-27):** tracking de **local Y remoto en 001 → 080 continuo,
+sin huecos**, coincidente con los archivos de `supabase/migrations/`.
 Las server actions escriben vía PostgREST: los índices únicos que un `.upsert()` usa de
 árbitro de `ON CONFLICT` **no pueden ser parciales** (PostgREST no emite el predicado
 `WHERE` y Postgres responde 42P10) — regla incorporada tras el bug de la 069, corregido en
@@ -355,9 +357,9 @@ leen como un flujo 1 → 6, no como filtros):
 |---|---|---|---|
 | 1 | `Solicitud` | `RequestStage` | **La bolsa**: compuestos ARMADOS como una línea + ítems sueltos por categoría, sin precios. El ÚNICO lugar donde se tocan cantidades; historial de tramos resueltos subordinado por ítem. |
 | 2 | `Carga de precios` | `PricingStage` | SOLO PRECIOS: el paquete en armado ya explotado y fusionado por producto — 3 slots por tramo, referencia actualizada. Sin selección, sin estado, sin fijado. |
-| 3 | `Estrategia` | `StrategyStage` | Tres mecanismos independientes (elegir proveedor · fijar · tilde de inclusión con modo sombra) + **armado del envío** (`PackageReviewPanel`): revisión del paquete y "Enviar a aprobación". |
-| 4 | `Órdenes de compra` | `OrdersListStage` | La orden en revisión (franja) y las aprobadas como bloques colapsables, con generación de pedidos multi-proveedor. |
-| 5 | `Seguimiento de pedidos` | `TrackingStage` | Tablero de carriles Pago → Facturas → Envío → Listo + **reserva de la porción de stock** por tramo. |
+| 3 | `Estrategia` | `StrategyStage` | Tres mecanismos independientes (elegir proveedor · fijar · tilde de inclusión con modo sombra) + **armado del envío** (`PackageReviewPanel`): revisión del paquete y "Enviar a aprobación" (nunca bloqueado por otra orden en espera). |
+| 4 | `Órdenes de compra` | `OrdersListStage` | Las órdenes en espera de aprobación (N, apiladas arriba) y las aprobadas como bloques colapsables, con generación de pedidos multi-proveedor. |
+| 5 | `Seguimiento de pedidos` | `TrackingStage` | Tablero de carriles Pago → Facturas → Envío → Listo; la **reserva de la porción de stock** es la segunda condición de Envío. |
 | 6 | `Resumen de compra` | `SummaryStage` | La **radiografía**: un renglón por tramo resuelto, agrupado bajo su ítem en orden cronológico, con totales al pie e impresión A4. |
 
 `FlowPanel` **quedó fuera de uso**: su barra («Solicitud NN · Órdenes de compra», con
@@ -442,7 +444,10 @@ carga siempre en el primer casillero libre** (1 → 2 → 3, sin huecos intermed
 editor de proveedor se abre como **extensión de su fila** (fila y panel comparten fondo
 `bg-raise`, sin línea de acento suelta ni corte). Las comparaciones van con etiquetas
 cortas ("vs base: −3,5%" / "vs actualizado: −7,2%"), y la etiqueta de antigüedad de un
-heredado muestra la fecha exacta de carga en tooltip. La herencia de proveedores entre
+heredado muestra la fecha exacta de carga en tooltip. Dos pistas del mismo lenguaje (★,
+nunca alarma) en cada tramo: **menor precio** junto al unitario (token acento) y **menor
+plazo** junto a los días (token `info`, sólo con dos o más opciones con plazo) — de un
+vistazo se lee si el más barato es también el más rápido. La herencia de proveedores entre
 tramos (T4) sigue igual (heredado sin validar, confirmable de un click).
 
 **Estrategia (paso 3 — tres mecanismos con nombres distintos).** Un ítem aparece
@@ -468,14 +473,21 @@ jerarquía de CONCLUSIÓN (barra CTA `bg-cta-bg` con ícono de envío) y separad
 de trabajo por una **flecha de traspaso** (maqueta E.2-C: flecha hacia abajo + "N ítems
 incluidos"). La palabra **«paquete» se eliminó de toda la UI** (se dice "ítems incluidos"
 o equivalente según contexto): quitar/reincorporar un tramo del envío y **Enviar a aprobación**; el
-comentario de la última orden devuelta aparece junto al paquete.
+comentario de la última orden devuelta aparece junto al paquete. Si el server rechaza el
+envío, el motivo se muestra **inline en el propio paquete** (además del banner de cabecera)
+y los tramos vuelven a la tabla; los tramos enviados salen de la tabla en el acto.
 
 **Ciclo del paquete.** Hay UN paquete en armado por solicitud (= todos los tramos en
 cotización). Al ENVIAR, los tramos salen de los pasos 2 y 3 y quedan en Órdenes, en
-revisión. Si Gerencia DEVUELVE (o se anula una orden), los tramos vuelven al paquete; si
-mientras tanto se estaba armando otro, **se FUSIONAN** (`mergeQuotingSiblings`: sobrevive
-el tramo con más cotizaciones, absorbe las cantidades del otro — una línea nunca queda con
-dos tramos en cotización). Aprobado y pagado: sello e inmutabilidad como siempre.
+revisión: la salida es DERIVADA (`deriveSegmentContext` → tramo `review` → sin tramo
+abierto en la línea) y el server rechaza cualquier edición de precio o selección sobre un
+tramo lockeado. **Pueden convivir varias órdenes en espera** (mig 080): el envío no se
+bloquea por una revisión pendiente — lo que protege del doble envío es que el tramo
+enviado ya no está en la mesa. Si Gerencia DEVUELVE (o se anula una orden), los tramos
+vuelven al paquete; si mientras tanto se estaba armando otro, **se FUSIONAN**
+(`mergeQuotingSiblings`: sobrevive el tramo con más cotizaciones, absorbe las cantidades
+del otro — una línea nunca queda con dos tramos en cotización). Aprobado y pagado: sello e
+inmutabilidad como siempre.
 
 **Órdenes y pedidos (paso 4).** La pantalla **administra cómo se agrupan los pedidos**, y
 nada más. Cada orden aprobada es un bloque **contraído por defecto** cuyo encabezado
@@ -485,12 +497,13 @@ por proveedor con el conmutador. **Sin CANT. APROB. / RESTAN** (la repartición 
 no existe: cada ítem se pide por su pendiente completo) y sin barra inferior de
 contadores, fecha esperada ni notas. Dos acciones: "Generar pedidos por proveedor" (N
 pedidos, uno por proveedor) y "Pedido único" (`generatePurchaseOrders`); más la impresión
-de la orden. **Estado visible:** una orden enviada y aún sin aprobar aparece ARRIBA de las
-aprobadas como bloque celeste **«En espera de aprobación»**, SIN número (se asigna al
-aprobarse), con fecha de envío, monto, contenido desplegable y la **autorización
-directa** — que ofrece, sin exigir, registrar el medio del OK de Gerencia (mail /
-WhatsApp / llamada / otro) y una observación de respaldo (`authorization_channel` /
-`authorization_note`, mig 078). **Anular** vive discreta en el encabezado de cada orden
+de la orden. **Estado visible:** las órdenes enviadas y aún sin aprobar (una o VARIAS)
+aparecen ARRIBA de las aprobadas como bloques celestes **«En espera de aprobación»**,
+apilados en orden de envío (la más antigua primero), SIN número (se asigna al aprobarse) y
+distinguidas por fecha y hora de envío y monto, cada una con su contenido desplegable y su
+**autorización directa** — que ofrece, sin exigir, registrar el medio del OK de Gerencia
+(mail / WhatsApp / llamada / otro) y una observación de respaldo (`authorization_channel`
+/ `authorization_note`, mig 078). La numeración permanente de las aprobadas no cambia. **Anular** vive discreta en el encabezado de cada orden
 aprobada (motivo obligatorio; sólo sin pedidos — hoy es la única corrección posible de
 una orden aprobada). **Órdenes devueltas:** quedan visibles como registro (chip ámbar +
 comentario de Gerencia) hasta eliminarse manualmente; sus tramos ya volvieron a la mesa
@@ -516,10 +529,15 @@ cargarla después sigue siendo lo esperado), **Envío** (el plazo
 se lleva a nivel de PROVEEDOR con sus ítems agrupados debajo — el proveedor entrega en
 bloque; el plazo por ítem queda disponible para excepciones; cuenta regresiva, llegadas
 parciales reversibles, resolución cancelado/devuelto con la única pregunta ¿hubo devolución
-del dinero?) y **Listo**. La porción de stock de un tramo aparece como línea de **RESERVA**
-("Reservar N de stock") con checkboxes **reservada / entregada** (`setSegmentStockReserve`
-— seguimiento, no inventario); un tramo **100 % stock**, que no genera pedido, aparece
-igual en la sección "Reservas de stock sin pedido" con los mismos checkboxes. Todo es
+del dinero?) y **Listo**. La porción de stock de un tramo es la **segunda condición de
+Envío** (mig 080): la tarjeta de la etapa muestra "llegada: X/N resueltos" y "reserva de
+stock (N uni) · pendiente/reservada", y el drawer de Envío lleva el bloque **Reserva de
+stock** con los checkboxes **reservada / entregada** y una **observación corta opcional**
+(`stock_reserve_note`, guarda al salir del campo — `setSegmentStockReserve`; seguimiento,
+no inventario). Un pedido **no pasa a Listo** (ni su chip a "Completado") mientras su
+reserva no esté tildada como reservada; "entregada" es informativa y no bloquea (se
+resuelve cuando exista Pañol). Un tramo **100 % stock**, que no genera pedido, sigue en la
+sección "Reservas de stock sin pedido" con los mismos checkboxes. Todo es
 corregible: deshacer el pago conserva los desvíos, eliminar un pedido devuelve sus ítems al
 pendiente y un pedido pagado no se elimina sin deshacer el pago primero.
 
@@ -528,9 +546,10 @@ sola fila de cuatro tarjetas del mismo alto, en este orden: **1. Avance** (segú
 "X de N ítems completos" con desglose, o "Avance de carga de precios" — "X de N con precio
 cargado") · **2. Total** (según el paso, con "+ IVA": cotizado vigente + mejora acumulada
 en Solicitud; total del paquete en Carga de precios) · **3. Actualización por índice CAC**
-(§3.8; cada fila en UNA línea horizontal — mes con ancho para "septiembre de 2026" +
-valor con lugar para "123.456,78" — y el porcentaje grande A CONTINUACIÓN en la misma
-línea, dimensionado hasta "+150%", con el estado debajo) · **4. Dólar de referencia** (tarjeta compacta con toggle Auto/Manual; en modo AUTOMÁTICO
+(§3.8; cada fila en UNA línea horizontal — mes + valor en columnas elásticas — y el
+porcentaje grande en su PROPIA ZONA a la derecha, columna fija separada por un filete,
+dimensionada hasta "+150%" con el estado debajo: nunca se cruza con los campos ni con la
+leyenda "cotizado: …") · **4. Dólar de referencia** (tarjeta compacta con toggle Auto/Manual; en modo AUTOMÁTICO
 incorpora el **gráfico de evolución del dólar** con selector de periodicidad diario /
 semanal / mensual — `components/ui/charts/UsdRateChart`, serie fechada de
 `lib/usd-rate.fetchUsdRateSeries`; en manual no hay gráfico, el valor es fijo). Los dos
@@ -565,9 +584,15 @@ Gerencia); la inversión es de display y vive una sola vez en `caseShared`
 de Estrategia, la Δ % de la tabla, el paquete y la tarjeta de cabecera. **No** aplica a
 las comparaciones de PRECIO contra una referencia ("vs base −3,5%" en un slot), que son
 posición de precio y se leen literalmente. Sin tarjetas ni gráficos; el signo
-porta el significado (sobrevive impreso en B/N) y hay botón **Imprimir resumen** (A4 vía
-`openPrintWindow`). La derivación es 100 % pura en `resumen.ts` (`deriveCaseResumen`) — el
-mismo dato tipado queda disponible para Gerencia sin depender de la UI de Compras B.
+porta el significado (sobrevive impreso en B/N) y hay botón **Imprimir resumen** (A4
+apaisado vía `openPrintWindow`, con anchos fijos por columna: CANT. dimensionada para
+cinco dígitos más la unidad —la partida compra/stock y la procedencia bajan a renglones
+chicos—, y el ancho liberado va a ÍTEM / TRAMO para que una designación larga entre en
+dos o tres renglones; suma de anchos = 100 %, una sola hoja de ancho). Un tramo
+enteramente de stock imprime "—" en APROB. UNIT. y TOTAL APROB. porque no tiene snapshot
+de compra (caja 0): su valor va en STOCK (VALOR). La derivación es 100 % pura en
+`resumen.ts` (`deriveCaseResumen`) — el mismo dato tipado queda disponible para Gerencia
+sin depender de la UI de Compras B.
 
 **Exports** (`lib/comprasExport`): los botones PDF/Excel del breadcrumb exportan **lo del
 paso activo** — en Solicitud, sólo categorías + numeración + designación + cantidad pedida
@@ -590,15 +615,16 @@ a la UI: el detalle técnico (SQL/PostgREST/Storage) va al log del server vía
 
 **Pendiente:** la **autorización urgente** sigue sin entrada en la UI (quedó en
 `FlowPanel`, fuera de uso; rediseño diferido). La **memoria de cotización por producto**
-está analizada y sin implementar (`docs/analisis_memoria_cotizacion.md`). Smoke del
-usuario en los 3 temas sobre esta tanda (regla de mínimo en compuestos, cancelados que
-vuelven al saldo, muesca del editor, órdenes en espera/devueltas con retomar, numeración
-de pedidos por orden, contenido del pedido en línea, continuar sin factura, tarjeta CAC
-en línea y dólar sin cache) (compuestos dentro de su categoría con el ícono de OT, botones de asignación en
-bloque con compuestos, columnas Comprado / En curso / Saldo, filtro de completos, tarjetas
-de cabecera en una fila, tarjeta CAC compacta con mes base cotizado vs aplicado y enlace
-de consulta editable, editor de proveedor como extensión de fila, primer casillero libre,
-auto-elección al incluir, tilde por categoría e "Incluir todo", exports por paso).
+está analizada y sin implementar (`docs/analisis_memoria_cotizacion.md`). El desplegable
+**«contenido» del pedido** en Seguimiento sigue a ancho completo (designación a la
+izquierda, números al extremo derecho, sin marca ni proveedor en columna): hay tres
+maquetas en `docs/bocetos/contenido-pedido-variantes.html` a la espera de elección.
+Con varias órdenes en espera, el dashboard de Gerencia resuelve **de a una** (toma la
+más antigua en revisión). Smoke del usuario en los 3 temas sobre las últimas tandas
+(N órdenes en espera, error inline del envío, reserva de stock en Envío con observación,
+marcador de menor plazo, impresión del Resumen, tarjeta CAC; regla de mínimo en
+compuestos, cancelados que vuelven al saldo, muesca del editor, retomar devueltas,
+numeración de pedidos por orden, continuar sin factura, dólar sin cache).
 
 ### 2.5 Gerencia — parcial
 
@@ -1134,16 +1160,16 @@ dura: si la descarga falla, la app sigue con el último valor cargado y lo dice.
 
 ---
 
-## 4. Migraciones aplicadas (001 → 079)
+## 4. Migraciones aplicadas (001 → 080)
 
-Las 79 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo cuatro
+Las 80 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo cuatro
 excepciones declaradas: **022** (reversa quirúrgica de la 021), **031** (drop de
 `catalog_families.code`, sin uso), **066** (drop de la capa de ejecución por bloques de la
 016, muerta y verificada en cero filas antes del drop) y **075** (borra tramos en
 cotización sin trabajo del demo, derivables — migración al modelo "la bolsa").
 
-**Tracking de local y remoto verificado en 001 → 079 continuo**, coincidente con los
-archivos (2026-08-25).
+**Tracking de local y remoto verificado en 001 → 080 continuo**, coincidente con los
+archivos (2026-08-27).
 
 | Bloque | Qué introduce |
 |---|---|
@@ -1177,6 +1203,7 @@ archivos (2026-08-25).
 | **077** | Pulido final pasos 1–3: `purchase_case_line_origins.composite_category_name` (categoría congelada donde el compuesto se computó en OT, con backfill desde `budget_items` — la bolsa lo agrupa en su categoría) y `org_index_settings` (URL de consulta del índice editable por organización). |
 | **078** | Autorización directa de una orden desde Compras B: `purchase_approvals.authorization_channel` (mail / whatsapp / llamada / otro) + `authorization_note` — respaldo OPCIONAL del OK de Gerencia; nunca bloquea la aprobación. |
 | **079** | Numeración de pedidos POR ORDEN (unique `(approval_id, order_number)` reemplaza al por-caso, con renumeración backfill de los pedidos existentes dentro de cada orden) + `purchase_orders.invoice_skipped_at` (avanzar a Envío sin factura, con confirmación — la factura deja de ser bloqueo). |
+| **080** | N órdenes en espera por solicitud: drop del índice parcial `purchase_approvals_one_review_uq` (la protección contra el doble envío es el lock por tramo) + `purchase_case_line_segments.stock_reserve_note` (observación corta opcional de la reserva de stock en Seguimiento). |
 
 > **Excepciones autorizadas a "no tocar `_compute_recipe_impl`":** 035, 043, 044, 054, 058 y
 > 063 la reescriben con `CREATE OR REPLACE` y comportamiento compatible. 046, 048 y 049 sólo
@@ -1206,7 +1233,9 @@ archivos (2026-08-25).
 ### 5.2 Módulos por construir
 
 4. **Gerencia — tren de estados de la revisión.** Es el hueco principal del sistema: siete
-   transiciones existen como server action sin pantalla (§3.1).
+   transiciones existen como server action sin pantalla (§3.1). Además, con varias órdenes
+   en espera por solicitud (mig 080) el dashboard de aprobación toma sólo la más antigua en
+   revisión: falta un selector de orden pendiente.
 5. **Gerencia — re-skin.** Es la única área con colores crudos (52 supresiones del baseline);
    al re-skinearla se migran a token y se podan del baseline.
 6. **Panel de configuración de OT** para editar T1/T2 y el coeficiente de proyección de
@@ -1234,6 +1263,12 @@ archivos (2026-08-25).
 13. **Actions huérfanas.** Sin call-site en UI: `promoteManualItemToVarios`,
     `removeRevisionComputeSection` y `cancelRevisionRequest` (reemplazada por
     `requestRevisionCancellation`, que emite la señal en vez de cancelar directo).
+13b. **Seed completo del demo de Compras B anterior a los tramos.** El reset de
+    `scripts/db/seed_compras_b_demo.py` arma órdenes, ítems congelados y pedidos por línea
+    (sin `segment_id`); sólo el modo `--solo-devuelta` usa el modelo vigente. Migrar el
+    reset completo a tramos antes de volver a usarlo como arranque.
+13c. **Reserva de stock "entregada".** Es un sello informativo sin efecto; su semántica
+    real (entrega a obra) se define cuando exista Pañol.
 
 ### 5.4 Deuda de performance y escala
 

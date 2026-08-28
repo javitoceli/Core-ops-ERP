@@ -16,6 +16,26 @@ tema" — no "usar `amber-700`".
 
 ## Criterios aprobados reutilizables (UI / cálculo)
 
+### 2026-08-27 — Un error de acción se muestra DONDE se disparó, no sólo en el banner de cabecera
+
+**Contexto (pulido final de Compras B):** "el tramo enviado a aprobación sigue
+en la mesa de trabajo". La salida de los tramos es derivada y correcta; el
+síntoma aparecía cuando el server RECHAZABA el envío (típicamente por el gate
+"una sola orden en revisión"): el optimista sacaba las filas, el reload las
+devolvía, y el motivo quedaba en el banner de error del tope del panel —
+invisible desde el paquete, que vive al pie de una pantalla larga.
+
+**Criterio:** en una pantalla larga, además del banner general, el bloque que
+dispara la acción muestra el error inline con el mismo token de negativo y
+dice qué pasó con el trabajo ("los tramos siguen en la mesa"). Un rollback
+optimista silencioso se lee como bug de la app, no como rechazo del server.
+
+**Corolario de gate:** un bloqueo global ("no podés enviar mientras haya una
+orden en revisión") es aceptable sólo mientras no exista una protección más
+fina. Cuando la protección real es por unidad (acá: el tramo enviado ya no
+está disponible), el bloqueo global se levanta y la unicidad se cae del
+esquema (mig 080 dropea el índice parcial de la 065).
+
 ### 2026-08-07 — Badge de mensajes: el número cuenta SOLO no-leídos del otro lado, nunca el total
 
 **Criterio (corrección del usuario, Tanda C Compras B):** en cualquier indicador

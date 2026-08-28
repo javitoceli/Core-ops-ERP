@@ -1,0 +1,260 @@
+<title>Contenido del pedido</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+  /* Tokens espejo del sistema (app/globals.css): oscuro por defecto, claro por
+     preferencia del sistema o por elección explícita. Mismos significados. */
+  :root {
+    --bg: #0d0f0e; --surface: #15181a; --surface-2: #181c1e; --card: #1b1f21; --raise: #23282b; --inset: #101314;
+    --line: rgba(255,255,255,.07); --line-2: rgba(255,255,255,.12);
+    --fg: #e6e9e4; --muted: #969d97; --faint: #5e655f; --row-hover: rgba(255,255,255,.025);
+    --accent: #a8e83a; --accent-ink: #a8e83a; --accent-soft: rgba(168,232,58,.13);
+    --pos: #8fe23f; --neg: #e8685a; --warn: #e3b13a; --info: #5aa0d8;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --bg: #edeeea; --surface: #fbfbf9; --surface-2: #fdfdfb; --card: #fdfdfb; --raise: #f1f1ec; --inset: #f3f3ee;
+      --line: rgba(30,38,28,.10); --line-2: rgba(30,38,28,.16);
+      --fg: #1e261c; --muted: #5f665c; --faint: #9aa098; --row-hover: rgba(30,38,28,.028);
+      --accent: #84bb24; --accent-ink: #3f7a16; --accent-soft: rgba(132,187,36,.15);
+      --pos: #4f9a2c; --neg: #c1483c; --warn: #b07d1e; --info: #2e6f9e;
+    }
+  }
+  :root[data-theme="light"] {
+    --bg: #edeeea; --surface: #fbfbf9; --surface-2: #fdfdfb; --card: #fdfdfb; --raise: #f1f1ec; --inset: #f3f3ee;
+    --line: rgba(30,38,28,.10); --line-2: rgba(30,38,28,.16);
+    --fg: #1e261c; --muted: #5f665c; --faint: #9aa098; --row-hover: rgba(30,38,28,.028);
+    --accent: #84bb24; --accent-ink: #3f7a16; --accent-soft: rgba(132,187,36,.15);
+    --pos: #4f9a2c; --neg: #c1483c; --warn: #b07d1e; --info: #2e6f9e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+         font-feature-settings: "cv05","cv08","ss03"; font-size: 12px; line-height: 1.45; }
+  .num { font-variant-numeric: tabular-nums; }
+  .wrap { max-width: 1160px; margin: 0 auto; padding: 32px 24px 64px; }
+  header h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; letter-spacing: -.01em; text-wrap: balance; }
+  header p { margin: 0; color: var(--muted); max-width: 68ch; }
+  .lead { margin-top: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: var(--muted); max-width: 72ch; }
+  .lead b { color: var(--fg); font-weight: 500; }
+
+  section.variant { margin-top: 36px; }
+  .vhead { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+  .vhead .tag { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent-ink); font-weight: 600;
+                border: 1px solid var(--line-2); border-radius: 4px; padding: 2px 6px; background: var(--accent-soft); }
+  .vhead h2 { font-size: 15px; font-weight: 600; margin: 0; }
+  .vhead .why { color: var(--muted); font-size: 11px; }
+  .notes { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px 24px; margin: 10px 0 0; padding: 0; list-style: none; max-width: 860px; }
+  .notes li { color: var(--muted); font-size: 11px; padding-left: 12px; position: relative; }
+  .notes li::before { content: ""; position: absolute; left: 0; top: 7px; width: 5px; height: 5px; border-radius: 50%; background: var(--faint); }
+  .notes li.pro::before { background: var(--pos); }
+  .notes li.con::before { background: var(--warn); }
+
+  /* Carril de Seguimiento (contexto real de ancho) */
+  .board { border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface-2); overflow: hidden; overflow-x: auto; }
+  .lane { display: grid; grid-template-columns: 250px repeat(4, minmax(150px, 1fr)); min-width: 880px; }
+  .lane .label { padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+  .lane .label .id { font-weight: 600; font-size: 13px; letter-spacing: -.01em; }
+  .chip { display: inline-block; border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; font-size: 9px; color: var(--muted); background: var(--raise); margin-left: 8px; vertical-align: 1px; }
+  .lane .label .sub { color: var(--muted); font-size: 11px; }
+  .lane .label .meta { color: var(--faint); font-size: 11px; }
+  .lane .label .meta span { color: var(--muted); margin-left: 8px; }
+  .lane .label .acts { margin-top: 4px; font-size: 10px; color: var(--accent-ink); display: flex; gap: 10px; align-items: center; }
+  .lane .stage { border-left: 1px solid var(--line); position: relative; min-height: 104px; display: grid; place-items: center; }
+  .lane .stage::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 2px; transform: translateY(-50%);
+                         background-image: repeating-linear-gradient(90deg, var(--line-2) 0 5px, transparent 5px 11px); }
+  .lane .stage.done::before { background: var(--accent); background-image: none; }
+  .lane .stage.cur::before { background-image: linear-gradient(90deg, var(--accent) 0 50%, transparent 50%); }
+  .node { position: relative; z-index: 1; width: 22px; height: 22px; border-radius: 50%; }
+  .node.done { background: var(--accent); }
+  .node.todo { width: 18px; height: 18px; border: 2px dashed var(--line-2); background: var(--surface-2); }
+  .card { position: relative; z-index: 1; width: 200px; border: 1px solid var(--line-2); border-left: 3px solid var(--warn); border-radius: 6px; background: var(--card); padding: 8px 10px; }
+  .card b { font-weight: 600; font-size: 12px; }
+  .card p { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
+
+  /* El bloque desplegado "contenido" — lo que se compara */
+  .content { border-top: 1px solid var(--line); background: var(--inset); padding: 8px 16px 10px; min-width: 880px; }
+  .content .cap { font-size: 9px; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); margin-bottom: 6px; }
+  table { border-collapse: collapse; }
+  th { text-align: left; font-size: 9px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); font-weight: 600; padding: 2px 6px 4px; white-space: nowrap; }
+  td { padding: 3px 6px; border-top: 1px solid var(--line); vertical-align: top; }
+  tr:hover td { background: var(--row-hover); }
+  td.r, th.r { text-align: right; }
+  td.idx { color: var(--faint); font-size: 10px; text-align: right; padding-left: 0; }
+  td.des { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 0; }
+  td.sm { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 0; }
+  td.un { color: var(--muted); font-size: 10px; }
+  tfoot td { border-top: 1px solid var(--line-2); font-weight: 500; }
+  tfoot td.lbl { color: var(--muted); font-weight: 400; text-align: right; }
+
+  /* A — tabla acotada, una fila por ítem */
+  table.a { width: 100%; max-width: 780px; table-layout: fixed; }
+  /* B — dos renglones por ítem, más angosta */
+  table.b { width: 100%; max-width: 620px; table-layout: fixed; }
+  table.b td.des .l2 { display: block; color: var(--muted); font-size: 10px; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  table.b td.des .l2 i { font-style: normal; color: var(--faint); margin: 0 4px; }
+  /* C — agrupada por proveedor */
+  table.c { width: 100%; max-width: 720px; table-layout: fixed; }
+  table.c tr.grp td { background: var(--surface-2); border-top: 1px solid var(--line-2); padding: 5px 6px; }
+  table.c tr.grp td .g { font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  table.c tr.grp td .gs { color: var(--faint); font-size: 10px; margin-left: 8px; }
+  .free { display: flex; align-items: center; gap: 12px; }
+  .free .hint { color: var(--faint); font-size: 10px; font-style: italic; }
+
+  @media (prefers-reduced-motion: no-preference) { tr td { transition: background .12s; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Contenido del pedido — tres maquetas</h1>
+    <p>Desplegable «contenido» de un pedido en «5. Seguimiento». Las tres variantes muestran el mismo pedido de 10 ítems (Orden 03 · Pedido 01, proveedores varios) dentro del carril real, para juzgar el ancho y la lectura con muchos renglones.</p>
+    <div class="lead">Datos requeridos en las tres: <b>designación · marca · proveedor · cantidad · unidad · precio unitario · total</b>, más el total del pedido al pie. En todas, la tabla queda acotada a la izquierda y el espacio sobrante a la derecha se deja libre.</div>
+  </header>
+
+  <!-- ─────────────── A ─────────────── -->
+  <section class="variant">
+    <div class="vhead"><span class="tag">A</span><h2>Tabla acotada, una fila por ítem</h2><span class="why">Ocho columnas pegadas a la designación; ancho máximo 780 px.</span></div>
+    <div class="board">
+      <div class="lane">
+        <div class="label">
+          <div class="id num">Pedido 01<span class="chip">Pagado</span></div>
+          <div class="sub">Proveedores varios (4)</div>
+          <div class="meta num">21/08/26<span>$ 13.356.750</span></div>
+          <div class="acts">▾ contenido <span style="color:var(--faint)">⎙</span></div>
+        </div>
+        <div class="stage done"><span class="node done"></span></div>
+        <div class="stage done"><span class="node done"></span></div>
+        <div class="stage cur"><div class="card"><b>En camino</b><p class="num">llegada: 6/10 resueltos · faltan 4d</p></div></div>
+        <div class="stage"><span class="node todo"></span></div>
+      </div>
+      <div class="content">
+        <div class="cap">Orden 03 · Pedido 01 — contenido</div>
+        <div class="free">
+        <table class="a num">
+          <colgroup><col style="width:26px"><col><col style="width:88px"><col style="width:124px"><col style="width:56px"><col style="width:30px"><col style="width:84px"><col style="width:96px"></colgroup>
+          <thead><tr><th></th><th>Designación</th><th>Marca</th><th>Proveedor</th><th class="r">Cant.</th><th>Un.</th><th class="r">P. unit.</th><th class="r">Total</th></tr></thead>
+          <tbody>
+            <tr><td class="idx">01</td><td class="des" title="Cable SUBT. AL – TETRAPOLAR – 3X185+95 mm² – XLPE">Cable SUBT. AL – TETRAPOLAR – 3X185+95 mm² – XLPE</td><td class="sm">Prysmian</td><td class="sm">Cables del Litoral</td><td class="r">90</td><td class="un">m</td><td class="r">$ 48.310</td><td class="r">$ 4.347.900</td></tr>
+            <tr><td class="idx">02</td><td class="des" title="Columna Metálica Recta 10m Subt. – Brazo Doble 1m c/Caja Conexión Antivandálica">Columna Metálica Recta 10m Subt. – Brazo Doble 1m c/Caja Conexión Antivandálica</td><td class="sm">Ferrolux</td><td class="sm">Metalúrgica Ruiz</td><td class="r">6</td><td class="un">u</td><td class="r">$ 612.500</td><td class="r">$ 3.675.000</td></tr>
+            <tr><td class="idx">03</td><td class="des">Caja Country c/Bases y Barras (520×640)</td><td class="sm">Genrod</td><td class="sm">Metalúrgica Ruiz</td><td class="r">6</td><td class="un">u</td><td class="r">$ 233.000</td><td class="r">$ 1.398.000</td></tr>
+            <tr><td class="idx">04</td><td class="des">Cable Para Datos Utp 4p Cat 5e Exterior</td><td class="sm">Furukawa</td><td class="sm">Electro Sur</td><td class="r">700</td><td class="un">m</td><td class="r">$ 1.842</td><td class="r">$ 1.289.400</td></tr>
+            <tr><td class="idx">05</td><td class="des">BPC Escalera 300mm – Curva plana 90°</td><td class="sm">Samet</td><td class="sm">Cables del Litoral</td><td class="r">45</td><td class="un">u</td><td class="r">$ 19.860</td><td class="r">$ 893.700</td></tr>
+            <tr><td class="idx">06</td><td class="des">Central Convencional 4 Zonas (CP-1004N)</td><td class="sm">Cygnus</td><td class="sm">Seguridad Norte</td><td class="r">6</td><td class="un">u</td><td class="r">$ 118.900</td><td class="r">$ 713.400</td></tr>
+            <tr><td class="idx">07</td><td class="des">UFO LED Ø32 – 150W</td><td class="sm">Macroled</td><td class="sm">Electro Sur</td><td class="r">8</td><td class="un">u</td><td class="r">$ 64.200</td><td class="r">$ 513.600</td></tr>
+            <tr><td class="idx">08</td><td class="des">Embutido Infanti 26W</td><td class="sm">Infanti</td><td class="sm">Electro Sur</td><td class="r">15</td><td class="un">u</td><td class="r">$ 21.450</td><td class="r">$ 321.750</td></tr>
+            <tr><td class="idx">09</td><td class="des">Bañador Lineal 36W (1000×93×50)</td><td class="sm">Lumenac</td><td class="sm">Seguridad Norte</td><td class="r">2</td><td class="un">u</td><td class="r">$ 57.300</td><td class="r">$ 114.600</td></tr>
+            <tr><td class="idx">10</td><td class="des">Caja Embutir DIN p/12 Módulos – Blanca/Fume</td><td class="sm">Cambre</td><td class="sm">Electro Sur</td><td class="r">10</td><td class="un">u</td><td class="r">$ 8.940</td><td class="r">$ 89.400</td></tr>
+          </tbody>
+          <tfoot><tr><td colspan="7" class="lbl">Total del pedido</td><td class="r">$ 13.356.750</td></tr></tfoot>
+        </table>
+        <span class="hint">← espacio libre</span>
+        </div>
+      </div>
+    </div>
+    <ul class="notes">
+      <li class="pro">Cada dato en su columna: se escanea por marca o por proveedor de arriba abajo.</li>
+      <li class="pro">Una fila por ítem — 10 ítems son 10 renglones cortos.</li>
+      <li class="con">La designación es la que cede: las largas se truncan (tooltip completo).</li>
+      <li class="con">Es la más ancha de las tres (780 px).</li>
+    </ul>
+  </section>
+
+  <!-- ─────────────── B ─────────────── -->
+  <section class="variant">
+    <div class="vhead"><span class="tag">B</span><h2>Dos renglones por ítem</h2><span class="why">Marca y proveedor bajo la designación; sólo tres columnas numéricas. Ancho máximo 620 px.</span></div>
+    <div class="board">
+      <div class="lane">
+        <div class="label">
+          <div class="id num">Pedido 01<span class="chip">Pagado</span></div>
+          <div class="sub">Proveedores varios (4)</div>
+          <div class="meta num">21/08/26<span>$ 13.356.750</span></div>
+          <div class="acts">▾ contenido <span style="color:var(--faint)">⎙</span></div>
+        </div>
+        <div class="stage done"><span class="node done"></span></div>
+        <div class="stage done"><span class="node done"></span></div>
+        <div class="stage cur"><div class="card"><b>En camino</b><p class="num">llegada: 6/10 resueltos · faltan 4d</p></div></div>
+        <div class="stage"><span class="node todo"></span></div>
+      </div>
+      <div class="content">
+        <div class="cap">Orden 03 · Pedido 01 — contenido</div>
+        <div class="free">
+        <table class="b num">
+          <colgroup><col style="width:26px"><col><col style="width:74px"><col style="width:84px"><col style="width:96px"></colgroup>
+          <thead><tr><th></th><th>Designación · marca · proveedor</th><th class="r">Cant.</th><th class="r">P. unit.</th><th class="r">Total</th></tr></thead>
+          <tbody>
+            <tr><td class="idx">01</td><td class="des">Cable SUBT. AL – TETRAPOLAR – 3X185+95 mm² – XLPE<span class="l2">Prysmian<i>·</i>Cables del Litoral</span></td><td class="r">90 <span class="un">m</span></td><td class="r">$ 48.310</td><td class="r">$ 4.347.900</td></tr>
+            <tr><td class="idx">02</td><td class="des">Columna Metálica Recta 10m Subt. – Brazo Doble 1m c/Caja Conexión Antivandálica<span class="l2">Ferrolux<i>·</i>Metalúrgica Ruiz</span></td><td class="r">6 <span class="un">u</span></td><td class="r">$ 612.500</td><td class="r">$ 3.675.000</td></tr>
+            <tr><td class="idx">03</td><td class="des">Caja Country c/Bases y Barras (520×640)<span class="l2">Genrod<i>·</i>Metalúrgica Ruiz</span></td><td class="r">6 <span class="un">u</span></td><td class="r">$ 233.000</td><td class="r">$ 1.398.000</td></tr>
+            <tr><td class="idx">04</td><td class="des">Cable Para Datos Utp 4p Cat 5e Exterior<span class="l2">Furukawa<i>·</i>Electro Sur</span></td><td class="r">700 <span class="un">m</span></td><td class="r">$ 1.842</td><td class="r">$ 1.289.400</td></tr>
+            <tr><td class="idx">05</td><td class="des">BPC Escalera 300mm – Curva plana 90°<span class="l2">Samet<i>·</i>Cables del Litoral</span></td><td class="r">45 <span class="un">u</span></td><td class="r">$ 19.860</td><td class="r">$ 893.700</td></tr>
+            <tr><td class="idx">06</td><td class="des">Central Convencional 4 Zonas (CP-1004N)<span class="l2">Cygnus<i>·</i>Seguridad Norte</span></td><td class="r">6 <span class="un">u</span></td><td class="r">$ 118.900</td><td class="r">$ 713.400</td></tr>
+            <tr><td class="idx">07</td><td class="des">UFO LED Ø32 – 150W<span class="l2">Macroled<i>·</i>Electro Sur</span></td><td class="r">8 <span class="un">u</span></td><td class="r">$ 64.200</td><td class="r">$ 513.600</td></tr>
+            <tr><td class="idx">08</td><td class="des">Embutido Infanti 26W<span class="l2">Infanti<i>·</i>Electro Sur</span></td><td class="r">15 <span class="un">u</span></td><td class="r">$ 21.450</td><td class="r">$ 321.750</td></tr>
+            <tr><td class="idx">09</td><td class="des">Bañador Lineal 36W (1000×93×50)<span class="l2">Lumenac<i>·</i>Seguridad Norte</span></td><td class="r">2 <span class="un">u</span></td><td class="r">$ 57.300</td><td class="r">$ 114.600</td></tr>
+            <tr><td class="idx">10</td><td class="des">Caja Embutir DIN p/12 Módulos – Blanca/Fume<span class="l2">Cambre<i>·</i>Electro Sur</span></td><td class="r">10 <span class="un">u</span></td><td class="r">$ 8.940</td><td class="r">$ 89.400</td></tr>
+          </tbody>
+          <tfoot><tr><td colspan="4" class="lbl">Total del pedido</td><td class="r">$ 13.356.750</td></tr></tfoot>
+        </table>
+        <span class="hint">← espacio libre</span>
+        </div>
+      </div>
+    </div>
+    <ul class="notes">
+      <li class="pro">La más angosta (620 px): los números quedan pegados a la designación.</li>
+      <li class="pro">La designación gana ancho — casi ninguna se trunca.</li>
+      <li class="con">Doble de alto: 10 ítems son 20 renglones.</li>
+      <li class="con">Marca y proveedor no forman columna: no se escanean en vertical.</li>
+    </ul>
+  </section>
+
+  <!-- ─────────────── C ─────────────── -->
+  <section class="variant">
+    <div class="vhead"><span class="tag">C</span><h2>Agrupada por proveedor</h2><span class="why">El proveedor pasa a encabezado de grupo con su subtotal; las filas quedan con designación · marca · cant · unit · total. Ancho máximo 720 px.</span></div>
+    <div class="board">
+      <div class="lane">
+        <div class="label">
+          <div class="id num">Pedido 01<span class="chip">Pagado</span></div>
+          <div class="sub">Proveedores varios (4)</div>
+          <div class="meta num">21/08/26<span>$ 13.356.750</span></div>
+          <div class="acts">▾ contenido <span style="color:var(--faint)">⎙</span></div>
+        </div>
+        <div class="stage done"><span class="node done"></span></div>
+        <div class="stage done"><span class="node done"></span></div>
+        <div class="stage cur"><div class="card"><b>En camino</b><p class="num">llegada: 6/10 resueltos · faltan 4d</p></div></div>
+        <div class="stage"><span class="node todo"></span></div>
+      </div>
+      <div class="content">
+        <div class="cap">Orden 03 · Pedido 01 — contenido</div>
+        <div class="free">
+        <table class="c num">
+          <colgroup><col style="width:26px"><col><col style="width:88px"><col style="width:64px"><col style="width:84px"><col style="width:96px"></colgroup>
+          <thead><tr><th></th><th>Designación</th><th>Marca</th><th class="r">Cant.</th><th class="r">P. unit.</th><th class="r">Total</th></tr></thead>
+          <tbody>
+            <tr class="grp"><td colspan="5"><span class="g">Metalúrgica Ruiz</span><span class="gs">2 ítems</span></td><td class="r" style="color:var(--muted)">$ 5.073.000</td></tr>
+            <tr><td class="idx">01</td><td class="des" title="Columna Metálica Recta 10m Subt. – Brazo Doble 1m c/Caja Conexión Antivandálica">Columna Metálica Recta 10m Subt. – Brazo Doble 1m c/Caja Conexión Antivandálica</td><td class="sm">Ferrolux</td><td class="r">6 <span class="un">u</span></td><td class="r">$ 612.500</td><td class="r">$ 3.675.000</td></tr>
+            <tr><td class="idx">02</td><td class="des">Caja Country c/Bases y Barras (520×640)</td><td class="sm">Genrod</td><td class="r">6 <span class="un">u</span></td><td class="r">$ 233.000</td><td class="r">$ 1.398.000</td></tr>
+            <tr class="grp"><td colspan="5"><span class="g">Cables del Litoral</span><span class="gs">2 ítems</span></td><td class="r" style="color:var(--muted)">$ 5.241.600</td></tr>
+            <tr><td class="idx">01</td><td class="des" title="Cable SUBT. AL – TETRAPOLAR – 3X185+95 mm² – XLPE">Cable SUBT. AL – TETRAPOLAR – 3X185+95 mm² – XLPE</td><td class="sm">Prysmian</td><td class="r">90 <span class="un">m</span></td><td class="r">$ 48.310</td><td class="r">$ 4.347.900</td></tr>
+            <tr><td class="idx">02</td><td class="des">BPC Escalera 300mm – Curva plana 90°</td><td class="sm">Samet</td><td class="r">45 <span class="un">u</span></td><td class="r">$ 19.860</td><td class="r">$ 893.700</td></tr>
+            <tr class="grp"><td colspan="5"><span class="g">Electro Sur</span><span class="gs">4 ítems</span></td><td class="r" style="color:var(--muted)">$ 2.214.150</td></tr>
+            <tr><td class="idx">01</td><td class="des">Cable Para Datos Utp 4p Cat 5e Exterior</td><td class="sm">Furukawa</td><td class="r">700 <span class="un">m</span></td><td class="r">$ 1.842</td><td class="r">$ 1.289.400</td></tr>
+            <tr><td class="idx">02</td><td class="des">UFO LED Ø32 – 150W</td><td class="sm">Macroled</td><td class="r">8 <span class="un">u</span></td><td class="r">$ 64.200</td><td class="r">$ 513.600</td></tr>
+            <tr><td class="idx">03</td><td class="des">Embutido Infanti 26W</td><td class="sm">Infanti</td><td class="r">15 <span class="un">u</span></td><td class="r">$ 21.450</td><td class="r">$ 321.750</td></tr>
+            <tr><td class="idx">04</td><td class="des">Caja Embutir DIN p/12 Módulos – Blanca/Fume</td><td class="sm">Cambre</td><td class="r">10 <span class="un">u</span></td><td class="r">$ 8.940</td><td class="r">$ 89.400</td></tr>
+            <tr class="grp"><td colspan="5"><span class="g">Seguridad Norte</span><span class="gs">2 ítems</span></td><td class="r" style="color:var(--muted)">$ 828.000</td></tr>
+            <tr><td class="idx">01</td><td class="des">Central Convencional 4 Zonas (CP-1004N)</td><td class="sm">Cygnus</td><td class="r">6 <span class="un">u</span></td><td class="r">$ 118.900</td><td class="r">$ 713.400</td></tr>
+            <tr><td class="idx">02</td><td class="des">Bañador Lineal 36W (1000×93×50)</td><td class="sm">Lumenac</td><td class="r">2 <span class="un">u</span></td><td class="r">$ 57.300</td><td class="r">$ 114.600</td></tr>
+          </tbody>
+          <tfoot><tr><td colspan="5" class="lbl">Total del pedido</td><td class="r">$ 13.356.750</td></tr></tfoot>
+        </table>
+        <span class="hint">← espacio libre</span>
+        </div>
+      </div>
+    </div>
+    <ul class="notes">
+      <li class="pro">Refleja cómo llega el material (el proveedor entrega en bloque) y da subtotal por proveedor.</li>
+      <li class="pro">Una columna menos por fila: la designación respira sin ir a dos renglones.</li>
+      <li class="con">Encabezados de grupo agregan 1 renglón por proveedor (aquí 14 en total).</li>
+      <li class="con">En un pedido de un solo proveedor el grupo es redundante (se puede omitir el encabezado cuando hay uno).</li>
+    </ul>
+  </section>
+</div>

@@ -855,7 +855,7 @@ function tmpSegment(caseId: string, lineId: string, bal: LineBalance): SegmentRo
     index_base_month: null, index_applied_month: null,
     index_base_value: null, index_applied_value: null,
     index_sealed_at: null, stock_unit_value_ars: null,
-    stock_reserved_at: null, stock_delivered_at: null,
+    stock_reserved_at: null, stock_delivered_at: null, stock_reserve_note: null,
     quoted_at: null, created_at: new Date().toISOString(),
   };
 }

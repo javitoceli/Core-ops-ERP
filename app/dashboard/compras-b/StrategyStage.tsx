@@ -76,15 +76,12 @@ export function StrategyStage(props: {
     approvals, packageRows, liveCoefInfo,
   } = props;
 
-  const reviewApproval = useMemo(
-    () => approvals.find((a) => a.status === 'review') ?? null,
-    [approvals],
-  );
+  // Mig 080 — pueden convivir varias órdenes en revisión: el comentario de la
+  // última devuelta se muestra siempre que exista (sus tramos están en la mesa).
   const lastReturned = useMemo(() => {
-    if (reviewApproval) return null;
     const returned = approvals.filter((a) => a.status === 'returned');
     return returned.length > 0 ? returned[returned.length - 1] : null;
-  }, [approvals, reviewApproval]);
+  }, [approvals]);
   const mut = useContext(CaseMutateContext);
   const { confirm, confirmModal } = useConfirmModal();
 
@@ -873,7 +870,6 @@ export function StrategyStage(props: {
           rows={packageRows}
           liveCoefInfo={liveCoefInfo}
           globalUsdRate={globalUsdRate}
-          hasPendingReview={!!reviewApproval}
           lastReturnedComment={lastReturned?.return_comment ?? null}
           isPending={isPending}
           onAction={onAction}

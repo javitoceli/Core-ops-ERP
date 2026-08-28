@@ -119,6 +119,8 @@ export type SegmentRow = {
    *  seguimiento (reservada / entregada), no inventario. */
   stock_reserved_at: string | null;
   stock_delivered_at: string | null;
+  /** Observación corta y opcional de la reserva (mig 080). */
+  stock_reserve_note: string | null;
   quoted_at: string | null;
   created_at: string;
 };

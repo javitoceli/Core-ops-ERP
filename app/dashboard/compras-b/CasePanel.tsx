@@ -25,7 +25,7 @@ import {
 import { setItemSelection } from './actions';
 import {
   approvedItemTotal, orderedQtyByApproved,
-  pendingToOrder, arrivedQtyByOrderItem, derivePedidoStage, orderRealTotal,
+  pendingToOrder, arrivedQtyByOrderItem, derivePedidoStage, orderRealTotal, orderStockPending,
 } from './ordersShared';
 import { cotizadoOriginalTotal, deriveCaseResumen } from './resumen';
 import {
@@ -41,7 +41,7 @@ import { RequestStage, buildComposites, compositeBalance } from './RequestStage'
 import { PricingStage, type LineRow } from './PricingStage';
 import { StrategyStage } from './StrategyStage';
 import { type PackageRow } from './PackageReviewPanel';
-import { OrdersListStage } from './OrdersListStage';
+import { OrdersListStage, type ReviewItem } from './OrdersListStage';
 import { TrackingStage } from './TrackingStage';
 import { SummaryStage } from './SummaryStage';
 import { PriceIndexPanel } from './PriceIndexPanel';
@@ -408,19 +408,17 @@ export default function CasePanel(props: Props) {
     return out;
   }, [rows, balByLine, selBySegment, optsBySegment, globalUsdRate, liveCoef, inheritedPendingSegments, strategySel]);
 
-  // G.1 — ÍTEMS de la orden EN ESPERA DE APROBACIÓN (paso 4): el contenido
-  // que se mandó, derivado en vivo de sus tramos congelados (selección lockeada).
-  const reviewApprovalTop = useMemo(
-    () => approvals.find((a) => a.status === 'review') ?? null,
-    [approvals],
-  );
-  const reviewItems = useMemo(() => {
-    if (!reviewApprovalTop) return [];
+  // G.1 — ÍTEMS de las órdenes EN ESPERA DE APROBACIÓN (paso 4): el contenido
+  // que se mandó, derivado en vivo de sus tramos congelados (selección
+  // lockeada). Mig 080: pueden ser VARIAS a la vez — un listado por orden.
+  const reviewItemsByApproval = useMemo(() => {
+    const reviewIds = new Set(approvals.filter((a) => a.status === 'review').map((a) => a.id));
+    const m = new Map<string, ReviewItem[]>();
+    if (reviewIds.size === 0) return m;
     const lineById = new Map(lines.map((l) => [l.id, l]));
     const segById = new Map(segments.map((sg) => [sg.id, sg]));
-    const out: { designation: string; unit: string | null; qty: number; supplier: string | null; unitPrice: number | null; total: number }[] = [];
     for (const al of approvalLines) {
-      if (al.approval_id !== reviewApprovalTop.id || !al.segment_id) continue;
+      if (!reviewIds.has(al.approval_id) || !al.segment_id) continue;
       const seg = segById.get(al.segment_id);
       if (!seg) continue;
       const ln = lineById.get(al.line_id);
@@ -429,7 +427,8 @@ export default function CasePanel(props: Props) {
         ? (optsBySegment.get(seg.id) ?? []).find((o) => o.id === sel.selected_option_id) ?? null
         : null;
       const eff = opt ? effectiveNetArs(opt, globalUsdRate) : null;
-      out.push({
+      if (!m.has(al.approval_id)) m.set(al.approval_id, []);
+      m.get(al.approval_id)!.push({
         designation: ln?.designation ?? '—',
         unit: ln?.unit_symbol ?? null,
         qty: segmentQty(seg),
@@ -438,8 +437,9 @@ export default function CasePanel(props: Props) {
         total: eff != null ? Number(seg.qty_buy) * eff : 0,
       });
     }
-    return out.sort((a, b) => b.total - a.total);
-  }, [reviewApprovalTop, approvalLines, segments, lines, selBySegment, optsBySegment, globalUsdRate]);
+    for (const list of m.values()) list.sort((a, b) => b.total - a.total);
+    return m;
+  }, [approvals, approvalLines, segments, lines, selBySegment, optsBySegment, globalUsdRate]);
 
   // G.3 — RETOMAR una orden devuelta: re-marca sus ítems como incluidos, repone
   // la selección de proveedor donde se haya perdido (fusión de tramos) y lleva
@@ -677,13 +677,15 @@ export default function CasePanel(props: Props) {
     const counts = { pago: 0, facturas: 0, envio: 0, listo: 0 };
     let cajaPagada = 0;
     const apById = new Map(approvedActive.map((a) => [a.id, a]));
+    // Mig 080 — la reserva de stock pendiente retiene el pedido en Envío.
+    const segById = new Map(segments.map((s) => [s.id, s]));
     for (const o of orders) {
       const its = itemsByOrder.get(o.id) ?? [];
-      counts[derivePedidoStage(o, its, arrived, invoicesByOrder.get(o.id) ?? 0)]++;
+      counts[derivePedidoStage(o, its, arrived, invoicesByOrder.get(o.id) ?? 0, orderStockPending(its, segById))]++;
       if (o.paid_at) cajaPagada += orderRealTotal(its, apById);
     }
     return { total: orders.length, ...counts, cajaPagada };
-  }, [orders, orderItems, orderArrivals, orderInvoices, approvedActive]);
+  }, [orders, orderItems, orderArrivals, orderInvoices, approvedActive, segments]);
 
   // B.1 — el tren de seis pasos: cada tarjeta con su pulso (conteo vivo).
   const steps = useMemo<StepDef[]>(() => {
@@ -1301,7 +1303,7 @@ ${g.items.map((it) => `<tr>
           approvedActive={approvedActive}
           orders={orders}
           orderItems={orderItems}
-          reviewItems={reviewItems}
+          reviewItemsByApproval={reviewItemsByApproval}
           onRetomar={handleRetomar}
           isPending={isPending}
           onAction={runAction}

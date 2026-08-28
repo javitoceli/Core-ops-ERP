@@ -21,7 +21,7 @@ import {
 import { fmt, CaseMutateContext, type RunAction } from './caseShared';
 import {
   arrivedQtyByOrderItem, deriveOrderState, orderApprovedTotal, orderRealTotal,
-  orderItemResolved, derivePedidoStage, orderItemDueDate, daysUntil,
+  orderItemResolved, derivePedidoStage, orderStockPending, orderItemDueDate, daysUntil,
   fmtOrderNumber, fmtApprovalNumber, fmtPedidoFull, orderDisplayName, fmtDateAr, fmtQty,
   ORDER_STATE_STYLE, PEDIDO_STAGE_ORDER, PEDIDO_STAGE_LABEL, type PedidoStage,
   REPRICE_REASON_LABEL,
@@ -46,8 +46,13 @@ import { useConfirmModal } from '@/components/ui/useConfirmModal';
 //     con ≥1 adjunto el pedido avanza (no bloquea por completitud).
 //   · ENVÍO — días de entrega por ítem (default = plazo aprobado, editable) +
 //     cuenta regresiva; las llegadas parciales reversibles viven acá; un ítem
-//     sin entrega se resuelve "cancelado/devuelto" con nota.
-//   · LISTO — todos los ítems llegaron o fueron resueltos; el registro queda.
+//     sin entrega se resuelve "cancelado/devuelto" con nota. Mig 080: la
+//     RESERVA DE STOCK de los tramos del pedido vive en esta misma etapa como
+//     segunda condición ("llegada del pedido" + "reserva de stock"): el pedido
+//     no pasa a Listo hasta que la reserva esté tildada como reservada (la
+//     entrega es informativa, no bloquea — se resuelve cuando exista Pañol).
+//   · LISTO — todos los ítems llegaron o fueron resueltos y el stock está
+//     reservado; el registro queda.
 
 const IN_S = 'rounded-input border border-line-2 bg-inset px-1.5 py-1 text-[11px] text-fg placeholder:text-faint transition-theme focus:outline-none focus:border-accent';
 
@@ -305,17 +310,30 @@ export function TrackingStage(props: {
 }
 
 // ── Checkboxes de reserva de stock (fuente única: carril + reservas sin pedido) ──
+// `withNote` (mig 080) agrega la observación corta opcional de la reserva —
+// mismo patrón de campo editable del área (borrador local, guarda al salir).
 
-function StockReserveChecks({ segment, disabled, onAction, patchSegment }: {
+function StockReserveChecks({ segment, disabled, onAction, patchSegment, withNote = false }: {
   segment: SegmentRow;
   disabled: boolean;
   onAction: RunAction;
   patchSegment: (patch: Partial<SegmentRow>) => void;
+  withNote?: boolean;
 }) {
   const reserved = !!segment.stock_reserved_at;
   const delivered = !!segment.stock_delivered_at;
+  const [noteDraft, setNoteDraft] = useState<string | null>(null);
+  function commitNote(raw: string) {
+    setNoteDraft(null);
+    const next = raw.trim().slice(0, 200) || null;
+    if (next === (segment.stock_reserve_note ?? null)) return;
+    onAction(
+      () => setSegmentStockReserve(segment.id, { note: next }),
+      () => patchSegment({ stock_reserve_note: next }),
+    );
+  }
   return (
-    <span className="flex shrink-0 items-center gap-3 text-[10px] text-muted">
+    <span className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted">
       <label className="flex cursor-pointer items-center gap-1">
         <input
           type="checkbox"
@@ -350,6 +368,21 @@ function StockReserveChecks({ segment, disabled, onAction, patchSegment }: {
         />
         <span className={delivered ? 'text-fg' : ''}>entregada</span>
       </label>
+      {withNote && (
+        <input
+          type="text"
+          value={noteDraft ?? segment.stock_reserve_note ?? ''}
+          onChange={(e) => setNoteDraft(e.target.value)}
+          onBlur={(e) => { if (noteDraft != null) commitNote(e.target.value); }}
+          onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+          disabled={disabled}
+          placeholder="Observación (opcional)"
+          maxLength={200}
+          aria-label="Observación de la reserva de stock"
+          title="Nota corta de la reserva (ej. «paquete listo»). Se guarda al salir del campo."
+          className={`${IN_S} w-44 max-w-full py-0.5 text-[10px]`}
+        />
+      )}
     </span>
   );
 }
@@ -403,13 +436,15 @@ function PedidoLane(props: {
     return out;
   }, [items, segmentById, approvedById]);
 
-  const stage = derivePedidoStage(order, items, arrivedByItem, invoices.length);
+  // Mig 080 — la reserva de stock sin tildar retiene el pedido en Envío.
+  const stockPending = orderStockPending(items, segmentById);
+  const stage = derivePedidoStage(order, items, arrivedByItem, invoices.length, stockPending);
   // F.1 — identificador completo fuera del contexto del grupo.
   const fullId = fmtPedidoFull(approvalNumber, order);
   // F.2 — contenido del pedido desplegado EN LÍNEA (sin modal).
   const [showContent, setShowContent] = useState(false);
   const currentIndex = PEDIDO_STAGE_ORDER.indexOf(stage);
-  const state = ORDER_STATE_STYLE[deriveOrderState(order, items, arrivedByItem)];
+  const state = ORDER_STATE_STYLE[deriveOrderState(order, items, arrivedByItem, stockPending)];
   const displayName = orderDisplayName(order, items, approvedById);
   const approvedTotal = orderApprovedTotal(items, approvedById);
   const hasReprice = items.some((it) => it.real_unit_price_ars != null);
@@ -551,39 +586,9 @@ ${printReal != null ? `<p class="meta">Total real pagado: ${printMoney(printReal
             </button>
           )}
         </div>
-
-        {/* B.6 — RESERVA de la porción de stock del tramo: sin proveedor ni
-            espera. Checkbox reservada/entregada — seguimiento, no inventario. */}
-        {stockReserves.length > 0 && (
-          <div className="mt-1 space-y-1.5 border-t border-line pt-1.5">
-            {stockReserves.map(({ segment, designation, unit }) => {
-              return (
-                <div key={segment.id}>
-                  <div
-                    className="flex items-center gap-1 text-[10px] text-muted tabular-nums"
-                    title={designation ? `Stock declarado del tramo — ${designation}` : 'Stock declarado del tramo'}
-                  >
-                    <Package className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
-                    <span className="min-w-0 truncate">
-                      Reservar {fmtQty(Number(segment.qty_stock))}{unit ? ` ${unit}` : ''} de stock
-                    </span>
-                  </div>
-                  <div className="mt-0.5 pl-4">
-                    <StockReserveChecks
-                      segment={segment}
-                      disabled={isPending || readOnly}
-                      onAction={onAction}
-                      patchSegment={(patch) => mut.upsertSegments([{ ...segment, ...patch }])}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
       </div>
 
-      {/* 4 celdas de etapa */}
+      {/* 4 celdas de etapa — la reserva de stock (mig 080) vive en ENVÍO. */}
       {PEDIDO_STAGE_ORDER.map((st, i) => (
         <StageCell
           key={st}
@@ -595,6 +600,7 @@ ${printReal != null ? `<p class="meta">Total real pagado: ${printMoney(printReal
           approvedById={approvedById}
           arrivedByItem={arrivedByItem}
           invoiceCount={invoices.length}
+          stockReserves={stockReserves}
           onOpen={() => setOpenPanel(st)}
         />
       ))}
@@ -610,6 +616,7 @@ ${printReal != null ? `<p class="meta">Total real pagado: ${printMoney(printReal
           arrivalsByItem={arrivalsByItem}
           invoices={invoices}
           suppliers={suppliers}
+          stockReserves={stockReserves}
           isPending={isPending}
           readOnly={readOnly}
           onAction={onAction}
@@ -673,6 +680,9 @@ function railStyle(done: boolean, current: boolean): CSSProperties {
   return { backgroundImage: 'repeating-linear-gradient(90deg, var(--line-2) 0 5px, transparent 5px 11px)' };
 }
 
+/** B.6 / mig 080 — porción de STOCK de un tramo del pedido (línea de reserva). */
+type StockReserve = { segment: SegmentRow; designation: string; unit: string | null };
+
 function StageCell(props: {
   stageKey: PedidoStage;
   index: number;
@@ -682,9 +692,10 @@ function StageCell(props: {
   approvedById: Map<string, ApprovedItemRow>;
   arrivedByItem: Map<string, number>;
   invoiceCount: number;
+  stockReserves: StockReserve[];
   onOpen: () => void;
 }) {
-  const { stageKey, index, currentIndex, order, items, approvedById, arrivedByItem, invoiceCount, onOpen } = props;
+  const { stageKey, index, currentIndex, order, items, approvedById, arrivedByItem, invoiceCount, stockReserves, onOpen } = props;
   const done = index < currentIndex;
   const current = index === currentIndex;
 
@@ -703,6 +714,7 @@ function StageCell(props: {
           approvedById={approvedById}
           arrivedByItem={arrivedByItem}
           invoiceCount={invoiceCount}
+          stockReserves={stockReserves}
           onOpen={onOpen}
         />
       ) : done ? (
@@ -758,12 +770,17 @@ function StageCard(props: {
   approvedById: Map<string, ApprovedItemRow>;
   arrivedByItem: Map<string, number>;
   invoiceCount: number;
+  stockReserves: StockReserve[];
   onOpen: () => void;
 }) {
-  const { stageKey, order, items, approvedById, arrivedByItem, invoiceCount, onOpen } = props;
+  const { stageKey, order, items, approvedById, arrivedByItem, invoiceCount, stockReserves, onOpen } = props;
   const approvedTotal = orderApprovedTotal(items, approvedById);
   const resolved = items.filter((it) => orderItemResolved(it, arrivedByItem)).length;
   const cancelled = items.filter((it) => it.cancelled_at).length;
+  // Mig 080 — segunda condición de ENVÍO: la reserva de stock del pedido.
+  const stockQty = stockReserves.reduce((s, r) => s + Number(r.segment.qty_stock), 0);
+  const stockReserved = stockReserves.length > 0 && stockReserves.every((r) => !!r.segment.stock_reserved_at);
+  const stockUnit = stockReserves.length === 1 ? stockReserves[0].unit : null;
   const overdue = items.filter((it) => {
     if (orderItemResolved(it, arrivedByItem)) return false;
     const a = approvedById.get(it.approved_item_id);
@@ -819,7 +836,9 @@ function StageCard(props: {
             En camino
           </div>
           <Globitos order={order} items={items} approvedById={approvedById} arrivedByItem={arrivedByItem} />
+          {/* Dos condiciones del mismo tramo: llegada del pedido + reserva de stock. */}
           <p className="mt-1 text-ui-sm text-muted tabular-nums">
+            {stockReserves.length > 0 && <span className="text-faint">llegada: </span>}
             {resolved}/{items.length} resuelto{resolved !== 1 ? 's' : ''}
             {overdue > 0
               ? <span className="ml-1 font-medium text-neg">· {overdue} vencido{overdue !== 1 ? 's' : ''}</span>
@@ -827,6 +846,17 @@ function StageCard(props: {
                 ? ` · ${nextDue === 0 ? 'vence hoy' : `faltan ${nextDue}d`}`
                 : ''}
           </p>
+          {stockReserves.length > 0 && (
+            <p className="mt-0.5 flex items-center gap-1 text-ui-sm tabular-nums text-muted">
+              <Package className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
+              <span className="min-w-0 truncate">
+                reserva de stock ({fmtQty(stockQty)}{stockUnit ? ` ${stockUnit}` : ' uni'})
+              </span>
+              <span className={`shrink-0 font-medium ${stockReserved ? 'text-accent-ink' : 'text-warn'}`}>
+                {stockReserved ? '· reservada' : '· pendiente'}
+              </span>
+            </p>
+          )}
         </>
       )}
       {stageKey === 'listo' && (
@@ -856,6 +886,8 @@ function PedidoPanelDrawer(props: {
   arrivalsByItem: Map<string, OrderArrivalRow[]>;
   invoices: OrderInvoiceRow[];
   suppliers: SupplierLite[];
+  /** Mig 080 — reservas de stock del pedido (etapa Envío / Listo). */
+  stockReserves: StockReserve[];
   isPending: boolean;
   readOnly: boolean;
   onAction: RunAction;
@@ -1353,11 +1385,12 @@ function EnvioPanel(props: {
   approvedById: Map<string, ApprovedItemRow>;
   arrivedByItem: Map<string, number>;
   arrivalsByItem: Map<string, OrderArrivalRow[]>;
+  stockReserves: StockReserve[];
   isPending: boolean;
   readOnly: boolean;
   onAction: RunAction;
 }) {
-  const { order, items, approvedById, arrivedByItem, arrivalsByItem, isPending, readOnly, onAction } = props;
+  const { order, items, approvedById, arrivedByItem, arrivalsByItem, stockReserves, isPending, readOnly, onAction } = props;
   const mut = useContext(CaseMutateContext);
 
   // 11.c — el plazo se muestra a nivel de PROVEEDOR (en la práctica el
@@ -1459,7 +1492,42 @@ function EnvioPanel(props: {
         El plazo se lleva por proveedor (entrega en bloque); el plazo por ítem
         queda disponible para excepciones. La cuenta regresiva corre desde el
         pago. Las llegadas parciales son siempre reversibles.
+        {stockReserves.length > 0 && ' La reserva de stock es la otra condición de esta etapa: el pedido pasa a Listo cuando llegó todo Y la reserva está tildada.'}
       </p>
+      {/* Mig 080 — RESERVA DE STOCK: condición de la etapa, junto a la llegada. */}
+      {stockReserves.length > 0 && (
+        <div className="rounded-input border border-line-2 bg-surface-2">
+          <div className="flex items-center gap-1.5 border-b border-line bg-inset px-3 py-1.5 text-[11px] font-semibold text-fg">
+            <Package className="h-3.5 w-3.5 text-muted" strokeWidth={2} aria-hidden />
+            Reserva de stock
+            <span className="text-[10px] font-normal text-faint">— «reservada» habilita el cierre del pedido; «entregada» es informativa</span>
+          </div>
+          <ul className="space-y-1.5 p-2">
+            {stockReserves.map(({ segment, designation, unit }) => (
+              <li key={segment.id} className="rounded-input border border-line bg-inset px-3 py-2">
+                <div className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-[11px] text-fg" title={designation}>{designation || '—'}</span>
+                  <span className="shrink-0 text-[10px] text-muted tabular-nums">
+                    {fmtQty(Number(segment.qty_stock))}{unit ? ` ${unit}` : ''} de stock
+                  </span>
+                  <span className={`shrink-0 text-[10px] font-medium ${segment.stock_reserved_at ? 'text-accent-ink' : 'text-warn'}`}>
+                    {segment.stock_reserved_at ? 'reservada' : 'pendiente'}
+                  </span>
+                </div>
+                <div className="mt-1.5">
+                  <StockReserveChecks
+                    segment={segment}
+                    disabled={isPending || readOnly}
+                    onAction={onAction}
+                    patchSegment={(patch) => mut.upsertSegments([{ ...segment, ...patch }])}
+                    withNote
+                  />
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {supplierGroups.map((g) => {
         const sd = supplierDays(g.items);
         // Cuenta regresiva del proveedor: el vencimiento más próximo entre sus
@@ -1736,16 +1804,28 @@ function ListoPanel(props: {
   items: OrderItemRow[];
   approvedById: Map<string, ApprovedItemRow>;
   arrivedByItem: Map<string, number>;
+  stockReserves: StockReserve[];
 }) {
-  const { items, approvedById, arrivedByItem } = props;
+  const { items, approvedById, arrivedByItem, stockReserves } = props;
   return (
     <div className="space-y-3">
       <p className="text-[11px] text-muted">
-        Todos los ítems llegaron o fueron resueltos. El registro queda acá; las
-        correcciones (llegadas, precios, adjuntos) se hacen reabriendo las
+        Todos los ítems llegaron o fueron resueltos{stockReserves.length > 0 ? ' y el stock quedó reservado' : ''}. El registro queda acá; las
+        correcciones (llegadas, precios, adjuntos, reserva) se hacen reabriendo las
         etapas anteriores desde el tablero (nodos ✓).
       </p>
       <ul className="space-y-1">
+        {stockReserves.map(({ segment, designation, unit }) => (
+          <li key={segment.id} className="flex items-center gap-2 rounded-input border border-line bg-inset px-2.5 py-1.5">
+            <Package className="h-3.5 w-3.5 shrink-0 text-pos" strokeWidth={2} aria-hidden />
+            <span className="min-w-0 flex-1 truncate text-[11px] text-fg" title={designation}>{designation || '—'}</span>
+            <span className="shrink-0 max-w-52 truncate text-[10px] text-muted tabular-nums" title={segment.stock_reserve_note ?? undefined}>
+              {fmtQty(Number(segment.qty_stock))}{unit ? ` ${unit}` : ''} de stock reservado
+              {segment.stock_delivered_at ? ' · entregado' : ''}
+              {segment.stock_reserve_note ? ` · ${segment.stock_reserve_note}` : ''}
+            </span>
+          </li>
+        ))}
         {items.map((it) => {
           const a = approvedById.get(it.approved_item_id);
           const got = arrivedByItem.get(it.id) ?? 0;

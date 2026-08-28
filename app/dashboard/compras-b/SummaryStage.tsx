@@ -82,10 +82,27 @@ export function SummaryStage(props: {
   function handlePrint() {
     const title = `Resumen de compra — ${printHeader.projectName} · ${printHeader.revisionLabel}`;
     const t = resumen.totals;
+    // A4 APAISADO con anchos fijos por columna (table-layout fixed): CANT. se
+    // dimensiona para cinco dígitos más la unidad y nada más (su partida
+    // compra/stock y la procedencia bajan a renglones chicos que sí quiebran);
+    // el ancho liberado va a ÍTEM / TRAMO para que una designación larga entre
+    // en dos o tres renglones. Suma de anchos = 100 % → una sola hoja de ancho.
     const body = `
+<style>
+  @page { size: A4 landscape; margin: 10mm; }
+  table.resumen { table-layout: fixed; font-size: 11px; }
+  table.resumen th, table.resumen td { overflow-wrap: anywhere; }
+  table.resumen td.qty { white-space: nowrap; }
+  table.resumen .sub { display: block; white-space: normal; font-size: 9.5px; line-height: 1.25; }
+</style>
 <h1>${escapeHtml(title)}</h1>
 <p class="meta">${printHeader.projectClient ? escapeHtml(printHeader.projectClient) + ' · ' : ''}Emitido: ${printDate(new Date().toISOString())} · Montos netos</p>
-<table>
+<table class="resumen">
+<colgroup>
+<col style="width:20%"><col style="width:9%"><col style="width:6.5%"><col style="width:10%">
+<col style="width:7.5%"><col style="width:8%"><col style="width:13.5%">
+<col style="width:6.5%"><col style="width:6.5%"><col style="width:7%"><col style="width:5.5%">
+</colgroup>
 <thead><tr>
 <th>Ítem / tramo</th><th>Fecha</th><th class="num">Cant.</th><th>Proveedor</th>
 <th class="num">Aprob. unit.</th><th class="num">Total aprob.</th><th>Referencia indexada</th>
@@ -99,7 +116,7 @@ ${g.items.map((it) => `
 <tr>
 <td><strong>${escapeHtml(it.designation)}</strong>${it.brand ? ` <span class="muted">${escapeHtml(it.brand)}</span>` : ''}</td>
 <td></td>
-<td class="num">${printQty(it.qtyResolved)}${it.qtyTotal > it.qtyResolved + 1e-9 ? ` de ${printQty(it.qtyTotal)}` : ''}${it.unitSymbol ? ` ${escapeHtml(it.unitSymbol)}` : ''}</td>
+<td class="num qty">${printQty(it.qtyResolved)}${it.unitSymbol ? ` ${escapeHtml(it.unitSymbol)}` : ''}${it.qtyTotal > it.qtyResolved + 1e-9 ? `<span class="sub muted">de ${printQty(it.qtyTotal)}</span>` : ''}</td>
 <td></td><td></td><td></td><td></td>
 <td class="num">${it.performance !== 0 ? signed(it.performance) : '—'}</td>
 <td class="num">${it.deviation !== 0 ? signed(it.deviation) : '—'}</td>
@@ -110,7 +127,7 @@ ${it.tramos.map((tr) => `
 <tr>
 <td class="muted">Tramo ${tr.seq} — ${escapeHtml(fmtApprovalNumber(tr.orderNumber))}</td>
 <td>${tr.resolvedOn ? printDate(tr.resolvedOn) : '—'}${tr.paidOn ? ` — pagado ${printDate(tr.paidOn)}` : ' — sin pagar'}</td>
-<td class="num">${printQty(tr.qtyStock + tr.qtyBuy)}${tr.qtyStock > 1e-9 ? ` (${printQty(tr.qtyBuy)} compra · ${printQty(tr.qtyStock)} stock)` : ''}${tr.procedencia ? `<br><span class="muted">${escapeHtml(fmtProcedencia(tr.procedencia, printQty))}</span>` : ''}</td>
+<td class="num qty">${printQty(tr.qtyStock + tr.qtyBuy)}${it.unitSymbol ? ` ${escapeHtml(it.unitSymbol)}` : ''}${tr.qtyStock > 1e-9 ? `<span class="sub muted">${printQty(tr.qtyBuy)} compra · ${printQty(tr.qtyStock)} stock</span>` : ''}${tr.procedencia ? `<span class="sub muted">${escapeHtml(fmtProcedencia(tr.procedencia, printQty))}</span>` : ''}</td>
 <td>${tr.supplierName ? escapeHtml(tr.supplierName) : '<span class="muted">a referencia indexada</span>'}${tr.realSupplierName ? ` <span class="muted">(real: ${escapeHtml(tr.realSupplierName)})</span>` : ''}</td>
 <td class="num">${tr.approvedUnit != null ? printMoney(tr.approvedUnit) : '—'}</td>
 <td class="num">${tr.approvedUnit != null ? printMoney(tr.approvedUnit * (tr.qtyStock + tr.qtyBuy)) : '—'}</td>

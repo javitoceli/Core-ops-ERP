@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, useContext } from 'react';
+import { useEffect, useMemo, useState, useContext } from 'react';
 import { Send } from 'lucide-react';
 import type { CaseRow } from './types';
 import { requestOrderApproval } from './actions';
@@ -19,6 +19,11 @@ import { Button } from '@/components/ui/Button';
 // segunda planilla: sin edición de cantidades (se corrigen en Solicitud) ni de
 // cotizaciones. Al ENVIAR, los tramos salen de Carga de precios y Estrategia
 // (quedan en Órdenes, en revisión); si Gerencia devuelve, vuelven al paquete.
+// Mig 080 — pueden convivir VARIAS órdenes en espera: el envío nunca se
+// bloquea por una revisión pendiente; lo que protege del doble envío es que
+// el tramo enviado ya no está en la mesa. Si el server rechaza el envío, el
+// motivo se muestra ACÁ (no sólo en el banner de cabecera, fuera de vista al
+// pie de Estrategia) y los tramos vuelven a la tabla.
 
 /** Fila del PAQUETE a enviar (un tramo listo). La arma CasePanel con los
  *  mismos derivados de la planilla (§7: una sola vara). */
@@ -40,12 +45,11 @@ export type PackageRow = {
   inheritedPending: boolean;
 };
 
-export function PackageReviewPanel({ purchaseCase, rows, liveCoefInfo, globalUsdRate, hasPendingReview, lastReturnedComment, isPending, onAction }: {
+export function PackageReviewPanel({ purchaseCase, rows: allRows, liveCoefInfo, globalUsdRate, lastReturnedComment, isPending, onAction }: {
   purchaseCase: CaseRow;
   rows: PackageRow[];
   liveCoefInfo: IndexCoefficient;
   globalUsdRate: number | null;
-  hasPendingReview: boolean;
   lastReturnedComment: string | null;
   isPending: boolean;
   onAction: RunAction;
@@ -54,6 +58,21 @@ export function PackageReviewPanel({ purchaseCase, rows, liveCoefInfo, globalUsd
   // C.2 — "sacar del paquete" es local: el tramo sigue en cotización con todo
   // su trabajo; sólo queda fuera de ESTE envío. Reincorporable en la misma vista.
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  // Tramos enviados desde esta vista: salen de la tabla en el acto. La salida
+  // real es derivada (el tramo queda lockeado en su orden); este set sólo
+  // cubre el instante hasta que el reflejo optimista/resync los saca de `rows`
+  // y se poda solo en cuanto ya no están (si el envío falla, reaparecen).
+  const [sentIds, setSentIds] = useState<Set<string>>(new Set());
+  const [sendError, setSendError] = useState<string | null>(null);
+  useEffect(() => {
+    setSentIds((prev) => {
+      if (prev.size === 0) return prev;
+      const present = new Set(allRows.map((r) => r.segmentId));
+      const next = new Set(Array.from(prev).filter((id) => present.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [allRows]);
+  const rows = useMemo(() => allRows.filter((r) => !sentIds.has(r.segmentId)), [allRows, sentIds]);
   const included = useMemo(() => rows.filter((r) => !excluded.has(r.segmentId)), [rows, excluded]);
 
   const agg = useMemo(() => {
@@ -94,7 +113,13 @@ export function PackageReviewPanel({ purchaseCase, rows, liveCoefInfo, globalUsd
     const ids = included.map((r) => r.segmentId);
     if (ids.length === 0) return;
     const tmpId = `tmp-approval-${Math.random().toString(36).slice(2)}`;
-    onAction(() => requestOrderApproval(purchaseCase.id, ids, globalUsdRate), () => {
+    onAction(async () => {
+      const r = await requestOrderApproval(purchaseCase.id, ids, globalUsdRate);
+      if (r && 'error' in r && r.error) setSendError(r.error);
+      return r;
+    }, () => {
+      setSendError(null);
+      setSentIds((prev) => new Set([...prev, ...ids]));
       mut.addApproval({
         id: tmpId, case_id: purchaseCase.id, order_number: null, status: 'review',
         requested_at: new Date().toISOString(), approved_at: null,
@@ -106,13 +131,11 @@ export function PackageReviewPanel({ purchaseCase, rows, liveCoefInfo, globalUsd
     setExcluded(new Set());
   }
 
-  const sendBlocked = hasPendingReview
-    ? 'Ya hay una orden en revisión de Gerencia — esperá su resolución'
-    : agg.inheritedCount > 0
-      ? `Hay precios heredados sin validar en ${agg.inheritedCount} tramo${agg.inheritedCount !== 1 ? 's' : ''} — confirmalos, reescribilos o eliminá esas líneas`
-      : included.length === 0
-        ? 'No hay ítems incluidos'
-        : null;
+  const sendBlocked = agg.inheritedCount > 0
+    ? `Hay precios heredados sin validar en ${agg.inheritedCount} tramo${agg.inheritedCount !== 1 ? 's' : ''} — confirmalos, reescribilos o eliminá esas líneas`
+    : included.length === 0
+      ? 'No hay ítems incluidos'
+      : null;
 
   // Punto 5 — el usuario lee MESES, no coeficientes (el número va en tooltip).
   const meta = indexCodeMeta(liveCoefInfo.code);
@@ -154,6 +177,13 @@ export function PackageReviewPanel({ purchaseCase, rows, liveCoefInfo, globalUsd
           </Button>
         </div>
       </div>
+
+      {sendError && (
+        <div className="border-b border-line bg-neg-soft px-4 py-1.5 text-[10px] text-neg">
+          <strong>No se pudo enviar:</strong> {sendError}
+          <span className="ml-1.5">— los tramos siguen en la mesa de trabajo.</span>
+        </div>
+      )}
 
       {lastReturnedComment && (
         <div className="border-b border-line bg-warn-soft px-4 py-1.5 text-[10px] text-warn">

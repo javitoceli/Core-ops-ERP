@@ -94,7 +94,7 @@ async function eligibleSegmentFilter(
 // ── TRAMOS (mig 069) ────────────────────────────────────────────────────────
 
 /** Columnas completas del tramo (mig 069 + sellado 070 + stock 072 + reserva 075). */
-const SEGMENT_COLS = 'id, case_id, line_id, seq, qty_stock, qty_buy, index_code, index_mode, index_coefficient, index_base_month, index_applied_month, index_base_value, index_applied_value, index_sealed_at, stock_unit_value_ars, stock_reserved_at, stock_delivered_at, quoted_at, created_at';
+const SEGMENT_COLS = 'id, case_id, line_id, seq, qty_stock, qty_buy, index_code, index_mode, index_coefficient, index_base_month, index_applied_month, index_base_value, index_applied_value, index_sealed_at, stock_unit_value_ars, stock_reserved_at, stock_delivered_at, stock_reserve_note, quoted_at, created_at';
 /** Columnas completas de la cotización (mig 069 + herencia 071). */
 const OPTION_COLS = 'id, case_id, line_id, segment_id, budget_item_id, slot, supplier_id, supplier_name_snapshot, brand, alt_brand, currency, unit_price, discount_pct, net_price_ars, usd_rate, usd_rate_source, lead_time_days, availability, notes, price_date, inherited_pending';
 /** Columnas del reparto por compuesto (mig 076). */
@@ -988,11 +988,12 @@ async function bagAssignComposite(
 }
 
 /** B.6 — reserva de la porción de STOCK de un tramo (Seguimiento): sellos
- *  reservada / entregada. Seguimiento puro: no toca precios ni cantidades
- *  congeladas, por eso también opera sobre tramos ya aprobados/pagados. */
+ *  reservada / entregada + observación corta opcional (mig 080). Seguimiento
+ *  puro: no toca precios ni cantidades congeladas, por eso también opera
+ *  sobre tramos ya aprobados/pagados. */
 export async function setSegmentStockReserve(
   segmentId: string,
-  patch: { reserved?: boolean; delivered?: boolean },
+  patch: { reserved?: boolean; delivered?: boolean; note?: string | null },
 ) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
@@ -1005,6 +1006,7 @@ export async function setSegmentStockReserve(
   const now = new Date().toISOString();
   if (patch.reserved !== undefined) update.stock_reserved_at = patch.reserved ? now : null;
   if (patch.delivered !== undefined) update.stock_delivered_at = patch.delivered ? now : null;
+  if (patch.note !== undefined) update.stock_reserve_note = patch.note?.trim().slice(0, 200) || null;
   if (Object.keys(update).length === 0) return { success: true as const };
 
   const { error } = await supabase
@@ -1106,7 +1108,9 @@ export async function setUrgentAuthorization(caseId: string, note: string) {
 /** B1 — Solicita a Gerencia la aprobación de una ORDEN: el subconjunto de
  *  líneas con selección que aún no está en otra orden. Crea la aprobación en
  *  'review' y lockea esas líneas; el resto de la solicitud sigue editable.
- *  D1: una sola orden en revisión por vez (también garantizado en DB).
+ *  Mig 080: pueden convivir VARIAS órdenes en revisión por solicitud — la
+ *  protección contra el doble envío es el lock por tramo (un tramo en una
+ *  orden en revisión o aprobada no vuelve a la mesa), no un bloqueo global.
  *  C3 — scopeSegmentIds (selección por switches de Estrategia): la orden se
  *  genera SOLO con esos tramos; todos deben estar vivos y con selección de
  *  proveedor (si alguno tildado no tiene selección, error legible). */
@@ -1128,14 +1132,6 @@ export async function requestOrderApproval(
   if (pc.status === 'closed' || pc.status === 'superseded') {
     return { error: 'La solicitud está cerrada' };
   }
-
-  const { data: pending } = await supabase
-    .from('purchase_approvals')
-    .select('id')
-    .eq('case_id', caseId).eq('organization_id', orgId)
-    .eq('status', 'review')
-    .maybeSingle();
-  if (pending) return { error: 'Ya hay una orden en revisión de Gerencia — esperá su resolución' };
 
   const locked = await lockedSegmentIds(supabase, orgId, caseId);
   // fetchAllRows (§13): los tramos del caso pueden superar el cap de 1000 filas

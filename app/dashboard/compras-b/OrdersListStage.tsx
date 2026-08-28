@@ -35,6 +35,10 @@ import AnchoredPopover from '@/components/ui/AnchoredPopover';
 // F.3 — el estado de la orden se distingue de un vistazo (aprobada / en
 //        revisión / devuelta) y una orden EN REVISIÓN puede aprobarse desde
 //        acá con AUTORIZACIÓN DIRECTA, que ofrece registrar el respaldo.
+// Mig 080 — pueden convivir N órdenes EN ESPERA: se apilan arriba de las
+//        aprobadas, en orden de envío, y se distinguen por fecha y monto (el
+//        número recién se asigna al aprobar); cada una con su contenido y su
+//        autorización directa.
 // F.4 — el Nº de orden es PERMANENTE: una orden anulada conserva su número, no
 //        se reutiliza y las siguientes continúan desde el último emitido (la
 //        secuencia queda con huecos, y eso es correcto: un ítem que estuvo en
@@ -60,14 +64,21 @@ const AUTH_CHANNELS: { key: string; label: string }[] = [
   { key: 'otro', label: 'Otro' },
 ];
 
+/** G.1 — un ítem del contenido de una orden EN ESPERA (derivado en vivo de
+ *  sus tramos congelados; lo arma CasePanel). */
+export type ReviewItem = {
+  designation: string; unit: string | null; qty: number;
+  supplier: string | null; unitPrice: number | null; total: number;
+};
+
 export function OrdersListStage(props: {
   purchaseCase: CaseRow;
   approvals: ApprovalRow[];
   approvedActive: ApprovedItemRow[];
   orders: OrderRow[];
   orderItems: OrderItemRow[];
-  /** G.1 — contenido de la orden EN ESPERA de aprobación (lo enviado). */
-  reviewItems: { designation: string; unit: string | null; qty: number; supplier: string | null; unitPrice: number | null; total: number }[];
+  /** G.1 / mig 080 — contenido de CADA orden en espera, por id de orden. */
+  reviewItemsByApproval: Map<string, ReviewItem[]>;
   /** G.3 — retomar una orden devuelta: tildes + selección + ir a Estrategia. */
   onRetomar: (approvalId: string) => void;
   isPending: boolean;
@@ -78,7 +89,7 @@ export function OrdersListStage(props: {
   printHeader: { projectName: string; projectClient: string | null; revisionLabel: string };
 }) {
   const {
-    purchaseCase, approvals, approvedActive, orders, orderItems, reviewItems,
+    purchaseCase, approvals, approvedActive, orders, orderItems, reviewItemsByApproval,
     onRetomar, isPending, onAction, focusApprovalId, globalUsdRate, printHeader,
   } = props;
   const mut = useContext(CaseMutateContext);
@@ -93,8 +104,12 @@ export function OrdersListStage(props: {
       .sort((a, b) => (a.order_number ?? 0) - (b.order_number ?? 0)),
     [approvals],
   );
-  const reviewApproval = useMemo(
-    () => approvals.find((a) => a.status === 'review') ?? null,
+  // Mig 080 — todas las órdenes en espera, en orden de envío (la más antigua
+  // arriba: es la que Gerencia debería resolver primero).
+  const reviewApprovals = useMemo(
+    () => approvals
+      .filter((a) => a.status === 'review')
+      .sort((a, b) => a.requested_at.localeCompare(b.requested_at)),
     [approvals],
   );
   // G.3 — TODAS las devueltas quedan visibles como registro de qué fue
@@ -133,16 +148,17 @@ export function OrdersListStage(props: {
   return (
     <div className="space-y-3">
       {confirmModal}
-      {reviewApproval && (
+      {reviewApprovals.map((a) => (
         <ReviewBlock
-          approval={reviewApproval}
-          items={reviewItems}
+          key={a.id}
+          approval={a}
+          items={reviewItemsByApproval.get(a.id) ?? []}
           isPending={isPending}
           readOnly={readOnly}
           globalUsdRate={globalUsdRate}
           onAction={onAction}
         />
-      )}
+      ))}
 
       {/* G.3 — órdenes DEVUELTAS: el registro de qué fue rechazado, con el
           comentario de Gerencia, «Retomar» y eliminación manual. */}
@@ -224,7 +240,7 @@ export function OrdersListStage(props: {
 
 function ReviewBlock({ approval, items, isPending, readOnly, globalUsdRate, onAction }: {
   approval: ApprovalRow;
-  items: { designation: string; unit: string | null; qty: number; supplier: string | null; unitPrice: number | null; total: number }[];
+  items: ReviewItem[];
   isPending: boolean;
   readOnly: boolean;
   globalUsdRate: number | null;
@@ -272,8 +288,10 @@ function ReviewBlock({ approval, items, isPending, readOnly, globalUsdRate, onAc
             <Hourglass className="h-2.5 w-2.5" strokeWidth={2.5} aria-hidden />
             En espera de aprobación
           </span>
-          <span className="text-[10px] text-muted tabular-nums">
+          <span className="text-[10px] text-muted tabular-nums" title={new Date(approval.requested_at).toLocaleString('es-AR')}>
             enviada el {fmtDateAr(approval.requested_at)}
+            {' '}
+            {new Date(approval.requested_at).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}
           </span>
           <span className="text-[11px] font-medium text-fg tabular-nums">{fmt(total)}</span>
           <span className="text-[10px] text-faint tabular-nums">
