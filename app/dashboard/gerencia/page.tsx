@@ -111,7 +111,7 @@ export default async function GerenciaPage() {
     fetchAllRows(() =>
       supabase
         .from('purchase_approvals')
-        .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, created_at')
+        .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, resumed_at, corrects_approval_id, created_at')
         .eq('organization_id', orgId)
         .order('created_at', { ascending: true }),
     ),

@@ -135,6 +135,12 @@ export default function ComprasBApprovalDashboard(props: Props) {
   // Vista congelada (resumen de lo aprobado) cuando NO hay orden en revisión.
   const isApproved = !pendingApproval && approvedActive.length > 0;
 
+  // Mig 081 — orden devuelta que la orden en revisión viene a corregir.
+  const correctedApproval = useMemo(() => {
+    if (!pendingApproval?.corrects_approval_id) return null;
+    return approvals.find((a) => a.id === pendingApproval.corrects_approval_id) ?? null;
+  }, [pendingApproval, approvals]);
+
   // Dólar global vivo (en Gerencia es de referencia; al aprobar se snapshotea).
   const globalUsdRate: number | null = usdRateInfo.rate;
 
@@ -442,6 +448,17 @@ export default function ComprasBApprovalDashboard(props: Props) {
         <div className="rounded-md border border-neg bg-neg-soft px-3 py-2 text-[11px] text-neg">{error}</div>
       )}
 
+      {/* Mig 081 — la orden entrante puede ser la CORRECCIÓN de una que esta
+          misma área devolvió: se dice de cuál viene y qué se había pedido. */}
+      {correctedApproval && (
+        <div className="rounded-md border border-warn bg-warn-soft px-3 py-2 text-[11px] text-warn">
+          <strong>Corrección de la orden devuelta del {fmtDateAr(correctedApproval.requested_at)}.</strong>
+          {correctedApproval.return_comment && (
+            <span className="ml-1.5">Se había devuelto con: “{correctedApproval.return_comment}”.</span>
+          )}
+        </div>
+      )}
+
       {/* Banner resumen de lo aprobado (sin orden pendiente) */}
       {isApproved && (
         <div className="rounded-md border border-accent bg-accent-soft px-4 py-2 text-[12px] text-accent-ink">
@@ -481,6 +498,9 @@ export default function ComprasBApprovalDashboard(props: Props) {
                   </span>
                   <span className="block text-[10px] tabular-nums text-muted">
                     {segmentCount} tramo{segmentCount !== 1 ? 's' : ''} · {fmt(caja)} a caja
+                    {a.corrects_approval_id && (
+                      <span className="ml-1 normal-case text-warn">· corrección</span>
+                    )}
                   </span>
                 </button>
               );

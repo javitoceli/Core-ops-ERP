@@ -1,11 +1,16 @@
 # Línea de tiempo — Core Ops ERP
 
-**Último punto: 2026-08-28.** Histórico por hitos (el detalle fino vive en el
+**Último punto: 2026-08-28 (tarde).** Histórico por hitos (el detalle fino vive en el
 `git log`; el estado presente, en `docs/CURRENT_STATE.md`). Un renglón por
 hito, fecha del commit que lo cerró.
 
 ## 2026-08 — Compras B: reestructura por tramos y pulido
 
+- **2026-08-28 (tarde)** Flujo de la orden devuelta (mig 081): la devolución
+  **retiene** sus tramos hasta que se la retoma —una sola vez— o se elimina su
+  registro; contenido desplegable de la devuelta, cartel de devolución sólo
+  mientras se la corrige, envío como **corrección** o como orden nueva (visible
+  en Gerencia) y seed de demo con la devuelta cargada de ítems reales.
 - **2026-08-28** Cierre de la tanda de pulido: obras agrupadas por
   **procedencia** (no por estado), Resumen limitado a lo pagado + stock
   reservado, contenido del pedido agrupado por proveedor con subtotal

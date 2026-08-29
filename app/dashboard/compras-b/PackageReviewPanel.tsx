@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useState, useContext } from 'react';
 import { Send } from 'lucide-react';
-import type { CaseRow } from './types';
+import type { ApprovalRow, CaseRow } from './types';
 import { requestOrderApproval } from './actions';
 import { fmt, pctStr, resultAmount, resultCls, CaseMutateContext, type RunAction } from './caseShared';
-import { fmtQty } from './ordersShared';
+import { fmtQty, fmtDateAr } from './ordersShared';
+import { Modal } from '@/components/ui/Modal';
 import {
   indexCodeMeta, coefficientComputed, coefficientStatusLabel, indexUpdateLegend,
   fmtCoefAr, type IndexCoefficient,
@@ -45,12 +46,15 @@ export type PackageRow = {
   inheritedPending: boolean;
 };
 
-export function PackageReviewPanel({ purchaseCase, rows: allRows, liveCoefInfo, globalUsdRate, lastReturnedComment, isPending, onAction }: {
+export function PackageReviewPanel({ purchaseCase, rows: allRows, liveCoefInfo, globalUsdRate, activeResumed, isPending, onAction }: {
   purchaseCase: CaseRow;
   rows: PackageRow[];
   liveCoefInfo: IndexCoefficient;
   globalUsdRate: number | null;
-  lastReturnedComment: string | null;
+  /** Mig 081 — devolución RETOMADA activa: sobre ella se está trabajando. Su
+   *  comentario es el ÚNICO cartel de devolución que se muestra, y su presencia
+   *  hace que el envío pregunte «orden nueva» o «corrección». */
+  activeResumed: ApprovalRow | null;
   isPending: boolean;
   onAction: RunAction;
 }) {
@@ -64,6 +68,8 @@ export function PackageReviewPanel({ purchaseCase, rows: allRows, liveCoefInfo, 
   // y se poda solo en cuanto ya no están (si el envío falla, reaparecen).
   const [sentIds, setSentIds] = useState<Set<string>>(new Set());
   const [sendError, setSendError] = useState<string | null>(null);
+  // Mig 081 — con una devolución retomada activa, el envío pregunta primero.
+  const [askCorrection, setAskCorrection] = useState(false);
   useEffect(() => {
     setSentIds((prev) => {
       if (prev.size === 0) return prev;
@@ -109,12 +115,14 @@ export function PackageReviewPanel({ purchaseCase, rows: allRows, liveCoefInfo, 
     });
   }
 
-  function handleSend() {
+  /** Envía el paquete. `correctsId` no nulo = CORRECCIÓN de la devolución
+   *  retomada (Gerencia la ve marcada como tal); null = orden nueva. */
+  function send(correctsId: string | null) {
     const ids = included.map((r) => r.segmentId);
     if (ids.length === 0) return;
     const tmpId = `tmp-approval-${Math.random().toString(36).slice(2)}`;
     onAction(async () => {
-      const r = await requestOrderApproval(purchaseCase.id, ids, globalUsdRate);
+      const r = await requestOrderApproval(purchaseCase.id, ids, globalUsdRate, correctsId);
       if (r && 'error' in r && r.error) setSendError(r.error);
       return r;
     }, () => {
@@ -124,11 +132,19 @@ export function PackageReviewPanel({ purchaseCase, rows: allRows, liveCoefInfo, 
         id: tmpId, case_id: purchaseCase.id, order_number: null, status: 'review',
         requested_at: new Date().toISOString(), approved_at: null,
         usd_rate_at_approval: null, return_comment: null, annul_reason: null,
+        resumed_at: null, corrects_approval_id: correctsId,
         authorization_channel: null, authorization_note: null,
         created_at: new Date().toISOString(),
       }, ids);
     });
     setExcluded(new Set());
+  }
+
+  function handleSend() {
+    // Sin devolución retomada activa el envío es directo (sin popup); con una,
+    // hay que decir si esto CORRIGE esa orden o es una orden nueva.
+    if (activeResumed) { setAskCorrection(true); return; }
+    send(null);
   }
 
   const sendBlocked = agg.inheritedCount > 0
@@ -185,10 +201,13 @@ export function PackageReviewPanel({ purchaseCase, rows: allRows, liveCoefInfo, 
         </div>
       )}
 
-      {lastReturnedComment && (
+      {/* Mig 081 — el cartel de devolución NO es permanente: aparece sólo
+          mientras se trabaja sobre una devolución retomada, y sólo el de ésa. */}
+      {activeResumed && (
         <div className="border-b border-line bg-warn-soft px-4 py-1.5 text-[10px] text-warn">
-          <strong>Orden devuelta por Gerencia:</strong> {lastReturnedComment}
-          <span className="ml-1.5">— los tramos volvieron a la mesa de trabajo: corregí y volvé a enviar.</span>
+          <strong>Corrigiendo la orden devuelta del {fmtDateAr(activeResumed.requested_at)}:</strong>{' '}
+          {activeResumed.return_comment ?? 'sin comentario'}
+          <span className="ml-1.5">— al enviar vas a poder mandarla como corrección de esa orden o como orden nueva.</span>
         </div>
       )}
 
@@ -296,6 +315,47 @@ export function PackageReviewPanel({ purchaseCase, rows: allRows, liveCoefInfo, 
             </span>
           </div>
         </>
+      )}
+
+      {/* Mig 081 — con una devolución retomada, el envío se declara: corrige
+          esa orden (Gerencia la recibe marcada como corrección) o es una orden
+          nueva sin vínculo. */}
+      {askCorrection && activeResumed && (
+        <Modal onClose={() => setAskCorrection(false)} ariaLabel="Enviar a aprobación">
+          <div className="w-96 rounded-lg border border-line bg-surface-2 p-4 shadow-modal">
+            <p className="text-[13px] font-semibold text-fg">Enviar a aprobación</p>
+            <p className="mt-1.5 text-[11px] text-muted">
+              Estás trabajando sobre la orden devuelta del{' '}
+              <span className="tabular-nums">{fmtDateAr(activeResumed.requested_at)}</span>.
+              ¿Qué le llega a Gerencia?
+            </p>
+            <div className="mt-3 flex flex-col gap-1.5">
+              <button
+                type="button"
+                onClick={() => { setAskCorrection(false); send(activeResumed.id); }}
+                className="rounded-btn border border-cta-border bg-cta-bg px-3 py-1.5 text-[11px] font-medium text-white hover:brightness-110"
+                title="La orden llega marcada como corrección de la devuelta: Gerencia ve de cuál viene"
+              >
+                Enviar como corrección de la orden devuelta del {fmtDateAr(activeResumed.requested_at)}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setAskCorrection(false); send(null); }}
+                className="rounded-btn border border-line-2 bg-surface-2 px-3 py-1.5 text-[11px] font-medium text-fg transition-theme hover:bg-raise"
+                title="Orden independiente, sin vínculo con la devuelta (la devolución sigue pendiente de corrección)"
+              >
+                Enviar como orden nueva
+              </button>
+              <button
+                type="button"
+                onClick={() => setAskCorrection(false)}
+                className="rounded-btn px-3 py-1.5 text-[11px] text-muted hover:text-fg"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   );

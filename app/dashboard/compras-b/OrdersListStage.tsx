@@ -77,8 +77,9 @@ export function OrdersListStage(props: {
   approvedActive: ApprovedItemRow[];
   orders: OrderRow[];
   orderItems: OrderItemRow[];
-  /** G.1 / mig 080 — contenido de CADA orden en espera, por id de orden. */
-  reviewItemsByApproval: Map<string, ReviewItem[]>;
+  /** G.1 / mig 080-081 — contenido de cada orden EN ESPERA y de cada DEVUELTA
+   *  (con qué se había enviado), por id de orden. */
+  sentItemsByApproval: Map<string, ReviewItem[]>;
   /** G.3 — retomar una orden devuelta: tildes + selección + ir a Estrategia. */
   onRetomar: (approvalId: string) => void;
   isPending: boolean;
@@ -89,7 +90,7 @@ export function OrdersListStage(props: {
   printHeader: { projectName: string; projectClient: string | null; revisionLabel: string };
 }) {
   const {
-    purchaseCase, approvals, approvedActive, orders, orderItems, reviewItemsByApproval,
+    purchaseCase, approvals, approvedActive, orders, orderItems, sentItemsByApproval,
     onRetomar, isPending, onAction, focusApprovalId, globalUsdRate, printHeader,
   } = props;
   const mut = useContext(CaseMutateContext);
@@ -121,12 +122,16 @@ export function OrdersListStage(props: {
     [approvals],
   );
 
-  // G.3 — eliminar el registro de una devuelta cuando ya no se necesita.
+  // G.3 / mig 081 — eliminar el registro de una devuelta. Si todavía retenía
+  // sus ítems, eliminarla los LIBERA a la mesa de trabajo; si ya se retomó,
+  // están ahí desde entonces. En los dos casos se pierde el comentario.
   function handleDeleteReturned(a: ApprovalRow) {
     void (async () => {
       const ok = await confirm({
         title: 'Eliminar orden devuelta',
-        message: 'Se elimina el registro del rechazo (el comentario de Gerencia incluido). Los tramos ya volvieron a la mesa de trabajo al devolverse — esto no los toca.',
+        message: a.resumed_at
+          ? 'Se elimina el registro y con él el comentario de Gerencia. Los ítems ya están en la mesa de trabajo desde que la retomaste: no se tocan.'
+          : 'Se elimina el registro y con él el comentario de Gerencia. Sus ítems se liberan a la mesa de trabajo, sin la elección con la que se habían enviado.',
         confirmLabel: 'Eliminar registro',
         danger: true,
       });
@@ -152,7 +157,7 @@ export function OrdersListStage(props: {
         <ReviewBlock
           key={a.id}
           approval={a}
-          items={reviewItemsByApproval.get(a.id) ?? []}
+          items={sentItemsByApproval.get(a.id) ?? []}
           isPending={isPending}
           readOnly={readOnly}
           globalUsdRate={globalUsdRate}
@@ -160,46 +165,20 @@ export function OrdersListStage(props: {
         />
       ))}
 
-      {/* G.3 — órdenes DEVUELTAS: el registro de qué fue rechazado, con el
-          comentario de Gerencia, «Retomar» y eliminación manual. */}
+      {/* G.3 / mig 081 — órdenes DEVUELTAS: mientras no se retoman RETIENEN sus
+          ítems (no están disponibles en los pasos 2 y 3). El bloque muestra con
+          qué se había enviado y ofrece las dos únicas vías de liberación:
+          retomar (una sola vez) o eliminar el registro. */}
       {returnedApprovals.map((a) => (
-        <div key={a.id} className="rounded-lg border border-warn bg-surface-2 overflow-hidden">
-          <div className="flex flex-wrap items-center gap-2 px-4 py-2">
-            <span className={`inline-flex shrink-0 items-center gap-1 rounded-chip border px-1.5 py-px text-[9px] font-medium ${ORDER_STATUS_CHIP.returned.cls}`}>
-              <Undo2 className="h-2.5 w-2.5" strokeWidth={2.5} aria-hidden />
-              {ORDER_STATUS_CHIP.returned.label}
-            </span>
-            <span className="text-[10px] text-muted tabular-nums">
-              enviada el {fmtDateAr(a.requested_at)}
-            </span>
-            <span className="min-w-0 flex-1 truncate text-[11px] text-fg" title={a.return_comment ?? undefined}>
-              {a.return_comment ?? 'sin comentario'}
-            </span>
-            {!readOnly && (
-              <>
-                <button
-                  type="button"
-                  disabled={isPending}
-                  onClick={() => onRetomar(a.id)}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-btn border border-line-2 bg-surface-2 px-2.5 py-1 text-[10px] font-medium text-fg transition-theme hover:bg-raise"
-                  title="Volver a la mesa de trabajo con estos ítems incluidos y sus proveedores reseleccionados. Lo que se envíe después es una orden NUEVA."
-                >
-                  <RotateCcw className="h-3 w-3 text-muted" strokeWidth={2} aria-hidden />
-                  Retomar esta orden
-                </button>
-                <button
-                  type="button"
-                  disabled={isPending}
-                  onClick={() => handleDeleteReturned(a)}
-                  className="shrink-0 text-faint transition-theme hover:text-neg"
-                  title="Eliminar el registro de esta orden devuelta"
-                >
-                  <Trash2 className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-                </button>
-              </>
-            )}
-          </div>
-        </div>
+        <ReturnedBlock
+          key={a.id}
+          approval={a}
+          items={sentItemsByApproval.get(a.id) ?? []}
+          isPending={isPending}
+          readOnly={readOnly}
+          onRetomar={() => onRetomar(a.id)}
+          onDelete={() => handleDeleteReturned(a)}
+        />
       ))}
 
       {approvedOrders.length === 0 ? (
@@ -312,28 +291,7 @@ function ReviewBlock({ approval, items, isPending, readOnly, globalUsdRate, onAc
         )}
       </div>
 
-      {open && (
-        <ul className="divide-y divide-line border-t border-line">
-          {items.map((it, i) => (
-            <li key={i} className="flex items-center gap-2 px-4 py-1 hover:bg-row-hover">
-              <span className="w-6 shrink-0 text-right text-[10px] tabular-nums text-faint">
-                {String(i + 1).padStart(2, '0')}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-[11px] text-fg" title={it.designation}>
-                {it.designation}
-                <span className="ml-1.5 text-[10px] text-faint">{it.supplier ?? 'a referencia indexada'}</span>
-              </span>
-              <span className="w-24 shrink-0 text-right text-[10px] text-muted tabular-nums">
-                {fmtQty(it.qty)}{it.unit ? ` ${it.unit}` : ''}
-              </span>
-              <span className="w-24 shrink-0 text-right text-[10px] text-fg tabular-nums">
-                {it.unitPrice != null ? fmt(it.unitPrice) : '—'}
-              </span>
-              <span className="w-24 shrink-0 text-right text-[10px] text-fg tabular-nums">{fmt(it.total)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {open && <SentItemsList items={items} />}
 
       {pop && (
         <AnchoredPopover anchorEl={pop} open onClose={() => setPop(null)} minWidth={300} desiredHeight={210}>
@@ -386,6 +344,124 @@ function ReviewBlock({ approval, items, isPending, readOnly, globalUsdRate, onAc
           </div>
         </AnchoredPopover>
       )}
+    </div>
+  );
+}
+
+/** Contenido enviado de una orden (en espera o devuelta): ítems, cantidades,
+ *  proveedor, unitario y total. Fuente única de las dos vistas. */
+function SentItemsList({ items }: { items: ReviewItem[] }) {
+  if (items.length === 0) {
+    return (
+      <p className="border-t border-line px-4 py-2 text-[10px] italic text-faint">
+        Esta orden no tiene ítems registrados.
+      </p>
+    );
+  }
+  return (
+    <ul className="divide-y divide-line border-t border-line">
+      {items.map((it, i) => (
+        <li key={i} className="flex items-center gap-2 px-4 py-1 hover:bg-row-hover">
+          <span className="w-6 shrink-0 text-right text-[10px] tabular-nums text-faint">
+            {String(i + 1).padStart(2, '0')}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-[11px] text-fg" title={it.designation}>
+            {it.designation}
+            <span className="ml-1.5 text-[10px] text-faint">{it.supplier ?? 'a referencia indexada'}</span>
+          </span>
+          <span className="w-24 shrink-0 text-right text-[10px] text-muted tabular-nums">
+            {fmtQty(it.qty)}{it.unit ? ` ${it.unit}` : ''}
+          </span>
+          <span className="w-24 shrink-0 text-right text-[10px] text-fg tabular-nums">
+            {it.unitPrice != null ? fmt(it.unitPrice) : '—'}
+          </span>
+          <span className="w-24 shrink-0 text-right text-[10px] text-fg tabular-nums">{fmt(it.total)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// ── Mig 081 — bloque de una orden DEVUELTA ──────────────────────────────────
+// Retiene sus ítems mientras no se la retoma: son cantidades que no están
+// disponibles en ningún otro lado. Muestra fecha de envío, monto, comentario de
+// Gerencia y el contenido desplegable; «Retomar esta orden» aparece UNA sola
+// vez (con `resumed_at` la orden ya es sólo registro) y «Eliminar el registro»
+// libera lo retenido.
+
+function ReturnedBlock({ approval, items, isPending, readOnly, onRetomar, onDelete }: {
+  approval: ApprovalRow;
+  items: ReviewItem[];
+  isPending: boolean;
+  readOnly: boolean;
+  onRetomar: () => void;
+  onDelete: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const total = items.reduce((s, it) => s + it.total, 0);
+  const resumed = !!approval.resumed_at;
+
+  return (
+    <div className="overflow-hidden rounded-lg border border-warn bg-surface-2">
+      <div className="flex flex-wrap items-center gap-2 px-4 py-2">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left transition-theme hover:opacity-80"
+        >
+          {open
+            ? <ChevronDown className="h-4 w-4 shrink-0 text-warn" strokeWidth={2} aria-hidden />
+            : <ChevronRight className="h-4 w-4 shrink-0 text-warn" strokeWidth={2} aria-hidden />}
+          <span className={`inline-flex shrink-0 items-center gap-1 rounded-chip border px-1.5 py-px text-[9px] font-medium ${ORDER_STATUS_CHIP.returned.cls}`}>
+            <Undo2 className="h-2.5 w-2.5" strokeWidth={2.5} aria-hidden />
+            {ORDER_STATUS_CHIP.returned.label}
+          </span>
+          <span className="shrink-0 text-[10px] tabular-nums text-muted">
+            enviada el {fmtDateAr(approval.requested_at)}
+          </span>
+          <span className="shrink-0 text-[11px] font-medium tabular-nums text-fg">{fmt(total)}</span>
+          <span className="shrink-0 text-[10px] tabular-nums text-faint">
+            {items.length} ítem{items.length !== 1 ? 's' : ''}
+          </span>
+          <span className="shrink-0 text-[10px] text-faint">
+            {resumed ? '· retomada' : '· retiene sus ítems'}
+          </span>
+        </button>
+        {!readOnly && (
+          <>
+            {!resumed && (
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={onRetomar}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-btn border border-line-2 bg-surface-2 px-2.5 py-1 text-[10px] font-medium text-fg transition-theme hover:bg-raise"
+                title="Plasma estos ítems en la mesa de trabajo tal como se enviaron (cantidades, proveedores y elección) y lleva a «3. Estrategia». Se hace una sola vez."
+              >
+                <RotateCcw className="h-3 w-3 text-muted" strokeWidth={2} aria-hidden />
+                Retomar esta orden
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={onDelete}
+              className="shrink-0 text-faint transition-theme hover:text-neg"
+              title={resumed
+                ? 'Eliminar el registro de esta orden devuelta (se pierde el comentario de Gerencia)'
+                : 'Eliminar el registro y liberar sus ítems a la mesa de trabajo (se pierde el comentario de Gerencia)'}
+            >
+              <Trash2 className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+            </button>
+          </>
+        )}
+      </div>
+
+      <p className="border-t border-line bg-warn-soft px-4 py-1.5 text-[10px] text-warn">
+        <strong>Comentario de Gerencia:</strong> {approval.return_comment ?? 'sin comentario'}
+      </p>
+
+      {open && <SentItemsList items={items} />}
     </div>
   );
 }

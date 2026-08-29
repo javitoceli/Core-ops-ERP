@@ -33,8 +33,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 // selección (siguen vivas para chat); el resto de la solicitud sigue editable.
 
 /** TRAMOS lockeados de un caso (mig 069): los de órdenes en revisión o
- *  aprobadas. El lock dejó de ser por línea — una misma línea puede tener un
- *  tramo cerrado y otro en cotización a la vez.
+ *  aprobadas, más los RETENIDOS por una orden devuelta sin retomar (mig 081 —
+ *  esas cantidades no están disponibles para asignar ni cotizar hasta que se
+ *  retome la orden o se elimine su registro). El lock dejó de ser por línea —
+ *  una misma línea puede tener un tramo cerrado y otro en cotización a la vez.
  *  excludeApprovalId permite a Gerencia operar el subconjunto que revisa. */
 async function lockedSegmentIds(
   supabase: SupabaseClient,
@@ -44,11 +46,12 @@ async function lockedSegmentIds(
 ): Promise<Set<string>> {
   const { data: approvals } = await supabase
     .from('purchase_approvals')
-    .select('id, status')
+    .select('id, status, resumed_at')
     .eq('case_id', caseId).eq('organization_id', orgId)
-    .in('status', ['review', 'approved']);
+    .in('status', ['review', 'approved', 'returned']);
   const ids = (approvals ?? [])
     .filter((a) => a.id !== excludeApprovalId)
+    .filter((a) => a.status !== 'returned' || !a.resumed_at)
     .map((a) => a.id);
   if (ids.length === 0) return new Set();
   const { data: lines } = await supabase
@@ -254,9 +257,15 @@ async function discardSegmentIndex(
  *  fusionan en UNO. Sobrevive el tramo con más cotizaciones (empate: menor
  *  seq); absorbe las cantidades de los otros, que se eliminan (sus
  *  cotizaciones —típicamente copias heredadas del sobreviviente— caen por FK
- *  cascade). El envío siguiente lleva todo junto. */
+ *  cascade). El envío siguiente lleva todo junto.
+ *  `preferIds` fuerza qué tramo sobrevive: al RETOMAR una orden devuelta
+ *  (mig 081) tiene que sobrevivir el tramo liberado, porque es el que trae los
+ *  proveedores y la elección con los que se había enviado — y porque su fila
+ *  de `purchase_approval_lines` (el contenido del registro de la devolución)
+ *  cae por cascade si el tramo se borra. */
 async function mergeQuotingSiblings(
   supabase: SupabaseClient, orgId: string, caseId: string, freedIds: string[],
+  preferIds?: Set<string>,
 ): Promise<{ error?: string }> {
   if (freedIds.length === 0) return {};
   const { data: freedSegs } = await supabase
@@ -296,6 +305,9 @@ async function mergeQuotingSiblings(
 
   for (const list of conflicted) {
     const survivor = list.reduce((a, b) => {
+      const pa = preferIds?.has(a.id) ?? false;
+      const pb = preferIds?.has(b.id) ?? false;
+      if (pa !== pb) return pb ? b : a;
       const ca = optCount.get(a.id) ?? 0;
       const cb = optCount.get(b.id) ?? 0;
       if (cb !== ca) return cb > ca ? b : a;
@@ -1120,6 +1132,10 @@ export async function requestOrderApproval(
   /** T5 — dólar global del momento: sella la valorización del stock de los
    *  slots USD que siguen al global (los override usan su rate propio). */
   globalUsdRate?: number | null,
+  /** Mig 081 — con una devolución RETOMADA activa, el envío puede salir como
+   *  CORRECCIÓN de esa orden devuelta (Gerencia la ve marcada como tal) o como
+   *  orden nueva sin vínculo. Debe ser la devolución retomada activa del caso. */
+  correctsApprovalId?: string | null,
 ) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, user, orgId } = ctx;
@@ -1214,13 +1230,25 @@ export async function requestOrderApproval(
     return { error: `Hay precios heredados sin validar en ${nSegs} tramo${nSegs !== 1 ? 's' : ''} — confirmalos, reescribilos o eliminá esas líneas antes de enviar` };
   }
 
+  // Mig 081 — el vínculo de CORRECCIÓN sólo vale contra la devolución retomada
+  // activa del caso: cualquier otra referencia se ignora (se envía como nueva).
+  let correctsId: string | null = null;
+  if (correctsApprovalId) {
+    const active = await activeResumedReturn(supabase, orgId, caseId);
+    if (!active || active.id !== correctsApprovalId) {
+      return { error: 'La orden devuelta que se quiere corregir ya no está retomada — reintentá el envío' };
+    }
+    correctsId = active.id;
+  }
+
   const { data: approval, error: apErr } = await supabase
     .from('purchase_approvals')
     .insert({
       organization_id: orgId, case_id: caseId,
       status: 'review', requested_by: user.id,
+      corrects_approval_id: correctsId,
     })
-    .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, authorization_channel, authorization_note, created_at')
+    .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, resumed_at, corrects_approval_id, authorization_channel, authorization_note, created_at')
     .single();
   if (apErr) return dbError('No se pudo enviar la orden a aprobación', apErr);
 
@@ -1938,24 +1966,127 @@ export async function approveOrder(
   return { success: true, count: rows.length, orderNumber };
 }
 
-/** G.3 — elimina una orden DEVUELTA cuando su registro ya no se necesita.
- *  Sólo status 'returned' (sus tramos ya volvieron a cotización al devolverse;
- *  esto borra únicamente el registro del rechazo — approval_lines cae por
- *  cascade). Las anuladas NO se eliminan: son historial con snapshot. */
+/** G.3 — elimina una orden DEVUELTA cuando su registro ya no se necesita (se
+ *  pierde el comentario de Gerencia — la UI lo advierte). Sólo status
+ *  'returned'. Mig 081: si todavía RETENÍA sus tramos, eliminarla los LIBERA
+ *  (descarta el sello de índice y fusiona con lo que se esté armando), igual
+ *  que retomarla pero sin plasmar la elección; si ya estaba retomada, sus
+ *  tramos hace rato están en la mesa y no se tocan. Las anuladas NO se
+ *  eliminan: son historial con snapshot. */
 export async function deleteReturnedApproval(approvalId: string) {
   const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
   const { supabase, orgId } = ctx;
   const { data: ap } = await supabase
     .from('purchase_approvals')
-    .select('id, status')
+    .select('id, case_id, status, resumed_at')
     .eq('id', approvalId).eq('organization_id', orgId).maybeSingle();
   if (!ap) return { error: 'Orden no encontrada' };
   if (ap.status !== 'returned') return { error: 'Sólo se puede eliminar una orden devuelta' };
+
+  const retainedIds = ap.resumed_at
+    ? []
+    : await approvalSegmentIds(supabase, orgId, approvalId);
+
   const { error } = await supabase
     .from('purchase_approvals')
     .delete().eq('id', approvalId).eq('organization_id', orgId);
   if (error) return dbError('No se pudo eliminar la orden devuelta', error);
+
+  if (retainedIds.length > 0) {
+    const disc = await discardSegmentIndex(supabase, orgId, retainedIds);
+    if (disc.error) return { error: disc.error };
+    const merge = await mergeQuotingSiblings(supabase, orgId, ap.case_id, retainedIds);
+    if (merge.error) return { error: merge.error };
+  }
   return { success: true as const };
+}
+
+/** Tramos de una orden (sus `purchase_approval_lines` con tramo). */
+async function approvalSegmentIds(
+  supabase: SupabaseClient, orgId: string, approvalId: string,
+): Promise<string[]> {
+  const { data } = await supabase
+    .from('purchase_approval_lines')
+    .select('segment_id')
+    .eq('approval_id', approvalId).eq('organization_id', orgId);
+  return (data ?? [])
+    .map((l) => l.segment_id as string | null)
+    .filter((v): v is string => !!v);
+}
+
+/** Mig 081 — la DEVOLUCIÓN RETOMADA ACTIVA de una solicitud: la orden devuelta
+ *  que ya se retomó y todavía no fue corregida (ninguna otra orden la declara
+ *  como corregida). Se trabaja UNA por vez. */
+async function activeResumedReturn(
+  supabase: SupabaseClient, orgId: string, caseId: string,
+): Promise<{ id: string; requestedAt: string } | null> {
+  const { data: approvals } = await supabase
+    .from('purchase_approvals')
+    .select('id, status, resumed_at, corrects_approval_id, requested_at')
+    .eq('case_id', caseId).eq('organization_id', orgId);
+  const rows = approvals ?? [];
+  const corrected = new Set(
+    rows.map((a) => a.corrects_approval_id as string | null).filter((v): v is string => !!v),
+  );
+  const active = rows.find(
+    (a) => a.status === 'returned' && !!a.resumed_at && !corrected.has(a.id as string));
+  return active
+    ? { id: active.id as string, requestedAt: active.requested_at as string }
+    : null;
+}
+
+/** Mig 081 — RETOMAR una orden devuelta: SE APRIETA UNA SOLA VEZ. Libera sus
+ *  tramos retenidos hacia la mesa de trabajo tal como se habían enviado
+ *  (cantidades, proveedores y elección viven en el propio tramo, así que
+ *  alcanza con soltarlo), descarta su sello de índice —vuelve a seguir el
+ *  coeficiente vigente— y fusiona con lo que se esté armando en la misma línea
+ *  (el tramo liberado es el que sobrevive: es el que trae el trabajo enviado).
+ *  Deja el sello `resumed_at`: el botón desaparece y la orden queda como
+ *  registro. Se trabaja UNA devolución por vez. */
+export async function resumeReturnedOrder(approvalId: string) {
+  const ctx = await getActionCtx(); if ('error' in ctx) return ctx;
+  const { supabase, orgId } = ctx;
+
+  const { data: ap } = await supabase
+    .from('purchase_approvals')
+    .select('id, case_id, status, resumed_at')
+    .eq('id', approvalId).eq('organization_id', orgId).maybeSingle();
+  if (!ap) return { error: 'Orden no encontrada' };
+  if (ap.status !== 'returned') return { error: 'Sólo se puede retomar una orden devuelta' };
+  if (ap.resumed_at) {
+    return { error: 'Esta orden ya fue retomada — sus ítems están en la mesa de trabajo' };
+  }
+  if (await activeResumedReturn(supabase, orgId, ap.case_id)) {
+    return { error: 'Ya hay una devolución retomada sin resolver — enviá esa corrección (o eliminá su registro) antes de retomar otra' };
+  }
+
+  const segmentIds = await approvalSegmentIds(supabase, orgId, approvalId);
+  const { error } = await supabase
+    .from('purchase_approvals')
+    .update({ resumed_at: new Date().toISOString() })
+    .eq('id', approvalId).eq('organization_id', orgId);
+  if (error) return dbError('No se pudo retomar la orden devuelta', error);
+
+  if (segmentIds.length === 0) return { success: true as const, segmentIds: [], lineIds: [] };
+
+  const disc = await discardSegmentIndex(supabase, orgId, segmentIds);
+  if (disc.error) return { error: disc.error };
+  const merge = await mergeQuotingSiblings(
+    supabase, orgId, ap.case_id, segmentIds, new Set(segmentIds));
+  if (merge.error) return { error: merge.error };
+
+  // Los tramos vivos tras la fusión (los liberados) y sus líneas: con eso la
+  // UI tilda exactamente lo retomado al aterrizar en «3. Estrategia».
+  const { data: alive } = await supabase
+    .from('purchase_case_line_segments')
+    .select('id, line_id')
+    .in('id', segmentIds)
+    .eq('organization_id', orgId);
+  return {
+    success: true as const,
+    segmentIds: (alive ?? []).map((s) => s.id as string),
+    lineIds: Array.from(new Set((alive ?? []).map((s) => s.line_id as string))),
+  };
 }
 
 /** B1 — Gerencia devuelve una ORDEN en revisión con comentario obligatorio:
@@ -1981,21 +2112,10 @@ export async function returnOrder(approvalId: string, comment: string) {
     .eq('id', approvalId).eq('organization_id', orgId);
   if (error) return dbError('No se pudo devolver la orden', error);
 
-  // A.0.3 — devuelta por Gerencia: el sello de índice se DESCARTA y los tramos
-  // vuelven a vivos (el coeficiente vigente los gobierna hasta el re-envío).
-  const { data: freedLines } = await supabase
-    .from('purchase_approval_lines')
-    .select('segment_id')
-    .eq('approval_id', approvalId).eq('organization_id', orgId);
-  const freedIdsR = (freedLines ?? [])
-    .map((l) => l.segment_id as string | null)
-    .filter((v): v is string => !!v);
-  const discR = await discardSegmentIndex(supabase, orgId, freedIdsR);
-  if (discR.error) return { error: discR.error };
-  // B.5 — un solo paquete en armado: lo devuelto se FUSIONA con lo que se
-  // estaba armando (una línea nunca queda con dos tramos en cotización).
-  const mergeR = await mergeQuotingSiblings(supabase, orgId, ap.case_id, freedIdsR);
-  if (mergeR.error) return { error: mergeR.error };
+  // Mig 081 — devolver NO libera nada: la orden RETIENE sus tramos (con su
+  // sello de índice intacto) hasta que Compras B la retome explícitamente o
+  // elimine su registro. Así la corrección no se mezcla sola con el paquete
+  // que se esté armando en paralelo.
 
   const { data: pc } = await supabase
     .from('purchase_cases')
@@ -2810,7 +2930,7 @@ export async function getCaseData(
       .select('id, case_id, line_id, segment_id, budget_item_id, selected_option_id, fixed_manually, reason, reason_text, fixed_by, fixed_at')
       .eq('organization_id', orgId).eq('case_id', caseId)),
     supabase.from('purchase_approvals')
-      .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, authorization_channel, authorization_note, created_at')
+      .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, resumed_at, corrects_approval_id, authorization_channel, authorization_note, created_at')
       .eq('organization_id', orgId).eq('case_id', caseId)
       .order('created_at', { ascending: true }),
     fetchAllRows<ApprovalLineRow>(() => supabase.from('purchase_approval_lines')

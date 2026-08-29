@@ -131,6 +131,7 @@ export function FlowPanel(props: {
         id: tmpId, case_id: purchaseCase.id, order_number: null, status: 'review',
         requested_at: new Date().toISOString(), approved_at: null,
         usd_rate_at_approval: null, return_comment: null, annul_reason: null,
+        resumed_at: null, corrects_approval_id: null,
         authorization_channel: null, authorization_note: null,
         created_at: new Date().toISOString(),
       }, subset);

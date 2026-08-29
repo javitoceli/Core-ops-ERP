@@ -70,6 +70,12 @@ export type ApprovalRow = {
   usd_rate_at_approval: number | null;
   return_comment: string | null;
   annul_reason: string | null;
+  /** Mig 081 — sello de RETOMADA de una orden devuelta: null = retiene sus
+   *  tramos (no están disponibles en los pasos 2 y 3); con sello = ya se
+   *  plasmaron en la mesa de trabajo y la orden queda como registro. */
+  resumed_at: string | null;
+  /** Mig 081 — orden DEVUELTA que esta orden corrige (null = independiente). */
+  corrects_approval_id: string | null;
   /** F.3 (mig 078) — respaldo de una AUTORIZACIÓN DIRECTA hecha desde Compras B:
    *  medio por el que llegó el OK de Gerencia y nota libre. Opcional siempre. */
   authorization_channel: string | null;

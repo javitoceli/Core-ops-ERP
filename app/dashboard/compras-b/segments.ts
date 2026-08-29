@@ -5,6 +5,9 @@
 //
 //   quoting  → no está en ninguna orden: es donde se cotiza y se elige.
 //   review   → en una orden esperando a Gerencia (congelado).
+//   returned → RETENIDO en una orden devuelta sin retomar (mig 081): no está
+//              disponible para asignar ni cotizar; se libera al retomar la
+//              orden o al eliminar su registro.
 //   approved → en una orden aprobada (congelado, con Nº de orden).
 //   closed   → su pedido está pagado: inmutable, ya no se toca.
 //
@@ -18,7 +21,7 @@ import type {
   SegmentCompositeShareRow,
 } from './types';
 
-export type SegmentState = 'quoting' | 'review' | 'approved' | 'closed';
+export type SegmentState = 'quoting' | 'review' | 'returned' | 'approved' | 'closed';
 
 /** Cantidad total del tramo: stock y compra conviven en el mismo tramo. */
 export function segmentQty(s: Pick<SegmentRow, 'qty_stock' | 'qty_buy'>): number {
@@ -35,6 +38,7 @@ export function isSegmentLocked(state: SegmentState): boolean {
 export const SEGMENT_STATE_CHIP: Record<SegmentState, { label: string; cls: string }> = {
   quoting:  { label: 'En cotización', cls: 'bg-raise text-muted border-line' },
   review:   { label: 'En revisión',   cls: 'bg-info-soft text-info border-info' },
+  returned: { label: 'Devuelta',      cls: 'bg-warn-soft text-warn border-warn' },
   approved: { label: 'Aprobado',      cls: 'bg-accent-soft text-accent-ink border-accent' },
   closed:   { label: 'Cerrado',       cls: 'bg-raise text-muted border-line' },
 };
@@ -88,8 +92,16 @@ export function deriveSegmentContext(
   for (const al of approvalLines) {
     if (!al.segment_id) continue;
     const ap = approvalById.get(al.approval_id);
-    // Devuelta o anulada = la orden ya no retiene el tramo: vuelve a cotización.
-    if (!ap || ap.status === 'returned' || ap.status === 'annulled') continue;
+    // Anulada = la orden ya no retiene el tramo: vuelve a cotización.
+    if (!ap || ap.status === 'annulled') continue;
+    // Mig 081 — DEVUELTA: retiene sus tramos hasta que se la retoma (o se
+    // elimina su registro). Retomada (`resumed_at`), ya los soltó.
+    if (ap.status === 'returned') {
+      if (ap.resumed_at) continue;
+      if (state.get(al.segment_id) === 'quoting') state.set(al.segment_id, 'returned');
+      approvalId.set(al.segment_id, al.approval_id);
+      continue;
+    }
     if (ap.status === 'review') {
       if (state.get(al.segment_id) === 'quoting') state.set(al.segment_id, 'review');
     } else if (ap.status === 'approved') {

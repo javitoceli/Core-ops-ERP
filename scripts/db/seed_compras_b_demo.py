@@ -75,11 +75,52 @@ DEMO_RETURN_COMMENT = (
 )
 
 
+def sealed_index(cur, case_id, org_id):
+    """Registro de indexación con el que se habría enviado la orden (mig 070):
+    código, modo, meses y valores de ambos extremos + coeficiente. None si a la
+    solicitud le falta algún extremo de la serie."""
+    cur.execute(
+        """
+        select coalesce(index_code, 'cac_materiales'), coalesce(index_mode, 'auto'),
+               base_index_month, coalesce(applied_index_month, date_trunc('month', now())::date)
+        from purchase_cases where id = %s
+        """,
+        (case_id,),
+    )
+    code, mode, base_month, applied_month = cur.fetchone()
+    if not base_month:
+        return None
+    def value_at(month):
+        cur.execute(
+            """
+            select value from price_index_values
+            where organization_id = %s and index_code = %s and period_month = %s
+            order by case when source = %s then 0 else 1 end
+            limit 1
+            """,
+            (org_id, code, month, mode),
+        )
+        r = cur.fetchone()
+        return float(r[0]) if r else None
+    base_v, applied_v = value_at(base_month), value_at(applied_month)
+    if not base_v or not applied_v:
+        return None
+    return {
+        "index_code": code, "index_mode": mode,
+        "index_coefficient": round(applied_v / base_v, 6),
+        "index_base_month": base_month, "index_applied_month": applied_month,
+        "index_base_value": base_v, "index_applied_value": applied_v,
+    }
+
+
 def seed_returned_order(cur, case_id, org_id) -> str:
     """Modo --solo-devuelta (modelo de TRAMOS, mig 069+). Deja UNA orden
-    DEVUELTA por Gerencia con comentario, cuyos tramos siguen en cotización
-    (una orden devuelta no lockea): visibles en Carga de precios / Estrategia
-    y retomables desde el paso 4. Idempotente sobre el estado actual."""
+    DEVUELTA por Gerencia con comentario y CONTENIDO REAL: hasta 4 ítems con
+    sus tres proveedores, precios y proveedor elegido, y el índice sellado con
+    el que se habría enviado. Mig 081: esos tramos quedan RETENIDOS por la
+    orden devuelta (no aparecen en los pasos 2 y 3) hasta que se la retoma
+    desde el paso 4 o se elimina su registro. Idempotente sobre el estado
+    actual: la devuelta demo previa y sus tramos se rehacen."""
     # Limpieza de la devuelta demo previa + tramos que sólo ella creó.
     cur.execute(
         "select id from purchase_approvals where case_id = %s and status = 'returned' and return_comment like %s",
@@ -95,7 +136,7 @@ def seed_returned_order(cur, case_id, org_id) -> str:
                 # Cotizaciones y selección caen por FK cascade (mig 069).
                 cur.execute("delete from purchase_case_line_segments where id = %s", (sid,))
 
-    # Dos líneas con saldo libre y SIN tramo en cotización, por impacto.
+    # Líneas con saldo libre y SIN tramo en cotización, por impacto.
     cur.execute(
         """
         select l.id, l.designation, l.brand, l.ref_unit_price_ars, l.qty_total,
@@ -113,7 +154,7 @@ def seed_returned_order(cur, case_id, org_id) -> str:
         """,
         (case_id,),
     )
-    candidates = [r for r in cur.fetchall() if float(r[4]) - float(r[5]) > 0][:2]
+    candidates = [r for r in cur.fetchall() if float(r[4]) - float(r[5]) > 0][:4]
     if not candidates:
         return "sin líneas con saldo libre para armar la orden devuelta"
 
@@ -136,18 +177,30 @@ def seed_returned_order(cur, case_id, org_id) -> str:
     )
     approval_id = cur.fetchone()[0]
 
+    seal = sealed_index(cur, case_id, org_id)
     names = []
     for i, (line_id, designation, brand, ref, qty_total, assigned, max_seq) in enumerate(candidates):
         ref = float(ref)
         free = float(qty_total) - float(assigned)
+        # Índice SELLADO al enviar (mig 070): la orden devuelta conserva el suyo
+        # hasta que se la retoma (ahí vuelve a seguir el coeficiente vigente).
         cur.execute(
             """
             insert into purchase_case_line_segments
-              (organization_id, case_id, line_id, seq, qty_stock, qty_buy)
-            values (%s, %s, %s, %s, 0, %s)
+              (organization_id, case_id, line_id, seq, qty_stock, qty_buy,
+               index_code, index_mode, index_coefficient, index_base_month,
+               index_applied_month, index_base_value, index_applied_value,
+               index_sealed_at, quoted_at)
+            values (%s, %s, %s, %s, 0, %s, %s, %s, %s, %s, %s, %s, %s,
+                    case when %s is null then null else now() - interval '2 days' end,
+                    now() - interval '3 days')
             returning id
             """,
-            (org_id, case_id, line_id, int(max_seq) + 1, free),
+            (org_id, case_id, line_id, int(max_seq) + 1, free,
+             seal and seal["index_code"], seal and seal["index_mode"],
+             seal and seal["index_coefficient"], seal and seal["index_base_month"],
+             seal and seal["index_applied_month"], seal and seal["index_base_value"],
+             seal and seal["index_applied_value"], seal and seal["index_code"]),
         )
         seg_id = cur.fetchone()[0]
         # 3 proveedores: el elegido es el más barato pero LENTO (12 días) —
@@ -188,7 +241,11 @@ def seed_returned_order(cur, case_id, org_id) -> str:
         "update purchase_cases set notes = concat_ws(E'\\n', notes, %s) where id = %s",
         (f"[demo] Orden devuelta por Gerencia: {DEMO_RETURN_COMMENT}", case_id),
     )
-    return f"orden devuelta {str(approval_id)[:8]} con {len(names)} tramos en cotización: " + " · ".join(names)
+    return (
+        f"orden devuelta {str(approval_id)[:8]} con {len(names)} tramos RETENIDOS "
+        f"(3 proveedores y elegido c/u{'' if seal else '; sin índice sellado — falta la serie'}): "
+        + " · ".join(names)
+    )
 
 
 def main() -> None:

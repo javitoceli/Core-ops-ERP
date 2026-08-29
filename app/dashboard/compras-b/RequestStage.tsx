@@ -138,6 +138,9 @@ function openSegmentPlace(segId: string, segsWithValidOptions: Set<string>): str
 /** Cantidad enviada a aprobación y todavía sin resolver: el número de orden se
  *  asigna recién al aprobarse, así que la ubicación es el paso donde está. */
 const AWAITING_APPROVAL = 'esperando aprobación en órdenes';
+/** Mig 081 — cantidad RETENIDA por una orden devuelta sin retomar: no está
+ *  disponible en ningún otro lado hasta que se retome esa orden. */
+const RETURNED_HELD = 'en una orden devuelta — retomala en órdenes para trabajarla';
 function orderLabel(orderNumber: number | null): string {
   return orderNumber != null ? `orden ${String(orderNumber).padStart(2, '0')}` : AWAITING_APPROVAL;
 }
@@ -504,10 +507,12 @@ export function compositeBalance(
       if (sh <= EPS) continue;
       committed += sh;
       if (st === 'closed') { paid += sh; continue; }
-      const rank = st === 'review' ? 2 : 3;
+      const rank = st === 'returned' ? 2 : st === 'review' ? 3 : 4;
       if (rank < compRank) {
         compRank = rank;
-        compLabel = st === 'review' ? AWAITING_APPROVAL : orderLabel(segOrderNumber.get(sg.id) ?? null);
+        compLabel = st === 'review' ? AWAITING_APPROVAL
+          : st === 'returned' ? RETURNED_HELD
+          : orderLabel(segOrderNumber.get(sg.id) ?? null);
       }
     }
     unitsOpen = Math.min(unitsOpen, openShare / comp.perUnit);
@@ -910,6 +915,7 @@ function BagRow(props: {
     if (q <= EPS) continue;
     if (st === 'closed') bought += q;
     else if (st === 'approved') parts.push({ qty: q, label: orderLabel(segOrderNumber.get(s.id) ?? null) });
+    else if (st === 'returned') parts.push({ qty: q, label: RETURNED_HELD });
     else parts.push({ qty: q, label: AWAITING_APPROVAL });
   }
   const open = bal.open;

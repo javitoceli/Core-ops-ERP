@@ -22,7 +22,7 @@ import {
   CaseMutateContext, type RunAction, type CaseMutateApi, type LineLock,
   type CaseNavRequest, type CaseStageKey,
 } from './caseShared';
-import { setItemSelection } from './actions';
+import { resumeReturnedOrder } from './actions';
 import {
   approvedItemTotal, orderedQtyByApproved,
   pendingToOrder, arrivedQtyByOrderItem, derivePedidoStage, orderRealTotal, orderStockPending,
@@ -408,17 +408,19 @@ export default function CasePanel(props: Props) {
     return out;
   }, [rows, balByLine, selBySegment, optsBySegment, globalUsdRate, liveCoef, inheritedPendingSegments, strategySel]);
 
-  // G.1 — ÍTEMS de las órdenes EN ESPERA DE APROBACIÓN (paso 4): el contenido
-  // que se mandó, derivado en vivo de sus tramos congelados (selección
-  // lockeada). Mig 080: pueden ser VARIAS a la vez — un listado por orden.
-  const reviewItemsByApproval = useMemo(() => {
-    const reviewIds = new Set(approvals.filter((a) => a.status === 'review').map((a) => a.id));
+  // G.1 — CONTENIDO de las órdenes que están fuera del circuito de aprobación:
+  // las EN ESPERA (mig 080, pueden ser varias) y las DEVUELTAS (mig 081, que
+  // retienen sus tramos hasta que se las retoma). Se deriva en vivo de sus
+  // tramos y su selección — para la devuelta es "con qué se había enviado".
+  const sentItemsByApproval = useMemo(() => {
+    const sentIds = new Set(
+      approvals.filter((a) => a.status === 'review' || a.status === 'returned').map((a) => a.id));
     const m = new Map<string, ReviewItem[]>();
-    if (reviewIds.size === 0) return m;
+    if (sentIds.size === 0) return m;
     const lineById = new Map(lines.map((l) => [l.id, l]));
     const segById = new Map(segments.map((sg) => [sg.id, sg]));
     for (const al of approvalLines) {
-      if (!reviewIds.has(al.approval_id) || !al.segment_id) continue;
+      if (!sentIds.has(al.approval_id) || !al.segment_id) continue;
       const seg = segById.get(al.segment_id);
       if (!seg) continue;
       const ln = lineById.get(al.line_id);
@@ -441,48 +443,28 @@ export default function CasePanel(props: Props) {
     return m;
   }, [approvals, approvalLines, segments, lines, selBySegment, optsBySegment, globalUsdRate]);
 
-  // G.3 — RETOMAR una orden devuelta: re-marca sus ítems como incluidos, repone
-  // la selección de proveedor donde se haya perdido (fusión de tramos) y lleva
-  // la vista a Estrategia. Lo que se envíe después es una orden NUEVA — sin
-  // vínculo con la devuelta ni estados especiales de envío.
+  // G.3 / mig 081 — RETOMAR una orden devuelta: SE APRIETA UNA SOLA VEZ. El
+  // server libera sus tramos retenidos con todo lo que llevaban (cantidades,
+  // proveedores y elección viven en el propio tramo), los fusiona con lo que se
+  // esté armando en la misma línea y sella la retomada. Acá sólo tildamos lo
+  // retomado y llevamos la vista a Estrategia. Desde ese momento los ítems
+  // quedan libres y el botón desaparece.
   function handleRetomar(approvalId: string) {
-    const als = approvalLines.filter((l) => l.approval_id === approvalId);
-    const lineIds: string[] = [];
-    const calls: { segId: string; optId: string; lineId: string; selId?: string }[] = [];
-    for (const al of als) {
-      const openId = openSegIdByLine.get(al.line_id);
-      if (!openId) continue;   // la línea ya está dentro de otra orden
-      lineIds.push(al.line_id);
-      const curSel = selBySegment.get(openId);
-      if (curSel?.selected_option_id) continue;   // la elección sobrevivió intacta
-      // Proveedor que tenía en la orden devuelta → misma opción del tramo vivo.
-      const oldSel = selections.find((x) => x.segment_id === al.segment_id && x.selected_option_id);
-      const oldOpt = oldSel ? options.find((o) => o.id === oldSel.selected_option_id) : undefined;
-      const supplier = oldOpt?.supplier_name_snapshot ?? null;
-      if (!supplier) continue;
-      const match = (optsBySegment.get(openId) ?? [])
-        .find((o) => !o.inherited_pending && o.supplier_name_snapshot === supplier);
-      if (match) calls.push({ segId: openId, optId: match.id, lineId: al.line_id, selId: curSel?.id });
-    }
+    const lineIds = approvalLines
+      .filter((l) => l.approval_id === approvalId)
+      .map((l) => l.line_id);
     setStrategySel(new Set(lineIds));
     onStageChange('strategy');
-    if (calls.length > 0) {
-      runAction(async () => {
-        for (const c of calls) {
-          const r = await setItemSelection({
-            caseId: purchaseCase.id, segmentId: c.segId, optionId: c.optId,
-            fixedManually: false, reason: null, reasonText: null,
-          });
-          if (r && 'error' in r && r.error) return r;
-        }
-        return { success: true as const };
-      }, () => caseMutate.upsertSelections(calls.map((c) => ({
-        id: c.selId ?? `tmp-${c.lineId}`,
-        case_id: purchaseCase.id, line_id: c.lineId, segment_id: c.segId,
-        budget_item_id: null, selected_option_id: c.optId,
-        fixed_manually: false, reason: null, reason_text: null,
-      }))));
-    }
+    runAction(
+      async () => {
+        const r = await resumeReturnedOrder(approvalId);
+        // El server sabe qué tramos sobrevivieron a la fusión: las tildes se
+        // ajustan a esas líneas exactas cuando responde.
+        if ('lineIds' in r && r.lineIds.length > 0) setStrategySel(new Set(r.lineIds));
+        return r;
+      },
+      () => caseMutate.patchApproval(approvalId, { resumed_at: new Date().toISOString() }),
+    );
   }
 
   // Stats agregados vivos — SOLO líneas fuera de órdenes (B2: el resumen de
@@ -1308,7 +1290,7 @@ ${g.items.map((it) => `<tr>
           approvedActive={approvedActive}
           orders={orders}
           orderItems={orderItems}
-          reviewItemsByApproval={reviewItemsByApproval}
+          sentItemsByApproval={sentItemsByApproval}
           onRetomar={handleRetomar}
           isPending={isPending}
           onAction={runAction}

@@ -1,4 +1,4 @@
-# CURRENT_STATE — Core Ops ERP · foto al 2026-08-28
+# CURRENT_STATE — Core Ops ERP · foto al 2026-08-28 (tarde)
 
 ---
 
@@ -78,15 +78,16 @@ contra el hosted. El hosted recibe el esquema y pruebas puntuales de latencia/fe
 
 - Perfiles: `npm run env:local` / `npm run env:hosted` / `npm run env:status`
   (`.env.local` / `.env.test.local`; el perfil hosted se preserva en `.env.hosted.local`).
-- Reconstrucción del local: `npm run db:reset` (reaplica las 80 migraciones + `supabase/seed.sql`)
+- Reconstrucción del local: `npm run db:reset` (reaplica las 81 migraciones + `supabase/seed.sql`)
   y luego `npm run db:bootstrap-admin`, que garantiza el login admin vía Auth Admin API en
   lugar de depender del hash del seed.
 - El seed local se regenera desde datos reales con `npm run db:seed:export`.
 - Demo de Compras B: `python scripts/db/seed_compras_b_demo.py`, idempotente y acotado al
   caso marcado `[DEMO Compras B]`. El reset completo es anterior al modelo de tramos (arma
   órdenes por línea, sin `segment_id`); el modo `--solo-devuelta` agrega al estado actual
-  —sin resetear— una orden DEVUELTA por Gerencia con comentario, con dos tramos en
-  cotización cotizados y elegidos, retomable desde el paso 4.
+  —sin resetear— una orden DEVUELTA por Gerencia con comentario y contenido real: hasta
+  4 ítems con sus tres proveedores, precio elegido e índice sellado, RETENIDOS por la
+  orden (mig 081) y retomables desde el paso 4.
 - Detalle operativo en `docs/LOCAL_SUPABASE.md`.
 
 **Límite de PostgREST**: cap server-side de 1000 filas que ignora `.range()` mayor. Las
@@ -105,7 +106,7 @@ numérico `0NN` del archivo, `name` = sufijo sin `0NN_` ni `.sql`). El script Py
 escribe el tracking: hay que insertarlo explícitamente. Al terminar, el entorno vuelve a
 LOCAL. Procedimiento completo en `CLAUDE.md` §11.1.
 
-**Estado verificado (2026-08-27):** tracking de **local Y remoto en 001 → 080 continuo,
+**Estado verificado (2026-08-28):** tracking de **local Y remoto en 001 → 081 continuo,
 sin huecos**, coincidente con los archivos de `supabase/migrations/`.
 Las server actions escriben vía PostgREST: los índices únicos que un `.upsert()` usa de
 árbitro de `ON CONFLICT` **no pueden ser parciales** (PostgREST no emite el predicado
@@ -479,10 +480,13 @@ sobrecosto se muestra en la **variante roja** del mismo diseño. Al cierre del p
 jerarquía de CONCLUSIÓN (barra CTA `bg-cta-bg` con ícono de envío) y separada de la mesa
 de trabajo por una **flecha de traspaso** (maqueta E.2-C: flecha hacia abajo + "N ítems
 incluidos"). La palabra **«paquete» se eliminó de toda la UI** (se dice "ítems incluidos"
-o equivalente según contexto): quitar/reincorporar un tramo del envío y **Enviar a aprobación**; el
-comentario de la última orden devuelta aparece junto al paquete. Si el server rechaza el
-envío, el motivo se muestra **inline en el propio paquete** (además del banner de cabecera)
-y los tramos vuelven a la tabla; los tramos enviados salen de la tabla en el acto.
+o equivalente según contexto): quitar/reincorporar un tramo del envío y **Enviar a
+aprobación**. Si el server rechaza el envío, el motivo se muestra **inline en el propio
+paquete** (además del banner de cabecera) y los tramos vuelven a la tabla; los tramos
+enviados salen de la tabla en el acto. El **cartel de devolución NO es permanente**:
+aparece sólo mientras hay una devolución RETOMADA activa —una sola, la que se está
+corrigiendo— con su fecha y el comentario de Gerencia, y desaparece al enviar la
+corrección o al eliminar el registro.
 
 **Ciclo del paquete.** Hay UN paquete en armado por solicitud (= todos los tramos en
 cotización). Al ENVIAR, los tramos salen de los pasos 2 y 3 y quedan en Órdenes, en
@@ -490,11 +494,25 @@ revisión: la salida es DERIVADA (`deriveSegmentContext` → tramo `review` → 
 abierto en la línea) y el server rechaza cualquier edición de precio o selección sobre un
 tramo lockeado. **Pueden convivir varias órdenes en espera** (mig 080): el envío no se
 bloquea por una revisión pendiente — lo que protege del doble envío es que el tramo
-enviado ya no está en la mesa. Si Gerencia DEVUELVE (o se anula una orden), los tramos
-vuelven al paquete; si mientras tanto se estaba armando otro, **se FUSIONAN**
+enviado ya no está en la mesa. Si se ANULA una orden aprobada, sus tramos vuelven al
+paquete y, si mientras tanto se estaba armando otro para la misma línea, **se FUSIONAN**
 (`mergeQuotingSiblings`: sobrevive el tramo con más cotizaciones, absorbe las cantidades
 del otro — una línea nunca queda con dos tramos en cotización). Aprobado y pagado: sello e
 inmutabilidad como siempre.
+
+**Devolución (mig 081).** Devolver **no libera nada**: la orden devuelta **RETIENE sus
+tramos** (estado derivado `returned`, lockeado, con su sello de índice intacto). Esas
+cantidades no se pueden asignar ni cotizar en ningún lado y en «1. Solicitud» siguen
+contando en EN CURSO, con tooltip «en una orden devuelta — retomala en órdenes para
+trabajarla». Se liberan por **una sola de dos vías**: *Retomar esta orden* o *Eliminar el
+registro*. **Retomar se aprieta UNA vez** (`resumeReturnedOrder`): plasma los tramos en la
+mesa tal como se enviaron —cantidades, proveedores y elección viven en el propio tramo—,
+descarta su sello de índice, fusiona con lo que se esté armando en la misma línea (**el
+tramo liberado es el que sobrevive**: trae el trabajo enviado y su fila de
+`purchase_approval_lines`, que es el contenido del registro), tilda lo retomado y navega a
+Estrategia; desde ahí los ítems quedan libres. El sello `resumed_at` hace desaparecer el
+botón: la orden queda como registro y no se retoma dos veces. Se trabaja **una devolución
+por vez** (el server rechaza retomar otra mientras haya una retomada sin corregir).
 
 **Órdenes y pedidos (paso 4).** La pantalla **administra cómo se agrupan los pedidos**, y
 nada más. Cada orden aprobada es un bloque **contraído por defecto** cuyo encabezado
@@ -510,14 +528,19 @@ apilados en orden de envío (la más antigua primero), SIN número (se asigna al
 distinguidas por fecha y hora de envío y monto, cada una con su contenido desplegable y su
 **autorización directa** — que ofrece, sin exigir, registrar el medio del OK de Gerencia
 (mail / WhatsApp / llamada / otro) y una observación de respaldo (`authorization_channel`
-/ `authorization_note`, mig 078). La numeración permanente de las aprobadas no cambia. **Anular** vive discreta en el encabezado de cada orden
+/ `authorization_note`, mig 078). La numeración permanente de las aprobadas no cambia.
+**Envío con una devolución retomada activa:** al apretar «Enviar a aprobación» aparece un
+modal con dos caminos —**enviar como corrección** de la orden devuelta del DD/MM
+(`corrects_approval_id`, mig 081: Gerencia la recibe marcada como tal) o **como orden
+nueva** sin vínculo—. Sin devolución retomada el envío es directo, sin popup. **Anular** vive discreta en el encabezado de cada orden
 aprobada (motivo obligatorio; sólo sin pedidos — hoy es la única corrección posible de
-una orden aprobada). **Órdenes devueltas:** quedan visibles como registro (chip ámbar +
-comentario de Gerencia) hasta eliminarse manualmente; sus tramos ya volvieron a la mesa
-de trabajo al devolverse (cantidades, proveedores y precios intactos, fusionados con lo
-en curso), y **«Retomar esta orden»** re-marca esos ítems como incluidos, repone la
-selección de proveedor donde la fusión la haya perdido y navega a Estrategia — lo que se
-envíe después es una orden NUEVA, sin vínculo con la devuelta. **El Nº de orden es
+una orden aprobada). **Órdenes devueltas:** bloque ámbar con chip, fecha de envío, monto,
+comentario de Gerencia y **contenido desplegable** (los ítems con los que se había
+enviado: cantidades, proveedor y precios), más la leyenda de si *retiene sus ítems* o ya
+fue *retomada*. Dos acciones: **«Retomar esta orden»** —sólo mientras no se retomó— y
+**«Eliminar el registro»**, que pide confirmación advirtiendo que se pierde el comentario
+de Gerencia y que, si la orden todavía retenía sus ítems, los libera a la mesa de trabajo.
+**El Nº de orden es
 permanente:** una orden anulada conserva su número, no se reutiliza y las siguientes
 continúan desde el último emitido — la secuencia queda con huecos y eso es correcto.
 
@@ -635,11 +658,13 @@ a la UI: el detalle técnico (SQL/PostgREST/Storage) va al log del server vía
 **Pendiente:** la **autorización urgente** sigue sin entrada en la UI (quedó en
 `FlowPanel`, fuera de uso; rediseño diferido). La **memoria de cotización por producto**
 está analizada y sin implementar (`docs/analisis_memoria_cotizacion.md`). Smoke del usuario
-en los 3 temas sobre las últimas tandas (obras agrupadas por procedencia, N órdenes en
-espera, error inline del envío, reserva de stock en Envío con observación, Resumen sólo con
-lo pagado + stock reservado, contenido del pedido por proveedor, marcador de menor plazo,
-impresión del Resumen, tarjeta CAC; regla de mínimo en compuestos, cancelados que vuelven
-al saldo, retomar devueltas, numeración de pedidos por orden, continuar sin factura).
+en los 3 temas sobre las últimas tandas (flujo completo de devolución: retención,
+contenido de la devuelta, retomar una sola vez, cartel al pie y envío como corrección;
+obras agrupadas por procedencia, N órdenes en espera, error inline del envío, reserva de
+stock en Envío con observación, Resumen sólo con lo pagado + stock reservado, contenido del
+pedido por proveedor, marcador de menor plazo, impresión del Resumen, tarjeta CAC; regla de
+mínimo en compuestos, cancelados que vuelven al saldo, numeración de pedidos por orden,
+continuar sin factura).
 
 ### 2.5 Gerencia — parcial
 
@@ -660,8 +685,10 @@ Dos dashboards:
   (snapshot + número de orden + dólar del momento) o devuelve con comentario. Con **varias
   órdenes en espera** (mig 080) las lista todas arriba —fecha de envío · tramos · monto a
   caja de la propuesta que llegó— y se elige cuál abrir; la resolución sigue siendo de a
-  una, pero ninguna queda invisible. Sin orden pendiente muestra el resumen congelado de
-  las órdenes vigentes.
+  una, pero ninguna queda invisible. Si la orden entrante es la **corrección** de una que
+  esta misma área devolvió (mig 081) lo dice arriba, con la fecha de la devuelta y el
+  comentario con el que se había rechazado. Sin orden pendiente muestra el resumen
+  congelado de las órdenes vigentes.
 
 **Realtime:** canal `gerencia-purchase-approvals` sobre `purchase_approvals` con debounce de
 500 ms; a diferencia del resto, dispara `router.refresh()` global y **no tiene fallback
@@ -1178,16 +1205,16 @@ dura: si la descarga falla, la app sigue con el último valor cargado y lo dice.
 
 ---
 
-## 4. Migraciones aplicadas (001 → 080)
+## 4. Migraciones aplicadas (001 → 081)
 
-Las 80 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo cuatro
+Las 81 migraciones viven en `supabase/migrations/`. Todas son aditivas salvo cuatro
 excepciones declaradas: **022** (reversa quirúrgica de la 021), **031** (drop de
 `catalog_families.code`, sin uso), **066** (drop de la capa de ejecución por bloques de la
 016, muerta y verificada en cero filas antes del drop) y **075** (borra tramos en
 cotización sin trabajo del demo, derivables — migración al modelo "la bolsa").
 
-**Tracking de local y remoto verificado en 001 → 080 continuo**, coincidente con los
-archivos (2026-08-27).
+**Tracking de local y remoto verificado en 001 → 081 continuo**, coincidente con los
+archivos (2026-08-28).
 
 | Bloque | Qué introduce |
 |---|---|
@@ -1222,6 +1249,7 @@ archivos (2026-08-27).
 | **078** | Autorización directa de una orden desde Compras B: `purchase_approvals.authorization_channel` (mail / whatsapp / llamada / otro) + `authorization_note` — respaldo OPCIONAL del OK de Gerencia; nunca bloquea la aprobación. |
 | **079** | Numeración de pedidos POR ORDEN (unique `(approval_id, order_number)` reemplaza al por-caso, con renumeración backfill de los pedidos existentes dentro de cada orden) + `purchase_orders.invoice_skipped_at` (avanzar a Envío sin factura, con confirmación — la factura deja de ser bloqueo). |
 | **080** | N órdenes en espera por solicitud: drop del índice parcial `purchase_approvals_one_review_uq` (la protección contra el doble envío es el lock por tramo) + `purchase_case_line_segments.stock_reserve_note` (observación corta opcional de la reserva de stock en Seguimiento). |
+| **081** | La orden DEVUELTA retiene sus tramos: `purchase_approvals.resumed_at` (null = retenidos, fuera de los pasos 2 y 3; con sello = ya retomados y el botón desaparece) + `corrects_approval_id` (la orden que corrige a una devuelta, visible en Gerencia). Backfill: las devueltas existentes se marcan retomadas — sus tramos ya estaban en la mesa bajo la regla vieja. |
 
 > **Excepciones autorizadas a "no tocar `_compute_recipe_impl`":** 035, 043, 044, 054, 058 y
 > 063 la reescriben con `CREATE OR REPLACE` y comportamiento compatible. 046, 048 y 049 sólo

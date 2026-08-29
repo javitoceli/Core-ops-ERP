@@ -137,7 +137,7 @@ export default async function ComprasBPage({ params }: {
       ? fetchAllRows<ApprovalRow>(() =>
           supabase
             .from('purchase_approvals')
-            .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, authorization_channel, authorization_note, created_at')
+            .select('id, case_id, order_number, status, requested_at, approved_at, usd_rate_at_approval, return_comment, annul_reason, resumed_at, corrects_approval_id, authorization_channel, authorization_note, created_at')
             .eq('organization_id', orgId)
             .in('case_id', caseIds)
             .order('created_at', { ascending: true }),

@@ -76,11 +76,15 @@ export function StrategyStage(props: {
     approvals, packageRows, liveCoefInfo,
   } = props;
 
-  // Mig 080 — pueden convivir varias órdenes en revisión: el comentario de la
-  // última devuelta se muestra siempre que exista (sus tramos están en la mesa).
-  const lastReturned = useMemo(() => {
-    const returned = approvals.filter((a) => a.status === 'returned');
-    return returned.length > 0 ? returned[returned.length - 1] : null;
+  // Mig 081 — la DEVOLUCIÓN RETOMADA ACTIVA: la única cuyo comentario se
+  // muestra al pie (sobre ella se está trabajando). Una devuelta sin retomar
+  // retiene sus ítems y vive en el paso 4, sin cartel acá; una ya corregida
+  // por otra orden deja de estar activa. Se trabaja una por vez.
+  const activeResumed = useMemo(() => {
+    const corrected = new Set(
+      approvals.map((a) => a.corrects_approval_id).filter((v): v is string => !!v));
+    return approvals.find(
+      (a) => a.status === 'returned' && !!a.resumed_at && !corrected.has(a.id)) ?? null;
   }, [approvals]);
   const mut = useContext(CaseMutateContext);
   const { confirm, confirmModal } = useConfirmModal();
@@ -870,7 +874,7 @@ export function StrategyStage(props: {
           rows={packageRows}
           liveCoefInfo={liveCoefInfo}
           globalUsdRate={globalUsdRate}
-          lastReturnedComment={lastReturned?.return_comment ?? null}
+          activeResumed={activeResumed}
           isPending={isPending}
           onAction={onAction}
         />
