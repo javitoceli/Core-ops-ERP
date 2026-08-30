@@ -17,7 +17,7 @@ import type { ActionResult } from '@/lib/types/actions';
 import type { CarrilVM, MessageVM } from './types';
 import type { ThreadAttachment } from '@/components/ui/ConsultaThread';
 import {
-  CONSULTA_BUCKET, CONSULTA_MIME, CONSULTA_MAX_BYTES, CONSULTA_EXT_BY_MIME, signConsultaUrls,
+  CONSULTA_BUCKET, CONSULTA_MIME, CONSULTA_MAX_BYTES, CONSULTA_MAX_LABEL, CONSULTA_EXT_BY_MIME, signConsultaUrls,
 } from '@/lib/consultaAttachments';
 import {
   REQUEST_SELECT, ITEM_SELECT, MESSAGE_SELECT, FULL_PRICE_SELECT, resolvedPriceIdsOf,
@@ -293,7 +293,7 @@ export async function fetchObraHistorialDetail(projectId: string): Promise<
 /** Compras escribe una consulta con texto y/o adjuntos (imagen/PDF). Inserta el
  *  mensaje, sube cada archivo al bucket privado bajo {org}/{messageId}/ y registra
  *  su metadata; devuelve el mensaje con las URLs firmadas listas para mostrar.
- *  Valida tipo (PNG/JPG/WebP/PDF) y tamaño (≤ 8 MB) por archivo. */
+ *  Valida tipo (PNG/JPG/WebP/PDF) y tamaño (≤ 4 MB) por archivo. */
 export async function postConsultaMessage(formData: FormData): Promise<
   { error: string } | { success: true; message: MessageVM }
 > {
@@ -308,7 +308,7 @@ export async function postConsultaMessage(formData: FormData): Promise<
   if (!body && files.length === 0) return { error: 'Escribí un mensaje o adjuntá un archivo' };
   for (const f of files) {
     if (!CONSULTA_MIME.has(f.type)) return { error: `Tipo no permitido: ${f.name} (sólo imagen o PDF)` };
-    if (f.size > CONSULTA_MAX_BYTES) return { error: `"${f.name}" supera el máximo de 8 MB` };
+    if (f.size > CONSULTA_MAX_BYTES) return { error: `"${f.name}" supera el máximo de ${CONSULTA_MAX_LABEL}` };
   }
 
   const { data: msg, error: msgErr } = await supabase

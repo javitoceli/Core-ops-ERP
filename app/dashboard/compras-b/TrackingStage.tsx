@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { openPrintWindow, escapeHtml, printMoney, printQty, printDate } from '@/lib/comprasExport';
 import { parseDecimalAr } from '@/lib/parseDecimalAr';
+import { ORDER_INVOICE_MAX_LABEL } from '@/lib/orderInvoices';
 import type {
   CaseRow, ApprovalRow, ApprovalLineRow, ApprovedItemRow, OrderRow, OrderItemRow,
   OrderArrivalRow, OrderInvoiceRow, SupplierLite, SegmentRow, CaseLineRow,
@@ -1334,7 +1335,7 @@ function FacturasPanel(props: {
     <div className="space-y-3">
       {/* 11.b — sin la palabra «completitud»: lenguaje corriente. */}
       <p className="text-[11px] text-muted">
-        Adjuntá facturas o fotos de comprobantes (imagen o PDF, hasta 8 MB cada
+        Adjuntá facturas o fotos de comprobantes (imagen o PDF, hasta {ORDER_INVOICE_MAX_LABEL} cada
         uno). Cada adjunto puede asociarse a un ítem específico o al pedido
         entero. Con un adjunto el pedido ya avanza a Envío — no hace falta
         tenerlas todas.

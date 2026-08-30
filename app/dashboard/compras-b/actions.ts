@@ -6,11 +6,11 @@ import { dbError } from '@/lib/dbError';
 import { netPriceArs } from '@/lib/money';
 import { fetchAllRows } from '@/lib/supabaseHelpers';
 import {
-  ORDER_INVOICE_BUCKET, ORDER_INVOICE_MIME, ORDER_INVOICE_MAX_BYTES,
+  ORDER_INVOICE_BUCKET, ORDER_INVOICE_MIME, ORDER_INVOICE_MAX_BYTES, ORDER_INVOICE_MAX_LABEL,
   ORDER_INVOICE_EXT_BY_MIME, signOrderInvoiceUrl,
 } from '@/lib/orderInvoices';
 import {
-  CONSULTA_BUCKET, CONSULTA_MIME, CONSULTA_MAX_BYTES, CONSULTA_EXT_BY_MIME,
+  CONSULTA_BUCKET, CONSULTA_MIME, CONSULTA_MAX_BYTES, CONSULTA_MAX_LABEL, CONSULTA_EXT_BY_MIME,
   COMPRAS_B_ATTACHMENTS_EMBED,
 } from '@/lib/consultaAttachments';
 import {
@@ -2658,7 +2658,7 @@ export async function deleteOrderArrival(arrivalId: string) {
   return { success: true };
 }
 
-/** Adjunta una o más facturas (imagen/PDF ≤ 8 MB) a un pedido. El número de
+/** Adjunta una o más facturas (imagen/PDF ≤ 4 MB) a un pedido. El número de
  *  factura es opcional y aplica a los archivos de esta subida. C6 — el adjunto
  *  puede asociarse a un ítem específico del pedido (orderItemId; vacío = al
  *  pedido entero). */
@@ -2676,7 +2676,7 @@ export async function uploadOrderInvoice(formData: FormData): Promise<
   if (files.length === 0) return { error: 'Adjuntá al menos un archivo' };
   for (const f of files) {
     if (!ORDER_INVOICE_MIME.has(f.type)) return { error: `Tipo no permitido: ${f.name} (sólo imagen o PDF)` };
-    if (f.size > ORDER_INVOICE_MAX_BYTES) return { error: `"${f.name}" supera el máximo de 8 MB` };
+    if (f.size > ORDER_INVOICE_MAX_BYTES) return { error: `"${f.name}" supera el máximo de ${ORDER_INVOICE_MAX_LABEL}` };
   }
 
   const { data: order } = await supabase
@@ -2760,7 +2760,7 @@ export async function getOrderInvoiceUrl(invoiceId: string): Promise<
 /** Compras B escribe un mensaje en el hilo de una línea. El case_id se deriva
  *  de la línea (no se confía el par del cliente — mismo criterio que el lado OT). */
 /** A4 (mig 064) — mensaje del hilo por línea con adjuntos opcionales (imagen/
- *  PDF ≤ 8 MB, bucket compartido `consulta-adjuntos`, patrón postConsultaMessage
+ *  PDF ≤ 4 MB, bucket compartido `consulta-adjuntos`, patrón postConsultaMessage
  *  de Compras A). FormData: caseId, lineId, body, files[]. Devuelve el mensaje
  *  con los adjuntos y sus URLs firmadas listas para mostrar. */
 export async function postCaseLineMessage(formData: FormData): Promise<
@@ -2777,7 +2777,7 @@ export async function postCaseLineMessage(formData: FormData): Promise<
   if (!text && files.length === 0) return { error: 'Escribí un mensaje o adjuntá un archivo' };
   for (const f of files) {
     if (!CONSULTA_MIME.has(f.type)) return { error: `Tipo no permitido: ${f.name} (sólo imagen o PDF)` };
-    if (f.size > CONSULTA_MAX_BYTES) return { error: `"${f.name}" supera el máximo de 8 MB` };
+    if (f.size > CONSULTA_MAX_BYTES) return { error: `"${f.name}" supera el máximo de ${CONSULTA_MAX_LABEL}` };
   }
 
   const { data: line } = await supabase

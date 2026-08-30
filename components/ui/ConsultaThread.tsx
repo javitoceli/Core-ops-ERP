@@ -14,6 +14,7 @@
 
 import { useRef, useState } from 'react';
 import { Send, Paperclip, FileText, ImageIcon, X } from 'lucide-react';
+import { CONSULTA_MAX_BYTES, CONSULTA_MAX_LABEL } from '@/lib/consultaAttachments';
 
 export type ThreadAttachment = {
   id: string;
@@ -32,7 +33,7 @@ export type ThreadMessage = {
 
 const ACCEPT = 'image/png,image/jpeg,image/webp,application/pdf';
 const ACCEPT_SET = new Set(['image/png', 'image/jpeg', 'image/webp', 'application/pdf']);
-const MAX_BYTES = 8 * 1024 * 1024; // 8 MB
+const MAX_BYTES = CONSULTA_MAX_BYTES;
 
 function fmtWhen(iso: string): string {
   const d = new Date(iso);
@@ -70,7 +71,7 @@ export function ConsultaThread({
     const next: File[] = [];
     for (const f of Array.from(files)) {
       if (!ACCEPT_SET.has(f.type)) { setAttErr('Sólo imágenes (PNG/JPG/WebP) o PDF.'); continue; }
-      if (f.size > MAX_BYTES) { setAttErr(`"${f.name}" supera el máximo de 8 MB.`); continue; }
+      if (f.size > MAX_BYTES) { setAttErr(`"${f.name}" supera el máximo de ${CONSULTA_MAX_LABEL}.`); continue; }
       next.push(f);
     }
     if (next.length) { setStaged((prev) => [...prev, ...next]); setAttErr(null); }
@@ -201,7 +202,7 @@ export function ConsultaThread({
                   </button>
                 </span>
               ))}
-              <span className="text-ui-label italic text-faint">se adjuntará al enviar — imagen o PDF (máx. 8 MB)</span>
+              <span className="text-ui-label italic text-faint">se adjuntará al enviar — imagen o PDF (máx. {CONSULTA_MAX_LABEL})</span>
             </div>
           )}
           {attErr && <p className="mt-1.5 text-ui-sm text-neg">{attErr}</p>}

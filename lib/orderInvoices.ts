@@ -7,7 +7,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 export const ORDER_INVOICE_BUCKET = 'ordenes-facturas';
 export const ORDER_INVOICE_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'application/pdf']);
-export const ORDER_INVOICE_MAX_BYTES = 8 * 1024 * 1024; // 8 MB
+// 4 MB: mismo techo que CONSULTA_MAX_BYTES (body de Server Action en Vercel).
+export const ORDER_INVOICE_MAX_BYTES = 4 * 1024 * 1024; // 4 MB
+export const ORDER_INVOICE_MAX_LABEL = '4 MB';
 export const ORDER_INVOICE_EXT_BY_MIME: Record<string, string> = {
   'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'application/pdf': 'pdf',
 };

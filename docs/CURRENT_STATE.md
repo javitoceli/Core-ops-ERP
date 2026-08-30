@@ -1,4 +1,4 @@
-# CURRENT_STATE — Core Ops ERP · foto al 2026-08-28 (tarde)
+# CURRENT_STATE — Core Ops ERP · foto al 2026-08-29
 
 ---
 
@@ -36,6 +36,7 @@ Acá no se narra qué cambió en cada tanda ni qué había antes.
 | `docs/DESIGN_SYSTEM.md` | Identidad visual: tokens por rol, tipografía, iconografía, componentes, gráficos. Lectura obligatoria para cualquier cambio de UI. |
 | `docs/CRITERIO.md` | Contrato corto de qué se verifica y dónde vive cada regla; base del enforcement mecánico y del gate de cierre. |
 | `docs/lessons_claude_code.md` | Bucle de aprendizaje: correcciones del usuario y criterios aprobados reutilizables. |
+| `docs/DEPLOY_DEMO.md` | Despliegue de demostración en Vercel contra el Supabase hosted: qué está preparado, pasos literales en el panel y verificación. |
 | `CLAUDE.md` | Reglas de operación de Claude Code en el repo. |
 
 ---
@@ -74,7 +75,12 @@ en `components/layout/` (`AppShell`, `Sidebar`, `IconRail`, `AccountMenu`, `NavV
 ### 1.2 Entorno y datos
 
 El proyecto es **local-first**: dev y E2E corren contra **Supabase local (Docker)**, no
-contra el hosted. El hosted recibe el esquema y pruebas puntuales de latencia/feel.
+contra el hosted. El hosted recibe el esquema (paridad 001→081) y, desde el 2026-08-29,
+**una foto completa de los datos de local** (catálogo, organización, los dos usuarios admin
+con el mismo hash de contraseña que local, proyecto demo de Compras B, índices, dólar y los
+15 archivos de Storage) para servir al **despliegue de demostración en Vercel**
+(`docs/DEPLOY_DEMO.md`). Esa foto no se sincroniza sola: se repite el espejo cuando la demo
+lo necesite. Región del proyecto hosted: East US.
 
 - Perfiles: `npm run env:local` / `npm run env:hosted` / `npm run env:status`
   (`.env.local` / `.env.test.local`; el perfil hosted se preserva en `.env.hosted.local`).
@@ -89,6 +95,16 @@ contra el hosted. El hosted recibe el esquema y pruebas puntuales de latencia/fe
   4 ítems con sus tres proveedores, precio elegido e índice sellado, RETENIDOS por la
   orden (mig 081) y retomables desde el paso 4.
 - Detalle operativo en `docs/LOCAL_SUPABASE.md`.
+
+**Despliegue de demostración.** La app compila en producción sin cambios de código
+específicos de Vercel; sólo necesita `NEXT_PUBLIC_SUPABASE_URL` y
+`NEXT_PUBLIC_SUPABASE_ANON_KEY` cargadas **antes** del primer build (el cliente browser se
+crea a nivel de módulo y el build falla sin ellas). `next.config.ts` fija
+`serverActions.bodySizeLimit = '4mb'` porque los adjuntos viajan por Server Action y Vercel
+corta el body en 4,5 MB; en consecuencia el máximo declarado de adjuntos (consultas y
+facturas) es **4 MB** (`CONSULTA_MAX_BYTES`, `ORDER_INVOICE_MAX_BYTES`, con rótulos
+`*_MAX_LABEL` para la UI). Los buckets siguen en 8 MB. En el plan gratuito de Vercel el
+dominio de producción es público: la barrera de acceso es el login de la app.
 
 **Límite de PostgREST**: cap server-side de 1000 filas que ignora `.range()` mayor. Las
 queries de listado que pueden exceder 1000 filas usan `fetchAllRows` de
@@ -189,8 +205,10 @@ de una pantalla de trabajo (IEC chico + tooltips). El logo IEC vuelve al Panel G
 la hamburguesa de mobile es un botón flotante (`AppShell`). Tema y cerrar sesión viven en el
 `AccountMenu` al pie del sidebar.
 
-El selector **"Ver como…"** (`NavViewSwitcher`, chip flotante abajo-izquierda) es **sólo-dev**
-(gateado por `NODE_ENV !== 'production'`, persistido en localStorage): cambia qué muestra el
+El selector **"Ver como…"** (`NavViewSwitcher`, chip flotante abajo-izquierda) existe fuera
+de producción y, en producción, sólo si el build lleva `NEXT_PUBLIC_NAV_PREVIEW=1` (gate de
+`NAV_PREVIEW_ENABLED` en `NavViewContext`, pensado para la demo en Vercel; sin la variable
+no aparece). Persistido en localStorage: cambia qué muestra el
 sidebar y a qué landing salta para previsualizar cada área como su usuario final. Es
 andamiaje listo-para-permisos; **no es control de acceso** y no toca auth ni RLS. La capa de
 permisos por área todavía no existe.
@@ -1473,10 +1491,13 @@ service-role (`snapshotRevisionCompositions` en `helpers/db.ts`).
 ### E. Variables de entorno
 
 ```
-NEXT_PUBLIC_SUPABASE_URL
+NEXT_PUBLIC_SUPABASE_URL      # únicas dos que necesita la app (y Vercel)
 NEXT_PUBLIC_SUPABASE_ANON_KEY
-SUPABASE_SERVICE_ROLE_KEY   # sólo server actions / scripts
-DATABASE_URL                # psycopg2: scripts/db + scripts/import (URL-encode @ → %40)
+NEXT_PUBLIC_NAV_PREVIEW       # =1 habilita "Ver como…" en un build de producción (demo)
+SUPABASE_SERVICE_ROLE_KEY     # sólo scripts (clean-e2e, verify) y tests; la app NO la usa
+DATABASE_URL                  # psycopg2: scripts/db + scripts/import (URL-encode @ → %40)
+ICC_MATERIALES_CSV_URL        # opcional: override del CSV del ICC (INDEC)
+PERF_LOG / NEXT_PUBLIC_PERF_LOG  # opcional: logging de performance
 ```
 
 Credenciales de test E2E y login admin local en `.env.test.local` (`TEST_USER_EMAIL` /

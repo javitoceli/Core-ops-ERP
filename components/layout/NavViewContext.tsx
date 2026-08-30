@@ -3,11 +3,13 @@
 // ── components/layout/NavViewContext.tsx ─────────────────────────────────────
 // Estado de la "vista activa" del sidebar (Cambio 3): `admin` o un id de área.
 //
-// IMPORTANTE: esto NO es control de acceso. Es previsualización visual SÓLO-DEV
-// para diseñar cada área como la vería su usuario final. No toca auth ni RLS, no
-// agrega redirecciones de seguridad. En producción el selector no existe y la
-// vista efectiva es siempre `admin` (todas las áreas), pase lo que pase en
-// localStorage. La futura capa de permisos reemplazará este andamiaje.
+// IMPORTANTE: esto NO es control de acceso. Es previsualización visual de
+// desarrollo para diseñar cada área como la vería su usuario final. No toca auth
+// ni RLS, no agrega redirecciones de seguridad. En producción el selector no
+// existe y la vista efectiva es siempre `admin` (todas las áreas), pase lo que
+// pase en localStorage — salvo que se habilite explícitamente por entorno
+// (NEXT_PUBLIC_NAV_PREVIEW=1, pensado para el despliegue de demostración). La
+// futura capa de permisos reemplazará este andamiaje.
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { NAV_AREAS } from '@/lib/nav/config';
@@ -15,10 +17,13 @@ import type { AreaId } from '@/lib/nav/types';
 
 export type NavView = 'admin' | AreaId;
 
-/** El selector de previsualización SÓLO existe fuera de producción. En prod el
- *  sidebar siempre rinde la vista admin. Garantiza que el selector no llegue a
- *  producción ni a usuarios reales (`npm run build && start` ⇒ production). */
-export const NAV_PREVIEW_ENABLED = process.env.NODE_ENV !== 'production';
+/** El selector de previsualización existe fuera de producción y, en producción,
+ *  sólo si `NEXT_PUBLIC_NAV_PREVIEW=1` está presente en el build (demo). Sin la
+ *  variable, un build de producción no lo muestra (`npm run build && start` ⇒
+ *  production). Apagar la variable lo devuelve al estado sólo-dev. */
+export const NAV_PREVIEW_ENABLED =
+  process.env.NODE_ENV !== 'production' ||
+  process.env.NEXT_PUBLIC_NAV_PREVIEW === '1';
 
 const STORAGE_KEY = 'coreops:nav-view';
 

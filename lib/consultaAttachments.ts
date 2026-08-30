@@ -9,7 +9,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 export const CONSULTA_BUCKET = 'consulta-adjuntos';
 export const CONSULTA_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'application/pdf']);
-export const CONSULTA_MAX_BYTES = 8 * 1024 * 1024; // 8 MB
+// 4 MB: techo compatible con el body de una Server Action en Vercel (4,5 MB
+// duros por función) y con `serverActions.bodySizeLimit` de next.config.ts.
+export const CONSULTA_MAX_BYTES = 4 * 1024 * 1024; // 4 MB
+export const CONSULTA_MAX_LABEL = '4 MB';
 export const CONSULTA_EXT_BY_MIME: Record<string, string> = {
   'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'application/pdf': 'pdf',
 };
