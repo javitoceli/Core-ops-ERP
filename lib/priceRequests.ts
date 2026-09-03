@@ -160,7 +160,15 @@ export type StageItem = {
   superseded_at: string | null;
   cancelled_at: string | null;
   asked_at: string | null;
+  /** Precio BORRADOR (mig 053). Un ítem abierto con borrador cuenta como "con
+   *  precio" para la etapa del carril (no para el rollup canónico de cabecera). */
+  draft_price?: number | string | null;
 };
+
+/** ¿El ítem tiene precio a los fines de la etapa: oficial (resuelto) o borrador? */
+export function stageItemHasPrice(i: StageItem): boolean {
+  return i.status === 'resolved' || (i.status === 'open' && i.draft_price != null);
+}
 
 /** Etapa del carril derivada de los ítems vivos + datos aditivos. */
 export function deriveCarrilStage(
@@ -171,8 +179,10 @@ export function deriveCarrilStage(
   // (ver deriveCancelledStageAt), no en un hardcode.
   if (request.status === 'cancelled') return 'cancelado';
   const live = items.filter((i) => !i.superseded_at && !i.cancelled_at);
-  // Listo: hay ítems vivos y TODOS resueltos.
-  if (live.length > 0 && live.every((i) => i.status === 'resolved')) return 'listo';
+  // Listo: hay ítems vivos y TODOS con precio (oficial o borrador). El borrador
+  // sólo mueve la etapa de presentación: la cabecera (computeRequestStatus) sigue
+  // abierta hasta que llegue el oficial, y el tablero marca "listo · N borradores".
+  if (live.length > 0 && live.every(stageItemHasPrice)) return 'listo';
   // Esperando proveedor: ≥1 ítem vivo pedido (asked) y todavía abierto.
   if (live.some((i) => i.status === 'open' && i.asked_at)) return 'prov';
   // En proceso: Compras lo abrió (o ya hay algún resuelto), sin pedidos pendientes.

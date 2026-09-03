@@ -1,4 +1,4 @@
-# CURRENT_STATE — Core Ops ERP · foto al 2026-08-29
+# CURRENT_STATE — Core Ops ERP · foto al 2026-09-03
 
 ---
 
@@ -220,6 +220,14 @@ Inicio / Precios / Catálogo / Solicitudes), Compras B — Obra, Gerencia, y **P
 El Panel General (`app/dashboard/page.tsx`) es la grilla de tarjetas por área, derivada de
 `DASHBOARD_AREAS` en `lib/constants.ts`.
 
+**Instalable como aplicación.** `app/manifest.ts` publica el manifest (`/manifest.webmanifest`:
+nombre «IEC ERP», `display: standalone`, `start_url` `/dashboard`, colores = `--bg` del tema
+oscuro por defecto) y Edge/Chrome ofrecen instalar la app con ventana propia. Íconos en
+`public/icons/` (192, 512 y maskable 512) más `app/icon.png` (favicon) y `app/apple-icon.png`,
+generados desde el isotipo del wordmark por `scripts/brand/gen-pwa-icons.ps1` (System.Drawing,
+sin dependencias npm). Sin service worker ni modo offline. El middleware de auth excluye el
+manifest de su matcher para que también sea válido desde `/login`.
+
 ### 2.1 Oficina Técnica — cerrada
 
 **Código:** `app/dashboard/oficina-tecnica/**`
@@ -319,16 +327,38 @@ Tablero de carriles del lado Compras del flujo de solicitudes de precio.
   solicitudes resueltas o canceladas) y se carga perezoso.
 - **Tablero** (`CarrilesBoard`): un carril por pedido con cuatro etapas
   solicitud → proceso → proveedor → listo, riel de recorrido sólido y pendiente en guiones,
-  y globitos por ítem en la etapa actual. Un pedido cancelado se dibuja detenido en su
-  etapa real. La urgencia respira; la novedad es una señal distinta (halo azul en la etapa
-  "Solicitud" de un pedido recién llegado, que se apaga al abrirlo).
+  y globitos por ítem en la etapa actual. Las filas van en **orden fijo por número de
+  ticket** (descendente), independiente de la etapa: un pedido avanza dentro de su carril y
+  nunca cambia de fila. Un pedido cancelado se dibuja detenido en su etapa real. La urgencia
+  respira; la novedad es una señal distinta (halo azul en la etapa "Solicitud" de un pedido
+  recién llegado, que se apaga al abrirlo).
+- **Precio borrador y etapa Listo.** Un pedido con todos sus ítems con precio —oficial o
+  borrador— llega a Listo (`deriveCarrilStage`, `stageItemHasPrice`). Si alguno es borrador,
+  la card de Listo lleva tono warn y la marca «Listo · N borradores» (y el pill del drawer
+  lo repite), distinta del verde del listo sólo con oficiales; los globitos pintan el
+  borrador como esperando (naranja). El borrador **no** mueve la cabecera canónica
+  (`computeRequestStatus`: el pedido sigue abierto para OT) ni cuenta como "con precio" en
+  los resúmenes. **El oficial siempre gana**: al resolverse un ítem su borrador deja de
+  mostrarse en Compras (`toItemVM` sólo expone `draft*` de ítems abiertos; el optimista lo
+  limpia) y en OT (chip Borrador sólo en ítems abiertos). El borrador muere en su
+  cotización: no escribe en el catálogo.
 - **Drawer del pedido** (`PedidoDrawer`): planilla densa con los ítems **consolidados por
   identidad** (una fila ×N, no por instancia; cargar un precio resuelve todas las
   instancias y las acciones se abren en abanico sobre `instanceIds`). Columnas Ítem+categoría,
-  Unidad, Marca con candado, Estado (chip de madurez), Obs., Gestión encerrada entre
-  divisorias y Acciones con slots de ancho fijo. Desde acá se marca **Pedido a proveedor**,
-  se **carga el oficial** (con variante de marca cuando corresponde), se **actualiza un
-  precio vivo**, se carga un **precio borrador** y se cancela.
+  **Cant.** (cifra a la derecha, tooltip "usado N veces"), Unidad, Marca con candado, Estado
+  (chip de madurez), Obs., Gestión encerrada entre divisorias y Acciones con slots de ancho
+  fijo. Los ítems se agrupan por categoría. Un **componente de compuesto** lleva la marca
+  «parte de <compuesto>» bajo su designación (`compositeName`, resuelto vía
+  `recipe_id_snapshot` → `catalog_item_recipes.composite_item_id`) y el candado explica que
+  la marca fija vive en la composición y se cambia desde la receta.
+- **Acciones de precio.** Desde el drawer se marca **Pedido a proveedor**, se carga un
+  **precio borrador** y se cancela. El 2.º slot depende de lo que el ítem referencia:
+  sin precio o con oficial vigente → **Cargar oficial**; con precio Proyectado/Desactualizado
+  → el par **Actualizar** (reemplaza el vigente, mismo ID; tooltip lo dice) y **Nuevo**
+  (agrega un precio —la marca pedida u otro proveedor— sin tocar el vigente; el panel lo
+  recuerda). En ambos casos el alta (`PriceAddForm`) prefija la **marca pedida** en sólo
+  lectura (es la identidad que cierra el pedido, trigger 029) y ofrece **Asignar variante
+  (otra marca)** en ítems simples; los componentes de receta no admiten variante.
 - **Cierre de obra**: "Cerrar y archivar" cancela los pedidos sin terminar con motivo
   opcional y la obra cae a Historial.
 - **Hilo de consulta por ítem** con adjuntos, no leídos y realtime (§3.7).
@@ -904,9 +934,11 @@ lee qué `price_request_items` quedaron con `resolved_supplier_price_id` y devue
 una idempotencia de ~10 s contra doble-fire; y recalcula el rollup de las cabeceras tocadas.
 El reflejo optimista marca **exactamente esos ids**, no por `catalog_item_id`.
 
-**Marca bloqueada y variante.** La marca pedida viaja como `brand_snapshot`. Compras puede
-cargar el oficial de esa marca (el trigger resuelve normal) o tildar "asignar variante (otra
-marca)": entonces el precio se inserta como un oficial más, **sin huella de variante** en
+**Marca pedida y variante.** La marca pedida viaja como `brand_snapshot` (con
+`brand_locked_snapshot` sólo en componentes de receta). En el drawer de Compras el alta de
+precio la prefija en sólo lectura —es la identidad por la que el trigger cierra el pedido—;
+Compras carga el oficial de esa marca (el trigger resuelve normal) o tilda "asignar variante
+(otra marca)": entonces el precio se inserta como un oficial más, **sin huella de variante** en
 `supplier_prices`, la action resuelve el ítem manualmente, pinea el budget_item solicitante y
 propaga a los hermanos de la misma revisión con igual designación normalizada y marca actual
 igual a la pedida. La variante está habilitada para ítems simples y **no** para componentes

@@ -106,15 +106,24 @@ export type OfficialBefore = { designation: string | null; unitSymbol: string | 
 export type OfficialLookups = {
   brandBySpId: Map<string, string | null>;
   officialByCatId: Map<string, OfficialBefore>;
+  /** recipe_id_snapshot → designación del compuesto dueño de la receta (para
+   *  identificar en el drawer a los componentes: "parte de <compuesto>"). */
+  compositeByRecipeId: Map<string, string>;
 };
 export const EMPTY_OFFICIAL_LOOKUPS: OfficialLookups = {
-  brandBySpId: new Map(), officialByCatId: new Map(),
+  brandBySpId: new Map(), officialByCatId: new Map(), compositeByRecipeId: new Map(),
 };
+
+/** Fila mínima de catalog_item_recipes + designación del compuesto (la resuelve el
+ *  loader con una segunda query a catalog_items por composite_item_id). */
+export type RecipeOwnerRow = { id: string; composite_item_id: string };
 
 export function buildOfficialLookups(
   spRows: ReadonlyArray<{ id: string; brand: string | null }>,
   catRows: ReadonlyArray<{ id: string; designation: string; unit_id: string | null }>,
   unitSymbolById: Map<string, string>,
+  recipeRows: ReadonlyArray<RecipeOwnerRow> = [],
+  compositeDesignationById: Map<string, string> = new Map(),
 ): OfficialLookups {
   const brandBySpId = new Map<string, string | null>();
   for (const sp of spRows) brandBySpId.set(sp.id, sp.brand);
@@ -125,7 +134,19 @@ export function buildOfficialLookups(
       unitSymbol: c.unit_id ? (unitSymbolById.get(c.unit_id) ?? null) : null,
     });
   }
-  return { brandBySpId, officialByCatId };
+  const compositeByRecipeId = new Map<string, string>();
+  for (const r of recipeRows) {
+    const name = compositeDesignationById.get(r.composite_item_id);
+    if (name) compositeByRecipeId.set(r.id, name);
+  }
+  return { brandBySpId, officialByCatId, compositeByRecipeId };
+}
+
+/** Ids de receta pedida (recipe_id_snapshot) distintos entre los ítems. */
+export function recipeIdsOf(items: ReadonlyArray<ItemRow>): string[] {
+  return Array.from(new Set(
+    items.map((i) => i.recipe_id_snapshot).filter((x): x is string => !!x),
+  ));
 }
 
 function normEq(a: string | null, b: string | null): boolean {
@@ -265,6 +286,9 @@ export function toItemVM(
     catalogItemId: it.catalog_item_id,
     budgetItemId: it.budget_item_id,
     recipeIdSnapshot: it.recipe_id_snapshot,
+    compositeName: it.recipe_id_snapshot
+      ? (lookups.compositeByRecipeId.get(it.recipe_id_snapshot) ?? null)
+      : null,
     brandSnapshot: it.brand_snapshot,
     brandLocked: !!it.brand_locked_snapshot,
     // Los mensajes-marcador de "solicitud de cancelación" (sub-tanda D) son señal,
@@ -272,11 +296,13 @@ export function toItemVM(
     messages: (messagesByItem.get(it.id) ?? []).filter((m) => !isCancelRequestMessage(m.body)),
     // Single-instance: lo sobreescribe toConsolidatedItemVM con el cómputo del grupo.
     unreadCount: 0,
-    // Precio BORRADOR (sub-tanda F) — vive en el ítem; NO es oficial.
-    draftPrice: it.draft_price != null ? Number(it.draft_price) : null,
-    draftCurrency: it.draft_currency,
-    draftAt: it.draft_at,
-    draftNote: it.draft_note,
+    // Precio BORRADOR (sub-tanda F) — vive en el ítem; NO es oficial. El oficial
+    // siempre gana: un ítem que dejó de estar abierto (resuelto/cancelado) ya no
+    // muestra su borrador aunque la columna siga cargada.
+    draftPrice: it.status === 'open' && it.draft_price != null ? Number(it.draft_price) : null,
+    draftCurrency: it.status === 'open' ? it.draft_currency : null,
+    draftAt: it.status === 'open' ? it.draft_at : null,
+    draftNote: it.status === 'open' ? it.draft_note : null,
   };
 }
 
@@ -404,6 +430,7 @@ export function toCarrilVM(
     superseded_at: i.superseded_at,
     cancelled_at: i.cancelled_at,
     asked_at: i.asked_at,
+    draft_price: i.draft_price,
   }));
   const stage = deriveCarrilStage(req, stageItems);
   const cancelled = req.status === 'cancelled';

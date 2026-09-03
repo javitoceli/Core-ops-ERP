@@ -64,9 +64,10 @@ export function CarrilesBoard({
     return m;
   }, [obra.carriles]);
 
-  // Carriles ordenados por etapa (cancelados al final).
-  const order: CarrilStage[] = ['solicitud', 'proceso', 'prov', 'listo', 'cancelado'];
-  const lanes = [...obra.carriles].sort((a, b) => order.indexOf(a.stage) - order.indexOf(b.stage));
+  // Orden de filas FIJO por número de ticket (descendente: el más nuevo arriba),
+  // independiente de la etapa: un pedido avanza dentro de su carril, nunca cambia
+  // de fila (el usuario no pierde de vista el que está trabajando).
+  const lanes = [...obra.carriles].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   const unfinished = obra.carriles.filter(
     (c) => c.headerStatus === 'open' || c.headerStatus === 'in_progress',
@@ -160,7 +161,7 @@ export function CarrilesBoard({
         {/* Leyenda */}
         <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1.5 border-t border-line pt-3 text-ui-sm text-muted">
           <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-pos" /> ítem con precio</span>
-          <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-warn" /> esperando proveedor</span>
+          <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-warn" /> esperando proveedor · borrador</span>
           <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-bar-track" /> por pedir</span>
           <span className="flex items-center gap-1.5">
             <Check className="h-3.5 w-3.5 text-accent-ink" strokeWidth={2.5} /> etapa recorrida
@@ -307,20 +308,20 @@ function Node({ done }: { done: boolean }) {
   return <span className="relative z-[1] h-5 w-5 rounded-full border-2 border-dashed border-line-2 bg-surface-2" />;
 }
 
-// Globitos: un punto por ítem vivo (gris=por pedir / naranja=esperando / verde=con
-// precio). Acumulación tipo "batería": lo terminado (verde) se agrupa al principio,
-// luego lo pedido/esperando (naranja) y lo por pedir (gris) al final → de un vistazo
-// se ve cuánto falta (todo verde salvo las últimas = faltan esas). Anchas iguales
-// (flex-1), ancladas (no flotan según la cantidad).
+// Globitos: un punto por ítem vivo (gris=por pedir / naranja=esperando o borrador
+// / verde=oficial). Acumulación tipo "batería": lo terminado (verde) se agrupa al
+// principio, luego lo pedido/esperando o con borrador (naranja) y lo por pedir
+// (gris) al final → de un vistazo se ve cuánto falta (todo verde salvo las últimas
+// = faltan esas). Anchas iguales (flex-1), ancladas (no flotan según la cantidad).
 function Globitos({ items }: { items: ItemVM[] }) {
   const live = items.filter((i) => i.status !== 'cancelled' && !i.superseded);
   if (live.length === 0) return null;
-  const rank = (it: ItemVM) => (it.status === 'resolved' ? 0 : it.askedAt ? 1 : 2);
+  const rank = (it: ItemVM) => (it.status === 'resolved' ? 0 : it.askedAt || it.draftPrice != null ? 1 : 2);
   const sorted = [...live].sort((a, b) => rank(a) - rank(b));
   return (
     <div className="mt-1.5 flex gap-0.5">
       {sorted.map((it) => {
-        const cls = it.status === 'resolved' ? 'bg-pos' : it.askedAt ? 'bg-warn' : 'bg-bar-track';
+        const cls = it.status === 'resolved' ? 'bg-pos' : it.askedAt || it.draftPrice != null ? 'bg-warn' : 'bg-bar-track';
         return <span key={it.id} className={`h-1.5 flex-1 rounded-full ${cls}`} />;
       })}
     </div>
@@ -329,6 +330,11 @@ function Globitos({ items }: { items: ItemVM[] }) {
 
 function StageCard({ carril, stageKey, onOpen }: { carril: CarrilVM; stageKey: StageKey; onOpen: () => void }) {
   const b = bucketCarril(carril);
+  // Listo con borradores: el pedido llegó a "listo" porque todos sus ítems tienen
+  // precio, pero N son borrador (no oficial). Tono warn propio (≠ verde del listo
+  // resuelto sólo con oficiales) para que nunca se confundan.
+  const listoConBorrador = stageKey === 'listo' && b.borrador > 0;
+  const leftCls = listoConBorrador ? 'border-l-warn' : STAGE_LEFT[stageKey];
   return (
     <button
       type="button"
@@ -337,7 +343,7 @@ function StageCard({ carril, stageKey, onOpen }: { carril: CarrilVM; stageKey: S
       // (isNew, aún sin abrir) respira con el halo de novedad (anillo + glow azul
       // por token --info, en los 3 temas). Al abrirlo pasa a "proceso" y el halo se
       // apaga. ≠ urgencia (naranja-rojizo). La card en sí no cambia.
-      className={`relative z-[1] w-full max-w-[210px] rounded-input border border-l-[3px] border-line-2 ${STAGE_LEFT[stageKey]} bg-card px-2.5 py-2 text-left shadow-card transition-theme hover:shadow-pop ${
+      className={`relative z-[1] w-full max-w-[210px] rounded-input border border-l-[3px] border-line-2 ${leftCls} bg-card px-2.5 py-2 text-left shadow-card transition-theme hover:shadow-pop ${
         carril.isNew && stageKey === 'solicitud' ? 'motion-safe:animate-breathe-novelty' : ''
       }`}
     >
@@ -378,7 +384,7 @@ function StageCard({ carril, stageKey, onOpen }: { carril: CarrilVM; stageKey: S
           </p>
         </>
       )}
-      {stageKey === 'listo' && (
+      {stageKey === 'listo' && !listoConBorrador && (
         <>
           <div className="flex items-center gap-1.5 text-ui-base font-semibold text-fg">
             <CheckCircle2 className={`h-3.5 w-3.5 ${STAGE_ICON_COLOR.listo}`} strokeWidth={2} aria-hidden />
@@ -386,6 +392,21 @@ function StageCard({ carril, stageKey, onOpen }: { carril: CarrilVM; stageKey: S
           </div>
           <Globitos items={carril.items} />
           <p className="mt-1 text-ui-sm text-muted tabular-nums">{b.conPrecio}/{b.total} con precio · cotización lista</p>
+        </>
+      )}
+      {listoConBorrador && (
+        <>
+          <div className="flex items-center gap-1.5 text-ui-base font-semibold text-fg">
+            <CheckCircle2 className="h-3.5 w-3.5 text-warn" strokeWidth={2} aria-hidden />
+            Listo
+            <span className="rounded-chip border border-warn bg-warn-soft px-1.5 py-0.5 text-ui-label font-semibold tabular-nums text-warn">
+              {b.borrador} borrador{b.borrador !== 1 ? 'es' : ''}
+            </span>
+          </div>
+          <Globitos items={carril.items} />
+          <p className="mt-1 text-ui-sm text-muted tabular-nums">
+            {b.conPrecio}/{b.total} oficial · {b.borrador} borrador{b.borrador !== 1 ? 'es' : ''} (no oficial)
+          </p>
         </>
       )}
     </button>

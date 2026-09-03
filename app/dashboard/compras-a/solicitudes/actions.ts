@@ -22,8 +22,9 @@ import {
 import {
   REQUEST_SELECT, ITEM_SELECT, MESSAGE_SELECT, FULL_PRICE_SELECT, resolvedPriceIdsOf,
   buildPriceArsMap, buildReferencedFullMap, buildMessagesByItem, buildOfficialLookups,
-  toCarrilVM, groupItemsByRequest,
+  toCarrilVM, groupItemsByRequest, recipeIdsOf,
   type RequestRow, type ItemRow, type RevisionRow, type MessageRow, type SupplierPriceFullRow,
+  type RecipeOwnerRow,
 } from './buildVM';
 import type { Price } from '../types';
 
@@ -279,7 +280,30 @@ export async function fetchObraHistorialDetail(projectId: string): Promise<
     officialCatRows = (catData ?? []) as Array<{ id: string; designation: string; unit_id: string | null }>;
     for (const u of (unitData ?? []) as Array<{ id: string; symbol: string }>) unitSymbolById.set(u.id, u.symbol);
   }
-  const lookups = buildOfficialLookups(spRows, officialCatRows, unitSymbolById);
+  // Compuesto dueño de cada receta pedida (componentes → "parte de <compuesto>").
+  let recipeRows: RecipeOwnerRow[] = [];
+  const compositeDesignationById = new Map<string, string>();
+  const recipeIds = recipeIdsOf(items);
+  if (recipeIds.length > 0) {
+    const { data: recData } = await supabase
+      .from('catalog_item_recipes')
+      .select('id, composite_item_id')
+      .in('id', recipeIds)
+      .eq('organization_id', orgId);
+    recipeRows = (recData ?? []) as RecipeOwnerRow[];
+    const compositeIds = Array.from(new Set(recipeRows.map((r) => r.composite_item_id)));
+    if (compositeIds.length > 0) {
+      const { data: compData } = await supabase
+        .from('catalog_items')
+        .select('id, designation')
+        .in('id', compositeIds)
+        .eq('organization_id', orgId);
+      for (const c of (compData ?? []) as Array<{ id: string; designation: string }>) {
+        compositeDesignationById.set(c.id, c.designation);
+      }
+    }
+  }
+  const lookups = buildOfficialLookups(spRows, officialCatRows, unitSymbolById, recipeRows, compositeDesignationById);
 
   const carriles = requests
     .map((r) => toCarrilVM(r, itemsByRequest, revisionById, priceArsById, messagesByItem, lookups, referencedFullById))

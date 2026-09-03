@@ -10,9 +10,9 @@ import type { Price } from '../types';
 import {
   REQUEST_SELECT, ITEM_SELECT, MESSAGE_SELECT, FULL_PRICE_SELECT, resolvedPriceIdsOf,
   buildPriceArsMap, buildReferencedFullMap, buildMessagesByItem, buildOfficialLookups,
-  toCarrilVM, groupItemsByRequest,
+  toCarrilVM, groupItemsByRequest, recipeIdsOf,
   type RequestRow, type ItemRow, type ProjectRow, type RevisionRow,
-  type MessageRow, type SupplierPriceFullRow,
+  type MessageRow, type SupplierPriceFullRow, type RecipeOwnerRow,
 } from './buildVM';
 
 // ── Compras A · Solicitudes (tablero de carriles) — server component ─────────
@@ -149,7 +149,30 @@ export default async function SolicitudesPage() {
     officialCatRows = (data ?? []) as Array<{ id: string; designation: string; unit_id: string | null }>;
   }
   const unitSymbolById = new Map(units.map((u) => [u.id, u.symbol]));
-  const lookups = buildOfficialLookups(spRows, officialCatRows, unitSymbolById);
+  // Compuesto dueño de cada receta pedida (componentes → "parte de <compuesto>").
+  let recipeRows: RecipeOwnerRow[] = [];
+  const compositeDesignationById = new Map<string, string>();
+  const recipeIds = recipeIdsOf(activeItemRows);
+  if (recipeIds.length > 0) {
+    const { data: recData } = await supabase
+      .from('catalog_item_recipes')
+      .select('id, composite_item_id')
+      .in('id', recipeIds)
+      .eq('organization_id', orgId);
+    recipeRows = (recData ?? []) as RecipeOwnerRow[];
+    const compositeIds = Array.from(new Set(recipeRows.map((r) => r.composite_item_id)));
+    if (compositeIds.length > 0) {
+      const { data: compData } = await supabase
+        .from('catalog_items')
+        .select('id, designation')
+        .in('id', compositeIds)
+        .eq('organization_id', orgId);
+      for (const c of (compData ?? []) as Array<{ id: string; designation: string }>) {
+        compositeDesignationById.set(c.id, c.designation);
+      }
+    }
+  }
+  const lookups = buildOfficialLookups(spRows, officialCatRows, unitSymbolById, recipeRows, compositeDesignationById);
 
   function lastActivity(reqs: RequestRow[]): string {
     return reqs.reduce((m, r) => (r.updated_at > m ? r.updated_at : m), reqs[0].updated_at);

@@ -98,6 +98,9 @@ export interface ItemVM {
   catalogItemId: string | null;
   budgetItemId: string | null;
   recipeIdSnapshot: string | null;
+  /** Componente de un compuesto: designación del compuesto dueño de la receta
+   *  pedida (recipe_id_snapshot). null si el ítem es simple o no se resolvió. */
+  compositeName: string | null;
   brandSnapshot: string | null;
   brandLocked: boolean;
   /** Hilo de consulta por ítem (Compras↔OT). Seed del server; el envío es optimista. */

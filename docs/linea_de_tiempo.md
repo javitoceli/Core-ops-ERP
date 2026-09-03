@@ -1,8 +1,18 @@
 # Línea de tiempo — Core Ops ERP
 
-**Último punto: 2026-08-28 (tarde).** Histórico por hitos (el detalle fino vive en el
+**Último punto: 2026-09-03.** Histórico por hitos (el detalle fino vive en el
 `git log`; el estado presente, en `docs/CURRENT_STATE.md`). Un renglón por
 hito, fecha del commit que lo cerró.
+
+## 2026-09 — Presentación
+
+- **2026-09-03** Pulido de Compras A · Solicitudes para la demo: orden fijo
+  de tickets en el tablero, columna Cant. en el drawer, el borrador lleva el
+  pedido a Listo con marca propia («listo · N borradores», el oficial siempre
+  gana), par **Actualizar / Nuevo** para agregar un precio de la marca pedida
+  sin sobrescribir el vigente (marca pedida prefijada + variante), componentes
+  identificados como «parte de <compuesto>», y app **instalable** desde
+  Edge/Chrome (manifest + íconos, sin service worker).
 
 ## 2026-08 — Compras B: reestructura por tramos y pulido
 

@@ -57,6 +57,7 @@ function rederiveCarril(carril: CarrilVM): CarrilVM {
     superseded_at: i.superseded ? 'x' : null,
     cancelled_at: i.status === 'cancelled' ? 'x' : null,
     asked_at: i.askedAt,
+    draft_price: i.draftPrice,
   }));
   const req = { status: headerStatus, compras_opened_at: carril.comprasOpenedAt };
   return {
@@ -280,6 +281,7 @@ export default function SolicitudesClient({
   }, [optimistic]);
 
   // El precio ya lo persistió addSupplierPrice (+ trigger 029); sólo reflejamos.
+  // El oficial gana al borrador: el ítem resuelto deja de mostrar su borrador.
   const onPriceSaved = useCallback((
     projectId: string, requestId: string, resolvedItemIds: string[],
   ) => {
@@ -288,7 +290,10 @@ export default function SolicitudesClient({
       ...c,
       items: c.items.map((it) =>
         (ids.has(it.id) || it.instanceIds.some((id) => ids.has(id)))
-          ? { ...it, status: 'resolved' as const, instanceIds: [] }
+          ? {
+              ...it, status: 'resolved' as const, instanceIds: [],
+              draftPrice: null, draftCurrency: null, draftAt: null, draftNote: null,
+            }
           : it),
     })));
   }, []);

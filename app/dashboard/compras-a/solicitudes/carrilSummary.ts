@@ -6,19 +6,25 @@
 
 import type { CarrilVM } from './types';
 
-export type Bucket = { conPrecio: number; esperando: number; porPedir: number; total: number };
+export type Bucket = {
+  conPrecio: number; esperando: number; porPedir: number; total: number;
+  /** Ítems abiertos con precio BORRADOR (subconjunto de esperando/porPedir): el
+   *  carril llega a "listo" con ellos, pero no cuentan como oficial. */
+  borrador: number;
+};
 
 /** Buckets de los ítems VIVOS de un carril (ni superseded ni cancelados):
  *  con precio (resuelto) · esperando (pedido al proveedor) · por pedir. */
 export function bucketCarril(c: CarrilVM): Bucket {
   const live = c.items.filter((i) => !i.superseded && i.status !== 'cancelled');
-  let conPrecio = 0, esperando = 0, porPedir = 0;
+  let conPrecio = 0, esperando = 0, porPedir = 0, borrador = 0;
   for (const i of live) {
     if (i.status === 'resolved') conPrecio++;
     else if (i.askedAt) esperando++;
     else porPedir++;
+    if (i.status === 'open' && i.draftPrice != null) borrador++;
   }
-  return { conPrecio, esperando, porPedir, total: live.length };
+  return { conPrecio, esperando, porPedir, total: live.length, borrador };
 }
 
 /** Estado de la BARRITA del resumen de la card de obra. SÓLO 3 estados (el

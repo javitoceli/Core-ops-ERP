@@ -4,10 +4,11 @@
 // Drawer lateral ancho (excepción declarada al click-to-open inline, DS §7: un
 // board no expande inline; su detalle es un drawer). Replica la maqueta aprobada
 // `docs/bocetos/lista-pedidos-fusionada.html` en tokens semánticos del Design
-// System (nunca color crudo). Planilla densa de 7 columnas:
-//   Ítem (designación + categoría·familia + consultar) · Unidad · Marca (candado
-//   si OT fijó) · Estado (chip de madurez + referencia en tooltip) · Obs (nota
-//   ámbar) · Gestión (bloque entre divisorias) · Acciones (slots fijos).
+// System (nunca color crudo). Planilla densa de 8 columnas:
+//   Ítem (designación + categoría·familia + "parte de <compuesto>") · Cant. ·
+//   Unidad · Marca (candado si OT fijó) · Estado (chip de madurez + referencia en
+//   tooltip) · Obs (nota ámbar) · Gestión (bloque entre divisorias) · Acciones
+//   (slots fijos).
 // Acciones cableadas a la lógica viva: markRequestItemAsked, PriceAddForm/
 // addSupplierPrice (+ variante), PriceEditForm/updateSupplierPrice (sobrescribe el
 // precio vivo), saveDraftPrice/clearDraftPrice, cancelar. Optimistic UI (lo
@@ -16,7 +17,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import {
   X, Mail, MessageSquare, Check, Ban, Clock, StickyNote, Lock,
-  Pencil, Truck, Trash2,
+  Pencil, Plus, Truck, Trash2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -34,20 +35,23 @@ import type { UsdRateInfo } from '@/lib/usd-rate';
 import type { Supplier, Unit, Price } from '../types';
 import type { ObraVM, CarrilVM, ItemVM, MessageVM, CarrilStage, SlotChange } from './types';
 import { STAGE_LABEL } from './types';
+import { bucketCarril } from './carrilSummary';
 
 type AskSupplier = { id: string | null; text: string | null };
 type Panel = 'price' | 'update' | 'draft' | 'consult' | null;
 
 // Grilla compartida cabecera + filas (px fijos = columnas alineadas como tabla;
 // Ítem flexible). Gestión y Acciones quedan encerradas por divisorias verticales.
-// Unidad/Marca/Estado angostas (su contenido es corto); Obs ensanchada porque
-// ahora aloja la nota + el ícono de consultar (antes el chip "consultar" colgaba
-// bajo el ítem y engrosaba la fila). Gestión y Acciones sin cambios.
+// Cant. (cifra a la derecha) antes de Unidad. Unidad/Marca/Estado angostas (su
+// contenido es corto); Obs ensanchada porque aloja la nota + el ícono de
+// consultar.
 const GRID =
-  'minmax(220px,1fr) 84px 132px 104px 72px 196px 452px';
+  'minmax(220px,1fr) 52px 84px 132px 104px 72px 196px 472px';
 // Acciones: slots de ancho FIJO (mismo lugar/ancho en toda fila, no bailan entre
-// estados): [Pedir/Pedido] [Cargar/Actualizar] [Borrador] [eliminar].
-const ACT_GRID = '152px 152px 82px 34px';
+// estados): [Pedir/Pedido] [Cargar oficial | Actualizar + Nuevo] [Borrador] [eliminar].
+// El 2.º slot aloja un botón (Cargar oficial) o el par Actualizar/Nuevo cuando el
+// ítem ya referencia un precio editable.
+const ACT_GRID = '152px 172px 82px 34px';
 
 // Tono del pill de etapa en la cabecera (mismos colores que el tablero).
 const STAGE_PILL: Record<CarrilStage, string> = {
@@ -101,6 +105,9 @@ export function PedidoDrawer({
   const pedidos = live.filter((i) => i.status === 'resolved' || i.askedAt).length;
   const faltanPorPedir = total - pedidos;
   const isActive = carril.headerStatus === 'open' || carril.headerStatus === 'in_progress';
+  // Listo con borradores: misma marca que el tablero (tono warn, ≠ listo oficial).
+  const borradores = bucketCarril(carril).borrador;
+  const listoConBorrador = carril.stage === 'listo' && borradores > 0;
 
   // Agrupar por categoría (mismo patrón que OT · Análisis: encabezado de grupo
   // sobrio + filas debajo). Preserva el orden de aparición de los ítems dentro de
@@ -138,8 +145,9 @@ export function PedidoDrawer({
                 <h2 className="truncate text-ui-heading font-semibold tracking-ui-tight text-fg">
                   {carril.revisionLabel ?? (carril.requestType === 'composition' ? 'Compuesto' : 'Solicitud')}
                 </h2>
-                <span className={`shrink-0 rounded-chip border px-1.5 py-0.5 text-ui-label font-medium ${STAGE_PILL[carril.stage]}`}>
+                <span className={`shrink-0 rounded-chip border px-1.5 py-0.5 text-ui-label font-medium ${listoConBorrador ? STAGE_PILL.prov : STAGE_PILL[carril.stage]}`}>
                   {STAGE_LABEL[carril.stage]}
+                  {listoConBorrador ? ` · ${borradores} borrador${borradores !== 1 ? 'es' : ''}` : ''}
                 </span>
               </div>
               <p className="mt-0.5 truncate text-ui-base text-muted">
@@ -193,6 +201,7 @@ export function PedidoDrawer({
             style={{ gridTemplateColumns: GRID }}
           >
             <div>Ítem · categoría · familia</div>
+            <div className="text-right">Cant.</div>
             <div>Unidad</div>
             <div>Marca</div>
             <div>Estado</div>
@@ -384,44 +393,46 @@ function ItemRow({
         className="grid items-start gap-2.5 px-4 py-2 transition-theme hover:bg-row-hover"
         style={{ gridTemplateColumns: GRID }}
       >
-        {/* 1 · Ítem (×N si se usa varias veces) + categoría·familia */}
+        {/* 1 · Ítem + categoría·familia (+ "parte de <compuesto>" si es componente) */}
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <p className="truncate text-ui-body font-medium text-fg" title={item.designation}>{item.designation}</p>
-            {item.count > 1 && (
-              <span
-                className="shrink-0 rounded-chip bg-raise px-1.5 text-ui-label font-semibold tabular-nums text-muted"
-                title={`Usado ${item.count} veces en la cotización · un solo precio resuelve todas`}
-              >
-                ×{item.count}
-              </span>
-            )}
-          </div>
+          <p className="truncate text-ui-body font-medium text-fg" title={item.designation}>{item.designation}</p>
           <p className="mt-0.5 truncate text-ui-sm text-faint">
             {item.categoryName ?? '—'}
             {item.familyCode ? <span className="px-1 opacity-50">·</span> : null}
             {item.familyCode}
+            {item.recipeIdSnapshot && (
+              <span className="ml-1.5 inline-flex items-center gap-1 rounded-chip border border-line-2 bg-surface-2 px-1.5 text-ui-label text-muted">
+                parte de <span className="font-medium text-fg">{item.compositeName ?? 'un compuesto'}</span>
+              </span>
+            )}
           </p>
         </div>
 
-        {/* 2 · Unidad */}
+        {/* 2 · Cantidad pedida (instancias en la cotización; un solo precio resuelve todas) */}
+        <div className="text-right">
+          <HoverTooltip label={`Usado ${item.count} ${item.count === 1 ? 'vez' : 'veces'} en la cotización · un solo precio resuelve todas`}>
+            <span className="cursor-help text-ui-body font-medium tabular-nums text-fg">{item.count}</span>
+          </HoverTooltip>
+        </div>
+
+        {/* 3 · Unidad */}
         <div className="min-w-0 text-ui-sm tabular-nums text-muted">
           {unitMod
             ? <ModChip kind="un." change={unitMod} />
             : <span className="whitespace-nowrap">{item.unitSymbol ?? '—'}</span>}
         </div>
 
-        {/* 3 · Marca */}
+        {/* 4 · Marca */}
         <div className="min-w-0 text-ui-sm">
           <BrandCell item={item} brandMod={brandMod} />
         </div>
 
-        {/* 4 · Estado (madurez + referencia en tooltip) */}
+        {/* 5 · Estado (madurez + referencia en tooltip) */}
         <div className="min-w-0">
           <MaturityChip maturity={item.maturity} referenceArs={item.referenceArs} />
         </div>
 
-        {/* 5 · Observación (nota de OT) + consultar a OT — íconos chicos, prolijos */}
+        {/* 6 · Observación (nota de OT) + consultar a OT — íconos chicos, prolijos */}
         <div className="flex items-center justify-center gap-2.5 pt-0.5">
           <NoteIcon otNote={item.otNote} />
           <ConsultIconButton
@@ -432,12 +443,12 @@ function ItemRow({
           />
         </div>
 
-        {/* 6 · Gestión (bloque encerrado entre divisorias) */}
+        {/* 7 · Gestión (bloque encerrado entre divisorias) */}
         <div className="-ml-px min-w-0 border-l border-line-2 pl-3">
           <GestionCell item={item} supplierName={supplierName} canAct={canAct} onEditDraft={() => setPanel('draft')} />
         </div>
 
-        {/* 7 · Acciones (slots fijos) */}
+        {/* 8 · Acciones (slots fijos) */}
         <div className="-ml-px min-w-0 border-l border-line-2 pl-3">
           {open && canAct ? (
             <div className="grid items-start gap-1.5" style={{ gridTemplateColumns: ACT_GRID }}>
@@ -448,13 +459,33 @@ function ItemRow({
               />
               {item.catalogItemId ? (
                 canUpdate ? (
-                  <button
-                    type="button"
-                    onClick={() => togglePanel('update')}
-                    className="inline-flex h-[30px] w-full items-center justify-center gap-1 truncate rounded-btn border border-info bg-info-soft px-2 text-ui-sm font-medium text-info transition-theme hover:brightness-110"
-                  >
-                    <Pencil className="h-3.5 w-3.5 shrink-0" strokeWidth={2} /> Actualizar precio
-                  </button>
+                  // Par explícito: Actualizar REEMPLAZA el precio vigente (mismo ID);
+                  // Nuevo AGREGA un precio (marca pedida u otro proveedor) sin tocarlo.
+                  <div className="grid grid-cols-[1fr_auto] gap-1">
+                    <HoverTooltip
+                      className="min-w-0"
+                      label={`Reemplaza el precio vigente${item.referencedPrice?.brand ? ` (marca ${item.referencedPrice.brand})` : ''}: lo sobrescribe, no agrega uno nuevo.`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => togglePanel('update')}
+                        aria-pressed={panel === 'update'}
+                        className="inline-flex h-[30px] w-full items-center justify-center gap-1 truncate rounded-btn border border-info bg-info-soft px-2 text-ui-sm font-medium text-info transition-theme hover:brightness-110"
+                      >
+                        <Pencil className="h-3.5 w-3.5 shrink-0" strokeWidth={2} /> Actualizar
+                      </button>
+                    </HoverTooltip>
+                    <HoverTooltip label={`Agrega un precio nuevo${item.brandSnapshot ? ` para la marca pedida (${item.brandSnapshot})` : ''} u otro proveedor, sin tocar el vigente.`}>
+                      <button
+                        type="button"
+                        onClick={() => togglePanel('price')}
+                        aria-pressed={panel === 'price'}
+                        className="inline-flex h-[30px] items-center justify-center gap-1 whitespace-nowrap rounded-btn border border-cta-border bg-cta-bg px-2 text-ui-sm font-semibold text-white transition-theme hover:brightness-110"
+                      >
+                        <Plus className="h-3.5 w-3.5 shrink-0" strokeWidth={2.5} /> Nuevo
+                      </button>
+                    </HoverTooltip>
+                  </div>
                 ) : (
                   <button
                     type="button"
@@ -493,6 +524,15 @@ function ItemRow({
         <div className="px-4 pb-3">
           {panel === 'price' && item.catalogItemId && (
             <div className="rounded-card border border-cta-border bg-accent-soft p-3">
+              {canUpdate && (
+                <p className="mb-2 flex items-start gap-2 rounded-input border border-line bg-inset px-2.5 py-1.5 text-ui-sm text-muted">
+                  <Plus className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-ink" strokeWidth={2.5} aria-hidden />
+                  <span>
+                    Se <b className="text-fg">agrega un precio nuevo</b> al ítem; el vigente
+                    {item.referencedPrice?.brand ? <> (marca <b className="text-fg">{item.referencedPrice.brand}</b>)</> : null} no se toca.
+                  </span>
+                </p>
+              )}
               <PriceAddForm
                 itemId={item.catalogItemId}
                 requestItemId={item.id}
@@ -500,7 +540,10 @@ function ItemRow({
                 usdRateInfo={usdRateInfo}
                 itemUnitSymbol={item.unitSymbol}
                 units={units}
-                lockedBrand={item.brandLocked ? (item.brandSnapshot ?? undefined) : undefined}
+                // La marca PEDIDA (fijada o no) es la identidad que cierra el pedido
+                // (trigger 029: match por marca): viaja prefijada y de sólo lectura;
+                // para cargar OTRA marca se tilda "Asignar variante" (ítems simples).
+                lockedBrand={item.brandSnapshot ?? undefined}
                 allowVariant={!item.recipeIdSnapshot}
                 currentBestArs={item.referenceArs}
                 onDone={() => setPanel(null)}
@@ -615,11 +658,18 @@ function ModChip({ kind, change }: { kind: 'marca' | 'un.'; change: SlotChange }
 function BrandCell({ item, brandMod }: { item: ItemVM; brandMod: SlotChange | null }) {
   if (brandMod) return <ModChip kind="marca" change={brandMod} />;
   if (item.brandLocked) {
+    // Componente de compuesto: la marca fija vive en la composición (no admite
+    // variante desde el pedido; se cambia editando la receta en OT).
+    const tip = item.recipeIdSnapshot
+      ? `Marca fija del componente en la composición${item.compositeName ? ` de ${item.compositeName}` : ''}: no admite variante desde el pedido; se cambia desde la receta.`
+      : 'Marca fijada por Oficina Técnica';
     return (
-      <span className="inline-flex max-w-full items-center gap-1.5 font-medium text-fg">
-        <Lock className="h-3.5 w-3.5 shrink-0 text-muted" strokeWidth={2} aria-label="Marca fijada por OT" />
-        <span className="truncate">{item.brandSnapshot ?? 'marca fijada'}</span>
-      </span>
+      <HoverTooltip label={tip}>
+        <span className="inline-flex max-w-full cursor-help items-center gap-1.5 font-medium text-fg">
+          <Lock className="h-3.5 w-3.5 shrink-0 text-muted" strokeWidth={2} aria-label="Marca fijada por OT" />
+          <span className="truncate">{item.brandSnapshot ?? 'marca fijada'}</span>
+        </span>
+      </HoverTooltip>
     );
   }
   if (item.brandSnapshot) return <span className="truncate text-fg">{item.brandSnapshot}</span>;

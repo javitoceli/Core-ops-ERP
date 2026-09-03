@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
@@ -16,6 +16,14 @@ const inter = Inter({
 export const metadata: Metadata = {
   title: "IEC Obras & Servicios",
   description: "ERP modular para cómputo, presupuestos, precios y compras",
+  applicationName: "IEC ERP",
+  appleWebApp: { capable: true, title: "IEC ERP" },
+};
+
+// Color de la barra del navegador / ventana instalada = --bg del tema por
+// defecto (oscuro). El manifest (app/manifest.ts) usa el mismo valor.
+export const viewport: Viewport = {
+  themeColor: "#0d0f0e",
 };
 
 // Anti-FOUC: fija data-theme desde localStorage ANTES de pintar/hidratar.
