@@ -155,13 +155,18 @@ Si los seis pasos pasan, la demo está arriba.
   muestra el estado que Vercel publicó por commit. Un deploy del dashboard (Import /
   Redeploy) no pasa por esa verificación.
 
-- Los datos de hosted son **una foto** del local al 2026-08-29. No se sincronizan
-  solos: si en local se cargan datos nuevos que la demo necesita, hay que
-  repetir el espejo (dump con `scripts/db/export_local_seed.py --db-url <local>`,
-  truncate + carga en hosted con `session_replication_role = replica`, copia de
-  Storage vía API con la service role key, y verificación de conteos tabla por
-  tabla). Las migraciones nuevas, en cambio, siguen la regla habitual: local y
-  remoto en el mismo cierre.
+- Los datos de hosted son **una foto** del local (última: 2026-09-03). No se
+  sincronizan solos: si en local se cargan datos nuevos que la demo necesita, se
+  repite el espejo con `python scripts/db/mirror_local_to_hosted.py` (con el
+  entorno en LOCAL: lee `.env.local` + `.env.test.local` como origen y
+  `.env.hosted.local` como destino). Hace el dump del local en memoria, truncate +
+  carga en hosted con `session_replication_role = replica` en una sola
+  transacción (`auth.users` incluido), verifica los conteos tabla por tabla y
+  copia los archivos de Storage por API con la service role key verificando
+  cantidad y tamaño por objeto. `--dry-run` sólo compara conteos; `--skip-storage`
+  omite los archivos. Lo que haya en hosted se descarta. Las migraciones nuevas,
+  en cambio, siguen la regla habitual: local y remoto en el mismo cierre, y el
+  script exige paridad de esquema antes de escribir.
 - Límite de adjuntos: Vercel corta el body de cualquier request en **4,5 MB**
   (todos los planes) y Next limita las Server Actions a 1 MB por defecto. Por eso
   `next.config.ts` fija `serverActions.bodySizeLimit = '4mb'` y los máximos

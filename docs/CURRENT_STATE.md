@@ -75,12 +75,15 @@ en `components/layout/` (`AppShell`, `Sidebar`, `IconRail`, `AccountMenu`, `NavV
 ### 1.2 Entorno y datos
 
 El proyecto es **local-first**: dev y E2E corren contra **Supabase local (Docker)**, no
-contra el hosted. El hosted recibe el esquema (paridad 001→081) y, desde el 2026-08-29,
-**una foto completa de los datos de local** (catálogo, organización, los dos usuarios admin
-con el mismo hash de contraseña que local, proyecto demo de Compras B, índices, dólar y los
-15 archivos de Storage) para servir al **despliegue de demostración en Vercel**
-(`docs/DEPLOY_DEMO.md`). Esa foto no se sincroniza sola: se repite el espejo cuando la demo
-lo necesite. Región del proyecto hosted: East US.
+contra el hosted. El hosted recibe el esquema (paridad 001→081) y **una foto completa de los
+datos de local** (catálogo, organización, los dos usuarios admin con el mismo hash de
+contraseña que local, proyecto demo de Compras B, índices, dólar y los 15 archivos de
+Storage) para servir al **despliegue de demostración en Vercel** (`docs/DEPLOY_DEMO.md`).
+Esa foto no se sincroniza sola: se repite con `python scripts/db/mirror_local_to_hosted.py`
+(dump del local en memoria, truncate + carga en hosted con `session_replication_role =
+replica` en una transacción, `auth.users` incluido, verificación de conteos tabla por tabla
+y copia de Storage por API con verificación por objeto; `--dry-run` sólo compara). Última
+foto: 2026-09-03. Región del proyecto hosted: East US.
 
 - Perfiles: `npm run env:local` / `npm run env:hosted` / `npm run env:status`
   (`.env.local` / `.env.test.local`; el perfil hosted se preserva en `.env.hosted.local`).
