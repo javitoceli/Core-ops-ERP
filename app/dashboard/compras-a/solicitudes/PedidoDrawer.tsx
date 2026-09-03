@@ -17,7 +17,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import {
   X, Mail, MessageSquare, Check, Ban, Clock, StickyNote, Lock,
-  Pencil, Plus, Truck, Trash2,
+  Pencil, Plus, Truck, Trash2, Layers,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -109,20 +109,24 @@ export function PedidoDrawer({
   const borradores = bucketCarril(carril).borrador;
   const listoConBorrador = carril.stage === 'listo' && borradores > 0;
 
-  // Agrupar por categoría (mismo patrón que OT · Análisis: encabezado de grupo
-  // sobrio + filas debajo). Preserva el orden de aparición de los ítems dentro de
-  // cada grupo → pedir/cargar NO reordena ni manda el ítem al fondo: sólo cambia
-  // su estado de Gestión en su lugar, dentro de su categoría.
-  const itemGroups: { name: string; items: ItemVM[] }[] = [];
+  // Agrupar: los ítems simples por categoría (mismo patrón que OT · Análisis:
+  // encabezado de grupo sobrio + filas debajo); los COMPONENTES de un compuesto
+  // bajo un encabezado «Compuesto · <nombre>» (clave = receta pedida), no
+  // repartidos por categoría ni en "Sin categoría". Preserva el orden de aparición
+  // de los ítems dentro de cada grupo → pedir/cargar NO reordena ni manda el ítem
+  // al fondo: sólo cambia su estado de Gestión en su lugar, dentro de su grupo.
+  const itemGroups: { key: string; name: string; composite: boolean; items: ItemVM[] }[] = [];
   {
-    const idxByName = new Map<string, number>();
+    const idxByKey = new Map<string, number>();
     for (const it of live) {
-      const name = it.categoryName ?? 'Sin categoría';
-      let idx = idxByName.get(name);
+      const composite = !!it.recipeIdSnapshot;
+      const key = composite ? `recipe:${it.recipeIdSnapshot}` : `cat:${it.categoryName ?? ''}`;
+      const name = composite ? (it.compositeName ?? 'Compuesto') : (it.categoryName ?? 'Sin categoría');
+      let idx = idxByKey.get(key);
       if (idx === undefined) {
         idx = itemGroups.length;
-        idxByName.set(name, idx);
-        itemGroups.push({ name, items: [] });
+        idxByKey.set(key, idx);
+        itemGroups.push({ key, name, composite, items: [] });
       }
       itemGroups[idx].items.push(it);
     }
@@ -215,12 +219,18 @@ export function PedidoDrawer({
           ) : (
             <ul>
               {itemGroups.map((g) => (
-                <Fragment key={g.name}>
-                  {/* Encabezado de categoría (sobrio, como OT · Análisis) */}
+                <Fragment key={g.key}>
+                  {/* Encabezado de grupo (sobrio, como OT · Análisis): categoría, o
+                      «Compuesto · <nombre>» para los componentes de un compuesto. */}
                   <li className="border-b border-line bg-raise px-4 py-1.5">
+                    {g.composite && (
+                      <span className="mr-1.5 inline-flex items-center gap-1 text-ui-label font-semibold uppercase tracking-label text-accent-ink">
+                        <Layers className="h-3 w-3" strokeWidth={2} aria-hidden /> Compuesto ·
+                      </span>
+                    )}
                     <span className="text-ui-sm font-semibold text-fg">{g.name}</span>
                     <span className="ml-2 text-ui-label tabular-nums text-muted">
-                      {g.items.length} ítem{g.items.length !== 1 ? 's' : ''}
+                      {g.items.length} {g.composite ? `componente${g.items.length !== 1 ? 's' : ''}` : `ítem${g.items.length !== 1 ? 's' : ''}`}
                     </span>
                   </li>
                   {g.items.map((it) => (

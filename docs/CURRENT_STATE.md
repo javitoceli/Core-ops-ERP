@@ -104,7 +104,10 @@ crea a nivel de módulo y el build falla sin ellas). `next.config.ts` fija
 corta el body en 4,5 MB; en consecuencia el máximo declarado de adjuntos (consultas y
 facturas) es **4 MB** (`CONSULTA_MAX_BYTES`, `ORDER_INVOICE_MAX_BYTES`, con rótulos
 `*_MAX_LABEL` para la UI). Los buckets siguen en 8 MB. En el plan gratuito de Vercel el
-dominio de producción es público: la barrera de acceso es el login de la app.
+dominio de producción es público: la barrera de acceso es el login de la app. Vercel sólo
+despliega pushes cuyo autor de commit está vinculado a la cuenta de GitHub conectada: el
+repo fija `user.email` en la dirección noreply de GitHub del usuario (detalle y diagnóstico
+en `docs/DEPLOY_DEMO.md` §4).
 
 **Límite de PostgREST**: cap server-side de 1000 filas que ignora `.range()` mayor. Las
 queries de listado que pueden exceder 1000 filas usan `fetchAllRows` de
@@ -328,15 +331,16 @@ Tablero de carriles del lado Compras del flujo de solicitudes de precio.
 - **Tablero** (`CarrilesBoard`): un carril por pedido con cuatro etapas
   solicitud → proceso → proveedor → listo, riel de recorrido sólido y pendiente en guiones,
   y globitos por ítem en la etapa actual. Las filas van en **orden fijo por número de
-  ticket** (descendente), independiente de la etapa: un pedido avanza dentro de su carril y
-  nunca cambia de fila. Un pedido cancelado se dibuja detenido en su etapa real. La urgencia
+  ticket ascendente** (001 arriba; cada ticket nuevo se agrega al final), independiente de
+  la etapa: un pedido avanza dentro de su carril y nunca cambia de fila. Un pedido cancelado se dibuja detenido en su etapa real. La urgencia
   respira; la novedad es una señal distinta (halo azul en la etapa "Solicitud" de un pedido
   recién llegado, que se apaga al abrirlo).
 - **Precio borrador y etapa Listo.** Un pedido con todos sus ítems con precio —oficial o
   borrador— llega a Listo (`deriveCarrilStage`, `stageItemHasPrice`). Si alguno es borrador,
   la card de Listo lleva tono warn y la marca «Listo · N borradores» (y el pill del drawer
-  lo repite), distinta del verde del listo sólo con oficiales; los globitos pintan el
-  borrador como esperando (naranja). El borrador **no** mueve la cabecera canónica
+  lo repite, y la barrita del pedido en la card de obra va en warn en vez de verde —
+  `carrilCardState` = `listoBorrador`), distinta del verde del listo sólo con oficiales; los
+  globitos pintan el borrador como esperando (naranja). El borrador **no** mueve la cabecera canónica
   (`computeRequestStatus`: el pedido sigue abierto para OT) ni cuenta como "con precio" en
   los resúmenes. **El oficial siempre gana**: al resolverse un ítem su borrador deja de
   mostrarse en Compras (`toItemVM` sólo expone `draft*` de ítems abiertos; el optimista lo
@@ -347,10 +351,11 @@ Tablero de carriles del lado Compras del flujo de solicitudes de precio.
   instancias y las acciones se abren en abanico sobre `instanceIds`). Columnas Ítem+categoría,
   **Cant.** (cifra a la derecha, tooltip "usado N veces"), Unidad, Marca con candado, Estado
   (chip de madurez), Obs., Gestión encerrada entre divisorias y Acciones con slots de ancho
-  fijo. Los ítems se agrupan por categoría. Un **componente de compuesto** lleva la marca
-  «parte de <compuesto>» bajo su designación (`compositeName`, resuelto vía
-  `recipe_id_snapshot` → `catalog_item_recipes.composite_item_id`) y el candado explica que
-  la marca fija vive en la composición y se cambia desde la receta.
+  fijo. Los ítems simples se agrupan por categoría; los **componentes de un compuesto** se
+  agrupan bajo un encabezado «Compuesto · <nombre>» (clave = `recipe_id_snapshot`; nombre =
+  `compositeName`, resuelto vía `catalog_item_recipes.composite_item_id`), llevan la marca
+  «parte de <compuesto>» bajo su designación y el candado explica que la marca fija vive en
+  la composición y se cambia desde la receta.
 - **Acciones de precio.** Desde el drawer se marca **Pedido a proveedor**, se carga un
   **precio borrador** y se cancela. El 2.º slot depende de lo que el ítem referencia:
   sin precio o con oficial vigente → **Cargar oficial**; con precio Proyectado/Desactualizado

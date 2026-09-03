@@ -6,6 +6,12 @@ hito, fecha del commit que lo cerró.
 
 ## 2026-09 — Presentación
 
+- **2026-09-03 (tarde)** Post-smoke de Solicitudes: tickets en orden ascendente,
+  encabezado «Compuesto · <nombre>» para los componentes en el drawer, barrita de
+  la card de obra en warn para el listo con borradores; deploy destrabado (Vercel
+  bloqueaba el push por autor de commit no vinculado a GitHub) y re-espejo
+  completo local → hosted (datos, `auth.users` y Storage) con
+  `scripts/db/mirror_local_to_hosted.py`.
 - **2026-09-03** Pulido de Compras A · Solicitudes para la demo: orden fijo
   de tickets en el tablero, columna Cant. en el drawer, el borrador lleva el
   pedido a Listo con marca propia («listo · N borradores», el oficial siempre

@@ -224,9 +224,11 @@ function ObraCard({
               const cls =
                 st === 'listo'
                   ? 'bg-pos'
-                  : st === 'noVisto'
-                    ? 'bg-info animate-pulse'
-                    : 'bg-info';
+                  : st === 'listoBorrador'
+                    ? 'bg-warn'
+                    : st === 'noVisto'
+                      ? 'bg-info animate-pulse'
+                      : 'bg-info';
               return <span key={c.requestId} className={`h-1.5 flex-1 rounded-full ${cls}`} />;
             })}
           </div>

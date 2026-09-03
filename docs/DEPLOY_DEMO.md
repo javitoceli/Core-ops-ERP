@@ -143,6 +143,18 @@ Si los seis pasos pasan, la demo está arriba.
 
 ## 4. Notas para quien mantenga esto
 
+- **El autor del commit tiene que estar vinculado a la cuenta de GitHub conectada a
+  Vercel.** En el plan Hobby, Vercel sólo despliega los pushes cuyo *git author*
+  (nombre/email del commit) corresponde a la cuenta conectada; si el email no está
+  verificado en esa cuenta, el deploy queda en **"Deployment was blocked"** y
+  producción sigue en el commit anterior (el panel puede mostrar "Ready" del deploy
+  viejo). Por eso el repo fija `user.email` en
+  `25699207+javitoceli@users.noreply.github.com` (dirección noreply de GitHub, que
+  siempre se vincula). Para diagnosticar sin entrar a Vercel:
+  `GET /repos/javitoceli/Core-ops-ERP/deployments/{id}/statuses` en la API de GitHub
+  muestra el estado que Vercel publicó por commit. Un deploy del dashboard (Import /
+  Redeploy) no pasa por esa verificación.
+
 - Los datos de hosted son **una foto** del local al 2026-08-29. No se sincronizan
   solos: si en local se cargan datos nuevos que la demo necesita, hay que
   repetir el espejo (dump con `scripts/db/export_local_seed.py --db-url <local>`,

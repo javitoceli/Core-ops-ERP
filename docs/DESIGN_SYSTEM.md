@@ -416,7 +416,9 @@ Patrones unificados que **Catálogo / Compras B / Gerencia** heredan sin reinven
 - **Barritas de resumen de la card de obra = 3 estados** (panel de cola, una barrita por
   pedido; el detalle fino de etapa vive en el tablero, no en la card): **no visto**
   (`bg-info` + `animate-pulse` → "abrime") · **en curso** (proceso o esperando proveedor →
-  `bg-info` sólido) · **listo** (`bg-pos`). Estado derivado puro (`carrilCardState` en
+  `bg-info` sólido) · **listo** (`bg-pos`; variante **listo con borradores** → `bg-warn`,
+  mismo tono que la pastilla «Listo · N borradores» del tablero, para que un listo no
+  oficial nunca se lea como verde). Estado derivado puro (`carrilCardState` en
   `carrilSummary.ts`, fuente única con el tablero). Cancelado no se dibuja en el resumen.
 - **Drawer de pedido — nota de OT (ámbar) + dato cambiado por OT (Opción C):** cada ítem del
   drawer lleva un **ícono de nota** (`StickyNote`): **ámbar** (`text-warn`) + **tooltip por

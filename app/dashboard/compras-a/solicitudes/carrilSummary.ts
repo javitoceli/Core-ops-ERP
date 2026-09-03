@@ -31,12 +31,14 @@ export function bucketCarril(c: CarrilVM): Bucket {
  *  detalle fino proceso/prov vive en el tablero, no en la card):
  *   · noVisto = recién llegado, sin abrir → celeste con pulse ("abrime").
  *   · enCurso = en proceso o esperando proveedor → celeste sólido.
- *   · listo   = todos los ítems con precio → verde.
+ *   · listo   = todos los ítems con precio → verde. Variante listoBorrador
+ *     (algún precio es borrador, no oficial) → warn, mismo tono que la
+ *     pastilla "Listo · N borradores" del tablero.
  *   · cancelado = no se dibuja en el resumen. */
-export type CardBarState = 'noVisto' | 'enCurso' | 'listo' | 'cancelado';
+export type CardBarState = 'noVisto' | 'enCurso' | 'listo' | 'listoBorrador' | 'cancelado';
 export function carrilCardState(c: CarrilVM): CardBarState {
   if (c.stage === 'cancelado') return 'cancelado';
-  if (c.stage === 'listo') return 'listo';
+  if (c.stage === 'listo') return bucketCarril(c).borrador > 0 ? 'listoBorrador' : 'listo';
   if (c.isNew) return 'noVisto';
   return 'enCurso';
 }

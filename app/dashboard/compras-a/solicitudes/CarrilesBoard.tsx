@@ -64,10 +64,11 @@ export function CarrilesBoard({
     return m;
   }, [obra.carriles]);
 
-  // Orden de filas FIJO por número de ticket (descendente: el más nuevo arriba),
-  // independiente de la etapa: un pedido avanza dentro de su carril, nunca cambia
-  // de fila (el usuario no pierde de vista el que está trabajando).
-  const lanes = [...obra.carriles].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  // Orden de filas FIJO por número de ticket ASCENDENTE (001 arriba; cada ticket
+  // nuevo se agrega al final), independiente de la etapa: un pedido avanza dentro
+  // de su carril y nunca cambia de fila (el usuario no pierde de vista el que está
+  // trabajando). Mismo criterio que el número de ticket: orden de creación.
+  const lanes = [...obra.carriles].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
   const unfinished = obra.carriles.filter(
     (c) => c.headerStatus === 'open' || c.headerStatus === 'in_progress',
