@@ -420,8 +420,8 @@ export default function ComprasBApprovalDashboard(props: Props) {
       {/* Encabezado */}
       <div className="flex flex-wrap items-baseline justify-between gap-3 mb-1">
         <div>
-          <h2 className="text-[16px] font-semibold text-fg">{project.name}</h2>
-          <p className="text-[11px] text-muted">
+          <h2 className="text-ui-heading font-semibold text-fg tracking-ui-tight">{project.name}</h2>
+          <p className="text-ui-sm text-muted">
             Rev. {String(revision.revision_number).padStart(2, '0')}
             {revision.name ? ` · ${revision.name}` : ''}
             {' · '}<span className="tabular-nums">{itemAgg.itemIds.length} ítems · {new Set(detailRows.map((d) => d.catName)).size} categorías</span>
@@ -429,7 +429,7 @@ export default function ComprasBApprovalDashboard(props: Props) {
         </div>
         <div className="flex items-center gap-2">
           {pendingApproval && (
-            <span className="text-[10px] rounded px-2 py-0.5 border bg-info-soft text-info border-info font-medium">
+            <span className="text-ui-label rounded-chip px-2 py-0.5 border bg-info-soft text-info border-info font-medium">
               {reviewApprovals.length > 1
                 ? `${reviewApprovals.length} órdenes en espera`
                 : `Orden en revisión · ${reviewSegments.length} tramo${reviewSegments.length !== 1 ? 's' : ''}`}
@@ -437,7 +437,7 @@ export default function ComprasBApprovalDashboard(props: Props) {
           )}
           <StatusBadge status={purchaseCase.status} />
           {globalUsdRate != null && (
-            <span className="text-[10px] rounded px-2 py-0.5 border bg-inset text-muted border-line tabular-nums">
+            <span className="text-ui-label rounded-chip px-2 py-0.5 border bg-inset text-muted border-line tabular-nums">
               USD ${globalUsdRate.toLocaleString('es-AR')} · {usdRateInfo.available ? 'auto' : 'manual'}
             </span>
           )}
@@ -445,13 +445,13 @@ export default function ComprasBApprovalDashboard(props: Props) {
       </div>
 
       {error && (
-        <div className="rounded-md border border-neg bg-neg-soft px-3 py-2 text-[11px] text-neg">{error}</div>
+        <div className="rounded-btn border border-neg bg-neg-soft px-3 py-2 text-ui-sm text-neg">{error}</div>
       )}
 
       {/* Mig 081 — la orden entrante puede ser la CORRECCIÓN de una que esta
           misma área devolvió: se dice de cuál viene y qué se había pedido. */}
       {correctedApproval && (
-        <div className="rounded-md border border-warn bg-warn-soft px-3 py-2 text-[11px] text-warn">
+        <div className="rounded-btn border border-warn bg-warn-soft px-3 py-2 text-ui-sm text-warn">
           <strong>Corrección de la orden devuelta del {fmtDateAr(correctedApproval.requested_at)}.</strong>
           {correctedApproval.return_comment && (
             <span className="ml-1.5">Se había devuelto con: “{correctedApproval.return_comment}”.</span>
@@ -461,7 +461,7 @@ export default function ComprasBApprovalDashboard(props: Props) {
 
       {/* Banner resumen de lo aprobado (sin orden pendiente) */}
       {isApproved && (
-        <div className="rounded-md border border-accent bg-accent-soft px-4 py-2 text-[12px] text-accent-ink">
+        <div className="rounded-btn border border-cta-border bg-accent-soft px-4 py-2 text-ui-base text-accent-ink">
           <strong>Órdenes aprobadas</strong> — snapshot inmutable ({approvals.filter((a) => a.status === 'approved').length} orden{approvals.filter((a) => a.status === 'approved').length !== 1 ? 'es' : ''}). Los valores de abajo vienen del snapshot, no del cálculo vivo. Sin solicitudes pendientes de aprobación.
         </div>
       )}
@@ -470,7 +470,7 @@ export default function ComprasBApprovalDashboard(props: Props) {
           resuelve de a una; ésta lista sólo elige cuál está abierta. */}
       {reviewApprovals.length > 1 && (
         <div className="rounded-lg border border-info bg-surface-2 px-4 py-3">
-          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted mb-2">
+          <h3 className="text-ui-label font-semibold uppercase tracking-label text-muted mb-2">
             Órdenes en espera de aprobación ({reviewApprovals.length})
           </h3>
           <div className="flex flex-wrap gap-2">
@@ -483,20 +483,20 @@ export default function ComprasBApprovalDashboard(props: Props) {
                   onClick={() => setSelectedReviewId(a.id)}
                   aria-pressed={open}
                   className={[
-                    'rounded-md border px-3 py-1.5 text-left transition-theme',
+                    'rounded-btn border px-3 py-1.5 text-left transition-theme',
                     open
                       ? 'border-info bg-info-soft text-info'
-                      : 'border-line bg-surface-2 text-fg hover:border-line-2 hover:bg-row-hover',
+                      : 'border-line bg-surface-2 text-fg hover:border-line-2 hover:bg-raise',
                   ].join(' ')}
                   title={open
                     ? 'Es la que estás revisando abajo'
                     : 'Abrir esta orden: los indicadores y la decisión de abajo pasan a ser suyos'}
                 >
-                  <span className="block text-[11px] font-medium tabular-nums">
+                  <span className="block text-ui-sm font-medium tabular-nums">
                     Enviada {fmtDateAr(a.requested_at)}
-                    {open && <span className="ml-1.5 text-[9px] uppercase tracking-wider">· en pantalla</span>}
+                    {open && <span className="ml-1.5 text-[9px] uppercase tracking-label">· en pantalla</span>}
                   </span>
-                  <span className="block text-[10px] tabular-nums text-muted">
+                  <span className="block text-ui-label tabular-nums text-muted">
                     {segmentCount} tramo{segmentCount !== 1 ? 's' : ''} · {fmt(caja)} a caja
                     {a.corrects_approval_id && (
                       <span className="ml-1 normal-case text-warn">· corrección</span>
@@ -506,7 +506,7 @@ export default function ComprasBApprovalDashboard(props: Props) {
               );
             })}
           </div>
-          <p className="mt-2 text-[10px] text-faint">
+          <p className="mt-2 text-ui-label text-faint">
             El número de orden se asigna al aprobar; hasta entonces se distinguen por fecha y monto.
           </p>
         </div>
@@ -516,14 +516,14 @@ export default function ComprasBApprovalDashboard(props: Props) {
       {pendingApproval && (
         <div>
           <div className="flex items-baseline justify-between mb-2">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">Comparar estrategias</h3>
-            <label className="flex items-center gap-1.5 text-[10px] text-muted">
+            <h3 className="text-ui-label font-semibold uppercase tracking-label text-muted">Comparar estrategias</h3>
+            <label className="flex items-center gap-1.5 text-ui-label text-muted">
               Umbral equilibrio
               <input
                 type="number" min={0} max={365}
                 value={thresholdDays}
                 onChange={(e) => setThresholdDays(Math.max(0, parseInt(e.target.value, 10) || 0))}
-                className="w-12 rounded border border-line px-1.5 py-0.5 text-[11px] text-right tabular-nums"
+                className="w-12 rounded-input border border-line-2 bg-inset px-1.5 py-0.5 text-ui-sm text-right tabular-nums text-fg transition-theme focus:outline-none focus:border-accent"
               />
               días
             </label>
@@ -560,7 +560,7 @@ export default function ComprasBApprovalDashboard(props: Props) {
 
       {/* Resumen ejecutivo (cards grandes) */}
       <div>
-        <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted mb-2">
+        <h3 className="text-ui-label font-semibold uppercase tracking-label text-muted mb-2">
           {isApproved ? 'Snapshot aprobado' : `Resumen — ${strategyLabel(strategy, thresholdDays)}`}
         </h3>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -592,25 +592,25 @@ export default function ComprasBApprovalDashboard(props: Props) {
 
       {/* Lectura ejecutiva */}
       <div className="rounded-lg border border-line bg-surface-2 px-5 py-4">
-        <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted mb-2">Lectura ejecutiva</h3>
-        <ul className="space-y-1 text-[12px] text-fg">
-          {reading.map((line, i) => (<li key={i}>· {line}</li>))}
+        <h3 className="text-ui-label font-semibold uppercase tracking-label text-muted mb-2">Lectura ejecutiva</h3>
+        <ul className="space-y-1 text-ui-base text-fg">
+          {reading.map((line, i) => (<li key={i}><span className="text-accent">·</span> {line}</li>))}
         </ul>
       </div>
 
       {/* Acciones de Gerencia — resuelven la ORDEN en revisión */}
       {pendingApproval && (
-        <div className="rounded-lg border border-line bg-surface-2 px-5 py-4">
-          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted mb-2">Decisión gerencial — orden en revisión</h3>
+        <div className="rounded-lg border border-line-2 bg-surface-2 px-5 py-4 shadow-card">
+          <h3 className="text-ui-label font-semibold uppercase tracking-label text-muted mb-2">Decisión gerencial — orden en revisión</h3>
           {cajaStock?.hasStock && (
             // T5 — el monto a autorizar es el de CAJA; el valor del stock va
             // aparte, etiquetado, y no se suma. Sin stock, esta línea no existe.
             <div className="mb-2 flex flex-wrap items-baseline gap-x-4 gap-y-0.5">
-              <span className="text-[12px] text-fg">
+              <span className="text-ui-base text-fg">
                 Monto a caja a autorizar: <strong className="tabular-nums">{fmt(cajaStock.caja)}</strong>
               </span>
               <span
-                className="text-[11px] text-muted"
+                className="text-ui-sm text-muted"
                 title="El stock declarado no sale de caja: su valor se muestra aparte y no forma parte del monto a autorizar"
               >
                 Valor de stock (no sale de caja): <span className="tabular-nums">{fmt(cajaStock.stockVal)}</span>
@@ -629,18 +629,18 @@ export default function ComprasBApprovalDashboard(props: Props) {
               type="button"
               disabled={busy || blockingWithoutSel > 0}
               onClick={handleApprove}
-              className="rounded-md bg-accent-deep hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[12px] font-semibold px-4 py-2"
+              className="inline-flex items-center gap-1.5 rounded-btn border border-cta-border bg-cta-bg hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed text-white text-ui-base font-semibold px-4 py-2 transition-theme"
               title={blockingWithoutSel > 0
                 ? 'Hay ítems que compran sin opción válida — devolver a Compras o esperar carga'
                 : `Aprueba la orden con la estrategia "${strategyLabel(strategy, thresholdDays)}" — snapshot congelado + Nº de orden + dólar del momento`}
             >
-              {busy ? 'Aprobando…' : '✓ Aprobar orden'}
+              {busy ? 'Aprobando…' : <><span className="text-accent">✓</span> Aprobar orden</>}
             </button>
             <button
               type="button"
               disabled={isPending}
               onClick={() => setShowReturn((v) => !v)}
-              className="rounded-md bg-warn-soft hover:brightness-95 disabled:opacity-50 text-warn text-[11px] font-medium px-3 py-2"
+              className="rounded-btn border border-transparent bg-warn-soft hover:border-warn disabled:opacity-50 text-warn text-ui-sm font-medium px-3 py-2 transition-theme"
             >
               ↩ Devolver a Compras
             </button>
@@ -648,19 +648,19 @@ export default function ComprasBApprovalDashboard(props: Props) {
               type="button"
               disabled={isPending}
               onClick={() => setShowAsk((v) => !v)}
-              className="rounded-md bg-blue-50 hover:bg-blue-100 disabled:opacity-50 text-blue-700 text-[11px] font-medium px-3 py-2"
+              className="rounded-btn border border-transparent bg-info-soft hover:border-info disabled:opacity-50 text-info text-ui-sm font-medium px-3 py-2 transition-theme"
             >
               ✎ Solicitar detalle técnico
             </button>
-            <span className="text-[10px] text-faint ml-1">
+            <span className="text-ui-label text-faint ml-1">
               Aprobar usa la estrategia seleccionada arriba con USD efectivo actual (${globalUsdRate ?? '—'}).
             </span>
           </div>
 
           {showReturn && (
-            <div className="mt-3 rounded-md border border-warn bg-warn-soft px-3 py-3">
-              <p className="text-[11px] font-semibold text-warn mb-1">Devolver la orden a Compras</p>
-              <p className="text-[10px] text-warn mb-2">
+            <div className="mt-3 rounded-btn border border-warn bg-warn-soft px-3 py-3">
+              <p className="text-ui-sm font-semibold text-warn mb-1">Devolver la orden a Compras</p>
+              <p className="text-ui-label text-muted mb-2">
                 La orden se devuelve y sus líneas vuelven a estar editables en Compras B (los precios cargados se conservan). El comentario queda como traza.
               </p>
               <textarea
@@ -668,13 +668,13 @@ export default function ComprasBApprovalDashboard(props: Props) {
                 onChange={(e) => setReturnComment(e.target.value)}
                 rows={2}
                 placeholder="Comentario obligatorio: qué falta corregir, qué revisar, qué cambiar."
-                className="w-full rounded border border-warn px-2 py-1 text-[11px] mb-2"
+                className="w-full rounded-input border border-line-2 bg-inset px-2 py-1 text-ui-sm text-fg placeholder:text-faint mb-2 transition-theme focus:outline-none focus:border-warn"
               />
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => { setShowReturn(false); setReturnComment(''); }}
-                  className="text-[11px] text-muted hover:text-fg px-2 py-1"
+                  className="text-ui-sm text-muted hover:text-fg px-2 py-1 rounded-btn hover:bg-raise transition-theme"
                 >
                   Cancelar
                 </button>
@@ -694,7 +694,7 @@ export default function ComprasBApprovalDashboard(props: Props) {
                       () => onPatchApproval(approvalId, { status: 'returned', return_comment: comment }),
                     );
                   }}
-                  className="rounded bg-warn hover:brightness-110 disabled:opacity-50 text-white text-[11px] font-medium px-3 py-1"
+                  className="rounded-btn bg-warn hover:brightness-110 disabled:opacity-50 text-white text-ui-sm font-medium px-3 py-1 transition-theme"
                 >
                   Confirmar devolución
                 </button>
@@ -703,9 +703,9 @@ export default function ComprasBApprovalDashboard(props: Props) {
           )}
 
           {showAsk && (
-            <div className="mt-3 rounded-md border border-blue-200 bg-blue-50/40 px-3 py-3">
-              <p className="text-[11px] font-semibold text-blue-800 mb-1">Solicitar detalle técnico</p>
-              <p className="text-[10px] text-blue-700 mb-2">
+            <div className="mt-3 rounded-btn border border-info bg-info-soft px-3 py-3">
+              <p className="text-ui-sm font-semibold text-info mb-1">Solicitar detalle técnico</p>
+              <p className="text-ui-label text-muted mb-2">
                 Crea una consulta dirigida a Oficina Técnica vinculada a este caso.
               </p>
               <textarea
@@ -713,13 +713,13 @@ export default function ComprasBApprovalDashboard(props: Props) {
                 onChange={(e) => setAskComment(e.target.value)}
                 rows={2}
                 placeholder="¿Qué necesitás aclarar? (especificación técnica, certificación, alternativa de marca, etc.)"
-                className="w-full rounded border border-blue-200 px-2 py-1 text-[11px] mb-2"
+                className="w-full rounded-input border border-line-2 bg-inset px-2 py-1 text-ui-sm text-fg placeholder:text-faint mb-2 transition-theme focus:outline-none focus:border-info"
               />
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => { setShowAsk(false); setAskComment(''); }}
-                  className="text-[11px] text-muted hover:text-fg px-2 py-1"
+                  className="text-ui-sm text-muted hover:text-fg px-2 py-1 rounded-btn hover:bg-raise transition-theme"
                 >
                   Cancelar
                 </button>
@@ -734,7 +734,7 @@ export default function ComprasBApprovalDashboard(props: Props) {
                     if (!('error' in r) || !r.error) { setShowAsk(false); setAskComment(''); }
                     return r;
                   })}
-                  className="rounded bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-[11px] font-medium px-3 py-1"
+                  className="rounded-btn bg-info hover:brightness-110 disabled:opacity-50 text-white text-ui-sm font-medium px-3 py-1 transition-theme"
                 >
                   Enviar consulta
                 </button>
@@ -751,15 +751,16 @@ export default function ComprasBApprovalDashboard(props: Props) {
           onClick={() => setShowDetail((v) => !v)}
           className="w-full px-5 py-3 flex items-center justify-between hover:bg-row-hover transition-theme"
         >
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-            {showDetail ? '▼' : '▶'} Ver planilla de estrategia
+          <span className="text-ui-label font-semibold uppercase tracking-label text-muted">
+            <span className={`inline-block mr-1 transition-transform ${showDetail ? 'rotate-90 text-accent-ink' : 'text-faint'}`}>▶</span>
+            Ver planilla de estrategia
           </span>
-          <span className="text-[10px] text-faint">{detailRows.length} ítems</span>
+          <span className="text-ui-label text-faint tabular-nums">{detailRows.length} ítems</span>
         </button>
         {showDetail && (
           <div className="border-t border-line overflow-x-auto">
-            <table className="w-full text-[11px] border-collapse min-w-[900px]">
-              <thead className="bg-inset text-[9px] uppercase tracking-wider text-muted">
+            <table className="w-full text-ui-sm border-collapse min-w-[900px]">
+              <thead className="bg-inset text-[9px] uppercase tracking-label text-faint">
                 <tr>
                   <th className="text-left px-3 py-1.5 font-semibold">Categoría / Ítem</th>
                   <th className="text-right px-2 py-1.5 font-semibold">Cant.</th>
@@ -775,7 +776,7 @@ export default function ComprasBApprovalDashboard(props: Props) {
                 {detailRows.map((r) => (
                   <tr key={r.itemId} className="border-t border-line hover:bg-row-hover">
                     <td className="px-3 py-1.5">
-                      <div className="text-[9px] text-faint uppercase tracking-wider truncate max-w-[260px]">{r.catName}</div>
+                      <div className="text-[9px] text-faint uppercase tracking-label truncate max-w-[260px]">{r.catName}</div>
                       <div className="text-fg truncate max-w-[260px]" title={r.designation}>{r.designation}</div>
                     </td>
                     <td className="px-2 py-1.5 text-right tabular-nums text-fg">
@@ -785,10 +786,10 @@ export default function ComprasBApprovalDashboard(props: Props) {
                     <td className="px-2 py-1.5 text-right tabular-nums text-fg font-medium">
                       {r.elegido > 0 ? fmt(r.elegido) : <span className="text-faint">—</span>}
                     </td>
-                    <td className={`px-2 py-1.5 text-right tabular-nums ${r.diff < 0 ? 'text-accent-ink' : r.diff > 0 ? 'text-neg' : 'text-faint'}`}>
+                    <td className={`px-2 py-1.5 text-right tabular-nums ${r.diff < 0 ? 'text-pos' : r.diff > 0 ? 'text-neg' : 'text-faint'}`}>
                       {r.elegido > 0 ? `${r.diff < 0 ? '−' : r.diff > 0 ? '+' : ''}${fmtCompact(Math.abs(r.diff))}` : '—'}
                     </td>
-                    <td className={`px-2 py-1.5 text-right tabular-nums ${r.diff < 0 ? 'text-accent-ink' : r.diff > 0 ? 'text-neg' : 'text-faint'}`}>
+                    <td className={`px-2 py-1.5 text-right tabular-nums ${r.diff < 0 ? 'text-pos' : r.diff > 0 ? 'text-neg' : 'text-faint'}`}>
                       {r.elegido > 0 ? pctStr(r.diffPct) : '—'}
                     </td>
                     <td className="px-2 py-1.5 text-right tabular-nums text-fg">
@@ -796,13 +797,13 @@ export default function ComprasBApprovalDashboard(props: Props) {
                     </td>
                     <td className="px-2 py-1.5">
                       {r.manualFixed ? (
-                        <span className="text-[9px] rounded px-1 py-0.5 border bg-purple-50 text-purple-700 border-purple-200">Fijado</span>
+                        <span className="text-[9px] font-medium rounded-chip px-1 py-0.5 border bg-info-violet-soft text-info-violet border-info-violet">Fijado</span>
                       ) : r.elegido === 0 ? (
-                        <span className="text-[9px] rounded px-1 py-0.5 border bg-warn-soft text-warn border-transparent">Sin sel.</span>
+                        <span className="text-[9px] font-medium rounded-chip px-1 py-0.5 border bg-warn-soft text-warn border-transparent">Sin sel.</span>
                       ) : r.diff < 0 ? (
-                        <span className="text-[9px] rounded px-1 py-0.5 border bg-accent-soft text-accent-ink border-transparent">Ahorro</span>
+                        <span className="text-[9px] font-medium rounded-chip px-1 py-0.5 border bg-accent-soft text-accent-ink border-transparent">Ahorro</span>
                       ) : r.diff > 0 ? (
-                        <span className="text-[9px] rounded px-1 py-0.5 border bg-neg-soft text-neg border-transparent">Sobrecosto</span>
+                        <span className="text-[9px] font-medium rounded-chip px-1 py-0.5 border bg-neg-soft text-neg border-transparent">Sobrecosto</span>
                       ) : (
                         <span className="text-[9px] text-faint">Igual</span>
                       )}
@@ -821,16 +822,18 @@ export default function ComprasBApprovalDashboard(props: Props) {
 // ── Sub-componentes ──────────────────────────────────────────────────────────
 
 function StatusBadge({ status }: { status: string }) {
+  // Mismos tonos que el chip canónico de la solicitud en Compras B
+  // (caseShared.CASE_STATUS_CHIP): un estado = una señal en toda la app.
   const map: Record<string, { label: string; cls: string }> = {
     pending_pricing:   { label: 'Carga precios',  cls: 'bg-warn-soft text-warn border-transparent' },
-    strategy_review:   { label: 'Pendiente Gerencia', cls: 'bg-blue-50 text-blue-700 border-blue-200' },
+    strategy_review:   { label: 'Pendiente Gerencia', cls: 'bg-info-soft text-info border-transparent' },
     strategy_approved: { label: 'Aprobada',       cls: 'bg-accent-soft text-accent-ink border-transparent' },
-    tracking:          { label: 'Seguimiento',    cls: 'bg-teal-50 text-teal-700 border-teal-200' },
-    closed:            { label: 'Cerrado',        cls: 'bg-raise text-muted border-line' },
+    tracking:          { label: 'Seguimiento',    cls: 'bg-accent-soft text-accent-ink border-transparent' },
+    closed:            { label: 'Cerrado',        cls: 'bg-raise text-muted border-transparent' },
     superseded:        { label: 'Reemplazado',    cls: 'bg-warn-soft text-warn border-transparent' },
   };
   const m = map[status] ?? { label: status, cls: 'bg-surface text-muted border-line' };
-  return <span className={`text-[10px] rounded px-2 py-0.5 border ${m.cls}`}>{m.label}</span>;
+  return <span className={`text-ui-label font-medium rounded-chip px-2 py-0.5 border ${m.cls}`}>{m.label}</span>;
 }
 
 function StrategyCard({ active, onClick, title, subtitle, agg }: {
@@ -838,28 +841,32 @@ function StrategyCard({ active, onClick, title, subtitle, agg }: {
 }) {
   const ahorroPct = agg.diffPct;
   const ahorroSign = ahorroPct < 0 ? '−' : ahorroPct > 0 ? '+' : '';
-  const ahorroCls = ahorroPct < 0 ? 'text-accent-ink' : ahorroPct > 0 ? 'text-neg' : 'text-muted';
+  const ahorroCls = ahorroPct < 0 ? 'text-pos' : ahorroPct > 0 ? 'text-neg' : 'text-muted';
   return (
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={active}
       className={[
-        'text-left rounded-lg border px-4 py-3 transition-theme',
+        'relative text-left rounded-lg border px-4 py-3 transition-theme',
         active
-          ? 'border-line-2 bg-raise text-fg ring-2 ring-black/10 shadow'
-          : 'border-line bg-surface-2 hover:border-line-2 hover:shadow-sm text-fg',
+          ? 'border-line-2 bg-nav-on shadow-card'
+          : 'border-line bg-surface-2 hover:border-line-2 hover:bg-raise',
       ].join(' ')}
     >
+      {active && (
+        <span aria-hidden className="absolute left-0 top-2 bottom-2 w-[2.5px] rounded bg-accent animate-navglow" />
+      )}
       <div className="flex items-center justify-between mb-1">
-        <span className="text-[11px] font-semibold">{title}</span>
-        {active && <span className="text-[9px] uppercase tracking-wider opacity-70">activa</span>}
+        <span className={`text-ui-sm font-semibold ${active ? 'text-accent-ink' : 'text-fg'}`}>{title}</span>
+        {active && <span className="text-[9px] uppercase tracking-label text-accent-ink">activa</span>}
       </div>
-      <p className={`text-[9px] mb-2 ${active ? 'text-muted' : 'text-muted'}`}>{subtitle}</p>
+      <p className="text-[9px] mb-2 text-muted">{subtitle}</p>
       <div className="flex items-baseline justify-between gap-2">
-        <span className={`text-[18px] font-semibold tabular-nums ${ahorroCls}`}>
+        <span className={`text-[18px] font-semibold tabular-nums tracking-ui-tight ${ahorroCls}`}>
           {ahorroSign}{pctStr(Math.abs(ahorroPct))}
         </span>
-        <span className={`text-[9px] tabular-nums ${active ? 'text-muted' : 'text-muted'}`}>
+        <span className="text-[9px] tabular-nums text-muted">
           {agg.maxLeadDays != null ? `${agg.maxLeadDays}d max` : 's/d'}
         </span>
       </div>
@@ -870,12 +877,12 @@ function StrategyCard({ active, onClick, title, subtitle, agg }: {
 function BigCard({ label, value, sub, accent }: {
   label: string; value: string; sub?: string; accent?: 'green' | 'red' | 'gray' | 'amber';
 }) {
-  const cls = accent === 'green' ? 'text-accent-ink' : accent === 'red' ? 'text-neg' : accent === 'amber' ? 'text-warn' : 'text-fg';
+  const cls = accent === 'green' ? 'text-pos' : accent === 'red' ? 'text-neg' : accent === 'amber' ? 'text-warn' : 'text-fg';
   return (
     <div className="rounded-lg border border-line bg-surface-2 px-4 py-3">
-      <p className="text-[10px] text-muted leading-none">{label}</p>
-      <p className={`mt-1.5 text-[18px] font-semibold tabular-nums ${cls}`}>{value}</p>
-      {sub && <p className="mt-0.5 text-[10px] text-faint">{sub}</p>}
+      <p className="text-ui-label text-muted leading-none">{label}</p>
+      <p className={`mt-1.5 text-[18px] font-semibold tabular-nums tracking-ui-tight ${cls}`}>{value}</p>
+      {sub && <p className="mt-0.5 text-ui-label text-faint">{sub}</p>}
     </div>
   );
 }
@@ -883,10 +890,10 @@ function BigCard({ label, value, sub, accent }: {
 function SmallCard({ label, value, accent }: {
   label: string; value: string; accent?: 'green' | 'red' | 'gray' | 'amber';
 }) {
-  const cls = accent === 'green' ? 'text-accent-ink' : accent === 'red' ? 'text-neg' : accent === 'amber' ? 'text-warn' : 'text-fg';
+  const cls = accent === 'green' ? 'text-pos' : accent === 'red' ? 'text-neg' : accent === 'amber' ? 'text-warn' : 'text-fg';
   return (
     <div className="rounded-lg border border-line bg-surface-2 px-4 py-3">
-      <p className="text-[10px] text-muted leading-none">{label}</p>
+      <p className="text-ui-label text-muted leading-none">{label}</p>
       <p className={`mt-1 text-[15px] font-semibold tabular-nums ${cls}`}>{value}</p>
     </div>
   );

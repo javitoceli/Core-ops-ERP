@@ -1,19 +1,4 @@
 {
-  "app/dashboard/gerencia/ComprasBApprovalDashboard.tsx": {
-    "criterio/no-raw-color-classes": {
-      "count": 9
-    }
-  },
-  "app/dashboard/gerencia/GerenciaClient.tsx": {
-    "criterio/no-raw-color-classes": {
-      "count": 2
-    }
-  },
-  "app/dashboard/gerencia/ProjectDashboard.tsx": {
-    "criterio/no-raw-color-classes": {
-      "count": 41
-    }
-  },
   "lib/constants.ts": {
     "criterio/no-raw-color-classes": {
       "count": 17

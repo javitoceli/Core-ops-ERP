@@ -263,7 +263,7 @@ export default function GerenciaClient(props: {
 
   // T2 (E1) — aviso de error de sincronización (banner flotante, no bloqueante).
   const syncErrorToast = syncError ? (
-    <div className="fixed top-4 right-4 z-[60] flex items-center gap-2 rounded-md border border-neg bg-neg-soft px-3 py-2 text-[11px] text-neg shadow-sm">
+    <div className="fixed top-4 right-4 z-[60] flex items-center gap-2 rounded-btn border border-neg bg-neg-soft px-3 py-2 text-ui-sm text-neg shadow-pop">
       <span>{syncError}</span>
       <button
         onClick={() => setSyncError(null)}
@@ -330,9 +330,9 @@ export default function GerenciaClient(props: {
       <div className="grid grid-cols-[200px_280px_1fr] gap-0 min-h-[calc(100vh-3rem)]">
 
         {/* ── Columna 1: Áreas ─────────────────────────────────────────── */}
-        <aside className="border-r border-line bg-surface-2 px-3 py-5">
+        <aside className="border-r border-line bg-surface px-3 py-5">
           <div className="px-2 mb-3">
-            <h2 className="text-[10px] font-semibold uppercase tracking-wider text-faint">
+            <h2 className="text-ui-label font-semibold uppercase tracking-label text-faint">
               Gerencia
             </h2>
           </div>
@@ -344,14 +344,17 @@ export default function GerenciaClient(props: {
                   key={a.id}
                   onClick={() => { setArea(a.id); setProjectId(null); setRevisionId(null); }}
                   className={[
-                    'w-full text-left px-2.5 py-2 rounded-md transition-theme',
+                    'relative w-full text-left px-2.5 py-2 rounded-btn transition-theme',
                     active
-                      ? 'bg-raise text-fg'
-                      : 'text-muted hover:bg-raise',
+                      ? 'bg-nav-on text-accent-ink'
+                      : 'text-muted hover:bg-raise hover:text-fg',
                   ].join(' ')}
                 >
-                  <div className="text-[12px] font-medium leading-tight">{a.label}</div>
-                  <div className={`text-[10px] mt-0.5 ${active ? 'text-faint' : 'text-faint'}`}>
+                  {active && (
+                    <span aria-hidden className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded bg-accent animate-navglow" />
+                  )}
+                  <div className="text-ui-base font-medium leading-tight">{a.label}</div>
+                  <div className="text-ui-label mt-0.5 text-faint">
                     {a.helper}
                   </div>
                 </button>
@@ -363,14 +366,14 @@ export default function GerenciaClient(props: {
         {/* ── Columna 2: Lista de proyectos ─────────────────────────────── */}
         <aside className="border-r border-line bg-surface-2">
           <div className="px-4 py-4 border-b border-line">
-            <h2 className="text-[11px] font-semibold text-fg">{AREA_LABEL[area]}</h2>
-            <p className="text-[10px] text-faint mt-0.5">
+            <h2 className="text-ui-sm font-semibold text-fg">{AREA_LABEL[area]}</h2>
+            <p className="text-ui-label text-faint mt-0.5">
               {filteredProjects.length} proyecto{filteredProjects.length !== 1 ? 's' : ''}
             </p>
           </div>
           <div className="overflow-y-auto" style={{ maxHeight: 'calc(100vh - 9rem)' }}>
             {sortedFiltered.length === 0 ? (
-              <p className="px-4 py-10 text-center text-[11px] text-faint italic">
+              <p className="px-4 py-10 text-center text-ui-sm text-faint italic">
                 {area === 'compras_b'
                   ? 'Sin casos de compra. Compras B aún no envió estrategias para aprobar.'
                   : 'Sin proyectos en esta vista.'}
@@ -387,25 +390,28 @@ export default function GerenciaClient(props: {
                       <button
                         onClick={() => selectProject(p.id)}
                         className={[
-                          'w-full text-left px-4 py-3 transition-theme',
+                          'relative w-full text-left px-4 py-3 transition-theme',
                           active ? 'bg-raise' : 'hover:bg-row-hover',
                         ].join(' ')}
                       >
+                        {active && (
+                          <span aria-hidden className="absolute left-0 top-2 bottom-2 w-[2.5px] rounded bg-accent animate-navglow" />
+                        )}
                         <div className="flex items-start gap-2">
                           <span className={`mt-1.5 shrink-0 w-1.5 h-1.5 rounded-full ${PROJ_DOT[p.status] ?? 'bg-bar-fill'}`} />
                           <div className="min-w-0 flex-1">
-                            <div className="text-[12px] font-medium text-fg truncate">{p.name}</div>
+                            <div className={`text-ui-base font-medium truncate ${active ? 'text-accent-ink' : 'text-fg'}`}>{p.name}</div>
                             {p.client && (
-                              <div className="text-[10px] text-faint mt-0.5 truncate">{p.client}</div>
+                              <div className="text-ui-label text-faint mt-0.5 truncate">{p.client}</div>
                             )}
                             <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                               {lr ? (
-                                <span className="text-[10px] tabular-nums text-muted">{fmtRev(lr.revision_number)}</span>
+                                <span className="text-ui-label tabular-nums text-muted">{fmtRev(lr.revision_number)}</span>
                               ) : (
-                                <span className="text-[10px] text-faint italic">sin revisiones</span>
+                                <span className="text-ui-label text-faint italic">sin revisiones</span>
                               )}
                               {total > 0 && (
-                                <span className="text-[10px] tabular-nums text-muted">
+                                <span className="text-ui-label tabular-nums text-muted">
                                   · {fmtCompact(total)}
                                 </span>
                               )}
@@ -435,7 +441,7 @@ export default function GerenciaClient(props: {
             <div className="px-6 py-5">
               {/* Breadcrumb + foco */}
               <div className="flex items-center justify-between gap-3 mb-5">
-                <div className="text-[11px] text-muted">
+                <div className="text-ui-sm text-muted">
                   <span className="text-faint">Gerencia</span>
                   <span className="mx-1.5 text-faint">/</span>
                   <span className="text-muted">{AREA_LABEL[area]}</span>
@@ -446,7 +452,7 @@ export default function GerenciaClient(props: {
                 </div>
                 <button
                   onClick={() => setFocus(true)}
-                  className="text-[10px] font-medium text-muted hover:text-fg px-2.5 py-1 rounded border border-line hover:border-line-2 transition-theme"
+                  className="text-ui-label font-medium text-muted hover:text-fg px-2.5 py-1 rounded-btn border border-line-2 bg-surface-2 hover:bg-raise transition-theme"
                   title="Modo foco — colapsa columnas laterales"
                 >
                   Modo foco ⤢
@@ -498,8 +504,8 @@ function FocusHeader({
   area, projectName, revisionLabel, onExit,
 }: { area: string; projectName: string; revisionLabel: string; onExit: () => void }) {
   return (
-    <div className="sticky top-0 z-10 bg-surface-2 border-b border-line px-6 py-3 flex items-center justify-between">
-      <div className="text-[11px] text-muted">
+    <div className="sticky top-0 z-10 bg-surface border-b border-line px-6 py-3 flex items-center justify-between">
+      <div className="text-ui-sm text-muted">
         <span className="text-faint">Gerencia</span>
         <span className="mx-1.5 text-faint">/</span>
         <span>{area}</span>
@@ -510,7 +516,7 @@ function FocusHeader({
       </div>
       <button
         onClick={onExit}
-        className="text-[10px] font-medium text-muted hover:text-fg px-2.5 py-1 rounded border border-line hover:border-line-2 transition-theme"
+        className="text-ui-label font-medium text-muted hover:text-fg px-2.5 py-1 rounded-btn border border-line-2 bg-surface-2 hover:bg-raise transition-theme"
       >
         Salir foco ⤡
       </button>
@@ -522,11 +528,11 @@ function EmptyDashboard({ hasProjects, areaLabel }: { hasProjects: boolean; area
   return (
     <div className="h-full flex items-center justify-center px-8 py-20">
       <div className="max-w-sm text-center">
-        <div className="mx-auto w-10 h-10 rounded-full bg-raise mb-4" />
-        <h3 className="text-sm font-medium text-fg">
+        <div className="mx-auto w-10 h-10 rounded-full bg-raise border border-line mb-4" />
+        <h3 className="text-ui-body font-medium text-fg">
           {hasProjects ? 'Seleccioná un proyecto' : 'Sin proyectos en esta área'}
         </h3>
-        <p className="mt-1 text-[11px] text-faint leading-relaxed">
+        <p className="mt-1 text-ui-sm text-faint leading-relaxed">
           {hasProjects
             ? `Mostrando "${areaLabel}". Elegí un proyecto en la columna central para ver su dashboard ejecutivo.`
             : `No hay proyectos clasificados como "${areaLabel}". Probá otra área.`}
@@ -534,7 +540,7 @@ function EmptyDashboard({ hasProjects, areaLabel }: { hasProjects: boolean; area
         <div className="mt-6">
           <Link
             href="/dashboard"
-            className="text-[10px] text-faint hover:text-fg font-medium"
+            className="text-ui-label text-faint hover:text-fg font-medium"
           >
             ← Volver al panel general
           </Link>
@@ -545,18 +551,21 @@ function EmptyDashboard({ hasProjects, areaLabel }: { hasProjects: boolean; area
 }
 
 function CaseStatusPill({ status }: { status: string }) {
+  // Tonos = los del chip canónico de la solicitud en Compras B (caseShared
+  // CASE_STATUS_CHIP) y de la orden en revisión (segments.segmentChip): un
+  // mismo estado, la misma señal en toda la app (MP §5).
   const map: Record<string, { label: string; cls: string }> = {
     // B1 — la unidad de revisión es la ORDEN de compra (no el caso).
     order_review:      { label: 'Orden pendiente', cls: 'bg-info-soft text-info border-info' },
     pending_pricing:   { label: 'Carga precios', cls: 'bg-warn-soft text-warn border-transparent' },
-    strategy_review:   { label: 'Pendiente',     cls: 'bg-blue-50 text-blue-700 border-blue-200' },
+    strategy_review:   { label: 'Pendiente',     cls: 'bg-info-soft text-info border-transparent' },
     strategy_approved: { label: 'Aprobada',      cls: 'bg-accent-soft text-accent-ink border-transparent' },
-    tracking:          { label: 'Seguim.',       cls: 'bg-teal-50 text-teal-700 border-teal-200' },
-    closed:            { label: 'Cerrado',       cls: 'bg-raise text-muted border-line' },
+    tracking:          { label: 'Seguim.',       cls: 'bg-accent-soft text-accent-ink border-transparent' },
+    closed:            { label: 'Cerrado',       cls: 'bg-raise text-muted border-transparent' },
     superseded:        { label: 'Reemplazado',   cls: 'bg-warn-soft text-warn border-transparent' },
   };
   const m = map[status] ?? { label: status, cls: 'bg-surface text-muted border-line' };
-  return <span className={`text-[9px] rounded px-1.5 py-0.5 border ${m.cls}`}>{m.label}</span>;
+  return <span className={`text-[9px] font-medium rounded-chip px-1.5 py-0.5 border ${m.cls}`}>{m.label}</span>;
 }
 
 // ── Helpers locales ──────────────────────────────────────────────────────────

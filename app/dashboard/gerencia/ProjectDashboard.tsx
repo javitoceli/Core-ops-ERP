@@ -6,28 +6,34 @@ import type {
   ItemRow, SectionRow, CategoryRow,
 } from './types';
 
-// ── Paleta pastel sobria ────────────────────────────────────────────────────
-// Cada entrada se usa tanto en tarjeta como en segmento del gráfico.
+// ── Paleta por token (Design System §2/§8) ──────────────────────────────────
+// Cada entrada identifica un segmento del precio en la tarjeta (punto de color
+// + borde izquierdo en la cascada) y en el gráfico de composición. Las tarjetas
+// son superficies neutras del tema: el color es una firma, no un relleno.
+// `fill` es un valor CSS resuelto por token (funciona en los 3 temas).
 
 type Pastel = { bg: string; border: string; chip: string; fill: string; label: string };
 
+const CARD_BG = 'bg-surface-2';
+const CARD_BORDER = 'border-line';
+
 const PALETTE: Record<string, Pastel> = {
-  // Par canónico app-wide: Material = acento (lima) · M.O. = teal --mdo. El resto
-  // de la card conserva la piel pastel legacy hasta el re-skin del área.
-  materials:    { bg: 'bg-slate-50',    border: 'border-slate-200',    chip: 'bg-accent',       fill: 'var(--accent)', label: 'text-slate-700' },
-  labor:        { bg: 'bg-stone-50',    border: 'border-stone-200',    chip: 'bg-mdo',          fill: 'var(--mdo)',    label: 'text-stone-700' },
-  benMat:       { bg: 'bg-emerald-50',  border: 'border-emerald-200',  chip: 'bg-emerald-300',  fill: '#6ee7b7', label: 'text-emerald-800'  },
-  benGen:       { bg: 'bg-sky-50',      border: 'border-sky-200',      chip: 'bg-sky-300',      fill: '#7dd3fc', label: 'text-sky-800'      },
+  // Par canónico app-wide: Material = acento (lima) · M.O. = teal --mdo.
+  materials:    { bg: CARD_BG, border: CARD_BORDER, chip: 'bg-accent',      fill: 'var(--accent)',      label: 'text-fg' },
+  labor:        { bg: CARD_BG, border: CARD_BORDER, chip: 'bg-mdo',         fill: 'var(--mdo)',         label: 'text-fg' },
+  benMat:       { bg: CARD_BG, border: CARD_BORDER, chip: 'bg-info',        fill: 'var(--info)',        label: 'text-fg' },
+  benGen:       { bg: CARD_BG, border: CARD_BORDER, chip: 'bg-info-violet', fill: 'var(--info-violet)', label: 'text-fg' },
 };
 
-// Pasteles para ajustes — se asignan por índice
+// Ajustes ad-hoc — se asignan por índice. Tonos derivados de tokens (los
+// mezclados con `--bg` bajan la intensidad sin salir de la capa de tokens).
 const ADJ_COLORS: Pastel[] = [
-  { bg: 'bg-amber-50',    border: 'border-amber-200',    chip: 'bg-amber-300',    fill: '#fcd34d', label: 'text-amber-800'    },
-  { bg: 'bg-rose-50',     border: 'border-rose-200',     chip: 'bg-rose-300',     fill: '#fda4af', label: 'text-rose-800'     },
-  { bg: 'bg-violet-50',   border: 'border-violet-200',   chip: 'bg-violet-300',   fill: '#c4b5fd', label: 'text-violet-800'   },
-  { bg: 'bg-teal-50',     border: 'border-teal-200',     chip: 'bg-teal-300',     fill: '#5eead4', label: 'text-teal-800'     },
-  { bg: 'bg-indigo-50',   border: 'border-indigo-200',   chip: 'bg-indigo-300',   fill: '#a5b4fc', label: 'text-indigo-800'   },
-  { bg: 'bg-fuchsia-50',  border: 'border-fuchsia-200',  chip: 'bg-fuchsia-300',  fill: '#f0abfc', label: 'text-fuchsia-800'  },
+  { bg: CARD_BG, border: CARD_BORDER, chip: 'bg-warn',        fill: 'var(--warn)',        label: 'text-fg' },
+  { bg: CARD_BG, border: CARD_BORDER, chip: 'bg-accent-deep', fill: 'var(--accent-deep)', label: 'text-fg' },
+  { bg: CARD_BG, border: CARD_BORDER, chip: 'bg-bar-fill',    fill: 'var(--bar-fill)',    label: 'text-fg' },
+  { bg: CARD_BG, border: CARD_BORDER, chip: 'bg-info',        fill: 'color-mix(in srgb, var(--info) 55%, var(--bg))',        label: 'text-fg' },
+  { bg: CARD_BG, border: CARD_BORDER, chip: 'bg-info-violet', fill: 'color-mix(in srgb, var(--info-violet) 55%, var(--bg))', label: 'text-fg' },
+  { bg: CARD_BG, border: CARD_BORDER, chip: 'bg-mdo',         fill: 'color-mix(in srgb, var(--mdo) 55%, var(--bg))',         label: 'text-fg' },
 ];
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -419,8 +425,8 @@ export default function ProjectDashboard(props: {
       {/* ── Header del proyecto / selector de revisión ─────────────────── */}
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div className="min-w-0">
-          <h1 className="text-base font-semibold text-fg leading-tight">{project.name}</h1>
-          <p className="text-[11px] text-faint mt-0.5">
+          <h1 className="text-ui-heading font-semibold text-fg leading-tight tracking-ui-tight">{project.name}</h1>
+          <p className="text-ui-sm text-faint mt-0.5">
             {project.client && <>{project.client} · </>}
             {project.cotizante && <>Cotiza: {project.cotizante} · </>}
             {project.rubro && <>{project.rubro}</>}
@@ -430,7 +436,7 @@ export default function ProjectDashboard(props: {
           <select
             value={revision.id}
             onChange={(e) => onSelectRevision(e.target.value)}
-            className="text-[11px] border border-line rounded px-2 py-1 bg-surface-2 text-fg hover:border-line-2"
+            className="text-ui-sm rounded-input border border-line-2 bg-inset px-2 py-1 text-fg transition-theme focus:outline-none focus:border-accent"
           >
             {allRevisionsForProject.map((r) => (
               <option key={r.id} value={r.id}>
@@ -442,7 +448,7 @@ export default function ProjectDashboard(props: {
       </div>
 
       {/* ── 1. Resumen general ──────────────────────────────────────────── */}
-      <section className="grid grid-cols-1 lg:grid-cols-[1fr_1fr_1fr_1fr_1.4fr] gap-3">
+      <section className="grid grid-cols-2 md:grid-cols-3 2xl:grid-cols-[repeat(4,minmax(0,1fr))_1.4fr] gap-3">
         <SummaryCard label="Materiales"        value={fmt(directTotals.materials)} />
         <SummaryCard label="Mano de Obra"      value={fmt(directTotals.labor)} />
         <SummaryCard label="Total directo"     value={fmt(directTotals.total)} accent />
@@ -457,7 +463,7 @@ export default function ProjectDashboard(props: {
       </section>
 
       {directTotals.total === 0 && (
-        <div className="rounded-md border border-warn bg-warn-soft px-4 py-2.5 text-[11px] text-warn">
+        <div className="rounded-btn border border-warn bg-warn-soft px-4 py-2.5 text-ui-sm text-warn">
           Esta revisión todavía no tiene ítems con cantidad y precio cargados. Los importes se mostrarán cuando haya datos.
         </div>
       )}
@@ -504,10 +510,10 @@ export default function ProjectDashboard(props: {
 
           <button
             onClick={addAdjustment}
-            className="rounded-lg border border-dashed border-line-2 bg-surface-2 px-4 py-4 text-left hover:border-line-2 hover:bg-row-hover transition-theme min-h-[7.5rem] flex flex-col justify-center"
+            className="rounded-lg border border-dashed border-line-2 bg-surface-2 px-4 py-4 text-left hover:border-cta-border hover:bg-raise transition-theme min-h-[7.5rem] flex flex-col justify-center"
           >
-            <span className="text-[11px] font-medium text-fg">+ Agregar ajuste</span>
-            <span className="text-[10px] text-faint mt-1 leading-relaxed">
+            <span className="text-ui-sm font-medium text-fg"><span className="text-accent">+</span> Agregar ajuste</span>
+            <span className="text-ui-label text-faint mt-1 leading-relaxed">
               Logística, complejidad, riesgo comercial, financiación…
             </span>
           </button>
@@ -516,7 +522,7 @@ export default function ProjectDashboard(props: {
 
       {/* ── 3. Gráfico de composición del precio cotizado ──────────────── */}
       <section>
-        <SectionTitle right={<span className="text-[10px] text-faint">Total: {fmt(finalPrice)}</span>}>
+        <SectionTitle right={<span className="text-ui-label text-faint tabular-nums">Total: {fmt(finalPrice)}</span>}>
           Composición del precio cotizado
         </SectionTitle>
         <PriceCompositionChart segments={priceSegments} total={finalPrice} />
@@ -547,18 +553,18 @@ export default function ProjectDashboard(props: {
       {/* ── 6. Composición total de materiales ─────────────────────────── */}
       <section>
         <SectionTitle right={
-          <span className="text-[10px] text-faint">{materialsBreakdown.length} rubro{materialsBreakdown.length !== 1 ? 's' : ''}</span>
+          <span className="text-ui-label text-faint">{materialsBreakdown.length} rubro{materialsBreakdown.length !== 1 ? 's' : ''}</span>
         }>
           Composición total de materiales
         </SectionTitle>
         {materialsBreakdown.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-line bg-surface-2 px-4 py-6 text-center text-[11px] text-faint italic">
+          <p className="rounded-lg border border-dashed border-line bg-surface-2 px-4 py-6 text-center text-ui-sm text-faint italic">
             Sin materiales cargados.
           </p>
         ) : (
           <div className="rounded-lg border border-line bg-surface-2 px-5 py-4 space-y-2.5">
-            {materialsBreakdown.map((m) => (
-              <CategoryBar key={m.name} name={m.name} amount={m.amount} pct={m.pct} />
+            {materialsBreakdown.map((m, i) => (
+              <CategoryBar key={m.name} name={m.name} amount={m.amount} pct={m.pct} lead={i === 0} />
             ))}
           </div>
         )}
@@ -567,12 +573,12 @@ export default function ProjectDashboard(props: {
       {/* ── 7 + 8. Niveles + nivel seleccionado ────────────────────────── */}
       <section>
         <SectionTitle right={
-          <span className="text-[10px] text-faint">{levelStats.length} nivel{levelStats.length !== 1 ? 'es' : ''}</span>
+          <span className="text-ui-label text-faint">{levelStats.length} nivel{levelStats.length !== 1 ? 'es' : ''}</span>
         }>
           Niveles computados
         </SectionTitle>
         {levelStats.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-line bg-surface-2 px-4 py-6 text-center text-[11px] text-faint italic">
+          <p className="rounded-lg border border-dashed border-line bg-surface-2 px-4 py-6 text-center text-ui-sm text-faint italic">
             Sin niveles cargados en esta revisión.
           </p>
         ) : (
@@ -585,37 +591,40 @@ export default function ProjectDashboard(props: {
                     key={l.id}
                     onClick={() => setSelectedLevelId(active ? null : l.id)}
                     className={[
-                      'w-full text-left rounded-lg border px-4 py-3 transition-theme bg-surface-2',
-                      active ? 'border-line-2 ring-1 ring-black/5' : 'border-line hover:border-line-2',
+                      'relative w-full text-left rounded-lg border px-4 py-3 transition-theme',
+                      active ? 'border-line-2 bg-nav-on' : 'border-line bg-surface-2 hover:border-line-2 hover:bg-raise',
                     ].join(' ')}
                   >
+                    {active && (
+                      <span aria-hidden className="absolute left-0 top-2 bottom-2 w-[2.5px] rounded bg-accent animate-navglow" />
+                    )}
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
-                        <div className="text-[12px] font-medium text-fg leading-tight">{l.name}</div>
+                        <div className={`text-ui-base font-medium leading-tight ${active ? 'text-accent-ink' : 'text-fg'}`}>{l.name}</div>
                         {l.description && (
-                          <div className="text-[10px] text-muted mt-0.5 leading-relaxed line-clamp-2">
+                          <div className="text-ui-label text-muted mt-0.5 leading-relaxed line-clamp-2">
                             {l.description}
                           </div>
                         )}
                       </div>
                       <div className="text-right shrink-0">
-                        <div className="text-[12px] font-semibold tabular-nums text-fg">{fmt(l.total)}</div>
-                        <div className="text-[10px] text-faint mt-0.5">×{l.multiplier}</div>
+                        <div className="text-ui-base font-semibold tabular-nums text-fg">{fmt(l.total)}</div>
+                        <div className="text-ui-label text-faint mt-0.5 tabular-nums">×{l.multiplier}</div>
                       </div>
                     </div>
-                    <div className="mt-2 grid grid-cols-2 gap-2 text-[10px] text-muted">
+                    <div className="mt-2 grid grid-cols-2 gap-2 text-ui-label text-muted tabular-nums">
                       <span>
-                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300 mr-1 align-middle" />
+                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-accent mr-1 align-middle" />
                         Mat. {fmt(l.materials)}
                       </span>
                       <span>
-                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-stone-300 mr-1 align-middle" />
+                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-mdo mr-1 align-middle" />
                         MdO {fmt(l.labor)}
                       </span>
                     </div>
                     <div className="mt-2 h-1 rounded-full overflow-hidden bg-bar-track">
                       <div
-                        className="h-full bg-bar-fill"
+                        className={`h-full ${active ? 'bg-accent' : 'bg-bar-fill'}`}
                         style={{ width: `${(l.total / maxLevelTotal) * 100}%` }}
                       />
                     </div>
@@ -627,23 +636,23 @@ export default function ProjectDashboard(props: {
             <div className="rounded-lg border border-line bg-surface-2 px-4 py-4">
               {selectedLevel ? (
                 <>
-                  <div className="text-[10px] text-faint uppercase tracking-wider mb-1">Nivel seleccionado</div>
-                  <div className="text-sm font-semibold text-fg leading-tight">{selectedLevel.name}</div>
+                  <div className="text-ui-label text-faint uppercase tracking-label mb-1">Nivel seleccionado</div>
+                  <div className="text-ui-body font-semibold text-fg leading-tight">{selectedLevel.name}</div>
                   <div className="mt-3 flex items-baseline gap-2">
-                    <span className="text-xl font-semibold tabular-nums text-fg">{fmt(selectedLevel.total)}</span>
-                    <span className="text-[10px] text-faint">total nivel</span>
+                    <span className="text-xl font-semibold tabular-nums text-fg tracking-ui-tight">{fmt(selectedLevel.total)}</span>
+                    <span className="text-ui-label text-faint">total nivel</span>
                   </div>
                   <div className="mt-4 space-y-2">
                     {selectedLevelByCategory.length === 0 ? (
-                      <p className="text-[11px] text-faint italic">Sin materiales en este nivel.</p>
-                    ) : selectedLevelByCategory.map((c) => (
-                      <CategoryBar key={c.name} name={c.name} amount={c.amount} pct={c.pct} compact />
+                      <p className="text-ui-sm text-faint italic">Sin materiales en este nivel.</p>
+                    ) : selectedLevelByCategory.map((c, i) => (
+                      <CategoryBar key={c.name} name={c.name} amount={c.amount} pct={c.pct} compact lead={i === 0} />
                     ))}
                   </div>
                 </>
               ) : (
                 <div className="h-full flex items-center justify-center min-h-[10rem]">
-                  <p className="text-[11px] text-faint italic text-center px-4">
+                  <p className="text-ui-sm text-faint italic text-center px-4">
                     Seleccioná un nivel para ver su composición.
                   </p>
                 </div>
@@ -656,12 +665,12 @@ export default function ProjectDashboard(props: {
       {/* ── 9. Burbuja IA placeholder ──────────────────────────────────── */}
       <button
         title="Asistente IA — próximamente"
-        className="fixed bottom-5 right-5 z-20 rounded-full bg-surface-2 border border-line shadow-sm hover:shadow hover:border-line-2 transition-theme w-11 h-11 flex items-center justify-center text-sm text-muted"
+        className="fixed bottom-5 right-5 z-20 rounded-full bg-surface-2 border border-line-2 shadow-card hover:shadow-pop hover:bg-raise transition-theme w-11 h-11 flex items-center justify-center text-ui-body text-muted"
       >
         ✦
       </button>
 
-      <p className="text-[10px] text-faint pt-2">
+      <p className="text-ui-label text-faint pt-2">
         Vista de Gerencia · ajustes y beneficios son simulación visual local. Datos directos en tiempo real.
       </p>
     </div>
@@ -673,7 +682,7 @@ export default function ProjectDashboard(props: {
 function SectionTitle({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) {
   return (
     <div className="flex items-baseline justify-between mb-2.5">
-      <h2 className="text-[10px] font-semibold uppercase tracking-wider text-muted">{children}</h2>
+      <h2 className="text-ui-label font-semibold uppercase tracking-label text-muted">{children}</h2>
       {right}
     </div>
   );
@@ -685,12 +694,12 @@ function SummaryCard({
   return (
     <div className={[
       'rounded-lg border px-4 py-3.5',
-      highlight ? 'bg-raise text-fg border-line-2' :
+      highlight ? 'bg-raise border-line-2' :
       accent    ? 'bg-surface-2 border-line-2' :
                   'bg-surface-2 border-line',
     ].join(' ')}>
-      <p className={`text-[10px] leading-none ${highlight ? 'text-muted' : 'text-muted'}`}>{label}</p>
-      <p className={`mt-1.5 text-lg font-semibold tabular-nums ${highlight ? '' : 'text-fg'}`}>{value}</p>
+      <p className="text-ui-label leading-none text-muted">{label}</p>
+      <p className={`mt-1.5 text-base font-semibold leading-tight tabular-nums tracking-ui-tight ${highlight ? 'text-accent-ink' : 'text-fg'}`}>{value}</p>
     </div>
   );
 }
@@ -702,7 +711,7 @@ function QuickReadCard({
   if (total === 0) {
     return (
       <div className="rounded-lg border border-line bg-surface-2 px-4 py-3.5 flex items-center">
-        <p className="text-[10px] text-faint italic">Lectura visual — esperando datos.</p>
+        <p className="text-ui-label text-faint italic">Lectura visual — esperando datos.</p>
       </div>
     );
   }
@@ -711,17 +720,17 @@ function QuickReadCard({
     { v: labor,     c: PALETTE.labor.fill,     label: 'MdO' },
     { v: benMat,    c: PALETTE.benMat.fill,    label: 'BMat' },
     { v: benGen,    c: PALETTE.benGen.fill,    label: 'BGen' },
-    { v: adj,       c: '#fcd34d',              label: 'Aj' },
+    { v: adj,       c: ADJ_COLORS[0].fill,     label: 'Aj' },
   ].filter((s) => s.v > 0);
   return (
     <div className="rounded-lg border border-line bg-surface-2 px-4 py-3.5">
-      <p className="text-[10px] text-muted leading-none mb-2">Lectura rápida</p>
-      <div className="flex h-3 w-full rounded-full overflow-hidden bg-inset">
+      <p className="text-ui-label text-muted leading-none mb-2">Lectura rápida</p>
+      <div className="flex h-3 w-full rounded-full overflow-hidden bg-bar-track">
         {segs.map((s, i) => (
           <div key={i} style={{ width: `${(s.v / total) * 100}%`, backgroundColor: s.c }} title={`${s.label}: ${fmtTiny(s.v)}`} />
         ))}
       </div>
-      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[9px] text-muted">
+      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[9px] text-muted tabular-nums">
         {segs.map((s, i) => (
           <span key={i} className="inline-flex items-center gap-1">
             <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: s.c }} />
@@ -745,7 +754,10 @@ function BenefitCard({
     <div className={`rounded-lg border ${color.border} ${color.bg} px-4 py-3.5`}>
       <div className="flex items-baseline justify-between gap-2">
         <div className="min-w-0">
-          <div className={`text-[11px] font-semibold ${color.label}`}>{label}</div>
+          <div className={`flex items-center gap-1.5 text-ui-sm font-semibold ${color.label}`}>
+            <span aria-hidden className={`inline-block w-2 h-2 rounded-full shrink-0 ${color.chip}`} />
+            {label}
+          </div>
           <div className="text-[9px] text-muted mt-0.5">{description}</div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
@@ -754,9 +766,9 @@ function BenefitCard({
             min={min} max={max} step={step}
             value={pctValue}
             onChange={(e) => onChange(Number(e.target.value || 0))}
-            className="w-14 text-right text-[12px] font-semibold tabular-nums text-fg bg-surface-2 border border-line rounded px-1.5 py-0.5 hover:border-line-2 focus:outline-none focus:border-accent cursor-text"
+            className="w-14 text-right text-ui-base font-semibold tabular-nums text-fg bg-inset border border-line-2 rounded-input px-1.5 py-0.5 transition-theme focus:outline-none focus:border-accent cursor-text"
           />
-          <span className={`text-[11px] font-medium ${color.label}`}>%</span>
+          <span className="text-ui-sm font-medium text-muted">%</span>
         </div>
       </div>
       <input
@@ -766,8 +778,8 @@ function BenefitCard({
         onChange={(e) => onChange(Number(e.target.value))}
         className="w-full mt-2.5 accent-accent"
       />
-      <div className="mt-1.5 text-[10px] text-muted tabular-nums">
-        = {fmt(amount)}
+      <div className="mt-1.5 text-ui-label text-muted tabular-nums">
+        = <span className="text-fg">{fmt(amount)}</span>
       </div>
     </div>
   );
@@ -786,24 +798,27 @@ function AdjustmentCard({
     <div className={`relative rounded-lg border ${color.border} ${color.bg} px-4 py-3.5`}>
       <button
         onClick={onRemove}
-        className="absolute top-2 right-2 text-faint hover:text-fg text-xs leading-none w-5 h-5 flex items-center justify-center rounded hover:bg-black/10"
+        className="absolute top-2 right-2 text-faint hover:text-fg text-xs leading-none w-5 h-5 flex items-center justify-center rounded-chip hover:bg-raise transition-theme"
         title="Quitar ajuste"
       >
         ×
       </button>
-      <input
-        type="text"
-        value={value.name}
-        onChange={(e) => onName(e.target.value)}
-        placeholder="Nombre del ajuste"
-        className={`w-[calc(100%-1.5rem)] bg-transparent text-[11px] font-semibold ${color.label} focus:outline-none placeholder:text-faint`}
-      />
+      <div className="flex items-center gap-1.5 w-[calc(100%-1.5rem)]">
+        <span aria-hidden className={`inline-block w-2 h-2 rounded-full shrink-0 ${color.chip}`} />
+        <input
+          type="text"
+          value={value.name}
+          onChange={(e) => onName(e.target.value)}
+          placeholder="Nombre del ajuste"
+          className={`min-w-0 flex-1 bg-transparent text-ui-sm font-semibold ${color.label} focus:outline-none placeholder:text-faint`}
+        />
+      </div>
       <div className="mt-1 flex items-center gap-1 text-[9px] text-muted">
         <span>% sobre</span>
         <select
           value={base}
           onChange={(e) => onBase(e.target.value as AdjustmentBase)}
-          className="bg-black/10 border border-line rounded px-1 py-0.5 text-[9px] text-fg hover:border-line-2 focus:outline-none focus:border-accent"
+          className="bg-inset border border-line-2 rounded-input px-1 py-0.5 text-[9px] text-fg transition-theme focus:outline-none focus:border-accent"
         >
           <option value="materials">{ADJ_BASE_LABEL.materials}</option>
           <option value="labor">{ADJ_BASE_LABEL.labor}</option>
@@ -816,9 +831,9 @@ function AdjustmentCard({
           value={value.pct}
           step={0.5} min={0} max={100}
           onChange={(e) => onPct(Number(e.target.value || 0))}
-          className="w-14 text-right text-[12px] font-semibold tabular-nums text-fg bg-surface-2 border border-line rounded px-1.5 py-0.5 hover:border-line-2 focus:outline-none focus:border-accent cursor-text"
+          className="w-14 text-right text-ui-base font-semibold tabular-nums text-fg bg-inset border border-line-2 rounded-input px-1.5 py-0.5 transition-theme focus:outline-none focus:border-accent cursor-text"
         />
-        <span className={`text-[11px] font-medium ${color.label}`}>%</span>
+        <span className="text-ui-sm font-medium text-muted">%</span>
       </div>
       <input
         type="range"
@@ -827,8 +842,8 @@ function AdjustmentCard({
         onChange={(e) => onPct(Number(e.target.value))}
         className="w-full mt-2 accent-accent"
       />
-      <div className="mt-1.5 text-[10px] text-muted tabular-nums">
-        = {fmt(amount)}
+      <div className="mt-1.5 text-ui-label text-muted tabular-nums">
+        = <span className="text-fg">{fmt(amount)}</span>
       </div>
     </div>
   );
@@ -842,20 +857,20 @@ function PriceCompositionChart({
 }) {
   if (total === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-line bg-surface-2 px-4 py-10 text-center text-[11px] text-faint italic">
+      <div className="rounded-lg border border-dashed border-line bg-surface-2 px-4 py-10 text-center text-ui-sm text-faint italic">
         Sin datos para graficar.
       </div>
     );
   }
   return (
     <div className="rounded-lg border border-line bg-surface-2 px-5 py-5">
-      <div className="flex h-9 w-full rounded-md overflow-hidden ring-1 ring-black/5">
+      <div className="flex h-9 w-full rounded-input overflow-hidden bg-bar-track border border-line">
         {segments.map((s) => (
           <div
             key={s.id}
             style={{ width: `${(s.amount / total) * 100}%`, backgroundColor: s.color.fill }}
             title={`${s.label}: ${fmt(s.amount)} (${((s.amount / total) * 100).toFixed(1)}%)`}
-            className="transition-all duration-300"
+            className="transition-[width] duration-300 ease-ease"
           />
         ))}
       </div>
@@ -864,10 +879,10 @@ function PriceCompositionChart({
           const p = (s.amount / total) * 100;
           return (
             <div key={s.id} className="flex items-center gap-2 min-w-0">
-              <span className="shrink-0 w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: s.color.fill }} />
+              <span className="shrink-0 w-2.5 h-2.5 rounded-chip" style={{ backgroundColor: s.color.fill }} />
               <div className="min-w-0 flex-1">
-                <div className="text-[11px] text-fg truncate">{s.label}</div>
-                <div className="text-[10px] text-faint tabular-nums">{fmtTiny(s.amount)} · {p.toFixed(1)}%</div>
+                <div className="text-ui-sm text-fg truncate">{s.label}</div>
+                <div className="text-ui-label text-faint tabular-nums">{fmtTiny(s.amount)} · {p.toFixed(1)}%</div>
               </div>
             </div>
           );
@@ -888,20 +903,26 @@ function Cascade({
         const isFinal = r.kind === 'final';
         const isBase  = r.kind === 'base';
         return (
-          <div key={i} className={[
-            'flex items-baseline justify-between gap-3 px-3 py-2 rounded-md',
-            isFinal ? 'bg-raise text-fg' :
-            isBase  ? 'bg-inset' :
-                      r.color ? `${r.color.bg}` : '',
-          ].join(' ')}>
+          <div
+            key={i}
+            className={[
+              'flex items-baseline justify-between gap-3 px-3 py-2 rounded-btn border-l-2',
+              isFinal ? 'bg-raise border-accent' :
+              isBase  ? 'bg-inset border-line-2' :
+                        'border-transparent',
+            ].join(' ')}
+            // El segmento se identifica por su color de token en el borde
+            // izquierdo (misma firma que la tarjeta y el gráfico).
+            style={r.kind === 'add' && r.color ? { borderLeftColor: r.color.fill } : undefined}
+          >
             <div className="min-w-0">
               <div className={[
-                'text-[12px]',
-                isFinal ? 'font-semibold' :
+                'text-ui-base',
+                isFinal ? 'font-semibold text-fg' :
                 isBase  ? 'font-semibold text-fg' :
                           'text-fg',
               ].join(' ')}>
-                {r.kind === 'add' ? '+ ' : ''}{r.label}
+                {r.kind === 'add' ? <span className="text-accent">+ </span> : ''}{r.label}
               </div>
               {r.sub && (
                 <div className={`text-[9px] mt-0.5 ${isFinal ? 'text-faint' : 'text-muted'}`}>
@@ -910,8 +931,8 @@ function Cascade({
               )}
             </div>
             <div className={[
-              'tabular-nums text-ui-body',
-              isFinal ? 'font-bold' : 'font-medium',
+              'tabular-nums text-ui-body text-fg',
+              isFinal ? 'font-bold text-accent-ink' : 'font-medium',
             ].join(' ')}>
               {fmt(r.amount)}
             </div>
@@ -922,19 +943,21 @@ function Cascade({
   );
 }
 
+// Ranking por rubro (Design System §8): barras en cascada mayor→menor, el líder
+// en acento y el resto en relleno neutro.
 function CategoryBar({
-  name, amount, pct, compact,
-}: { name: string; amount: number; pct: number; compact?: boolean }) {
+  name, amount, pct, compact, lead,
+}: { name: string; amount: number; pct: number; compact?: boolean; lead?: boolean }) {
   return (
     <div>
       <div className="flex items-baseline justify-between gap-2">
-        <span className={`${compact ? 'text-[10px]' : 'text-[11px]'} text-fg truncate min-w-0`}>{name}</span>
-        <span className={`${compact ? 'text-[9px]' : 'text-[10px]'} text-muted tabular-nums shrink-0`}>
+        <span className={`${compact ? 'text-ui-label' : 'text-ui-sm'} text-fg truncate min-w-0`}>{name}</span>
+        <span className={`${compact ? 'text-[9px]' : 'text-ui-label'} tabular-nums shrink-0 ${lead ? 'text-accent-ink' : 'text-muted'}`}>
           {fmtTiny(amount)} · {pct.toFixed(1)}%
         </span>
       </div>
       <div className={`mt-1 ${compact ? 'h-1' : 'h-1.5'} rounded-full overflow-hidden bg-bar-track`}>
-        <div className="h-full bg-slate-400" style={{ width: `${Math.max(2, pct)}%` }} />
+        <div className={`h-full ${lead ? 'bg-accent' : 'bg-bar-fill'}`} style={{ width: `${Math.max(2, pct)}%` }} />
       </div>
     </div>
   );

@@ -37,6 +37,7 @@ Acá no se narra qué cambió en cada tanda ni qué había antes.
 | `docs/CRITERIO.md` | Contrato corto de qué se verifica y dónde vive cada regla; base del enforcement mecánico y del gate de cierre. |
 | `docs/lessons_claude_code.md` | Bucle de aprendizaje: correcciones del usuario y criterios aprobados reutilizables. |
 | `docs/DEPLOY_DEMO.md` | Despliegue de demostración en Vercel contra el Supabase hosted: qué está preparado, pasos literales en el panel y verificación. |
+| `docs/RESUMEN_PRODUCTO.md` | Resumen de producto para quien lo presenta: problema, capacidades por área, decisiones de diseño, lo que falta, recorrido de demo y cronología. |
 | `CLAUDE.md` | Reglas de operación de Claude Code en el repo. |
 
 ---
@@ -152,10 +153,10 @@ npm run lint:criterio   # color crudo de paleta + diálogos nativos
 preexistentes: **sólo falla código nuevo**. Al re-skinear un área se migran sus colores
 crudos a token y se podan sus entradas del baseline.
 
-**Baseline vigente: 69 supresiones**, todas de color crudo — `gerencia/ProjectDashboard.tsx`
-41, `gerencia/ComprasBApprovalDashboard.tsx` 9, `gerencia/GerenciaClient.tsx` 2 y
-`lib/constants.ts` 17 (el mapa `REV_STATUS_STYLE` de estados de revisión). Oficina Técnica,
-Compras A, Compras B y Catálogo están en cero, es decir enforced de verdad.
+**Baseline vigente: 17 supresiones**, todas de color crudo en `lib/constants.ts` (el mapa
+`REV_STATUS_STYLE` de estados de revisión, sin re-skin porque el tren de estados no tiene
+UI). Las cinco áreas —Oficina Técnica, Compras A, Compras B, Catálogo y Gerencia— están en
+cero, es decir enforced de verdad.
 
 El gate de cierre de tandas con cambios de UI o de cálculo agrega el checklist de los 7
 principios de `CRITERIO.md` §5 y, en diffs grandes o dudosos, el agente
@@ -728,14 +729,32 @@ continuar sin factura).
 
 Shell de tres columnas (`GerenciaClient`): áreas → lista de proyectos → dashboard, con modo
 foco, espejo local optimista de las colecciones de compras y recarga acotada del caso. Las
-áreas del panel son inicio, OT privada, OT pública, Compras B, obras y archivo.
+áreas del panel son inicio, OT privada, OT pública, Compras B, obras y archivo. La columna
+de áreas es una superficie `bg-surface` y el ítem activo (área, obra en la lista, nivel o
+estrategia) lleva la regla de acento de 2,5 px con `animate-navglow` + `bg-nav-on` y texto
+`text-accent-ink`, el mismo patrón de selección de OT y Compras B.
+
+**Capa visual.** El área consume únicamente tokens semánticos (cero supresiones en
+`lint:criterio`). Las tarjetas son superficies neutras (`bg-surface-2` / `border-line`); el
+color identifica cada segmento del precio con un punto y con el borde izquierdo de la
+cascada: Materiales = `--accent`, M.O. = `--mdo` (par canónico app-wide), Beneficio
+Materiales = `--info`, Beneficio General = `--info-violet`, y los ajustes ad hoc ciclan
+`--warn`, `--accent-deep`, `--bar-fill` y mezclas `color-mix` de info / violeta / mdo con
+`--bg`. Inputs y selects con el tratamiento denso de `lib/ui-classes` (`bg-inset`,
+`border-line-2`, foco en acento). Los chips de estado de la solicitud replican los tonos de
+`caseShared.CASE_STATUS_CHIP`; el chip «Fijado» usa el violeta de `info-violet` como en
+Compras B; ahorro / sobrecosto se leen con `text-pos` / `text-neg`, la misma señal que el
+resultado en Compras B. Botón de aprobar con el combo CTA (`bg-cta-bg` + tilde en acento);
+devolver en `warn-soft` y consulta técnica en `info-soft`. El ranking de rubros lleva el
+líder en acento y el resto en `bg-bar-fill`. Pendiente: smoke del usuario en los 3 temas.
 
 Dos dashboards:
 
 - **`ProjectDashboard`** — dashboard ejecutivo del presupuesto de una revisión: costo
   directo de materiales y mano de obra, estadísticas por nivel, beneficios y ajustes
   porcentuales editables, composición por rubro y gráficos. Es cómputo local sobre props:
-  no usa server actions y los ajustes se persisten en `localStorage`.
+  no usa server actions y los ajustes se persisten en `localStorage`. Lleva un botón
+  flotante «Asistente IA — próximamente» que no hace nada (placeholder).
 - **`ComprasBApprovalDashboard`** — aprobación de **órdenes de compra**: se scopea al
   subconjunto de líneas de la orden en revisión, compara las cuatro estrategias, y aprueba
   (snapshot + número de orden + dólar del momento) o devuelve con comentario. Con **varias
@@ -751,8 +770,11 @@ Dos dashboards:
 poller**.
 
 **Lo que falta:** el área **no tiene el tren de estados de la revisión**, que es su pieza
-principal pendiente. Tampoco está re-skineada: es la única que conserva colores crudos
-(§1.4). No tiene `actions.ts` propio: consume las de Compras B.
+principal pendiente. No tiene `actions.ts` propio: consume las de Compras B. La consulta de
+detalle técnico que emite Gerencia (`createConsultation`) se ve en la Estrategia de Compras
+B, no en OT. Deuda de layout: las alturas del shell restan un topbar de 3 rem que ya no
+existe (`min-h-[calc(100vh-3rem)]`), sin efecto visible porque el `main` del `AppShell`
+scrollea igual.
 
 ### 2.6 Áreas declaradas sin construir
 
@@ -1338,8 +1360,6 @@ archivos (2026-08-28).
 
 4. **Gerencia — tren de estados de la revisión.** Es el hueco principal del sistema: siete
    transiciones existen como server action sin pantalla (§3.1).
-5. **Gerencia — re-skin.** Es la única área con colores crudos (52 supresiones del baseline);
-   al re-skinearla se migran a token y se podan del baseline.
 6. **Panel de configuración de OT** para editar T1/T2 y el coeficiente de proyección de
    `org_price_aging_settings`, y para plumbear esa config de la organización al cliente (hoy
    el cliente usa el default de `lib/priceAging`).
@@ -1550,11 +1570,8 @@ Credenciales de test E2E y login admin local en `.env.test.local` (`TEST_USER_EM
 
 ### F. Datos del piloto IEC
 
-Orden de magnitud del catálogo cargado desde el F6: 7 categorías base más Módulos poblada,
-alrededor de 1.275 ítems de catálogo, ~439 precios de proveedor, 11 proveedores y ~31
-compuestos activos. El procedimiento de carga está en `docs/CARGA_ITEMS_EXCEL.md`
-(`scripts/import/*`: orden canalización → cables → cajas → módulos, dry-run e idempotencia).
-
-> **No verificado en esta foto.** Estos números vienen de la foto anterior: el stack local
-> estaba apagado al escribir este documento y el remoto de desarrollo no tiene datos. Se
-> recontarán en la próxima sesión con el local levantado.
+Catálogo cargado desde el F6 (conteo sobre la base local del 2026-09-03, espejada al
+hosted ese mismo día): 8 categorías, **1.342 ítems** de catálogo (31 compuestos), **488
+precios activos** de proveedor y **11 proveedores** activos. El procedimiento de carga está
+en `docs/CARGA_ITEMS_EXCEL.md` (`scripts/import/*`: orden canalización → cables → cajas →
+módulos, dry-run e idempotencia).

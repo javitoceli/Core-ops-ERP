@@ -6,6 +6,13 @@ hito, fecha del commit que lo cerró.
 
 ## 2026-09 — Presentación
 
+- **2026-09-03 (noche)** Cierre pre-presentación: `docs/RESUMEN_PRODUCTO.md`
+  (problema, capacidades por área, decisiones de diseño, lo que falta, recorrido
+  de demo y cronología) y pasada visual de Gerencia a tokens semánticos —
+  superficies neutras, segmentos del precio identificados por token, chips de
+  estado y ahorro/sobrecosto con la misma señal que Compras B, regla de acento
+  en la selección—; el baseline de `lint:criterio` queda sólo con
+  `lib/constants.ts`.
 - **2026-09-03 (tarde)** Post-smoke de Solicitudes: tickets en orden ascendente,
   encabezado «Compuesto · <nombre>» para los componentes en el drawer, barrita de
   la card de obra en warn para el listo con borradores; deploy destrabado (Vercel
